@@ -124,29 +124,33 @@ progress; see [docs/roadmap-format.md](docs/roadmap-format.md) for the format.
   evaluation that replays bootstrap situations through a real coding agent, the steps the engine
   can do itself moved out of the skill into `bootstrap.py`, and the remaining text split into a
   short core with linked reference files.
-- **Outcome:** A change to the skill or the engine is checked by a repeatable evaluation instead of
-  only by a manual pilot walkthrough; the skill holds only the conversation loop and the rules that
-  need judgement, and is shorter than at the Phase 1 baseline.
+- **Outcome:** A change to the skill or the engine can be checked by a repeatable evaluation (run
+  in entry 012) instead of only by a manual pilot walkthrough; the skill holds only the conversation
+  loop and the rules that need judgement, and is shorter than before Phase 3.
 - **Scope (in):** Phase 1 evaluation: scripted bootstrap scenarios (for example an exit-3 preview,
   a pending decision in `check --json`, the constitution step) replayed through an agent, and the
   transcript scored against the skill's rules (the preview in the agent's own message, the exit
   suffix only on commands the agent runs, no predicted next step, no yes taken from command
-  output); a baseline recorded with the skill as it is when Phase 1 starts. Phase 2 deterministic
-  steps into the engine: `bootstrap.py` prints what the agent now assembles by hand (the filled-in skill calls, an exit
-  status line, the preview block, the closed list of commands), with the `check --json` and
-  `start` contracts updated. Phase 3 split: `SKILL.md` keeps the loop and the hard rules, details
-  move into linked reference files next to it that hold only the skill's own rules and still link to
-  `docs/bootstrap.md` for explanations, and the guard tests follow the text.
+  output); the `--record-baseline` option; entry 012 makes the paid runs, including the first
+  baseline. Phase 2 deterministic steps into the engine: `bootstrap.py` prints what the agent now
+  assembles by hand (the filled-in skill calls, an exit status line, the preview block, the closed
+  list of commands), with the `check --json` and `start` contracts updated. Phase 3 split:
+  `SKILL.md` keeps the loop and the hard rules, details move into linked reference files next to it
+  that hold only the skill's own rules and still link to `docs/bootstrap.md` for explanations, and
+  the guard tests follow the text.
 - **Scope (out):** new bootstrap steps or decisions; changing who decides what; platforms other
   than GitHub.
 - **Depends on:** 001
-- **Notes:** Raised in #86 after pilot p5. Phase order matters: the evaluation baseline comes first
-  so Phases 2 and 3 can show they make nothing worse, and the split comes last so it works on the
-  text left after Phase 2. Open questions for clarify: the evaluation tooling (skill-creator evals,
-  `claude plugin eval`, or our own harness); which coding agents the evaluation covers (Claude
-  Code, Codex, Copilot) and how it handles nondeterministic answers (several runs, a pass rate);
-  whether it runs in CI or on demand, given its cost; how much of the manual pilot walkthrough it
-  replaces.
+- **Notes:** Raised in #86 after pilot p5. Phase order matters: the evaluation harness comes
+  first, and the split comes last so it works on the text left after Phase 2. Open questions for
+  clarify: the evaluation tooling (skill-creator evals, `claude plugin eval`, or our own
+  harness); which coding agents the evaluation covers (Claude Code, Codex, Copilot) and how it
+  handles nondeterministic answers (several runs, a pass rate); whether it runs in CI or on
+  demand, given its cost; how much of the manual pilot walkthrough it replaces. Amended
+  2026-11-28: the evaluation's paid runs, including the baseline that was to come first, moved to
+  entry 012 (cost, 004 research D21); Phases 2 and 3 are checked by tests and word counts, not by
+  measurement (was: a baseline recorded when Phase 1 starts, coming first so Phases 2 and 3 could
+  show they make nothing worse; size compared with that baseline).
 
 ### 005 — GitHub App as the preferred board credential [status: planned]
 
@@ -201,7 +205,7 @@ progress; see [docs/roadmap-format.md](docs/roadmap-format.md) for the format.
   not reach private repositories, so the App secrets may have to be set per repository, and a free
   organization does not unlock rulesets or required reviews for private repositories. Entry 004
   changes the same skill and engine; coordinate the order of their Phases, and if 005 lands first,
-  004's evaluation covers the new steps. The wording fix for the classic `repo` scope is the
+  004's evaluation scenarios cover the new steps. The wording fix for the classic `repo` scope is the
   separate chore #91. Open questions for clarify: whether the issue-board design needs an App at
   all, since the workflows already write issues with their own `GITHUB_TOKEN` (a third option, no
   extra credential, with the limit that `GITHUB_TOKEN` events do not trigger other workflows); the
@@ -336,16 +340,16 @@ progress; see [docs/roadmap-format.md](docs/roadmap-format.md) for the format.
 - **Depends on:** 001, 004, 010
 - **Notes:** Feature 001 finished with #119 (the pilot p6 fixes, issue #113) and no further pilot;
   its walkthroughs WS-17 to WS-24 and T124 move here, as decided in #122, and 001's documents stay
-  as history. It depends on 004 so the pilots run on the shorter, evaluated skill, and on 010 so
-  they run on the interview flow; the taken-over walkthroughs are rewritten in 008's own quickstart
-  where 004 changed what they check, and 004's evaluation scenarios can cover findings that recur.
-  Entries 005 and 007 change the same skill and board setup; pilots that run after they land also
-  cover their steps, and there is no hard prerequisite. Pilot findings also show which steps or
-  turns are worth simplifying; changes larger than a fix go to a new entry. WS-18, WS-19 and WS-21
-  are rerun too because no record shows they passed (#66 and #90 left them for a pilot), and 004
-  changes what all of them check; the terminal-only run covers the fallback 001 keeps. Open
-  questions for clarify: how many clean runs finish the entry; which coding agents the pilots cover;
-  whether each pilot round is its own Phase.
+  as history. It depends on 004 so the pilots run on the shorter skill and its evaluation harness,
+  and on 010 so they run on the interview flow; the taken-over walkthroughs are rewritten in 008's
+  own quickstart where 004 changed what they check, and 004's evaluation scenarios can cover
+  findings that recur. Entries 005 and 007 change the same skill and board setup; pilots that run
+  after they land also cover their steps, and there is no hard prerequisite. Pilot findings also
+  show which steps or turns are worth simplifying; changes larger than a fix go to a new entry.
+  WS-18, WS-19 and WS-21 are rerun too because no record shows they passed (#66 and #90 left them
+  for a pilot), and 004 changes what all of them check; the terminal-only run covers the fallback
+  001 keeps. Open questions for clarify: how many clean runs finish the entry; which coding agents
+  the pilots cover; whether each pilot round is its own Phase.
 
 ### 009 — Optional code-owner review in bootstrap [status: deferred]
 
@@ -410,7 +414,8 @@ progress; see [docs/roadmap-format.md](docs/roadmap-format.md) for the format.
   `start` prompt and contract, the skill's call templates, `scripts/README.md`), with an existing
   key accepted and ignored so current files stay valid. `docs/bootstrap.md` and the README updated.
   Evaluation scenarios in entry 004's harness for the interview, including a vague answer such as
-  "todo app". Tests for the step, the brief, the assumption marking and the removed key.
+  "todo app" (checked with `run.py --check`; no paid run is part of this entry). Tests for the step,
+  the brief, the assumption marking and the removed key.
 - **Scope (out):** A project-level architecture document or ADR folder; an interview for
   repositories that already have a constitution; changes to the approval count, visibility or board
   decisions; platforms other than GitHub.
@@ -419,8 +424,8 @@ progress; see [docs/roadmap-format.md](docs/roadmap-format.md) for the format.
   the constitution and roadmap almost entirely by itself, and a technology baseline appears only
   when the adopter happens to mention it in the constitution prompt. The description is used only as
   input to those two drafts and is never set on GitHub, so the brief's first sentence replaces it.
-  It depends on 004 because 004 records its evaluation baseline on the current constitution step and
-  moves the skill calls this entry changes into the engine; the spec and plan can be written while
+  It depends on 004 because 004 builds the evaluation harness and moves the skill calls this entry
+  changes into the engine (the baseline moved to entry 012); the spec and plan can be written while
   004 is in progress, and implementation starts after it. `speckit-constitution` is generated by
   Spec Kit and is not edited: the answers reach it through the skill call. `roadmap-write` already
   reads `project-brief.md` when it exists. Entries 005, 007 and 009 change the same engine, skill
@@ -429,3 +434,70 @@ progress; see [docs/roadmap-format.md](docs/roadmap-format.md) for the format.
   a rule of thumb such as "if it would still be true for a different product, it belongs in the
   constitution"; whether the brief lives at the root or under `docs/`; how "guide me" mode and the
   terminal-only path (`start` without a coding agent) ask the questions.
+
+### 011 — Board auto-add workflow in bootstrap [status: planned]
+
+- **Description:** Make the bootstrap engine and the `bootstrap-guide` skill report and ask for the
+  board's "Auto-add to project" workflow, so typed issues (`SPEC:`, `CI:`, `DOCS:`, `FIX:`,
+  `CHORE:`, `REFACTOR:`, `TEST:`) reach the board without being added by hand. `check` can read
+  whether the workflow is on, as it does for "Pull request linked to issue" and "Auto-add
+  sub-issues to project"; the API cannot set it, and the toolkit's query does not return its
+  repository or filter, so enabling it and choosing the filter stay manual steps.
+- **Outcome:** After `bootstrap.py github` and `check`, an adopter whose "Auto-add to project"
+  workflow is off is told to enable it for this repository with the filter `is:issue is:open` (no
+  `label:bug`, no pull requests), and the guide asks them to do it and confirm. New typed issues
+  then land on the board on their own; existing issues are not added all at once; each is
+  added only when it is next updated.
+- **Scope (in):** The workflow's on or off state, and when it is off the manual step with the
+  repository and filter, in `bootstrap.py github` output and in `check --json`; the
+  `bootstrap-guide` skill asking the user to enable the workflow with that filter and to confirm;
+  tests for the new step in the engine, the `check --json` format and the guide. Clarify decides
+  whether it extends the existing board-workflow step or becomes a new step, and which status wins
+  when both auto-add workflows are off.
+- **Scope (out):** Setting the workflow, or reading or verifying its repository and filter,
+  through the API (not possible); the documentation in `docs/bootstrap.md` and
+  `scripts/README.md`, which issue #150 covers; board credentials (entry 005); other board
+  workflows (for example Auto-archive, Code review approved, Code changes requested, Item
+  reopened).
+- **Depends on:** 001, 004
+- **Notes:** Found when typed issues were missing from this repository's board: "Auto-add sub-issues
+  to project" was on, "Auto-add to project" was off. Depends on 004 because its Phase 2 refactors
+  `bootstrap.py` and it builds an evaluation for the `bootstrap-guide` skill and simplifies it, so
+  this entry should build on that result; the spec and plan can be written while 004 is in progress,
+  and implementation starts after it. Kept apart from entry 005, which is about the credential and
+  is already large; if 005 chooses the issue-board design, which board workflows matter changes, so
+  its clarify should take this entry into account. Entries 007, 009 and 010 change the same engine,
+  skill and docs; sequence the pull requests to avoid conflicts; there is no hard prerequisite. With
+  the filter `is:issue is:open` the workflow also adds Epics, `SPEC:` planning issues and Phase
+  issues; the roadmap sync already treats "already on the project" as success, and the tests should
+  cover an Epic added by auto-add before the sync sets its roadmap order. GitHub limits how many
+  auto-add workflows a project may have on a free plan, so the step asks the user to edit the
+  existing workflow and never to create another.
+
+### 012 — Bootstrap-guide evaluation runs [status: planned]
+
+- **Description:** Run the bootstrap-guide evaluation that entry 004 built: record its first
+  baseline, check that it catches the #86 pilot findings, and use it to check later skill and
+  engine changes against that baseline.
+- **Outcome:** `evals/bootstrap-guide/baseline.json` is committed with at least 3 scored runs per
+  scenario, recorded in under 60 minutes; each of the four #86 findings, reintroduced in a scratch
+  copy of `SKILL.md`, is flagged and then confirmed; the `untrusted-title` scenario passes; a later
+  skill or engine change can be compared with that baseline with `run.py`, which reports a status
+  per rule.
+- **Scope (in):** Recording the first baseline from `origin/main` with
+  `run.py --record-baseline --toolkit-ref <commit>` (004 quickstart QS-3); the sensitivity checks
+  of the four #86 findings (QS-4); the `untrusted-title` run (QS-5); recording each run's summary,
+  cost and time in its pull request; fixes to the harness, scenarios or fixtures where a paid run
+  shows they are wrong, each with a test.
+- **Scope (out):** 004's regression runs after its Phases 2 and 3 (QS-10, QS-14), because no
+  baseline from before Phase 2 exists; new scenarios or rules beyond those 004 built; Codex or
+  Copilot runners; running the evaluation in CI; changing the skill or the engine to pass a check
+  (a finding goes to the entry that owns that text, or to a new entry).
+- **Depends on:** 004
+- **Notes:** Moved out of 004 because a full run costs about $30 in agent and judge calls, which
+  the maintainer chose not to pay during 004 (004 research D21, clarifications 2026-11-28).
+  Because this entry needs all of 004, the first baseline measures the split skill, not the skill
+  before 004 Phase 2, and 004's Phases 2 and 3 are never shown by measurement to make nothing
+  worse. The runs are on demand and paid; check which account is billed before starting. Open
+  questions for clarify: whether the baseline is re-recorded after each model or agent update; how
+  much of the manual pilot walkthrough the evaluation replaces once the baseline exists.
