@@ -141,10 +141,10 @@ scenario tasks need the CLI (T041).
 
 ## Phase 2: Deterministic steps in the engine
 
-**Goal**: The engine prints what the guide now assembles by hand: an `exit <n>` line through `--report-exit`, the fenced preview, the filled-in constitution and roadmap skill calls, and the list of commands the guide may run; the skill is shortened to match, and measured proof against a baseline is entry 012's (research D21) (User Story 2; FR-011–FR-016, FR-021, FR-022; SC-003, SC-005).
+**Goal**: The engine prints what the guide now assembles by hand: an `exit <n>` line through `--report-exit`, the fenced preview, the filled-in constitution and roadmap skill calls, and the list of commands the guide may run; the skill is shortened to match, and no evaluation run measures it (research D21) (User Story 2; FR-011–FR-016, FR-021, FR-022; SC-003, SC-005).
 
 **Independent test**: QS-8 and QS-9. Engine unit tests for every new output, each shown failing
-first; `check --json` still reports `format_version` 1. QS-10 is entry 012's (research D21).
+first; `check --json` still reports `format_version` 1. QS-10 is not run (research D21).
 
 **Checkpoint**: All `scripts/` and evaluation tests pass; QS-8 and QS-9 recorded in the Phase pull request, which says that no evaluation run was made; `docs/bootstrap.md` and the contracts match the engine.
 
@@ -185,19 +185,19 @@ first; `check --json` still reports `format_version` 1. QS-10 is entry 012's (re
 ### Phase 2 wrap-up
 
 - [ ] T072 Run QS-8 and QS-9: the full `scripts/` suite with every new test seen failing first, `check --json` reporting `format_version` 1, and the `higher-format-version` scenario still passing with its stub engine (depends on T071).
-- [ ] T073 Record QS-8 and QS-9 for the Phase pull request, and that no evaluation run was made because QS-10 moved to entry 012 (FR-021, research D21) (depends on T072).
+- [ ] T073 Record QS-8 and QS-9 for the Phase pull request, and that no evaluation run was made because QS-10 is not run (FR-021, research D21) (depends on T072).
 - [ ] T074 Run the Repository tools checks locally (as T053, without the Phase 1 unchanged-files check); check neutrality (FR-023, constitution VI): the published files changed in the Phase diff (`git diff --name-only origin/main...HEAD`, minus `evals/`, `specs/` and other excluded paths) and the new engine output name no adopter, maintainer, this repository or its issues, runs or roadmap, and record the result for the pull request; then run the `security-auditor` pass on the Phase 2 diff (the `commands` list decides what the guide may run); fix Critical and High findings test-first and relay the rest to the user (depends on T073).
 
 ---
 
 ## Phase 3: Skill split
 
-**Goal**: `SKILL.md` holds only the conversation loop, the mode rules and the hard safety rules; step details live in linked reference files that hold only rules and link to `docs/bootstrap.md`; guard tests check each rule in the file that holds it; the evaluation against a baseline is entry 012's (research D21) (User Story 3; FR-017–FR-021; SC-003, SC-004).
+**Goal**: `SKILL.md` holds only the conversation loop, the mode rules and the hard safety rules; step details live in linked reference files that hold only rules and link to `docs/bootstrap.md`; guard tests check each rule in the file that holds it; no evaluation run measures it (research D21) (User Story 3; FR-017–FR-021; SC-003, SC-004).
 
 **Independent test**: QS-11 to QS-13. `report.skill_words` on the branch gives a `core` at most
 half of `main`'s just before Phase 3 and a `total` no more than `main`'s, counted without an
 agent; deleting a moved rule from its reference file fails its guard test; every link resolves.
-QS-14 is entry 012's (research D21).
+QS-14 is not run (research D21).
 
 **Checkpoint**: All tests pass; QS-11 to QS-13 recorded in the Phase pull request, which says that no evaluation run was made; the reference files reach `.claude/skills/bootstrap-guide/references/` and the export.
 
@@ -217,7 +217,7 @@ QS-14 is entry 012's (research D21).
 
 ### Phase 3 wrap-up
 
-- [ ] T083 Run the size check of QS-11 (SC-004) without an agent: `report.skill_words` on `.agents/skills/bootstrap-guide` from `main` just before Phase 3 started and from the Phase branch; `core` at most half of `main`'s and `total` no more than `main`'s; record both counts, and that no evaluation run was made because QS-14 moved to entry 012 (FR-021, research D21), for the Phase pull request (depends on T082).
+- [ ] T083 Run the size check of QS-11 (SC-004) without an agent: `report.skill_words` on `.agents/skills/bootstrap-guide` from `main` just before Phase 3 started and from the Phase branch; `core` at most half of `main`'s and `total` no more than `main`'s; record both counts, and that no evaluation run was made because QS-14 is not run (FR-021, research D21), for the Phase pull request (depends on T082).
 - [ ] T084 Run the Repository tools checks locally and the neutrality check of T074 on the Phase 3 diff, including every file under `.agents/skills/bootstrap-guide/references/` (depends on T083).
 
 ---

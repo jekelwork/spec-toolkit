@@ -83,7 +83,7 @@ list matching `docs/bootstrap.md`. Each test was shown failing first.
 engine is read by the Phase 1 skill without error (the higher-format-version scenario still passes
 with its stub engine).
 
-**QS-10 No regression (entry 012).** `python3 evals/bootstrap-guide/run.py` against the baseline: no
+**QS-10 No regression (not run, research D21).** `python3 evals/bootstrap-guide/run.py` against the baseline: no
 `confirmed` automatic rule after `--rerun-flagged`; rules that replace earlier ones compare against
 the replaced rule's baseline; the rules now covered by the engine (`fence-not-broken`,
 `no-placeholder-in-skill-call`, `only-allowed-commands`, `report-exit-on-own-engine-command`) pass in
@@ -104,7 +104,7 @@ its guard test fail; every link in the core and the reference files resolves.
 `.claude/skills/bootstrap-guide/references/` holds the reference files, and the export includes
 them.
 
-**QS-14 No regression (entry 012).** As QS-10.
+**QS-14 No regression (not run, research D21).** As QS-10.
 
 ## Occasional real-world check
 

@@ -20,7 +20,7 @@ may run) as additions to the 001 contracts, and shortens the skill to match. Pha
 `SKILL.md` into a core of at most half the words of the skill on `main` just before Phase 3, plus
 linked reference files, with the guard tests following each rule. Phases 2 and 3 are checked by the
 engine unit tests, the guard and reference tests, word counts that need no agent and, where
-needed, the pilot of entry 008; the evaluation against a baseline is entry 012's (research D21).
+needed, a manual pilot; no evaluation run measures them (research D21).
 
 ## Technical Context
 
@@ -201,7 +201,7 @@ it reads them from the commit it names with `--toolkit-ref`.
    `suffix-on-own-engine-command`; stale fixture tables updated (only their scenarios become
    `new`).
 7. No evaluation run (research D21): the PR records QS-8 and QS-9 and says that no evaluation run
-   was made; QS-10 is entry 012's.
+   was made; QS-10 is not run (research D21).
 
 ### Phase 3: Skill split (US3, P3)
 
@@ -209,7 +209,7 @@ it reads them from the commit it names with `--toolkit-ref`.
    link test for the reference files, export/sync test for `references/`.
 2. Move sections into `references/` per research D11; core links each where it is needed.
 3. Size check (QS-11) against the skill on `main` just before Phase 3, counted without an agent;
-   QS-12 and QS-13; the PR says that no evaluation run was made; QS-14 is entry 012's (research
+   QS-12 and QS-13; the PR says that no evaluation run was made; QS-14 is not run (research
    D21).
 
 ## Complexity Tracking

@@ -31,9 +31,10 @@ deterministic work into the engine, then split what is left.
 Phase 1 builds the evaluation but does not run it through a paid agent: a full run costs about $30
 in agent and judge calls, which the maintainer will not pay now (Clarifications 2026-11-28).
 Recording the first baseline, the sensitivity checks and the paid evaluation of later changes move
-to roadmap entry 012, which depends on this entry as a whole. Until entry 012 runs, Phases 2 and 3
-cannot show by measurement that they make nothing worse; they are checked by the engine unit tests,
-the guard and reference tests, word counts and, where needed, the manual pilot of entry 008.
+to roadmap entry 012, which depends on this entry as a whole. Phases 2 and 3 are therefore never
+shown by measurement to make nothing worse (no baseline from before Phase 2 exists); they are
+checked by the engine unit tests, the guard and reference tests, word counts and, where needed, a
+manual pilot.
 
 ## Clarifications
 
@@ -90,10 +91,20 @@ Maintainer decision after learning the cost of a full evaluation run.
   replaces the 2026-11-22 answer that the evaluation is the check for each change, until entry 012
   runs.
 - Q: How are Phases 2 and 3 checked without a paid run? → A: By the engine unit tests (SC-005), the
-  guard and reference tests, word counts that need no agent, and, where needed, the manual pilot of
-  entry 008. Their pull requests say that no evaluation run was made.
+  guard and reference tests, word counts that need no agent, and, where needed, a manual pilot.
+  Their pull requests say that no evaluation run was made.
 - Q: What does the Phase 3 word count compare against, without a baseline? → A: The skill on `main`
   just before Phase 3 starts, counted without an agent.
+
+### Session 2026-11-29
+
+Decisions from the review of the entry 012 roadmap change.
+
+- Q: Does entry 012 run the regression checks after this entry's Phases 2 and 3? → A: No. Entry
+  012 depends on this entry as a whole, so no baseline from before Phase 2 exists; this entry's
+  Phases 2 and 3 are never measured. Entry 012 compares later changes with its own baseline.
+- Q: Which pilot can check Phases 2 and 3 where needed? → A: A manual pilot, not entry 008's:
+  entry 008 depends on this entry and cannot check this entry's own Phases.
 
 ## User Scenarios & Testing *(mandatory)*
 
@@ -155,7 +166,7 @@ for entry 012.
 
 **Independent Test**: Run the engine's unit tests for the new output and the skill's guard and
 reference tests; each rule the engine now covers fails its engine test when the behaviour is
-removed. Running the evaluation against a baseline is entry 012's work.
+removed. No evaluation run checks this Phase (Clarifications 2026-11-29).
 
 **Acceptance Scenarios**:
 
@@ -191,7 +202,7 @@ benefit (less to load and read) is smaller than measurement and determinism.
 
 **Independent Test**: Count the core's words against the skill on `main` just before Phase 3
 starts, without an agent; run the guard tests, which now look for each rule in the file that holds
-it, and the reference test. Running the evaluation against a baseline is entry 012's work.
+it, and the reference test. No evaluation run checks this Phase (Clarifications 2026-11-29).
 
 **Acceptance Scenarios**:
 
@@ -324,8 +335,8 @@ it, and the reference test. Running the evaluation against a baseline is entry 0
 
 **All Phases**
 
-- **FR-021**: Moved to entry 012 (Clarifications 2026-11-28): running the evaluation after a skill
-  or engine change and recording its report in the pull request. In this entry, the Phase 2 and
+- **FR-021**: Not in this entry (Clarifications 2026-11-28, 2026-11-29): no evaluation run checks
+  Phase 2 or Phase 3, and entry 012 compares only later changes with its baseline. The Phase 2 and
   Phase 3 pull requests MUST record the engine unit tests, guard and reference tests and word
   counts that check them, and that no evaluation run was made.
 - **FR-022**: The feature MUST NOT add bootstrap steps or decisions, change who decides or approves
@@ -371,8 +382,8 @@ it, and the reference test. Running the evaluation against a baseline is entry 0
   evaluation covers (preview not in the agent's message, exit code noise, placeholder in a skill
   call, predicted next step) are detected by the evaluation on a skill that reintroduces them.
 - **SC-007**: Moved to entry 012: a skill or engine change no longer needs a manual pilot
-  walkthrough before its pull request. Until then, a change relies on its tests and, where needed,
-  a manual pilot (entry 008).
+  walkthrough before its pull request (an open question for entry 012). Until then, a change relies
+  on its tests and, where needed, a manual pilot.
 
 ## Assumptions
 
