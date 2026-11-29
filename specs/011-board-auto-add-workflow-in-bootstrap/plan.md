@@ -39,7 +39,7 @@ per mode), `test_bootstrap_steps.py` (the step's decision table), `test_bootstra
 preview and digest stay unchanged; the to-do after the apply), `test_bootstrap_guide_skill.py` and
 `test_bootstrap_guide_safety.py` (the guide's text and the quoted titles),
 `test_sync_roadmap_issues.py` and `test_project_board.py` (FR-013). The fakes (`FakeGitHub`,
-`workflows_world`, `PILOT_WORKFLOWS`) gain the new workflow; the default fixtures keep it on so the
+`workflows_world`) gain the new workflow (`PILOT_WORKFLOWS` stays as recorded); the default fixtures keep it on so the
 positional assertions in `test_bootstrap_start.py` (~2564, ~2616, ~2626) stay as they are.
 
 **Target Platform**: the maintainer's or adopter's machine with `gh`; GitHub Actions (ubuntu)
@@ -152,12 +152,16 @@ for "Pull request linked to issue" is not touched (FR-017).
 1. Tests first: reference test (the text names only `board_workflows`, commands and doc anchors
    that exist) and phrase guards in `test_bootstrap_guide_safety.py`, each shown failing with its
    text removed, including a guard that the "Pull request linked to issue" instruction is
-   conditional on that workflow being the one that is off.
+   conditional on that workflow being the one that is off, and a guard that the Status check fires
+   when that workflow is `true` (state `done`, or `manual` with it on).
 2. Edit the existing `manual` paragraph of "Board settings" (it says `manual` always means "Pull
    request linked to issue") to branch on `details.workflows` (which workflow is `false`, or
    listed in `details.not_listed`), and add the auto-add instruction: edit the existing workflow
    (never create another), choose this repository, set `is:issue is:open`, reply when done;
-   re-run `check --json`; say so if it is still off or not found. Keep the addition short.
+   re-run `check --json`; say so if it is still off or not found. The existing Status check
+   (today raised only when `board_workflows` is `done`) is raised once, after the settings are
+   applied, whenever "Pull request linked to issue" is `true`, so it also fires when that workflow
+   is on and auto-add is the one to do. Keep the addition short.
 3. Run the pilot walkthrough (quickstart.md, scenarios W1-W9) on a scratch repository and board,
    and record it in the implementation pull request.
 

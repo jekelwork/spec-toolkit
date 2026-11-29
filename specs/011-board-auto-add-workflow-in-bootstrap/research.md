@@ -26,7 +26,7 @@ The first Phase 1 task records a read of a brand-new board (never configured, th
 toggle) and updates this decision from it, and records the list in `PILOT_WORKFLOWS` as returned; the
 `FakeGitHub` and `workflows_world` defaults add "Auto-add to project" as on separately, and tests
 that pass explicit states add the key, so the positional `start` assertions stay as they are: the existing fixture
-has no "Auto-add to project" entry, while a configured board returns `enabled: true` for it.
+has no "Auto-add to project" entry, while a configured board can return it (this repository's board returns `enabled: true`).
 
 ## D2: Which workflows need action
 
@@ -135,7 +135,8 @@ commands, files and doc anchors named in the skill exist; the paragraph uses onl
 (b) `test_bootstrap_guide_safety.py` gets phrases the paragraph must keep (the filter
 `is:issue is:open`, "edit the existing workflow", "never create", "reply when done", re-check) and
 a guard that the linked-workflow instruction is conditional on that workflow being the one that
-is off;
+is off, and a guard that the Status check fires whenever that workflow is `true` (state `done`, or
+`manual` with it on), not only on `done`;
 (c) the constitution's rule for guard tests: show each failing with the paragraph removed.
 
 **Why**: the guide's conversational behaviour cannot be unit-tested (001 clarification), so text
