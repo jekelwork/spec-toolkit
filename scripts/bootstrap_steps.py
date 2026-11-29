@@ -170,10 +170,11 @@ def _escaped(value):
 
 def escape_report(report):
     """A copy of the `check --json` report with the text a guide agent would echo escaped once:
-    each step's `title`, its action's `text`, every string in its `details`, and
-    `default_branch`. Commands, documentation links, ids and states are left alone; the format
-    stays version 1 (only unsafe characters, and backslashes, are shown differently). The report
-    `start` reads is not escaped: it escapes where it prints."""
+    each step's `title`, its action's `text`, every string in its `details` and in its
+    `skill_call`, and `default_branch`. Commands (an action's `command`, and the top-level
+    `commands`, which `_listed` already keeps to safe entries), documentation links, ids and states
+    are left alone; the format stays version 1 (only unsafe characters, and backslashes, are shown
+    differently). The report `start` reads is not escaped: it escapes where it prints."""
     escaped = dict(report)
     if isinstance(escaped.get("default_branch"), str):
         escaped["default_branch"] = display_text.printable(escaped["default_branch"])

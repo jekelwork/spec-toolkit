@@ -1141,22 +1141,20 @@ class ReportExitTest(unittest.TestCase):
     def test_the_help_only_start_subparser_lists_the_option(self):
         self.assertIn("--report-exit", bootstrap.build_parser().format_help())
 
-    def test_an_error_main_catches_in_start_prints_its_message_then_exit_2(self):
-        for error, expected in ((bootstrap.CommandError("gh broke"), 2),
-                                (KeyboardInterrupt(), 130)):
+    def test_start_reports_exit_for_an_error_and_an_interrupt_through_main(self):
+        for error, expected in ((RuntimeError("gh broke"), 2), (KeyboardInterrupt(), 130)):
             with self.subTest(error=type(error).__name__):
-                code = self.run_main(
-                    ["start", "--no-input", "--report-exit"],
-                    start__main=mock.Mock(side_effect=error))
+                code = self.run_main(["start", "--no-input", "--report-exit"],
+                                     steps__build_report=mock.Mock(side_effect=error))
                 self.assertEqual(0, code)
                 self.assertEqual(f"exit {expected}", self.out.splitlines()[-1])
+                self.assertEqual(1, self.out.count("exit "))
                 self.assertNotEqual("", self.err)
 
-    def test_start_without_the_option_keeps_its_code_when_main_catches_an_error(self):
-        code = self.run_main(["start", "--no-input"],
-                             start__main=mock.Mock(side_effect=bootstrap.CommandError("x")))
-        self.assertEqual(2, code)
+    def test_an_init_flag_value_that_looks_like_the_option_does_not_report_exit(self):
+        code = self.run_main(["start", "--no-input", "--description", "--report-exit"])
         self.assertNotIn("exit ", self.out)
+        self.assertNotEqual(0, code)
 
     def test_without_the_option_nothing_changes(self):
         code = self.run_main(["check", "--json"],

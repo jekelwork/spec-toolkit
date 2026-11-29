@@ -2094,6 +2094,7 @@ def run_cli(env, argv):
     except UsageError as error:  # `--report-exit` was not parsed: no `exit` line
         env.err(_printable(f"bootstrap start failed: {error}"))
         return _guided_end(env, EXIT_ERROR) if "--guided" in argv else EXIT_ERROR
+    env.args = args  # `_report_exit` reads it, whatever happens next
     try:
         code = run_start(env, args)
     except ValueError as error:
@@ -2135,6 +2136,9 @@ def main(argv=None, *, root, run=None, remote_default=None, is_tty=None, prompt=
     given = sys.argv[1:] if argv is None else argv
     try:
         return run_cli(env, given)
+    except KeyboardInterrupt:  # outside run_cli's own handler
+        env.err("Interrupted.")
+        return _report_exit(env, EXIT_INTERRUPTED)
     except Exception as error:  # the contract: a message on stderr, never a traceback
         env.err(_shown(f"bootstrap start failed: {error}"))
         code = _guided_end(env, EXIT_ERROR) if "--guided" in given else EXIT_ERROR

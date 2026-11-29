@@ -441,7 +441,6 @@ def _print_exit_line(code, to_stderr=False):
 
 def _execute(args, root, run, is_tty, prompt, run_captured):
     """Run the parsed command and return its exit code."""
-    start_reports_exit = args.command == "start" and "--report-exit" in args.start_arguments
     try:
         if args.command == "check" and getattr(args, "json", False):
             try:
@@ -477,22 +476,13 @@ def _execute(args, root, run, is_tty, prompt, run_captured):
         init(args, Path(root), run, is_tty, prompt)
     except KeyboardInterrupt:
         print("Interrupted.", file=sys.stderr)
-        return _start_exit(130, start_reports_exit)
+        return 130
     except (CommandError, OSError, ValueError) as error:
         # init's messages quote the user's values: they stay on one line
         shown = display_text.error_text(error, single_line=args.command == "init")
         print(f"bootstrap {args.command} failed: {shown}", file=sys.stderr)
         json_check = args.command == "check" and getattr(args, "json", False)
-        return _start_exit(
-            2 if args.command in ("github", "start") or json_check else 1, start_reports_exit)
-    return 0
-
-
-def _start_exit(code, report_exit):
-    """`start`'s `--report-exit` for an error that `bootstrap_start.main` did not catch."""
-    if not report_exit:
-        return code
-    _print_exit_line(code)
+        return 2 if args.command in ("github", "start") or json_check else 1
     return 0
 
 

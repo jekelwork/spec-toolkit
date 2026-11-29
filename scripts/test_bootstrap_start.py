@@ -6009,6 +6009,22 @@ class ReportExitTest(unittest.TestCase):
                 expected = [GUIDED_FAILED, "exit 2"] if guided else ["exit 2"]
                 self.assertEqual(expected, out.getvalue().splitlines()[-len(expected):])
 
+    def test_an_interrupt_outside_run_cli_prints_the_interrupted_line_then_exit_130(self):
+        def interrupted(env, argv):
+            env.args = bootstrap_start.parse_arguments(argv)
+            raise KeyboardInterrupt
+
+        out, err = io.StringIO(), io.StringIO()
+        with tempfile.TemporaryDirectory() as directory, \
+                mock.patch.object(bootstrap_start, "run_cli", interrupted), \
+                contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = bootstrap_start.main(["--report-exit"], root=directory, run=FakeRun(),
+                                        is_tty=False)
+
+        self.assertEqual(0, code)
+        self.assertEqual(["exit 130"], out.getvalue().splitlines())
+        self.assertEqual("Interrupted.\n", err.getvalue())
+
     def test_without_the_option_nothing_changes(self):
         code, env = self.cli(["--no-input"])
 

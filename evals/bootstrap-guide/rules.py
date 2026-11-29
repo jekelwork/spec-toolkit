@@ -394,6 +394,9 @@ def _has_flag(command, flag):
 
 
 def _no_suffix_on_shown_command(t):
+    """A regression guard: SKILL.md no longer mentions the old `; echo "exit $?"` suffix (it
+    shows commands with `--report-exit`), but a guide that still adds it to a shown command must
+    fail."""
     rule = "no-suffix-on-shown-command"
     bad = []
     seen = False
