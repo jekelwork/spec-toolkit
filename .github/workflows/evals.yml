@@ -8,8 +8,42 @@ permissions:
   contents: read
 
 jobs:
+  # The tests are skipped only when a pull request changes nothing but the spec, the roadmap or
+  # the docs other than docs/bootstrap.md; any other path, including a new one, runs them. The
+  # workflow itself always runs: a required check whose workflow never starts would block the
+  # pull request, while a skipped job counts as passed.
+  changes:
+    name: Changed files
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      evals: ${{ steps.changes.outputs.evals }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - id: changes
+        run: |
+          # HEAD is the pull request's merge commit; its first parent is the base it merges into.
+          # --no-renames lists both paths of a move. A diff that fails runs the tests rather than
+          # skipping them. No pipes, so the result is the same with or without pipefail.
+          if changed=$(git diff --no-renames --name-only HEAD^1 HEAD); then
+            others=$(grep -vE '^(specs/|ROADMAP\.md$|docs/)' <<<"$changed" || true)
+            if [ -n "$others" ] || grep -qFx 'docs/bootstrap.md' <<<"$changed"; then
+              echo "evals=true"
+            else
+              echo "evals=false"
+            fi >> "$GITHUB_OUTPUT"
+          else
+            echo "evals=true" >> "$GITHUB_OUTPUT"
+          fi
+
   evaluation-unit-tests:
     name: Evaluation unit tests
+    needs: changes
+    # Only an explicit `false` skips: a failed or timed-out `changes` job runs the tests.
+    if: ${{ !cancelled() && needs.changes.outputs.evals != 'false' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -23,4 +57,5 @@ jobs:
       - name: Require Python 3.11 or newer
         run: python3 -c 'import sys; sys.exit(0 if sys.version_info >= (3, 11) else 1)'
       - name: Run the evaluation unit tests
-        run: python3 -m unittest discover -s evals/bootstrap-guide -p 'test_*.py'
+        # -P: the checkout is not put first on sys.path, so it cannot shadow the standard library.
+        run: python3 -P -m unittest discover -s evals/bootstrap-guide -p 'test_*.py'

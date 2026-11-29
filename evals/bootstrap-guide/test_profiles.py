@@ -1,9 +1,11 @@
 import json
+import os
+import tempfile
 import unittest
 
 import profiles
 
-RUN_DIR = "/tmp/eval-run-1/repo"
+RUN_DIR = "/srv/eval-run-1/repo"  # not /tmp: a symlink on macOS, and the path must be resolved
 HOME = "/Users/maintainer"
 PREFIX = "/Users/maintainer/.pyenv/versions/3.12"
 
@@ -97,7 +99,7 @@ class ProfilesTest(unittest.TestCase):
             self.assertTrue(rules, name)
             for rule in rules:
                 path = rule.split("(", 1)[1]
-                self.assertTrue(path.startswith("//tmp/eval-run-1/repo/"), rule)
+                self.assertTrue(path.startswith("//srv/eval-run-1/repo/"), rule)
                 self.assertFalse(path.startswith("///"), rule)
 
     def test_the_absolute_rule_strips_one_leading_slash_of_the_repository_path(self):
@@ -110,9 +112,20 @@ class ProfilesTest(unittest.TestCase):
         ):
             self.assertIn(f"Write(//private/var/folders/x/eval/repo/{path})", rules)
 
-    def test_a_relative_repository_path_is_rejected_for_the_write_profiles(self):
+    def test_a_repository_path_through_a_symlink_is_rejected_as_unresolved(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            real = os.path.realpath(tmp)
+            os.mkdir(os.path.join(real, "real"))
+            os.symlink(os.path.join(real, "real"), os.path.join(real, "link"))
+            for name in profiles.PROFILES:
+                with self.subTest(name=name):
+                    with self.assertRaisesRegex(ValueError, "resolved"):
+                        profiles.settings(name, os.path.join(real, "link", "repo"), HOME)
+                    profiles.settings(name, os.path.join(real, "real", "repo"), HOME)
+
+    def test_a_relative_repository_path_is_rejected_for_every_profile(self):
         for run_dir in ("repo", "./repo", "<RUN>", ""):
-            for name in ("skills", "review"):
+            for name in profiles.PROFILES:
                 with self.subTest(run_dir=run_dir, name=name):
                     with self.assertRaisesRegex(ValueError, "absolute"):
                         profiles.settings(name, run_dir, HOME)

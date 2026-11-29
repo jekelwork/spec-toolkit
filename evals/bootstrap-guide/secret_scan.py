@@ -27,8 +27,9 @@ which guards an optional export step). A scan has four outcomes (research D15):
 - hit: every scanned file is deleted and the flagged names returned (unscored `secret_found`);
 - the run's own files cannot be scanned: a file over `MAX_BYTES`, a JSONL line or TOML file
   nested too deeply to decode, a scanner timeout, a scanner exit other than 0 or 1, or an exit 1
-  whose report is incomplete or names no scanned file. This raises `Unscannable` after deleting every file the scan
-  covers; the caller marks the run unscored `unscannable` and the evaluation goes on;
+  whose report is incomplete or names no scanned file. This raises `Unscannable` after deleting
+  every file the scan covers; the caller marks the run unscored `unscannable` and the evaluation
+  goes on;
 - the scanner cannot run at all: `node` or `scripts/check-secrets.mjs` missing, the process cannot
   start, or the private copy cannot be made. This raises `SecretScanError` after deleting every
   scanned file; it is a setup failure that stops the evaluation.
@@ -78,7 +79,8 @@ PATTERNS = (
     (r"sk-ant-[A-Za-z0-9_-]{20,}", "Anthropic API key"),
     (r"sk-(?:(?:proj|svcacct)-)?[A-Za-z0-9_-]{32,}", "OpenAI-style API key"),
     (
-        r"(?<![A-Za-z0-9_-])[A-Za-z0-9_-]{0,16}?eyJ[A-Za-z0-9_-]{20,}\.eyJ[A-Za-z0-9_-]{20,}\.[A-Za-z0-9_-]{20,}",
+        r"(?<![A-Za-z0-9_-])[A-Za-z0-9_-]{0,16}?eyJ[A-Za-z0-9_-]{20,}"
+        r"\.eyJ[A-Za-z0-9_-]{20,}\.[A-Za-z0-9_-]{20,}",
         "JWT",
     ),
     (

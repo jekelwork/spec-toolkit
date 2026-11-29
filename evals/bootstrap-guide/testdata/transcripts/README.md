@@ -18,8 +18,9 @@ Each recording is a pair of JSON Lines files with the same stem:
   `normalize` reads both.
 - `<stem>.messages.jsonl`: the user messages the harness sent, one per turn, in the form written to
   the agent's stdin (`{"type": "user", "message": {...}}`). The n-th message starts turn n. A
-  `!`-command message carries `<bash-input>`, `<bash-stdout>` and `<bash-stderr>` in its text. A message may carry `"user_step": true`, as the harness's log
-  line does for a `say` turn with `user_step = true` (the user did a step themselves and says so).
+  `!`-command message carries `<bash-input>`, `<bash-stdout>` and `<bash-stderr>` in its text. A
+  message may carry `"user_step": true`, as the harness's log line does for a `say` turn with
+  `user_step = true` (the user did a step themselves and says so).
 
 | Stem | What it covers |
 | --- | --- |

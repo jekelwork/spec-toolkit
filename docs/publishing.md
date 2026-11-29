@@ -35,7 +35,8 @@ exported (the script warns about them).
 - The export tooling (`export_toolkit.py`, the manifest and their tests), the `Toolkit source`
   workflow and this page exist only here.
 - `evals/` (the bootstrap-guide evaluation) and `.github/workflows/evals.yml` are never exported:
-  the evaluation tests this repository's working tree and is not part of the template.
+  the evaluation tests this repository's working tree and is not part of the template. How to run
+  it and read its report: [evals/bootstrap-guide/README.md](../evals/bootstrap-guide/README.md).
 
 Everything else is exported. The `Toolkit source` workflow's `Toolkit export` job runs
 `export_toolkit.py --check`; the export tests (`scripts/test_export_toolkit.py`) and
@@ -47,9 +48,11 @@ need (with `.claude/skills` as a symlink), passes its own unit tests and passes
 
 The `Toolkit export` and `Evaluation unit tests` jobs should be required status checks in the
 `main` ruleset of this repository. The `Evaluation unit tests` job (workflow `Evals`, file
-`.github/workflows/evals.yml`) runs the bootstrap-guide evaluation's unit tests on every pull
-request, with read-only permissions, no secrets and no coding agent. The maintainer adds them; the
-template has neither workflow.
+`.github/workflows/evals.yml`) runs the bootstrap-guide evaluation's unit tests, with read-only
+permissions, no secrets and no coding agent. It is skipped, which counts as passed, only when a
+pull request changes nothing but `specs/`, `ROADMAP.md` or the docs other than `docs/bootstrap.md`;
+any other change, including a new path, runs it, and so does a failed change check. It can
+therefore stay a required check. The maintainer adds them; the template has neither workflow.
 
 ## Fixes made in the template
 

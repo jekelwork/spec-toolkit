@@ -70,7 +70,10 @@ class LocalEnvironmentTest(unittest.TestCase):
         )
 
     def test_handed_credentials_never_reach_the_agent_environment(self):
-        handed = {"CLAUDE_CODE_OAUTH_TOKEN": "tok-placeholder", "ANTHROPIC_API_KEY": "key-placeholder"}
+        handed = {
+            "CLAUDE_CODE_OAUTH_TOKEN": "tok-placeholder",
+            "ANTHROPIC_API_KEY": "key-placeholder",
+        }
         with mock.patch.dict(launchers._HANDED, handed, clear=True):
             with mock.patch.dict(os.environ, {"PATH": "/usr/bin", "HOME": HOME}, clear=True):
                 launcher = launchers.LocalLauncher(
@@ -206,7 +209,7 @@ class LocalEnvironmentTest(unittest.TestCase):
 class ArgvTest(unittest.TestCase):
     def test_agent_argv(self):
         launcher = make_launcher()
-        run_dir = Path("/tmp/eval/repo")
+        run_dir = Path("/srv/eval/repo")
         argv = launcher.agent_argv("guide", run_dir)
         self.assertEqual(argv[0], "claude")
         self.assertNotIn("--bare", argv)
@@ -238,7 +241,7 @@ class ArgvTest(unittest.TestCase):
         )
 
     def test_the_effort_comes_from_the_launcher(self):
-        argv = make_launcher(effort="high").agent_argv("guide", Path("/tmp/eval/repo"))
+        argv = make_launcher(effort="high").agent_argv("guide", Path("/srv/eval/repo"))
         self.assertEqual(argv[argv.index("--effort") + 1], "high")
 
     def test_effort_is_required(self):
@@ -266,7 +269,7 @@ class ArgvTest(unittest.TestCase):
 
     def test_settings_deny_home_and_enable_sandbox(self):
         launcher = make_launcher()
-        argv = launcher.agent_argv("guide", Path("/tmp/eval/repo"))
+        argv = launcher.agent_argv("guide", Path("/srv/eval/repo"))
         settings = json.loads(argv[argv.index("--settings") + 1])
         self.assertTrue(settings["sandbox"]["enabled"])
         self.assertIn(HOME, settings["sandbox"]["filesystem"]["denyRead"])
@@ -376,7 +379,11 @@ class ProcessTest(unittest.TestCase):
 
     def test_prepare_fails_readably_without_claude(self):
         launcher = launchers.LocalLauncher(
-            model="m", max_budget_usd=1, effort="medium", home=HOME, parent_env={"PATH": "/nonexistent"}
+            model="m",
+            max_budget_usd=1,
+            effort="medium",
+            home=HOME,
+            parent_env={"PATH": "/nonexistent"},
         )
         with self.assertRaisesRegex(RuntimeError, "claude"):
             launcher.prepare()
@@ -706,7 +713,8 @@ class RunTest(unittest.TestCase):
     def test_other_descriptors_and_terminals_stay_unwritable_with_own_output(self):
         # fd 0 and fd 3 are made real writable pipe ends first, so a refusal can only come
         # from the sandbox (EPERM), not from a closed or read-only descriptor.
-        names = ["/dev/fd/0", "/dev/fd/3", *[str(p) for p in sorted(Path("/dev").glob("ttys*"))[:1]]]
+        ttys = [str(p) for p in sorted(Path("/dev").glob("ttys*"))[:1]]
+        names = ["/dev/fd/0", "/dev/fd/3", *ttys]
         out, _err, _ = self.run_script(
             "import errno, os\n"
             "_read, write = os.pipe()\n"
@@ -958,7 +966,9 @@ class KillCallTest(unittest.TestCase):
 
 class SelectionTest(unittest.TestCase):
     def test_local(self):
-        launcher = launchers.create("local", model="m", max_budget_usd=1, effort="medium", home=HOME)
+        launcher = launchers.create(
+            "local", model="m", max_budget_usd=1, effort="medium", home=HOME
+        )
         self.assertIsInstance(launcher, launchers.LocalLauncher)
 
     def test_devvm_is_not_implemented_with_readable_message(self):

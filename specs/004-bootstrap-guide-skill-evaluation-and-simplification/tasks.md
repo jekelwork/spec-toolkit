@@ -249,7 +249,8 @@ QS-14 is not run (research D21).
   Convergence" (the first T049 run), before T049; T134 → T137 from "Phase 12:
   Convergence" (research D20) come before T050; T138 → T143 from "Phase 13: Convergence"
   (research D22) come after T054 and before the final review; T144 → T145 (D22 decision 3,
-  from the final review) come after it and before the pull request. Wrap-up
+  from the final review) come after it and before the pull request, then T146 → T147 (research
+  D1, the workflow's change check, maintainer decision). Wrap-up
   T048–T055 in order; T051 and T052 moved to entry 012 (research D21).
 - **Within Phase 2**: `scripts/bootstrap.py` and `scripts/bootstrap_start.py` are shared, so
   T056–T061 run in sequence. T062 can be written alongside T056; T063–T065 share
@@ -410,3 +411,5 @@ the Phase 1 pull request. Each pair is test first, then implementation.
 - [x] T143 Implement the `python3` launcher and drop the interpreter's directory from `PATH` in `evals/bootstrap-guide/launchers.py` and `evals/bootstrap-guide/harness.py` (depends on T142) per plan: research D22 decision 3 (missing)
 - [x] T144 Write failing tests in `evals/bootstrap-guide/test_harness_repo.py` and `evals/bootstrap-guide/test_run_cli.py`: with an interpreter reached through a symlinked directory under the home directory, the `bin/python3` launcher, the gh and git wrappers, shown commands and the `agents` build step still start it under the sandbox (macOS with `sandbox-exec` only), and a free preflight that runs `python3 -c pass` under the shown-command sandbox stops with exit 2 and a one-line reason when it fails per plan: research D22 decision 3 (partial)
 - [x] T145 Start the interpreter by its real path wherever the harness launches it (resolved once per run; a virtual environment's `pyvenv.cfg` is no longer read), and add the preflight to `evals/bootstrap-guide/run.py` (depends on T144) per plan: research D22 decision 3 (partial)
+- [x] T146 Write failing tests in `evals/bootstrap-guide/test_evals_workflow.py`: the workflow has a `changes` job that diffs the merge commit against its first parent (`fetch-depth: 2`) and skips only `specs/`, `ROADMAP.md` and docs other than `docs/bootstrap.md`, the test job keeps its name, needs `changes` and is skipped by an `if:` that fails closed (only an explicit `false` skips; never a `paths:` filter), the tests run with `python3 -P`, every job has a timeout of at most 15 minutes, and the change check, run in a scratch repository, runs the tests for any other change (including a new path) or a failed diff and skips them for a spec, roadmap or docs-only change per plan: research D1 (partial)
+- [x] T147 Add the `changes` job to `.github/workflows/evals.yml` and gate the test job on it, and describe it in `docs/publishing.md` (depends on T146) per plan: research D1 (partial)

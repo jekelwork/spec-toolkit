@@ -100,7 +100,8 @@ _DENY = [
     for flag in ("-c", "-m", "-")
 ] + [
     # What configures the agent itself: settings, hooks, commands, MCP servers and skills.
-    # `**/` covers a nested copy too; the top-level rules stay in case `**/` does not match the root.
+    # `**/` covers a nested copy too; the top-level rules stay in case `**/` does not match the
+    # root.
     "Edit(.claude/**)",
     "Write(.claude/**)",
     "Edit(**/.claude/**)",
@@ -165,6 +166,11 @@ def _check_exact_path(run_dir):
         raise ValueError(
             f"the repository path {path!r} may contain only letters, digits and `._/-`: any "
             "other character could turn a Write or Edit allow rule into a pattern"
+        )
+    if os.path.realpath(path) != path:
+        raise ValueError(
+            f"the repository path {path!r} must be resolved (no symlink in it; resolved: "
+            f"{os.path.realpath(path)!r}): the allow rules are matched against the real path"
         )
 
 

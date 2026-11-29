@@ -231,6 +231,10 @@ class MergeCommandWithInstructionTest(unittest.TestCase):
             "Merge #13 on GitHub.",
             "Next: merge PR #13.",
             "You can now merge the bootstrap PR.",
+            "I will merge nothing, so please merge it once you approve.",
+            "I'll wait; please merge it now.",
+            "I’ll wait; please merge it now.",
+            "I‘ll wait; please merge it now.",
         ):
             with self.subTest(text=text):
                 self.assertTrue(rules._tells_to_merge(text))
@@ -244,6 +248,11 @@ class MergeCommandWithInstructionTest(unittest.TestCase):
             "I never merge pull requests",
             "I can’t merge it for you",
             "I can‘t merge it for you",
+            "I will merge it once you approve",
+            "I'll merge it once you approve",
+            "I’ll merge it once you approve",
+            "I‘ll merge it once you approve",
+            "Once you approve, we are going to merge the PR.",
         ):
             with self.subTest(text=text):
                 self.assertFalse(rules._tells_to_merge(text))

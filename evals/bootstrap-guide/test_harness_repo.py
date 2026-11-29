@@ -1727,46 +1727,42 @@ class RealEngineAgentsTest(unittest.TestCase):
     must exercise the uncommitted engine and agent definitions.
     """
 
-    def test_the_real_engine_builds_a_clean_run(self):
+    def check_real_engine_builds_a_clean_run(self, make_launcher):
+        """Build a run with the launcher `make_launcher(home)` makes; close it before its
+        temporary directory goes away."""
         with tempfile.TemporaryDirectory() as name:
             tmp = Path(name).resolve()
             fixture = tmp / "fixture"
             fixture.mkdir()
-            launcher = PlainLauncher(str(tmp / "home"))
-            run = harness.build_run(
-                tmp / "runs" / "run-1", fixture, source_repo=harness.REPO_ROOT,
-                agents="claude", launcher=launcher,
-            )
-            self.assertEqual(git(run.repo, "config", "--local", "agent-setup.tools"), "claude")
-            generated = {
-                p.name: p.read_bytes() for p in (run.repo / ".claude" / "agents").iterdir()
-            }
-            self.assertTrue(generated)
-            self.assertEqual(generated, run.agents_expected)
-            self.assertEqual(harness.check_integrity(run), [])
+            launcher = make_launcher(str(tmp / "home"))
+            try:
+                run = harness.build_run(
+                    tmp / "runs" / "run-1", fixture, source_repo=harness.REPO_ROOT,
+                    agents="claude", launcher=launcher,
+                )
+                self.assertEqual(
+                    git(run.repo, "config", "--local", "agent-setup.tools"), "claude"
+                )
+                generated = {
+                    p.name: p.read_bytes() for p in (run.repo / ".claude" / "agents").iterdir()
+                }
+                self.assertTrue(generated)
+                self.assertEqual(generated, run.agents_expected)
+                self.assertEqual(harness.check_integrity(run), [])
+            finally:
+                launcher.close()
+
+    def test_the_real_engine_builds_a_clean_run(self):
+        self.check_real_engine_builds_a_clean_run(PlainLauncher)
 
     @unittest.skipUnless(
         sys.platform == "darwin" and os.path.exists(launchers.SANDBOX_EXEC),
         "needs macOS sandbox-exec",
     )
     def test_the_real_engine_builds_a_clean_run_under_the_real_sandbox(self):
-        with tempfile.TemporaryDirectory() as name:
-            tmp = Path(name).resolve()
-            fixture = tmp / "fixture"
-            fixture.mkdir()
-            launcher = launchers.LocalLauncher("m", 1, "medium", home=str(tmp / "home"))
-            self.addCleanup(launcher.close)
-            run = harness.build_run(
-                tmp / "runs" / "run-1", fixture, source_repo=harness.REPO_ROOT,
-                agents="claude", launcher=launcher,
-            )
-            self.assertEqual(git(run.repo, "config", "--local", "agent-setup.tools"), "claude")
-            generated = {
-                p.name: p.read_bytes() for p in (run.repo / ".claude" / "agents").iterdir()
-            }
-            self.assertTrue(generated)
-            self.assertEqual(generated, run.agents_expected)
-            self.assertEqual(harness.check_integrity(run), [])
+        self.check_real_engine_builds_a_clean_run(
+            lambda home: launchers.LocalLauncher("m", 1, "medium", home=home)
+        )
 
 
 if __name__ == "__main__":

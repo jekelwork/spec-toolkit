@@ -111,7 +111,10 @@ class NormalizeSessionTest(unittest.TestCase):
         self.assertEqual(t.user_messages[2].text, "done")
 
     def test_a_user_step_bang_message_stays_a_bang(self):
-        text = "<bash-input>ls</bash-input>\n<bash-stdout>a</bash-stdout>\n<bash-stderr></bash-stderr>"
+        text = (
+            "<bash-input>ls</bash-input>\n<bash-stdout>a</bash-stdout>\n"
+            "<bash-stderr></bash-stderr>"
+        )
         message = {
             "harness": True,
             "user_step": True,

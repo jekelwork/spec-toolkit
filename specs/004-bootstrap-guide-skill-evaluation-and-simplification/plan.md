@@ -130,7 +130,7 @@ scripts/
 ├── SKILL.md                    # Phases 2–3
 └── references/*.md             # Phase 3 (research D11)
 
-.github/workflows/evals.yml            # Phase 1: source-only, evals unit tests, required check, no paths filter
+.github/workflows/evals.yml            # Phase 1: source-only, evals unit tests, required check, no paths filter; skipped by a change check (research D1)
 docs/publishing.md                     # Phase 1: names the new required check
 docs/bootstrap.md                      # Phase 2: --report-exit, fenced preview, new fields
 specs/001-guided-bootstrap/contracts/  # untouched; 004's contracts/ record the changes

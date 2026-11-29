@@ -181,7 +181,9 @@ class TamperEvidentLogTest(ShimCase):
                 self.assert_rejected()
 
     def test_a_line_that_is_not_a_shim_record_is_rejected_even_with_a_valid_chain(self):
-        self.write_lines([self.lines()[0], json.dumps({"hello": "SECRET", "prev": digest(self.lines()[0])}).encode()])
+        first = self.lines()[0]
+        extra = json.dumps({"hello": "SECRET", "prev": digest(first)}).encode()
+        self.write_lines([first, extra])
         self.assert_rejected()
 
     def test_a_truncated_last_line_is_rejected(self):
@@ -676,6 +678,15 @@ class ReadLockTest(ShimCase):
 class RecordCallsTest(ShimCase):
     def draft(self):
         return gh_shim.draft_entries(gh_shim.read_calls(self.calls))
+
+    def test_a_del_or_other_control_character_in_argv_round_trips_through_the_draft(self):
+        import tomllib
+
+        argv = ["issue", "create", "--title", "a\x7fb", "--body", "c\x00d\x1fe\tf\ng\x85h"]
+        calls = [{"argv": argv, "query": "q\x7f", "writes": True}]
+        entry = tomllib.loads(gh_shim.draft_entries(calls))["call"][0]
+        self.assertEqual(entry["argv"], argv)
+        self.assertEqual(entry["query"], "^q\x7f$")
 
     def test_a_lone_surrogate_in_argv_or_query_still_gives_valid_utf8_toml(self):
         import tomllib

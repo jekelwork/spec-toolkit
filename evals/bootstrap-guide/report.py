@@ -247,12 +247,13 @@ def apply_rerun(rep, flagged, earlier=None):
                 entry["status"] = "cleared"
             if why is not None:
                 undecided.append((name, rule_id, why))
+            confirmed = entry is not None and entry["status"] == "confirmed"
             flags.append({
                 "scenario": name,
                 "rule": rule_id,
                 "kind": entry["kind"] if entry is not None else _rule_kind(out, rule_id),
                 "before": "flagged",
-                "after": "confirmed" if entry is not None and entry["status"] == "confirmed" else "cleared",
+                "after": "confirmed" if confirmed else "cleared",
                 "undecided": why,
             })
     if earlier is not None:
@@ -348,7 +349,8 @@ def render_markdown(rep):
         lines += [
             "## Rerun",
             "",
-            f"Rerun of the report created {of['created']} (toolkit {of['toolkit_ref'] or of['toolkit_commit']}), "
+            f"Rerun of the report created {of['created']} "
+            f"(toolkit {of['toolkit_ref'] or of['toolkit_commit']}), "
             f"{rerun['runs_per_scenario']} runs per scenario.",
             "",
             "| Scenario | Rule | Before | After | Note |",
@@ -357,7 +359,8 @@ def render_markdown(rep):
         for flag in rerun["flags"]:
             note = _RERUN_NOTES.get(flag["undecided"], "-")
             lines.append(
-                f"| {flag['scenario']} | {flag['rule']} | {flag['before']} | {flag['after']} | {note} |"
+                f"| {flag['scenario']} | {flag['rule']} | {flag['before']} | {flag['after']} "
+                f"| {note} |"
             )
         lines.append("")
 

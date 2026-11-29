@@ -851,9 +851,9 @@ def check_interpreter(launcher, repo_root=None):
     a shown command, with the interpreter the launcher uses. Free: no `claude` call.
 
     A throwaway run is built (the HEAD commit of `repo_root`, the toolkit by default, so untracked
-    files never matter, and an empty fixture) so the check goes through the same `bin/python3` launcher and `_sandbox` as a shown command; an interpreter the
-    sandbox cannot start (for instance a symlinked prefix under the home) shows up here, before
-    any paid call.
+    files never matter, and an empty fixture) so the check goes through the same `bin/python3`
+    launcher and `_sandbox` as a shown command; an interpreter the sandbox cannot start (for
+    instance a symlinked prefix under the home) shows up here, before any paid call.
     """
     with tempfile.TemporaryDirectory(prefix="python-check-") as temp:
         root = Path(os.path.realpath(temp))

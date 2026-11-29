@@ -238,7 +238,8 @@ stdout holds, in order:
 3. `Baseline written: <path>`, only with `--record-baseline`.
 4. The path of `report.md`.
 5. `Runs: <scored> scored, <unscored> unscored`.
-6. `Rules: <ok> ok, <flagged> flagged, <confirmed> confirmed, <cleared> cleared, <insufficient> insufficient, <new> new`.
+6. `Rules: <ok> ok, <flagged> flagged, <confirmed> confirmed, <cleared> cleared,
+   <insufficient> insufficient, <new> new`.
 
 The `Rules:` line is always last, so a finished evaluation is the one whose last line starts with
 `Rules:`. When the run stops with exit 2, there is no `Runs:` or `Rules:` line. Judge progress

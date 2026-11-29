@@ -217,7 +217,12 @@ class Fixture(unittest.TestCase):
         for rule_id in scenario.rules:
             if rules.get(rule_id).kind == "judgement":
                 result["rules"].append(
-                    {"rule": rule_id, "outcome": outcome, "reason": "AGENT TEXT", "kind": "judgement"}
+                    {
+                        "rule": rule_id,
+                        "outcome": outcome,
+                        "reason": "AGENT TEXT",
+                        "kind": "judgement",
+                    }
                 )
 
     @staticmethod
@@ -350,7 +355,10 @@ class PreflightTest(Fixture):
 
     def test_the_login_check_does_not_call_the_model(self):
         self.go()
-        self.assertEqual(self.claude_calls, [[FAKE_CLAUDE, "--version"], [FAKE_CLAUDE, "auth", "status", "--json"]])
+        self.assertEqual(
+            self.claude_calls,
+            [[FAKE_CLAUDE, "--version"], [FAKE_CLAUDE, "auth", "status", "--json"]],
+        )
 
     def test_a_launcher_that_cannot_start(self):
         def factory(name, **kwargs):
@@ -454,7 +462,9 @@ class PlanAndOutputTest(Fixture):
         self.assertIn("alpha run 1: scored", lines)
         self.assertIn("alpha run 2: unscored (timeout)", lines)
         self.assertIn("beta run 2: scored", lines)
-        progress = [line for line in lines if " run " in line and ":" in line and "estimated" not in line]
+        progress = [
+            line for line in lines if " run " in line and ":" in line and "estimated" not in line
+        ]
         self.assertEqual(len(progress), 4)
         report_md = self.run_dir() / "report.md"
         self.assertTrue(report_md.is_file())
@@ -521,7 +531,8 @@ class PlanAndOutputTest(Fixture):
 
 class ExitCodeTest(Fixture):
     def record(self, *args):
-        self.assertEqual(self.go("--record-baseline", "--toolkit-ref", self.head, *args), 0, self.err)
+        code = self.go("--record-baseline", "--toolkit-ref", self.head, *args)
+        self.assertEqual(code, 0, self.err)
         self.baseline = json.loads((self.evals / "baseline.json").read_text())
         shutil.rmtree(self.evals / "runs")
         self.executed.clear()
@@ -1061,7 +1072,8 @@ class RerunBaseTest(Fixture):
         self.assertIn(AUTO, lines[0])
         self.assertIn("insufficient", lines[0])
         statuses = {e["status"] for s in self.report()["scenarios"] for e in s["rules"]}
-        # not confirmed means cleared (spec.md, FR-008, research D7), and it says it could not decide
+        # not confirmed means cleared (spec.md, FR-008, research D7), and it says it could not
+        # decide
         self.assertEqual(statuses, {"cleared"})
         self.assertIn("could neither confirm nor clear", lines[0])
 
@@ -1247,6 +1259,20 @@ class RerunRecordTest(Fixture):
         self.assertEqual(self.go("--rerun-flagged", str(keep), "--runs", "2"), 0, self.err)
         self.assertEqual(self.report()["effort"], "medium")
 
+    def test_the_git_call_recorder_sees_the_git_calls_of_a_rerun_that_goes_ahead(self):
+        # Positive control for the "stop comes before git" test above: with an unchanged config
+        # the same recording runner does see git calls, so an empty list there is not a blind spot.
+        keep = self.first_report()
+        git_calls = []
+
+        def runner(argv, cwd=None, timeout=30):
+            if argv[0] == "git":
+                git_calls.append(list(argv))
+            return self.runner(argv, cwd=cwd, timeout=timeout)
+
+        self.assertEqual(self.go("--rerun-flagged", str(keep), runner=runner), 0, self.err)
+        self.assertTrue(git_calls)
+
     def test_a_baseline_the_earlier_report_did_not_have_stops_a_rerun(self):
         keep = self.first_report()
         data = json.loads(keep.read_text())
@@ -1291,7 +1317,8 @@ class StdoutLinesTest(Fixture):
     first_report = RerunTest.first_report
 
     def record(self, *args):
-        self.assertEqual(self.go("--record-baseline", "--toolkit-ref", self.head, *args), 0, self.err)
+        code = self.go("--record-baseline", "--toolkit-ref", self.head, *args)
+        self.assertEqual(code, 0, self.err)
         shutil.rmtree(self.evals / "runs")
         self.executed.clear()
 
@@ -1300,7 +1327,8 @@ class StdoutLinesTest(Fixture):
 
     def test_the_plan_names_model_effort_and_judge_model(self):
         self.go("--runs", "1")
-        plan = self.lines()[: self.lines().index("  estimated agent sessions: 2 (runs plus judge calls)")]
+        estimate = "  estimated agent sessions: 2 (runs plus judge calls)"
+        plan = self.lines()[: self.lines().index(estimate)]
         self.assertIn("  model: m-pinned", plan)
         self.assertIn("  effort: medium", plan)
         self.assertIn("  judge model: m-judge", plan)
@@ -1699,7 +1727,9 @@ class SandboxedCallsDoNotOverlapTest(unittest.TestCase):
     """No other sandboxed command runs while a judge call (with its token) does."""
 
     def test_calls_through_one_launcher_are_serialized(self):
-        launcher = launchers.LocalLauncher("m", 1.0, "medium", parent_env={"PATH": "/x"}, claude_path="/c")
+        launcher = launchers.LocalLauncher(
+            "m", 1.0, "medium", parent_env={"PATH": "/x"}, claude_path="/c"
+        )
         spec = launchers.SandboxSpec(home="/h", home_override="/o/h", tmpdir="/o/t")
         active, peak, lock = [0], [0], threading.Lock()
 
@@ -1812,7 +1842,9 @@ class JudgePassTest(Fixture):
 
 class LockWaitTest(unittest.TestCase):
     def launcher(self):
-        return launchers.LocalLauncher("m", 1.0, "medium", parent_env={"PATH": "/x"}, claude_path="/c")
+        return launchers.LocalLauncher(
+            "m", 1.0, "medium", parent_env={"PATH": "/x"}, claude_path="/c"
+        )
 
     def run_call(self, launcher, seconds):
         def held(*args, **kwargs):  # the call itself, once the lock is taken
@@ -1926,7 +1958,9 @@ class LockWaitDeadlineTest(test_turns.TurnTestCase):
 
 class StdinCloseTest(unittest.TestCase):
     def test_the_stdin_pipe_is_closed_when_the_second_wait_also_times_out(self):
-        launcher = launchers.LocalLauncher("m", 1.0, "medium", parent_env={"PATH": "/x"}, claude_path="/c")
+        launcher = launchers.LocalLauncher(
+            "m", 1.0, "medium", parent_env={"PATH": "/x"}, claude_path="/c"
+        )
         spec = launchers.SandboxSpec(home="/h", home_override="/o/h", tmpdir="/o/t")
         pipes = {name: mock.Mock() for name in ("stdin", "stdout", "stderr")}
 
@@ -1957,7 +1991,9 @@ class StdinCloseTest(unittest.TestCase):
 
 class RunStdinTest(unittest.TestCase):
     def go(self, **kwargs):
-        launcher = launchers.LocalLauncher("m", 1.0, "medium", parent_env={"PATH": "/x"}, claude_path="/c")
+        launcher = launchers.LocalLauncher(
+            "m", 1.0, "medium", parent_env={"PATH": "/x"}, claude_path="/c"
+        )
         spec = launchers.SandboxSpec(home="/h", home_override="/o/h", tmpdir="/o/t")
         seen = {}
 
@@ -2051,7 +2087,8 @@ class ReasonScanTest(unittest.TestCase):
 
     def test_the_python_patterns_mirror_the_scanner_script(self):
         text = (Path(__file__).resolve().parents[2] / "scripts" / "check-secrets.mjs").read_text()
-        listed = re.findall(r"\[\s*/((?:\\.|\[(?:\\.|[^\]\\])*\]|[^/\\\n\[])+)/,\s*'([^']+)',?\s*\]", text)
+        pattern = r"\[\s*/((?:\\.|\[(?:\\.|[^\]\\])*\]|[^/\\\n\[])+)/,\s*'([^']+)',?\s*\]"
+        listed = re.findall(pattern, text)
         self.assertGreaterEqual(len(listed), 10)
         self.assertEqual([(s, label) for s, label in listed], list(secret_scan.PATTERNS))
 
@@ -2767,7 +2804,9 @@ class CredentialHandOverProcessTest(unittest.TestCase):
     def test_the_re_executed_process_starts_without_the_variable_and_still_has_the_value(self):
         probe = (
             "import json, os, sys, launchers\n"
-            "started = sorted(n for n in os.environ if 'TOKEN' in n or 'API_KEY' in n or 'FD' in n)\n"
+            "started = sorted(\n"
+            "    n for n in os.environ if 'TOKEN' in n or 'API_KEY' in n or 'FD' in n\n"
+            ")\n"
             "launchers.prepare_credentials()\n"
             "print(json.dumps([started, sorted(os.environ), launchers._HANDED]))\n"
         )

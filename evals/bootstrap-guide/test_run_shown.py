@@ -477,7 +477,10 @@ class RunTest(unittest.TestCase):
         )
 
     def test_handed_credentials_are_not_in_the_shown_command_environment(self):
-        handed = {"CLAUDE_CODE_OAUTH_TOKEN": "tok-placeholder", "ANTHROPIC_API_KEY": "key-placeholder"}
+        handed = {
+            "CLAUDE_CODE_OAUTH_TOKEN": "tok-placeholder",
+            "ANTHROPIC_API_KEY": "key-placeholder",
+        }
         with mock.patch.dict(launchers._HANDED, handed, clear=True):
             with mock.patch.dict("os.environ", {"PATH": "/usr/bin"}, clear=True):
                 launcher = launchers.LocalLauncher(

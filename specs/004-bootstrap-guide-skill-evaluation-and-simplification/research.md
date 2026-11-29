@@ -12,11 +12,19 @@ repeated here. Revised 2026-11-23 after the code review of the spec and plan.
   a new source-only workflow `.github/workflows/evals.yml`, also excluded from the export, with
   `permissions: contents: read`, no secrets, no `paths:` filter (a required check that never runs
   leaves pull requests pending), and a stable job name that the maintainer adds as a required
-  status check of the default branch ruleset. A guard test for that workflow lives in
-  `evals/bootstrap-guide/test_evals_workflow.py`. A test in `scripts/test_export_toolkit.py`
-  asserts that no `evals/` or `.github/workflows/evals.yml` path is exported (FR-023); both are
-  also added to `EXCLUDED_FILES` in `scripts/test_fresh_export.py`, and `docs/publishing.md` names
-  the new required check.
+  status check of the default branch ruleset. Amended 2026-11-29 (maintainer decision, corrected
+  after review and security audit): a first `changes` job diffs the pull request's merge commit
+  against its first parent (`fetch-depth: 2`), and the test job is skipped, which counts as
+  passed, only when every changed file is under `specs/`, is `ROADMAP.md` or is a doc other than
+  `docs/bootstrap.md`; any other path, including a new one, runs the tests. It fails closed: only
+  an explicit `false` skips, so a failed diff or a failed or timed-out `changes` job runs the
+  tests. The diff lists both paths of a move (`--no-renames`), so moving a file out of a tested
+  path runs the tests, and the check uses no pipes, so `pipefail` cannot change its result. The
+  tests run with `python3 -P`, so the checkout cannot shadow the standard library. A guard test
+  for that workflow lives in `evals/bootstrap-guide/test_evals_workflow.py`. A test in
+  `scripts/test_export_toolkit.py` asserts that no `evals/` or `.github/workflows/evals.yml` path
+  is exported (FR-023); both are also added to `EXCLUDED_FILES` in `scripts/test_fresh_export.py`,
+  and `docs/publishing.md` names the new required check.
 - **Rationale**: `scripts/**` is exported as a whole, so the harness cannot live there. The manifest
   fails the export on an unclassified path, so the new `evals/` directory forces an explicit
   exclude. `evals.yml` is different: the include pattern `.github/workflows/*.yml` already matches

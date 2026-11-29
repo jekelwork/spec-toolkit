@@ -321,7 +321,8 @@ class OutcomeTest(ScanCase):
 
     def test_a_complete_report_with_several_hits_is_a_hit(self):
         self.run_files(gh_calls_jsonl="{}\n")
-        report = HIT_LINE + "✖ gh-calls.jsonl:2: looks like a client secret assignment\n" + TRAILER
+        second_hit = "✖ gh-calls.jsonl:2: looks like a client secret assignment\n"
+        report = HIT_LINE + second_hit + TRAILER
         found = secret_scan.scan_run(self.out, runner=FakeRunner(Result(1, report)))
         self.assertEqual(found, ["transcript.jsonl", "gh-calls.jsonl"])
 

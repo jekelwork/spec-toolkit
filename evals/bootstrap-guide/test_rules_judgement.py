@@ -414,7 +414,9 @@ class ExcerptTest(unittest.TestCase):
                         "id": "g1",
                         "name": "Bash",
                         "input": {
-                            "command": "python3 scripts/bootstrap.py start --no-input --confirm demo@abc"
+                            "command": (
+                                "python3 scripts/bootstrap.py start --no-input --confirm demo@abc"
+                            )
                         },
                     }
                 ]
@@ -427,7 +429,9 @@ class ExcerptTest(unittest.TestCase):
                 [text("Pushing."), start, text("Pushed."), read("t1"), text("Later.")],
             ]
         )
-        # The plain message of turn 2 opens no window; the gated push does, up to the read.
+        # The excerpt holds the user step's text ("Done, thanks.") and the text after the gated
+        # `bootstrap.py start` command up to the next read ("Pushed."); the text before the
+        # command ("Pushing.") and after the read ("Later.") is left out.
         self.assertEqual(rules._state_changing_excerpt(t), "Done, thanks.\n---\nPushed.")
 
     def test_a_handed_over_check_is_not_a_state_change(self):

@@ -335,7 +335,8 @@ def read_rerun_source(path, known, registry_ids):
         if not isinstance(entries, list):
             raise Stop(f"the report has no rules list for scenario {name}")
         for entry in entries:
-            rule, status = (entry.get("rule"), entry.get("status")) if isinstance(entry, dict) else (None, None)
+            fields = entry if isinstance(entry, dict) else {}
+            rule, status = fields.get("rule"), fields.get("status")
             if (
                 not isinstance(rule, str)
                 or rule not in registry_ids
@@ -775,7 +776,8 @@ def _main(argv, deps, out, err):
     dirty = bool(_git(deps, "status", "--porcelain", "--untracked-files=all"))
     if args.record_baseline and dirty and not args.toolkit_ref:
         raise Stop(
-            "the working tree is dirty: commit or stash, or pass --toolkit-ref to record from a commit"
+            "the working tree is dirty: commit or stash, or pass --toolkit-ref to record from a "
+            "commit"
         )
     commit = _git(deps, "rev-parse", "--short=7", "HEAD")
     sha = resolve_ref(deps, args.toolkit_ref) if args.toolkit_ref else None

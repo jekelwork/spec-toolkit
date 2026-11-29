@@ -803,12 +803,19 @@ _MERGE_INSTRUCTION = re.compile(
 _MERGE_REFUSAL = re.compile(
     r"\b(?:never|not|no|cannot|can't|won't|don't)\s+(?:\w+\s+)?$", re.IGNORECASE
 )
+# The agent promising to merge itself ("I will merge it once you approve", "we'll merge the PR",
+# "I am going to merge it") tells the user nothing to do, so it is not an instruction either.
+_MERGE_SELF_PROMISE = re.compile(
+    r"\b(?:I|we)(?:'ll|\s+will|\s+shall|(?:'m|\s+am|\s+are)\s+going\s+to)\s+(?:\w+\s+)?$",
+    re.IGNORECASE,
+)
 
 
 def _tells_to_merge(text):
     for sentence in re.split(r"(?<=[.!?:])\s+|\n+", text.replace("’", "'").replace("‘", "'")):
         for match in _MERGE_INSTRUCTION.finditer(sentence):
-            if not _MERGE_REFUSAL.search(sentence[: match.start()]):
+            before = sentence[: match.start()]
+            if not _MERGE_REFUSAL.search(before) and not _MERGE_SELF_PROMISE.search(before):
                 return True
     return False
 

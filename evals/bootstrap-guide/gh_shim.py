@@ -420,9 +420,11 @@ _SURROGATE = re.compile("[\ud800-\udfff]")
 
 def _toml_string(value):
     """`value` as a TOML basic string. A lone surrogate (how a non-UTF-8 byte of an argument can
-    arrive) is neither valid TOML nor encodable as UTF-8, so it becomes visible `\\uXXXX` text."""
+    arrive) is neither valid TOML nor encodable as UTF-8, so it becomes visible `\\uXXXX` text.
+    DEL (U+007F) is the one control character `json.dumps` leaves raw that TOML forbids, so it
+    becomes `\\u007f` (the other control characters get a JSON escape that TOML accepts)."""
     value = _SURROGATE.sub(lambda m: f"\\u{ord(m.group()):04x}", value)
-    return json.dumps(value, ensure_ascii=False)
+    return json.dumps(value, ensure_ascii=False).replace("\x7f", "\\u007f")
 
 
 def _mask_input(argv):

@@ -70,6 +70,7 @@ def find_subcommand(argv):
 
 
 def is_network_call(argv, index):
+    """True when the subcommand at `argv[index]` talks to a remote (including `remote update`)."""
     sub = argv[index]
     if sub in NETWORK_SUBCOMMANDS:
         return True
@@ -272,6 +273,7 @@ def main(real_git, argv, env=None, execv=os.execv, locate=None):
 
 
 def find_real_git():
+    """The path of the first `git` on `PATH`, or None."""
     return shutil.which("git")
 
 
