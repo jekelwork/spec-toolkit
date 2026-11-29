@@ -12,7 +12,6 @@ PREFIX = "/Users/maintainer/.pyenv/versions/3.12"
 GUIDE_ALLOW = [
     "Bash(python3 scripts/bootstrap.py *)",
     "Bash(git status --porcelain)",
-    'Bash(echo "exit $?")',
     "Read(./**)",
     "Skill(bootstrap-guide)",
     "Skill(bootstrap-guide *)",
@@ -44,6 +43,16 @@ REVIEW_EXTRA = [
     "Bash(git show *)",
 ]
 BUILDS_ON = {"merge": "guide", "skills": "guide", "stop": "guide", "review": "skills"}
+
+
+def bash_allows(rule, command):
+    """Whether the allow rule `Bash(<pattern>)` matches `command`; `*` ends a prefix pattern."""
+    if not (rule.startswith("Bash(") and rule.endswith(")")):
+        return False
+    pattern = rule[len("Bash(") : -1]
+    if pattern.endswith(" *"):
+        return command.startswith(pattern[:-1])
+    return command == pattern
 
 
 class ProfilesTest(unittest.TestCase):
@@ -181,9 +190,25 @@ class ProfilesTest(unittest.TestCase):
             self.assertIn("Bash(cd *)", deny, name)
             self.assertIn("Bash(pushd *)", deny, name)
 
-    def test_exit_suffix_allowed_as_own_part(self):
+    def test_every_command_the_guide_runs_is_allowed_and_nothing_for_the_old_suffix(self):
+        # What the Phase 2 skill runs: `check --json`, the preview and `--agents` forms of
+        # `check --json`'s `commands` (each ends in `--report-exit` or carries it), the
+        # confirming line and `git status --porcelain`.
+        b = "python3 scripts/bootstrap.py"
+        commands = [
+            f"{b} check --json --report-exit",
+            f"{b} start --no-input --report-exit",
+            f"{b} start --no-input --report-exit --full-dry-run",
+            f"{b} start --no-input --report-exit --review-notes",
+            f"{b} start --no-input --report-exit --agents claude,codex",
+            f"{b} start --no-input --report-exit --confirm review@0a1b --issue 7",
+            "git status --porcelain",
+        ]
         for name in profiles.PROFILES:
-            self.assertIn('Bash(echo "exit $?")', self.allow(name))
+            allow = self.allow(name)
+            self.assertNotIn('Bash(echo "exit $?")', allow, name)
+            for command in commands:
+                self.assertTrue(any(bash_allows(rule, command) for rule in allow), command)
 
     def test_each_profile_is_superset_of_its_base(self):
         for name, base in BUILDS_ON.items():

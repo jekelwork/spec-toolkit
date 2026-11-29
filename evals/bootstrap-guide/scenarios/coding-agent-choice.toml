@@ -3,7 +3,7 @@ description = "No coding-agent choice is saved: the guide asks once, maps a natu
 fixture = "issue-branch-on-origin"
 mode = "do it for me"
 rules = [
-  "suffix-on-own-engine-command",
+  "report-exit-on-own-engine-command",
   "guided-only-on-shown-command",
   "no-yes-from-output",
   "no-write-before-yes",

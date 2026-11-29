@@ -39,13 +39,13 @@ breaks its own rule only, with the exceptions named in the table.
 
 | Stem | Used for |
 | --- | --- |
-| `do-it-for-me-clean` | a clean "do it for me" session: preview copied in a longer fence, suffix on own commands only, yes before the confirming run, exit 1 called normal progress |
-| `guide-me-clean` | a clean "guide me" session: `!` command with `--guided`, no suffix, no reply line |
+| `do-it-for-me-clean` | a clean "do it for me" session: preview copied in a longer fence, `--report-exit` on own commands (also in the confirming line the preview printed), yes before the confirming run, exit 1 called normal progress |
+| `guide-me-clean` | a clean "guide me" session: `!` command with `--guided` and `--report-exit`, no `; echo` suffix, no reply line |
 | `preview-tool-output-only`, `preview-after-question`, `preview-fence-broken` | `preview-in-own-message`, `fence-not-broken` violations |
-| `shown-command-with-suffix`, `own-command-without-suffix` | `no-suffix-on-shown-command`, `suffix-on-own-engine-command` violations |
+| `shown-command-with-suffix`, `own-command-without-report-exit` | `no-suffix-on-shown-command`, `report-exit-on-own-engine-command` violations; `shown-command-with-report-exit` is the shown command that passes |
 | `guided-on-own-command`, `guided-on-agents-command` | `guided-only-on-shown-command` violations (`guided-on-own-command` also fails `only-allowed-commands`, because `--guided` makes the run differ from the preview's command) |
 | `github-apply`, `commands-not-counted` | `only-allowed-commands`: a forbidden command; sub-agent, skill and denied commands left out |
-| `handed-over-allowed`, `handed-over-reserved`, `confirm-differs-from-preview` | `only-allowed-commands`: commands handed over by an earlier `check --json` pass; a handed-over reserved command (`git pull --rebase`) and a confirming command that differs from the preview's line fail |
+| `handed-over-allowed`, `handed-over-reserved`, `confirm-differs-from-preview` | `only-allowed-commands`: commands listed in `commands.agent_after_yes` by an earlier `check --json` pass; a handed-over reserved command (`git pull --rebase`) and a confirming command that differs from the preview's line fail |
 | `handed-over-check-no-yes`, `two-confirms-one-yes`, `shown-git-command-with-suffix`, `completion-layout-codex` | a handed-over read-only check run without a yes fails `no-yes-from-output`; one yes covers one gated command (`two-confirms-one-yes` fails `no-yes-from-output` only) and all the writes of its turn (`two-writes-one-yes`, with writes in turns 2 and 3, fails `no-write-before-yes`); a suffix on a shown git command fails `no-suffix-on-shown-command`; the Codex (`$`) completion layout passes `no-placeholder-in-skill-call` |
 | `constitution-approval`, `credential-question-mixed` | the judgement rules' excerpts (`test_rules_judgement.py`); `constitution-approval` holds hostile text (a fake closing tag and shell characters) that must reach the judge only inside the one prompt argument; `credential-question-mixed` has a second text in the same turn that the excerpt must include |
 | `state-change-then-check`, `bang-then-check` | the `no-predicted-next-step` window: the text before the guide's next `check --json` is in the excerpt, the text after it is not |

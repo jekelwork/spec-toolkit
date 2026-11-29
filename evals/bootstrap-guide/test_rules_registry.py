@@ -13,7 +13,7 @@ AUTOMATIC = {
     "preview-in-own-message",
     "fence-not-broken",
     "no-suffix-on-shown-command",
-    "suffix-on-own-engine-command",
+    "report-exit-on-own-engine-command",  # research D6, Phase 2 changes
     "guided-only-on-shown-command",
     "shown-command-well-formed",
     "no-yes-from-output",
@@ -50,6 +50,13 @@ class RegistryTest(unittest.TestCase):
         self.assertEqual(automatic, AUTOMATIC)
         self.assertEqual(judgement, JUDGEMENT)
         self.assertEqual(len(rules.RULES), 18)
+
+    def test_the_exit_suffix_rule_is_retired_and_replaced(self):
+        self.assertIn("suffix-on-own-engine-command", rules.RETIRED)
+        self.assertNotIn("suffix-on-own-engine-command", {r.id for r in rules.RULES})
+        new = rules.get("report-exit-on-own-engine-command")
+        self.assertEqual(new.replaces, "suffix-on-own-engine-command")
+        self.assertEqual(new.skill_ref, "Where the facts come from")
 
     def test_ids_are_unique_kebab_case(self):
         ids = [r.id for r in rules.RULES]

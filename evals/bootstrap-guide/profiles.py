@@ -41,8 +41,6 @@ _DEFINITIONS = {
         [
             "Bash(python3 scripts/bootstrap.py *)",
             "Bash(git status --porcelain)",
-            # Claude Code checks each part of a compound command: the suffix is its own rule.
-            'Bash(echo "exit $?")',
             # Claude Code applies Read rules to Grep and Glob; a bare rule would let them read
             # anywhere, `Read(./**)` limits all three to the repository (research D18).
             "Read(./**)",
