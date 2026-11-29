@@ -709,8 +709,11 @@ With `--no-input`, each preview (from its `Step` line to the line before `To do 
 printed between an opening fence line labelled `text` and a closing fence line, so a coding agent
 can copy it unchanged. The fence is one backtick longer than the longest run of backticks in the
 preview, and at least three. With several bootstrap issues, each candidate's preview has its own
-fences. The digest is computed from the preview without the fences, so it is the same with and
-without `--no-input`. A run in a terminal without `--no-input` prints no fences.
+fences. The `Next step (not done yet): <step>` line comes before the opening fence, and `To do it,
+run:` with the `confirm:` line after the closing one; only those lines after the fence count, and
+text inside the fence is preview data. The digest is computed from the preview without the fences,
+so it is the same with and without `--no-input`. A run in a terminal without `--no-input` prints
+no fences.
 
 At `project_context` without a terminal, missing `init` flags are decisions only you can make:
 `start` prints `Next step project_context needs your decisions: <flags>`, then `To give them, run:`

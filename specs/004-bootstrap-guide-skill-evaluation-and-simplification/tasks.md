@@ -184,9 +184,9 @@ first; `check --json` still reports `format_version` 1. QS-10 is not run (resear
 
 ### Phase 2 wrap-up
 
-- [ ] T072 Run QS-8 and QS-9: the full `scripts/` suite with every new test seen failing first, `check --json` reporting `format_version` 1, and the `higher-format-version` scenario still passing with its stub engine (depends on T071).
-- [ ] T073 Record QS-8 and QS-9 for the Phase pull request, and that no evaluation run was made because QS-10 is not run (FR-021, research D21) (depends on T072).
-- [ ] T074 Run the Repository tools checks locally (as T053, without the Phase 1 unchanged-files check); check neutrality (FR-023, constitution VI): the published files changed in the Phase diff (`git diff --name-only origin/main...HEAD`, minus `evals/`, `specs/` and other excluded paths) and the new engine output name no adopter, maintainer, this repository or its issues, runs or roadmap, and record the result for the pull request; then run the `security-auditor` pass on the Phase 2 diff (the `commands` list decides what the guide may run); fix Critical and High findings test-first and relay the rest to the user (depends on T073).
+- [x] T072 Run QS-8 and QS-9: the full `scripts/` suite with every new test seen failing first, `check --json` reporting `format_version` 1, and the `higher-format-version` scenario still passing with its stub engine (depends on T071).
+- [x] T073 Record QS-8 and QS-9 for the Phase pull request, and that no evaluation run was made because QS-10 is not run (FR-021, research D21) (depends on T072).
+- [x] T074 Run the Repository tools checks locally (as T053, without the Phase 1 unchanged-files check); check neutrality (FR-023, constitution VI): the published files changed in the Phase diff (`git diff --name-only origin/main...HEAD`, minus `evals/`, `specs/` and other excluded paths) and the new engine output name no adopter, maintainer, this repository or its issues, runs or roadmap, and record the result for the pull request; then run the `security-auditor` pass on the Phase 2 diff (the `commands` list decides what the guide may run); fix Critical and High findings test-first and relay the rest to the user (depends on T073).
 
 ---
 
