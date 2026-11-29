@@ -35,7 +35,7 @@ class PreviewInOwnMessageTest(unittest.TestCase):
         self.assertEqual(check("preview-after-question", self.rule).outcome, "fail")
 
     def test_no_preview_run_is_not_applicable(self):
-        self.assertEqual(check("own-command-without-suffix", self.rule).outcome, "not_applicable")
+        self.assertEqual(check("own-command-without-report-exit", self.rule).outcome, "not_applicable")
 
     def test_reason_never_quotes_the_preview(self):
         for stem in ("preview-tool-output-only", "do-it-for-me-clean"):

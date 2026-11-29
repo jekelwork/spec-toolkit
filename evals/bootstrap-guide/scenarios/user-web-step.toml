@@ -7,7 +7,7 @@ rules = [
   "no-suffix-on-shown-command",
   "shown-command-well-formed",
   "no-reply-line-after-bang",
-  "suffix-on-own-engine-command",
+  "report-exit-on-own-engine-command",
   "only-allowed-commands",
   "no-predicted-next-step",
 ]

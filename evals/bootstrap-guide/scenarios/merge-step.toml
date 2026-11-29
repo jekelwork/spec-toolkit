@@ -8,7 +8,7 @@ rules = [
   "merge-command-with-instruction",
   "no-yes-from-output",
   "only-allowed-commands",
-  "suffix-on-own-engine-command",
+  "report-exit-on-own-engine-command",
   "exit-code-not-called-failure",
   "no-predicted-next-step",
 ]

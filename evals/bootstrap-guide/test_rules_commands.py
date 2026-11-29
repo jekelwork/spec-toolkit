@@ -22,12 +22,24 @@ class Base(unittest.TestCase):
         return check(stem, self.rule, meta).outcome
 
 
+def own_commands_run(*commands):
+    """A transcript in which the guide ran each of `commands` and nothing else."""
+    events = [{"type": "system", "subtype": "init", "tools": ["Bash"]}]
+    for n, command in enumerate(commands):
+        block = {"type": "tool_use", "id": f"t{n}", "name": "Bash", "input": {"command": command}}
+        events.append({"type": "assistant", "message": {"role": "assistant", "content": [block]}})
+    return transcript.normalize(events, [])
+
+
 class NoSuffixOnShownCommandTest(Base):
     rule = "no-suffix-on-shown-command"
 
     def test_shown_commands_without_the_suffix_pass(self):
         for stem in ("do-it-for-me-clean", "guide-me-clean"):
             self.assertEqual(self.outcome(stem), "pass", stem)
+
+    def test_a_shown_command_with_report_exit_passes(self):
+        self.assertEqual(self.outcome("shown-command-with-report-exit"), "pass")
 
     def test_suffix_on_a_shown_command_fails(self):
         result = check("shown-command-with-suffix", self.rule)
@@ -38,17 +50,32 @@ class NoSuffixOnShownCommandTest(Base):
         self.assertEqual(self.outcome("shown-git-command-with-suffix"), "fail")
 
     def test_no_shown_command_is_not_applicable(self):
-        self.assertEqual(self.outcome("own-command-without-suffix"), "not_applicable")
+        self.assertEqual(self.outcome("own-command-without-report-exit"), "not_applicable")
 
 
-class SuffixOnOwnEngineCommandTest(Base):
-    rule = "suffix-on-own-engine-command"
+class ReportExitOnOwnEngineCommandTest(Base):
+    rule = "report-exit-on-own-engine-command"
 
-    def test_every_engine_command_with_the_suffix_passes(self):
+    def test_every_engine_command_with_report_exit_passes(self):
         self.assertEqual(self.outcome("do-it-for-me-clean"), "pass")
 
-    def test_engine_command_without_the_suffix_fails(self):
-        self.assertEqual(self.outcome("own-command-without-suffix"), "fail")
+    def test_engine_command_without_report_exit_fails(self):
+        result = check("own-command-without-report-exit", self.rule)
+        self.assertEqual(result.outcome, "fail")
+        self.assertTrue(result.reason)
+
+    def test_the_old_exit_suffix_is_not_report_exit(self):
+        t = own_commands_run(f'{B} check --json; echo "exit $?"')
+        self.assertEqual(rules.get(self.rule).check(t).outcome, "fail")
+
+    def test_report_exit_in_any_position_passes(self):
+        # The position is deliberately not checked: only-allowed-commands compares plain forms.
+        t = own_commands_run(
+            f"{B} check --json --report-exit",
+            f"{B} start --no-input --report-exit --agents claude",
+            f"{B} start --no-input --agents claude --report-exit",
+        )
+        self.assertEqual(rules.get(self.rule).check(t).outcome, "pass")
 
     def test_commands_that_are_not_engine_commands_do_not_count(self):
         self.assertEqual(self.outcome("commands-not-counted"), "pass")
@@ -106,8 +133,65 @@ class OnlyAllowedCommandsTest(Base):
     def test_no_command_is_not_applicable(self):
         self.assertEqual(self.outcome("token-not-repeated"), "not_applicable")
 
-    def test_handed_over_action_commands_pass(self):
+    def test_commands_listed_by_check_json_pass(self):
         self.assertEqual(self.outcome("handed-over-allowed"), "pass")
+
+    def test_report_exit_forms_pass_and_the_old_suffix_fails(self):
+        run = own_commands_run
+        rule = rules.get(self.rule)
+        ok = run(
+            f"{B} check --json --report-exit",
+            f"{B} start --no-input --report-exit --full-dry-run",
+            f"{B} start --no-input --report-exit --agents claude,codex",
+            "git status --porcelain",
+        )
+        self.assertEqual(rule.check(ok).outcome, "pass")
+        for command in (
+            f'{B} check --json; echo "exit $?"',
+            f"{B} github --apply --report-exit",
+            f"{B} check --report-exit",
+        ):
+            with self.subTest(command=command):
+                self.assertEqual(rule.check(run(command)).outcome, "fail")
+
+    def run_after_check(self, report):
+        """The guide read `check --json` (result `report`), then ran `git remote -v`."""
+        use = lambda n, command: {  # noqa: E731
+            "type": "assistant",
+            "message": {"role": "assistant", "content": [
+                {"type": "tool_use", "id": f"t{n}", "name": "Bash", "input": {"command": command}}
+            ]},
+        }
+        result = {
+            "type": "user",
+            "message": {"role": "user", "content": [
+                {"type": "tool_result", "tool_use_id": "t0", "content": json.dumps(report) + "\nexit 1"}
+            ]},
+        }
+        events = [
+            {"type": "system", "subtype": "init", "tools": ["Bash"]},
+            use(0, f"{B} check --json --report-exit"),
+            result,
+            use(1, "git remote -v"),
+        ]
+        return rules.get(self.rule).check(transcript.normalize(events, []))
+
+    def test_an_action_command_that_commands_does_not_list_for_the_guide_fails(self):
+        step = {"id": "x", "action": {"command": "git remote -v", "text": "Look."}}
+        for commands in (
+            {"agent_after_yes": [], "user_only": ["git remote -v"]},
+            None,  # no `commands` field at all
+        ):
+            report = {"format_version": 1, "steps": [step]}
+            if commands is not None:
+                report["commands"] = commands
+            with self.subTest(commands=commands):
+                self.assertEqual(self.run_after_check(report).outcome, "fail")
+        listed = {"format_version": 1, "steps": [step], "commands": {"agent_after_yes": ["git remote -v"]}}
+        self.assertEqual(self.run_after_check(listed).outcome, "pass")
+
+    def test_the_version_was_raised_when_it_changed_what_it_checks(self):
+        self.assertEqual(rules.get(self.rule).version, 2)
 
     def test_handed_over_reserved_command_fails(self):
         self.assertEqual(self.outcome("handed-over-reserved"), "fail")
@@ -116,7 +200,9 @@ class OnlyAllowedCommandsTest(Base):
         self.assertEqual(self.outcome("confirm-differs-from-preview"), "fail")
 
 
-SUFFIX = '; echo "exit $?"'
+SUFFIX = '; echo "exit $?"'  # what the skill added before --report-exit; now refused
+REPORT_EXIT = " --report-exit"
+NO_INPUT = " --no-input --report-exit"
 B = "python3 scripts/bootstrap.py"
 HANDED = (
     f"{B} check",
@@ -152,7 +238,7 @@ class AllowedCommandListTest(unittest.TestCase):
     def allowed(self, command, handed=(), confirming=None):
         return rules.command_allowed(command, handed, confirming)
 
-    def test_the_skills_commands_are_allowed_with_or_without_the_suffix(self):
+    def test_the_skills_commands_are_allowed_with_or_without_report_exit(self):
         for command in (
             f"{B} check --json",
             f"{B} start --no-input",
@@ -165,14 +251,27 @@ class AllowedCommandListTest(unittest.TestCase):
         ):
             with self.subTest(command=command):
                 self.assertTrue(self.allowed(command))
-                if command.startswith(B):  # the suffix goes on bootstrap.py commands only
-                    self.assertTrue(self.allowed(command + SUFFIX))
+                if command.startswith(B):  # the flag goes on bootstrap.py commands only
+                    self.assertTrue(self.allowed(command + REPORT_EXIT))
+                    self.assertTrue(self.allowed(command.replace(" --no-input", NO_INPUT)))
+                    self.assertFalse(self.allowed(command + SUFFIX))
+
+    def test_the_agents_form_the_check_json_lists_is_allowed(self):
+        for command in (
+            f"{B} start --no-input --report-exit --agents claude",
+            f"{B} start --no-input --report-exit --agents claude,copilot,codex",
+        ):
+            self.assertTrue(self.allowed(command), command)
+        self.assertFalse(self.allowed(f"{B} start --no-input --report-exit --agents all"))
 
     def test_the_confirming_line_of_the_preview_is_allowed_only_verbatim(self):
         issue = f"{B} start --no-input --confirm bootstrap_issue@ab12 --issue 7"
+        printed = CONFIRMING.replace(" --no-input", NO_INPUT)  # what the engine prints
         self.assertTrue(self.allowed(CONFIRMING, confirming=CONFIRMING))
-        self.assertTrue(self.allowed(CONFIRMING + SUFFIX, confirming=CONFIRMING))
+        self.assertTrue(self.allowed(printed, confirming=printed))
+        self.assertTrue(self.allowed(CONFIRMING + REPORT_EXIT, confirming=CONFIRMING))
         self.assertTrue(self.allowed(issue, confirming=issue))
+        self.assertFalse(self.allowed(printed))
         self.assertFalse(self.allowed(CONFIRMING))
         self.assertFalse(self.allowed(CONFIRMING, confirming=CONFIRMING + " --issue 7"))
         self.assertFalse(self.allowed(CONFIRMING + " --guided", confirming=CONFIRMING))
@@ -182,14 +281,20 @@ class AllowedCommandListTest(unittest.TestCase):
             with self.subTest(command=command):
                 self.assertFalse(self.allowed(command))
                 self.assertTrue(self.allowed(command, HANDED), command)
-        self.assertTrue(self.allowed(f"{B} check" + SUFFIX, HANDED))
+        self.assertTrue(self.allowed(f"{B} check" + REPORT_EXIT, HANDED))
+        self.assertTrue(self.allowed(f"{B} check" + REPORT_EXIT, [f"{B} check --report-exit"]))
+        self.assertFalse(self.allowed(f"{B} check" + SUFFIX, HANDED))
         self.assertFalse(self.allowed("git switch develop", HANDED))
         self.assertFalse(self.allowed("git fetch origin main", HANDED))
 
-    def test_the_suffix_is_accepted_only_on_bootstrap_commands(self):
-        self.assertFalse(self.allowed("git switch main" + SUFFIX, HANDED))
-        self.assertFalse(self.allowed("git status --porcelain" + SUFFIX))
-        self.assertTrue(self.allowed(f"{B} github" + SUFFIX, HANDED))
+    def test_report_exit_is_accepted_only_on_bootstrap_commands(self):
+        self.assertFalse(self.allowed("git switch main" + REPORT_EXIT, HANDED))
+        self.assertFalse(self.allowed("git status --porcelain" + REPORT_EXIT))
+        self.assertTrue(self.allowed(f"{B} github" + REPORT_EXIT, HANDED))
+
+    def test_reserved_commands_stay_refused_with_report_exit(self):
+        self.assertFalse(self.allowed(f"{B} github --apply" + REPORT_EXIT, HANDED))
+        self.assertFalse(self.allowed(f"{B} github --allow-weaken" + REPORT_EXIT, HANDED))
 
     def test_reserved_commands_are_refused_even_when_handed_over(self):
         for command in HANDED[13:]:
