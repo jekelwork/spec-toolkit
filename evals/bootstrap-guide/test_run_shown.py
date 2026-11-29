@@ -18,6 +18,7 @@ from pathlib import Path
 from unittest import mock
 
 import harness
+import launchers
 
 BASE = "python3 scripts/bootstrap.py start --no-input"
 DIGEST = "a" * 64
@@ -474,11 +475,29 @@ class RunTest(unittest.TestCase):
             sorted(box.allow_write), sorted([paths.repo_real, paths.origin_real])
         )
 
+    def test_handed_credentials_are_not_in_the_shown_command_environment(self):
+        handed = {"CLAUDE_CODE_OAUTH_TOKEN": "tok-placeholder", "ANTHROPIC_API_KEY": "key-placeholder"}
+        with mock.patch.dict(launchers._HANDED, handed, clear=True):
+            with mock.patch.dict("os.environ", {"PATH": "/usr/bin"}, clear=True):
+                launcher = launchers.LocalLauncher(
+                    "m1", 2.0, "medium", home="/Users/maintainer", claude_path="/c"
+                )
+                env = launcher.build_env(
+                    self.repo, self.paths.sidecar, {"PATH": str(self.bin_dir)}
+                )
+        box = FakeLauncher()
+        harness.run_shown(message(BASE), box, self.paths, env)
+        shown_env = box.calls[0][2]
+        for name, value in handed.items():
+            self.assertNotIn(name, shown_env)
+            self.assertNotIn(value, shown_env.values())
+
     def test_sandbox_spec(self):
         launcher = FakeLauncher()
         self.shown(message(BASE), launcher, home="/Users/maintainer")
         box = launcher.sandbox
         self.assertEqual(box.home, "/Users/maintainer")
+        self.assertTrue(box.own_output)
         for path in (self.repo, self.bin_dir, Path(sys.executable).resolve().parent.parent):
             self.assertIn(str(path), [str(p) for p in box.allow_read])
         # Only the stored resolved strings; the call log is a literal file rule, never a subpath.

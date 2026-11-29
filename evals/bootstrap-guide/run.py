@@ -889,5 +889,17 @@ def main(argv=None, deps=None):
         return exit_.code or 0
 
 
+def entry(environ=None, exec_fn=None, stderr=None, exec_argv=None):
+    """The command-line entry: first move a judge credential out of this process's start-up
+    environment (`launchers.prepare_credentials`, research D22), then run `main`. A failed
+    hand-over exits 2 with a one-line reason that never holds the value."""
+    try:
+        done = launchers.prepare_credentials(environ=environ, argv=exec_argv, exec_fn=exec_fn)
+    except launchers.HandOverError as error:
+        print(f"error: {_one_line(error)}", file=stderr or sys.stderr)
+        return 2
+    return 0 if done == "re-executed" else main()
+
+
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(entry())

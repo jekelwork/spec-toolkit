@@ -50,9 +50,117 @@ LOGIN_VARIABLES = ("HOME", "TERM")
 # Credentials the judge call may get, in order of preference (see `LocalLauncher.judge_env`).
 # A judge call runs only after every agent has ended (`run._judge_all`) and the launcher runs one
 # sandboxed call at a time, so nothing else of this evaluation is live while the credential is in
-# a process environment. What remains: other processes of the same user on the machine can read
-# it for the few seconds of a call (the sandbox does not gate that read).
+# the judge child's environment. What remains: other processes of the same user on the machine
+# can read it for the few seconds of a call (the sandbox does not gate that read). The harness
+# process itself never has it in its start-up environment: `prepare_credentials` below moves it
+# onto an inherited pipe before anything else runs (research D22).
 JUDGE_CREDENTIALS = ("CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY")
+# Names the environment variable that holds the number of the inherited pipe (never a value).
+CREDENTIAL_FD_ENV = "EVAL_CREDENTIAL_FD"
+# The most the hand-over writes. The write end is non-blocking, so a value that does not fit
+# in the pipe fails instead of waiting.
+MAX_HAND_OVER_BYTES = 60_000
+# The credentials received on the pipe by this process, used by a launcher built without an
+# injected `parent_env`.
+_HANDED = {}
+
+
+class HandOverError(Exception):
+    """The credential hand-over failed; the message never holds a credential."""
+
+
+def prepare_credentials(environ=None, argv=None, exec_fn=None):
+    """Keep the judge credential out of this process's start-up environment (research D22).
+
+    Called first thing by `run.py`. Three cases:
+    - `CREDENTIAL_FD_ENV` is set: this is the re-executed process. It reads the pipe once,
+      closes it, drops the variable and keeps the values in `_HANDED`. Returns "received".
+    - A credential variable is set: remove the variables, write their values to a new pipe,
+      and replace this process (`exec_fn(argv[0], argv, env)`, default `os.execve`) with the same
+      interpreter and arguments, whose environment holds only the pipe's number. Returns
+      "re-executed" (only when an injected `exec_fn` returns).
+    - Neither: returns None.
+    Raises `HandOverError` (one line, no value) when the hand-over fails.
+    """
+    environ = os.environ if environ is None else environ
+    if CREDENTIAL_FD_ENV in environ:
+        _receive(environ)
+        return "received"
+    values = {name: environ[name] for name in JUDGE_CREDENTIALS if environ.get(name)}
+    if not values:
+        return None
+    if not _is_posix():
+        raise HandOverError(
+            "the judge credential hand-over needs a POSIX system (it re-executes with exec)"
+        )
+    if argv is None:
+        argv = [sys.executable, *sys.orig_argv[1:]]
+    exec_fn = exec_fn or os.execve
+    env = {k: v for k, v in environ.items() if k not in JUDGE_CREDENTIALS}
+    payload = json.dumps(values).encode()
+    if len(payload) > MAX_HAND_OVER_BYTES:
+        # Larger than a pipe holds: the write would block with no reader yet.
+        raise HandOverError("could not hand over the judge credential (value too large)")
+    try:
+        read, write = os.pipe()
+    except OSError as error:
+        raise HandOverError(f"could not hand over the judge credential ({_why(error)})") from None
+    try:
+        try:
+            os.set_blocking(write, False)  # never wait for a reader that does not exist yet
+            if os.write(write, payload) != len(payload):
+                raise HandOverError("could not hand over the judge credential (short write)")
+        finally:
+            os.close(write)
+        os.set_inheritable(read, True)
+        env[CREDENTIAL_FD_ENV] = str(read)
+        exec_fn(argv[0], argv, env)
+    except HandOverError:
+        os.close(read)
+        raise
+    except Exception as error:  # the text of any error could name a value: report the type only
+        os.close(read)
+        raise HandOverError(
+            f"could not hand over the judge credential ({type(error).__name__})"
+        ) from None
+    return "re-executed"
+
+
+def _is_posix():
+    return os.name == "posix"
+
+
+def _why(error):
+    """The error's type and number, never its text (which could name a value)."""
+    return f"{type(error).__name__} {error.errno}" if error.errno else type(error).__name__
+
+
+def _receive(environ):
+    raw = environ.pop(CREDENTIAL_FD_ENV)
+    for name in JUDGE_CREDENTIALS:  # the values come on the pipe; none may stay in the environment
+        environ.pop(name, None)
+    try:
+        fd = int(raw)
+        if not stat.S_ISFIFO(os.fstat(fd).st_mode):
+            if fd > 2:  # open but not our pipe: do not leak it; never close stdin/stdout/stderr
+                os.close(fd)
+            raise OSError("not a pipe")
+    except (OSError, ValueError, OverflowError):
+        raise HandOverError(
+            f"{CREDENTIAL_FD_ENV} does not name the inherited pipe; start run.py again"
+        ) from None
+    try:
+        with os.fdopen(fd, "rb") as pipe:
+            data = json.loads(pipe.read())
+    except (OSError, ValueError, OverflowError) as error:
+        raise HandOverError(
+            f"the judge credential hand-over could not be read ({type(error).__name__})"
+        ) from None
+    if not isinstance(data, dict) or not all(
+        name in JUDGE_CREDENTIALS and isinstance(value, str) for name, value in data.items()
+    ):
+        raise HandOverError("the judge credential hand-over is malformed")
+    _HANDED.update(data)
 
 
 def judge_call_env(env, sandbox):
@@ -103,6 +211,13 @@ class SandboxSpec:
     # The shell and env may be executed (what run_shown commands need). The judge call sets this
     # false: only the paths in `exec_paths` may run.
     system_exec: bool = True
+    # The command may write to its own standard output and error by path (`/dev/stdout` and
+    # `/dev/stderr` are links to `/dev/fd/1` and `/dev/fd/2`): exactly those two, no other
+    # descriptor and no terminal device. Set for the commands the agent shows. The two literals
+    # are safe because reopening /dev/fd/N duplicates a descriptor the command already holds and
+    # cannot add an access mode, and because `run` always gives the command pipes: any change
+    # that hands a shown command a file or terminal as stdout/stderr must re-examine this.
+    own_output: bool = False
 
 
 # What python and git need, found empirically: the system's read-only parts only (not ~/Library,
@@ -121,8 +236,11 @@ _SYSTEM_READ = (
     "/private/var/select",
     "/private/var/db/timezone",
     "/private/var/db/dyld",
-    "/dev",
 )
+# The device files readable under the profile (research D22): not the `/dev` tree, which also
+# holds the maintainer's terminal devices.
+_DEVICE_LITERALS = ("/dev/null", "/dev/zero", "/dev/random", "/dev/urandom")
+_DEVICE_SUBPATHS = ("/dev/fd",)
 _SYSTEM_EXEC = ("/bin/sh", "/bin/bash", "/bin/dash", "/bin/zsh", "/usr/bin/env")
 
 
@@ -219,6 +337,7 @@ def sandbox_profile(spec):
             _rules([*spec.allow_write, spec.home_override, spec.tmpdir]),
             _rules(spec.write_files, "literal"),
             '(literal "/dev/null")',
+            '(literal "/dev/fd/1") (literal "/dev/fd/2")' if spec.own_output else "",
         ]
     )
     return (
@@ -237,13 +356,14 @@ def sandbox_profile(spec):
         f"(deny file-read* {home_rule})"
         # The call log file is read too: the `gh` shim reads the last line to chain its next
         # one (research D19). Exact file only.
-        f'(allow file-read* (literal "/") {system_read} {readable} '
+        f'(allow file-read* (literal "/") {system_read} {_rules(_DEVICE_LITERALS, "literal")} '
+        f"{_rules(_DEVICE_SUBPATHS)} {readable} "
         f'{_rules(spec.write_files, "literal")})'
         "(allow file-read-metadata)"
         f"(deny file-read-metadata {home_rule})"
         f"(allow file-read-metadata {_metadata_rules(spec, readable_paths)})"
         "(allow sysctl-read)(allow signal (target self))"
-        '(allow file-ioctl (literal "/dev/null") (literal "/dev/tty"))'
+        '(allow file-ioctl (literal "/dev/null"))'
         f"(deny file-write*)(allow file-write* {writable})"
         + (_NETWORK_RULES if spec.network else "")
     )
@@ -358,6 +478,9 @@ class LocalLauncher:
         self.effort = effort
         self.max_budget_usd = max_budget_usd
         self.parent_env = dict(os.environ if parent_env is None else parent_env)
+        if parent_env is None:
+            for name, value in _HANDED.items():
+                self.parent_env.setdefault(name, value)
         self.home = str(home or self.parent_env.get("HOME") or Path.home())
         self.claude_path = claude_path
         self.python = str(python or sys.executable)
@@ -417,9 +540,11 @@ class LocalLauncher:
         gh_dir.mkdir(exist_ok=True)
         git_config = sidecar / "harness.gitconfig"
         git_config.write_text(GIT_IDENTITY)
-        python_dir = str(Path(self.python).parent)
+        # The interpreter's own directory stays off PATH (research D22): the run's `bin`
+        # directory holds a `python3` launcher instead, so a `gh` or `git` that sits next to the
+        # interpreter cannot be reached by name.
         parts = [harness_env.get("PATH", "")]
-        for directory in (python_dir, *SYSTEM_PATH):
+        for directory in SYSTEM_PATH:
             if directory not in parts:
                 parts.append(directory)
         env = {k: v for k, v in harness_env.items() if k != "PATH"}

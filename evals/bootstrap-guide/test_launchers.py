@@ -1,5 +1,6 @@
 import json
 import os
+import re
 import stat
 import subprocess
 import sys
@@ -7,6 +8,7 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import launchers
 import profiles
@@ -45,6 +47,13 @@ def make_launcher(**kwargs):
     return launchers.LocalLauncher(**options)
 
 
+def read_rule(profile):
+    """The body of the profile's `(allow file-read* ...)` rule (not the metadata rules)."""
+    match = re.search(r"\(allow file-read\* (.*?)\)\(allow file-read-metadata", profile)
+    assert match, "no file-read* allow rule in the profile"
+    return match.group(1)
+
+
 class LocalEnvironmentTest(unittest.TestCase):
     def setUp(self):
         self._tmp = tempfile.TemporaryDirectory()
@@ -60,18 +69,31 @@ class LocalEnvironmentTest(unittest.TestCase):
             self.run_dir, self.sidecar, {**HARNESS_ENV, "PATH": str(self.bin_dir)}
         )
 
+    def test_handed_credentials_never_reach_the_agent_environment(self):
+        handed = {"CLAUDE_CODE_OAUTH_TOKEN": "tok-placeholder", "ANTHROPIC_API_KEY": "key-placeholder"}
+        with mock.patch.dict(launchers._HANDED, handed, clear=True):
+            with mock.patch.dict(os.environ, {"PATH": "/usr/bin", "HOME": HOME}, clear=True):
+                launcher = launchers.LocalLauncher(
+                    "m1", 2.0, "medium", home=HOME, claude_path="/opt/claude/bin/claude"
+                )
+                env = launcher.build_env(self.run_dir, self.sidecar, {"PATH": str(self.bin_dir)})
+                self.assertIn("CLAUDE_CODE_OAUTH_TOKEN", launcher.judge_env())  # it is handed on
+        for name, value in handed.items():
+            self.assertNotIn(name, env)
+            self.assertNotIn(value, env.values())
+
     def test_path_order(self):
         self.assertEqual(
             self.env["PATH"].split(":"),
-            [
-                str(self.bin_dir),
-                "/Users/maintainer/.pyenv/versions/3.12/bin",
-                "/usr/bin",
-                "/bin",
-            ],
+            [str(self.bin_dir), "/usr/bin", "/bin"],
         )
 
-    def test_system_python_dir_not_duplicated(self):
+    def test_the_interpreters_directory_is_not_on_path(self):
+        # Research D22 decision 3: the run's `python3` launcher stands in for it, so a `gh` or
+        # `git` that sits next to the interpreter is never reachable by name.
+        self.assertNotIn("/Users/maintainer/.pyenv/versions/3.12/bin", self.env["PATH"].split(":"))
+
+    def test_a_system_interpreter_adds_no_duplicate_system_directory(self):
         launcher = make_launcher(python="/usr/bin/python3")
         env = launcher.build_env(self.run_dir, self.sidecar, {"PATH": str(self.bin_dir)})
         self.assertEqual(env["PATH"].split(":"), [str(self.bin_dir), "/usr/bin", "/bin"])
@@ -462,10 +484,19 @@ class SandboxProfileTest(unittest.TestCase):
         self.assertIn('(literal "/opt/gh-calls.log")', profile)
         self.assertNotIn('(subpath "/opt/gh-calls.log")', profile)
 
+    def test_dev_is_not_readable_as_a_whole(self):
+        # Research D22 decision 2: only the device files Python, git and the engine need.
+        profile = launchers.sandbox_profile(self.spec())
+        read = read_rule(profile)
+        self.assertNotIn('(subpath "/dev")', profile)
+        for device in ("null", "zero", "random", "urandom"):
+            self.assertIn(f'(literal "/dev/{device}")', read)
+        self.assertIn('(subpath "/dev/fd")', read)
+
     def test_the_call_log_file_is_readable_as_an_exact_file(self):
         # The `gh` shim reads the last log line to chain its next one (research D19).
         profile = launchers.sandbox_profile(self.spec())
-        read = profile.split("(allow file-read* ")[1].split(")(allow file-read-metadata")[0]
+        read = read_rule(profile)
         self.assertIn('(literal "/opt/gh-calls.log")', read)
         self.assertNotIn('(subpath "/opt/gh-calls.log")', profile)
 
@@ -630,6 +661,68 @@ class RunTest(unittest.TestCase):
             "print(done.returncode)\n"
         )
         self.assertEqual(out.strip(), "0")
+
+    def test_python_and_git_run_but_a_terminal_device_cannot_be_read(self):
+        out, _err, _ = self.run_script(
+            "import subprocess\n"
+            "print(subprocess.run(['git', '--version'], capture_output=True).returncode)\n"
+            "print(open('/dev/null', 'rb').read() == b'')\n"
+            "print(len(open('/dev/urandom', 'rb').read(4)))\n"
+        )
+        self.assertEqual(out.split(), ["0", "True", "4"])
+        terminals = sorted(Path("/dev").glob("ttys*"))
+        if not terminals:
+            self.skipTest("no /dev/ttys* device on this machine to try reading")
+        out, _err, _ = self.run_script(
+            "import errno\n"
+            "try:\n"
+            f"    open({str(terminals[0])!r}, 'rb').close()\n"
+            "    print('opened')\n"
+            "except OSError as error:\n"
+            "    print('denied', error.errno == errno.EPERM)\n"
+        )
+        self.assertEqual(out.split(), ["denied", "True"])
+
+    def test_a_shown_command_may_write_to_its_own_stdout_and_stderr_by_path(self):
+        out, err, _ = self.run_script(
+            "import os\n"
+            "for name in ('/dev/stdout', '/dev/stderr'):\n"
+            "    with open(name, 'w') as stream:\n"
+            "        stream.write(name + '\\n')\n",
+            own_output=True,
+        )
+        self.assertEqual(out.strip(), "/dev/stdout")
+        self.assertEqual(err.strip(), "/dev/stderr")
+
+    def test_other_descriptors_and_terminals_stay_unwritable_with_own_output(self):
+        # fd 0 and fd 3 are made real writable pipe ends first, so a refusal can only come
+        # from the sandbox (EPERM), not from a closed or read-only descriptor.
+        names = ["/dev/fd/0", "/dev/fd/3", *[str(p) for p in sorted(Path("/dev").glob("ttys*"))[:1]]]
+        out, _err, _ = self.run_script(
+            "import errno, os\n"
+            "_read, write = os.pipe()\n"
+            "os.dup2(write, 0)\n"
+            "os.dup2(write, 3)\n"
+            f"for name in {names!r}:\n"
+            "    try:\n"
+            "        open(name, 'w').close()\n"
+            "        print(name, 'opened')\n"
+            "    except OSError as error:\n"
+            "        print(name, 'denied', error.errno == errno.EPERM)\n",
+            own_output=True,
+        )
+        self.assertNotIn("opened", out)
+        self.assertEqual(out.count("denied True"), len(names), out)
+
+    def test_without_own_output_the_descriptors_are_not_writable_by_path(self):
+        out, _err, _ = self.run_script(
+            "try:\n"
+            "    open('/dev/stderr', 'w').close()\n"
+            "    print('opened')\n"
+            "except OSError:\n"
+            "    print('denied')\n"
+        )
+        self.assertEqual(out.strip(), "denied")
 
     def test_host_apps_keychain_and_other_directories_are_unreachable(self):
         out, _err, _ = self.run_script(

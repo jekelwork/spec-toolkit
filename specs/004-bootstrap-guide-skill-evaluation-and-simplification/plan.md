@@ -170,7 +170,10 @@ exclude pattern keeps it out of the template; engine and skill changes stay wher
    run's repository and refuses git's input options, the integrity check covers nested `.git`
    and the skills' scripts, and the call log is tamper-evident. Plan update after the first T050
    run (research D20): a scenario may have the harness save the coding-agent choice before the
-   run, because Claude Code's sandbox refuses the agent's write to `.git/config`.
+   run, because Claude Code's sandbox refuses the agent's write to `.git/config`. Plan update
+   after the T054 audit (research D22): the judge credential leaves the harness's start-up
+   environment, the shown-command sandbox reads only the device files it needs, and the harness
+   starts Python through its own `bin/` launcher.
 6. Scenarios and fixtures for the FR-003 list, including the stub engine for the
    higher-format-version scenario; judgement rubrics.
 7. Source-only workflow `evals.yml` and its guard test; the maintainer makes its job a required

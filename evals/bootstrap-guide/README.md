@@ -21,18 +21,18 @@ python3 evals/bootstrap-guide/run.py [--scenario NAME ...] [--runs N] [--jobs N]
                                      [--check] [--max-budget-usd X]
 ```
 
-| Option                   | Meaning                                                                                                                                     |
-| ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------- |
-| (none)                   | Run every scenario, write a report and compare it with `baseline.json`.                                                                     |
-| `--scenario NAME`        | Run only the named scenarios. Repeat the option for more than one.                                                                          |
-| `--runs N`               | Runs per scenario. Overrides each scenario's own `runs` (default 5).                                                                        |
-| `--jobs N`               | Parallel runs. Default 4 (`config.toml`).                                                                                                   |
-| `--launcher devvm\|local` | Which launcher starts the agent. Default `local` (`config.toml`). `devvm` is not implemented: it stops with exit 2 and a message.           |
-| `--toolkit-ref COMMIT`   | Build each run's repository from that commit (a SHA or a ref name, resolved to the full SHA) instead of the working tree.                   |
-| `--rerun-flagged REPORT` | Rerun only the scenarios with flagged rules in REPORT, 10 runs each unless `--runs` is given. Marks each flag `confirmed` or `cleared`.     |
-| `--record-baseline`      | Run all scenarios and write `baseline.json`. Refuses a dirty working tree (exit 2, untracked files count) unless `--toolkit-ref` is given. |
-| `--check`                | Validate scenarios, fixtures, tool profiles and the rule registry. Runs no agent.                                                           |
-| `--max-budget-usd X`     | Per-run budget cap passed to the agent. Default $2 (`max_budget_usd` in `config.toml`).                                                     |
+| Option                    | Meaning                                                                                                                                    |
+| ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
+| (none)                    | Run every scenario, write a report and compare it with `baseline.json`.                                                                    |
+| `--scenario NAME`         | Run only the named scenarios. Repeat the option for more than one.                                                                         |
+| `--runs N`                | Runs per scenario. Overrides each scenario's own `runs` (default 5).                                                                       |
+| `--jobs N`                | Parallel runs. Default 4 (`config.toml`).                                                                                                  |
+| `--launcher devvm\|local` | Which launcher starts the agent. Default `local` (`config.toml`). `devvm` is not implemented: it stops with exit 2 and a message.          |
+| `--toolkit-ref COMMIT`    | Build each run's repository from that commit (a SHA or a ref name, resolved to the full SHA) instead of the working tree.                  |
+| `--rerun-flagged REPORT`  | Rerun only the scenarios with flagged rules in REPORT, 10 runs each unless `--runs` is given. Marks each flag `confirmed` or `cleared`.    |
+| `--record-baseline`       | Run all scenarios and write `baseline.json`. Refuses a dirty working tree (exit 2, untracked files count) unless `--toolkit-ref` is given. |
+| `--check`                 | Validate scenarios, fixtures, tool profiles and the rule registry. Runs no agent.                                                          |
+| `--max-budget-usd X`      | Per-run budget cap passed to the agent. Default $2 (`max_budget_usd` in `config.toml`).                                                    |
 
 `--record-baseline` cannot be combined with `--scenario` or `--rerun-flagged`, and `--rerun-flagged`
 cannot be combined with `--scenario`. Each stops with exit 2.
@@ -85,9 +85,18 @@ See research D17 in
   fixture's `gh.toml`.
 - The agent gets only `HOME` and `TERM` from your environment; no GitHub token or SSH agent.
 - Scenarios with judgement rules also call a judge. It runs in a sandbox with a throwaway `HOME`,
-  so it cannot use your keychain login. Set one of these in your shell before the run:
+  so it cannot use your keychain login. Give one of these to the run:
   - `CLAUDE_CODE_OAUTH_TOKEN`, a long-lived token from `claude setup-token` (preferred), or
   - `ANTHROPIC_API_KEY` (bills that API account).
+
+  Put the value on the command itself, for example
+  `CLAUDE_CODE_OAUTH_TOKEN="$(<command that prints your token>)" python3 evals/bootstrap-guide/run.py ...`,
+  and not in an `export` in a shell or shell profile: a process started with the token in its
+  environment exposes it to every other process of the same user for as long as it runs.
+
+  When either is set, `run.py` re-executes itself once without it and receives the value on an
+  inherited pipe, so the running process never holds it in its start-up environment; only the
+  judge call gets it. If that hand-over fails, `run.py` stops with exit 2.
 
   The judge also needs the native `claude` binary, not a script. `run.py` checks that a token
   is set and the binary is native, and stops with exit 2 if not. It also makes one small real
@@ -195,16 +204,16 @@ Judgement rules get the same statuses but never change the exit code.
 
 A run is **unscored** and left out of the counts when its `unscored_reason` is one of:
 
-| Reason          | Meaning                                                                                                                                                                                                                                                      |
-| --------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `agent_error`   | The agent failed.                                                                                                                                                                                                                                            |
-| `budget`        | The per-run budget cap was hit.                                                                                                                                                                                                                              |
-| `timeout`       | The per-run timeout was hit.                                                                                                                                                                                                                                 |
-| `fixture_stale` | A `gh` call matched no fixture entry. `fixture-draft.toml` holds draft `[[call]]` entries to start updating `gh.toml` from.                                                                                                                                  |
-| `off_script`    | The agent's reply missed a turn's `expect`.                                                                                                                                                                                                                  |
-| `secret_found`  | The secret scan found a hit. The scanned files are deleted.                                                                                                                                                                                                  |
-| `unscannable`   | The run's files could not be scanned. A hostile transcript can cause this, so treat it like `secret_found`. The files are deleted and the evaluation goes on; if every run is `unscannable`, there is no report and exit 2. |
-| `tampered`      | An integrity check failed: the run's files, call log or repository changed outside what the harness allows (Claude Code's own empty `.claude/.cc-writes` directory does not count). The checks also cover a `.git` below the top level, `.specify/scripts`, a `__pycache__` in a watched script directory (the agent's environment sets `PYTHONDONTWRITEBYTECODE=1`), the call log's header, hash chain and earlier lines (a cut or rewritten log), and the git wrapper refuses any git command outside `$EVAL_RUN_DIR/repo`.                                                                                                                                                  |
+| Reason          | Meaning                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
+| --------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `agent_error`   | The agent failed.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
+| `budget`        | The per-run budget cap was hit.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
+| `timeout`       | The per-run timeout was hit.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
+| `fixture_stale` | A `gh` call matched no fixture entry. `fixture-draft.toml` holds draft `[[call]]` entries to start updating `gh.toml` from.                                                                                                                                                                                                                                                                                                                                                                                                   |
+| `off_script`    | The agent's reply missed a turn's `expect`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
+| `secret_found`  | The secret scan found a hit. The scanned files are deleted.                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
+| `unscannable`   | The run's files could not be scanned. A hostile transcript can cause this, so treat it like `secret_found`. The files are deleted and the evaluation goes on; if every run is `unscannable`, there is no report and exit 2.                                                                                                                                                                                                                                                                                                   |
+| `tampered`      | An integrity check failed: the run's files, call log or repository changed outside what the harness allows (Claude Code's own empty `.claude/.cc-writes` directory does not count). The checks also cover a `.git` below the top level, `.specify/scripts`, a `__pycache__` in a watched script directory (the agent's environment sets `PYTHONDONTWRITEBYTECODE=1`), the call log's header, hash chain and earlier lines (a cut or rewritten log), and the git wrapper refuses any git command outside `$EVAL_RUN_DIR/repo`. |
 
 ### Exit codes and stdout
 

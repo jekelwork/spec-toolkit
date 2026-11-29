@@ -36,6 +36,9 @@ python3 evals/bootstrap-guide/run.py [--scenario NAME ...] [--runs N] [--jobs N]
   model differ from the earlier report's `baseline` block, or when `model`, `effort` or
   `judge_model` in `config.toml` differs from the earlier report's own `model`, `effort` or
   `judge_model`; the reason names the setting that differs (research D17).
+- Also stops with exit 2 when `run.py` cannot move a judge credential set in its start-up
+  environment onto the pipe of its re-executed process; the one-line reason never holds the value
+  (research D22).
 - When a selected scenario has a judgement rule, one minimal judge call with the real judge's
   flags checks the judge's credential with the service on the judge model, after the free scanner probe (research
   D16). A rejected credential stops with exit 2 and `error: the judge credential was rejected`; a

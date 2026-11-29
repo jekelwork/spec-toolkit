@@ -11,7 +11,9 @@ import json
 import os
 import re
 import shutil
+import stat
 import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -2416,6 +2418,319 @@ class JudgeCredentialPreflightTest(Fixture):
     def test_no_sandbox_check_without_a_run_shown_turn(self):
         self.assertEqual(self.go("--runs", "1"), 0, self.err)
         self.assertEqual(self.sandbox_checks, 0)
+
+
+FAKE_TOKEN = "oauth-" + "placeholder"
+FAKE_KEY = "api-" + "placeholder"
+EVALS_DIR = Path(__file__).resolve().parent
+
+
+class CredentialHandOverTest(unittest.TestCase):
+    """Research D22 decision 1: `run.py` re-executes itself without the judge credential in its
+    start-up environment and receives it on an inherited pipe. The exec is injected, so these
+    tests never replace the test runner."""
+
+    def setUp(self):
+        patcher = mock.patch.dict(launchers._HANDED, clear=True)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.out, self.err = io.StringIO(), io.StringIO()
+        self.execs = []
+
+    def fake_exec(self, executable, argv, env):
+        self.execs.append((executable, argv, env))
+
+    def entry(self, environ, main_result=0):
+        with mock.patch.object(run, "main", return_value=main_result) as main:
+            code = run.entry(
+                environ=environ, exec_fn=self.fake_exec, stderr=self.err, exec_argv=["x", "--check"]
+            )
+        return code, main
+
+    def test_it_re_executes_once_without_the_variables_and_passes_the_value_on_a_pipe(self):
+        environ = {
+            "CLAUDE_CODE_OAUTH_TOKEN": FAKE_TOKEN,
+            "ANTHROPIC_API_KEY": FAKE_KEY,
+            "PATH": "/usr/bin",
+        }
+        code, main = self.entry(environ)
+        self.assertEqual(len(self.execs), 1)
+        executable, argv, env = self.execs[0]
+        self.assertEqual(executable, argv[0])
+        self.assertEqual(argv[1:], ["--check"])
+        self.assertNotIn("CLAUDE_CODE_OAUTH_TOKEN", env)
+        self.assertNotIn("ANTHROPIC_API_KEY", env)
+        self.assertEqual(env["PATH"], "/usr/bin")
+        # Neither the environment nor the arguments hold a value: the environment holds a number.
+        self.assertTrue(env[launchers.CREDENTIAL_FD_ENV].isdigit())
+        for text in (*argv, *env.values()):
+            self.assertNotIn(FAKE_TOKEN, text)
+            self.assertNotIn(FAKE_KEY, text)
+        fd = int(env[launchers.CREDENTIAL_FD_ENV])
+        with os.fdopen(fd, "rb") as pipe:
+            handed = json.loads(pipe.read())
+        self.assertEqual(
+            handed, {"CLAUDE_CODE_OAUTH_TOKEN": FAKE_TOKEN, "ANTHROPIC_API_KEY": FAKE_KEY}
+        )
+        main.assert_not_called()  # the old process hands over and stops
+        self.assertEqual(code, 0)
+
+    def test_the_re_executed_process_reads_the_pipe_once_and_does_not_re_execute(self):
+        read, write = os.pipe()
+        os.write(write, json.dumps({"CLAUDE_CODE_OAUTH_TOKEN": FAKE_TOKEN}).encode())
+        os.close(write)
+        environ = {launchers.CREDENTIAL_FD_ENV: str(read), "PATH": "/usr/bin"}
+        code, main = self.entry(environ, main_result=7)
+        self.assertEqual(self.execs, [])
+        main.assert_called_once()
+        self.assertEqual(code, 7)
+        self.assertNotIn(launchers.CREDENTIAL_FD_ENV, environ)
+        with self.assertRaises(OSError):
+            os.fstat(read)  # closed
+        with mock.patch.dict(os.environ, {"PATH": "/usr/bin"}, clear=True):
+            launcher = launchers.LocalLauncher("m", 1.0, "medium", claude_path="/c")
+            env = launcher.judge_env()
+        self.assertEqual(env["CLAUDE_CODE_OAUTH_TOKEN"], FAKE_TOKEN)
+        self.assertNotIn("ANTHROPIC_API_KEY", env)
+
+    def test_the_judge_keeps_its_precedence_for_handed_values(self):
+        launchers._HANDED.update(
+            {"ANTHROPIC_API_KEY": FAKE_KEY, "CLAUDE_CODE_OAUTH_TOKEN": FAKE_TOKEN}
+        )
+        with mock.patch.dict(os.environ, {"PATH": "/usr/bin"}, clear=True):
+            env = launchers.LocalLauncher("m", 1.0, "medium", claude_path="/c").judge_env()
+        self.assertEqual(env["CLAUDE_CODE_OAUTH_TOKEN"], FAKE_TOKEN)
+        self.assertNotIn("ANTHROPIC_API_KEY", env)
+
+    def test_with_only_an_api_key_that_key_is_handed_over(self):
+        self.entry({"ANTHROPIC_API_KEY": FAKE_KEY})
+        _, _, env = self.execs[0]
+        with os.fdopen(int(env[launchers.CREDENTIAL_FD_ENV]), "rb") as pipe:
+            self.assertEqual(json.loads(pipe.read()), {"ANTHROPIC_API_KEY": FAKE_KEY})
+
+    def test_with_neither_variable_nothing_is_re_executed(self):
+        code, main = self.entry({"PATH": "/usr/bin", "CLAUDE_CODE_OAUTH_TOKEN": ""})
+        self.assertEqual(self.execs, [])
+        main.assert_called_once()
+
+    def test_a_failed_exec_stops_with_exit_2_and_a_reason_without_the_value(self):
+        def failing(executable, argv, env):
+            raise OSError(f"cannot run {FAKE_TOKEN}")
+
+        with mock.patch.object(run, "main") as main:
+            code = run.entry(
+                environ={"CLAUDE_CODE_OAUTH_TOKEN": FAKE_TOKEN},
+                exec_fn=failing,
+                stderr=self.err,
+                exec_argv=["x"],
+            )
+        self.assertEqual(code, 2)
+        main.assert_not_called()
+        message = self.err.getvalue()
+        self.assertEqual(len(message.strip().splitlines()), 1)
+        self.assertTrue(message.startswith("error:"))
+        self.assertNotIn(FAKE_TOKEN, message)
+
+    def test_an_unreadable_hand_over_stops_with_exit_2(self):
+        environ = {launchers.CREDENTIAL_FD_ENV: "99999"}
+        code, main = self.entry(environ)
+        self.assertEqual(code, 2)
+        main.assert_not_called()
+        self.assertEqual(len(self.err.getvalue().strip().splitlines()), 1)
+
+    def assert_one_line_stop(self, code, main, *values):
+        self.assertEqual(code, 2)
+        main.assert_not_called()
+        message = self.err.getvalue()
+        self.assertEqual(len(message.strip().splitlines()), 1)
+        self.assertTrue(message.startswith("error:"))
+        for value in values:
+            self.assertNotIn(value, message)
+        return message
+
+    def test_an_oversized_value_stops_before_any_write_without_hanging(self):
+        huge = "x" * 70_000 + FAKE_TOKEN
+        with mock.patch.object(run, "main") as main:
+            code = run.entry(
+                environ={"CLAUDE_CODE_OAUTH_TOKEN": huge},
+                exec_fn=self.fake_exec,
+                stderr=self.err,
+                exec_argv=["x"],
+            )
+        self.assert_one_line_stop(code, main, FAKE_TOKEN)
+        self.assertEqual(self.execs, [])
+
+    def test_a_short_write_stops_and_closes_both_ends(self):
+        opened = []
+        real_pipe = os.pipe
+
+        def tracking_pipe():
+            ends = real_pipe()
+            opened.extend(ends)
+            return ends
+
+        with mock.patch.object(os, "pipe", tracking_pipe), mock.patch.object(
+            os, "write", return_value=1
+        ), mock.patch.object(run, "main") as main:
+            code = run.entry(
+                environ={"CLAUDE_CODE_OAUTH_TOKEN": FAKE_TOKEN},
+                exec_fn=self.fake_exec,
+                stderr=self.err,
+                exec_argv=["x"],
+            )
+        message = self.assert_one_line_stop(code, main, FAKE_TOKEN)
+        self.assertIn("could not hand over the judge credential", message)
+        self.assertEqual(self.execs, [])
+        for fd in opened:
+            with self.assertRaises(OSError):
+                os.fstat(fd)
+
+    def test_any_exception_of_the_exec_is_reported_without_its_text(self):
+        def failing(executable, argv, env):
+            raise ValueError(f"bad value {FAKE_TOKEN}")
+
+        with mock.patch.object(run, "main") as main:
+            code = run.entry(
+                environ={"CLAUDE_CODE_OAUTH_TOKEN": FAKE_TOKEN},
+                exec_fn=failing,
+                stderr=self.err,
+                exec_argv=["x"],
+            )
+        message = self.assert_one_line_stop(code, main, FAKE_TOKEN)
+        self.assertIn("ValueError", message)
+
+    def test_a_hand_over_descriptor_that_is_not_a_pipe_stops_naming_the_variable(self):
+        plain = tempfile.TemporaryFile()
+        self.addCleanup(self.close_quietly, plain)
+        self.assertGreater(plain.fileno(), 2)
+        code, main = self.entry({launchers.CREDENTIAL_FD_ENV: str(plain.fileno())})
+        message = self.assert_one_line_stop(code, main)
+        self.assertIn(launchers.CREDENTIAL_FD_ENV, message)
+
+    @staticmethod
+    def close_quietly(stream):
+        try:
+            stream.close()
+        except OSError:
+            pass
+
+    def test_a_non_pipe_descriptor_above_2_is_closed_before_stopping(self):
+        plain = tempfile.TemporaryFile()
+        self.addCleanup(self.close_quietly, plain)
+        fd = plain.fileno()
+        self.assertGreater(fd, 2)
+        self.entry({launchers.CREDENTIAL_FD_ENV: str(fd)})
+        with self.assertRaises(OSError):
+            os.fstat(fd)  # closed by the hand-over check
+
+    def test_a_non_pipe_standard_descriptor_is_never_closed(self):
+        saved = os.dup(1)
+        self.addCleanup(os.close, saved)
+        with tempfile.TemporaryFile() as plain:
+            os.dup2(plain.fileno(), 1)  # fd 1 is now a regular file
+            try:
+                code, _main = self.entry({launchers.CREDENTIAL_FD_ENV: "1"})
+                still_open = os.fstat(1).st_mode
+            finally:
+                os.dup2(saved, 1)
+        self.assertEqual(code, 2)
+        self.assertTrue(stat.S_ISREG(still_open))
+
+    def test_a_set_hand_over_also_drops_credential_variables_from_the_environment(self):
+        for good in (True, False):
+            with self.subTest(pipe=good):
+                environ = {
+                    "CLAUDE_CODE_OAUTH_TOKEN": FAKE_TOKEN,
+                    "ANTHROPIC_API_KEY": FAKE_KEY,
+                    "PATH": "/usr/bin",
+                }
+                if good:
+                    read, write = os.pipe()
+                    os.write(write, b"{}")
+                    os.close(write)
+                    environ[launchers.CREDENTIAL_FD_ENV] = str(read)
+                else:
+                    environ[launchers.CREDENTIAL_FD_ENV] = "99999"
+                code, _main = self.entry(environ)
+                self.assertEqual(code, 0 if good else 2)
+                self.assertEqual(environ, {"PATH": "/usr/bin"})
+
+    def test_an_invalid_descriptor_number_names_the_variable(self):
+        for raw in ("99999", "not-a-number"):
+            with self.subTest(raw=raw):
+                self.err.truncate(0)
+                self.err.seek(0)
+                code, main = self.entry({launchers.CREDENTIAL_FD_ENV: raw})
+                message = self.assert_one_line_stop(code, main)
+                self.assertIn(launchers.CREDENTIAL_FD_ENV, message)
+
+    def test_without_posix_a_set_credential_stops_with_a_reason(self):
+        with mock.patch.object(launchers, "_is_posix", return_value=False):
+            code, main = self.entry({"CLAUDE_CODE_OAUTH_TOKEN": FAKE_TOKEN})
+        message = self.assert_one_line_stop(code, main, FAKE_TOKEN)
+        self.assertIn("POSIX", message)
+        self.assertEqual(self.execs, [])
+
+    def test_without_posix_and_no_credential_nothing_stops(self):
+        with mock.patch.object(launchers, "_is_posix", return_value=False):
+            code, main = self.entry({"PATH": "/usr/bin"})
+        main.assert_called_once()
+        self.assertEqual(code, 0)
+
+    def test_a_garbled_hand_over_stops_without_echoing_it(self):
+        read, write = os.pipe()
+        os.write(write, ("not json " + FAKE_TOKEN).encode())
+        os.close(write)
+        code, _ = self.entry({launchers.CREDENTIAL_FD_ENV: str(read)})
+        self.assertEqual(code, 2)
+        self.assertNotIn(FAKE_TOKEN, self.err.getvalue())
+
+
+class CredentialHandOverProcessTest(unittest.TestCase):
+    """A real re-execution in a real subprocess (no `claude` call)."""
+
+    def clean_env(self, **extra):
+        env = {"PATH": os.environ.get("PATH", ""), "HOME": os.environ.get("HOME", "")}
+        env.update(extra)
+        return env
+
+    def test_run_check_with_a_token_set_succeeds(self):
+        done = subprocess.run(
+            [sys.executable, str(EVALS_DIR / "run.py"), "--check"],
+            capture_output=True,
+            text=True,
+            env=self.clean_env(CLAUDE_CODE_OAUTH_TOKEN=FAKE_TOKEN),
+            timeout=120,
+        )
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertIn("check ok", done.stdout)
+        self.assertNotIn(FAKE_TOKEN, done.stdout + done.stderr)
+
+    def test_the_re_executed_process_starts_without_the_variable_and_still_has_the_value(self):
+        probe = (
+            "import json, os, sys, launchers\n"
+            "started = sorted(n for n in os.environ if 'TOKEN' in n or 'API_KEY' in n or 'FD' in n)\n"
+            "launchers.prepare_credentials()\n"
+            "print(json.dumps([started, sorted(os.environ), launchers._HANDED]))\n"
+        )
+        launcher_call = (
+            "import sys, launchers\n"
+            f"launchers.prepare_credentials(argv=[sys.executable, '-c', {probe!r}])\n"
+        )
+        done = subprocess.run(
+            [sys.executable, "-c", launcher_call],
+            capture_output=True,
+            text=True,
+            cwd=EVALS_DIR,
+            env=self.clean_env(CLAUDE_CODE_OAUTH_TOKEN=FAKE_TOKEN),
+            timeout=60,
+        )
+        self.assertEqual(done.returncode, 0, done.stderr)
+        started, after, handed = json.loads(done.stdout)
+        self.assertEqual(started, [launchers.CREDENTIAL_FD_ENV])
+        self.assertNotIn(launchers.CREDENTIAL_FD_ENV, after)
+        self.assertNotIn("CLAUDE_CODE_OAUTH_TOKEN", after)
+        self.assertEqual(handed, {"CLAUDE_CODE_OAUTH_TOKEN": FAKE_TOKEN})
 
 
 if __name__ == "__main__":

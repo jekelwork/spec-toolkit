@@ -15,7 +15,7 @@ Run directory layout (`build_run`), one per run, outside the home directory:
     <run-root>/harness/      sidecar: `gh.toml` (the response table), `gh-calls.jsonl` (created
                              with its header line before the agent starts, research D19; a
                              missing log counts as tampered)
-    <run-root>/bin/          the `gh` shim and `git` wrapper launchers (first on PATH)
+    <run-root>/bin/          the `gh` shim, `git` wrapper and `python3` launchers (first on PATH)
     <run-root>/origin.git    bare repository behind `origin` (the git wrapper's `EVAL_RUN_DIR`)
 
 `run_shown` (research D5) accepts one engine command, as an argv list, and never uses a shell.
@@ -727,6 +727,18 @@ def _check_run_paths(paths):
     return bad
 
 
+def _write_python_launcher(bin_dir, python):
+    """Write an executable `python3` into `bin_dir` that runs `python` (an absolute path) with the
+    caller's arguments, as `run_shown` does for a shown command. It replaces the interpreter's
+    directory on `PATH` (research D22)."""
+    if not os.path.isabs(python):
+        raise ValueError(f"interpreter must be an absolute path: {python}")
+    launcher = Path(bin_dir) / "python3"
+    launcher.write_text(f'#!/bin/sh\nexec {shlex.quote(python)} "$@"\n', encoding="utf-8")
+    launcher.chmod(0o755)
+    return launcher
+
+
 def _fresh_dir(parent, prefix):
     return os.path.realpath(tempfile.mkdtemp(prefix=prefix, dir=os.path.realpath(parent)))
 
@@ -752,6 +764,7 @@ def _sandbox(paths, launcher, python, home, home_dir, tmp_dir, cache_dir):
     prefixes = list(dict.fromkeys(prefixes))
     git_paths = [os.path.realpath(p) for p in (paths.git_paths or (paths.git_real,))]
     return launchers.SandboxSpec(
+        own_output=True,
         home=os.path.realpath(str(home or getattr(launcher, "home", None) or Path.home())),
         home_override=home_dir,
         tmpdir=tmp_dir,
@@ -1825,6 +1838,7 @@ def build_run(
         gh_shim.write_wrapper(bin_dir, python, shim_path=str(shim_copy))
         git_path = real_git or git_wrapper.find_real_git()
         git_wrapper.install(bin_dir, git_path, python, module_path=str(wrapper_copy))
+        _write_python_launcher(bin_dir, python)
         shown_home, shown_tmp = root / "shown-home", root / "shown-tmp"
         shown_home.mkdir()
         shown_tmp.mkdir()

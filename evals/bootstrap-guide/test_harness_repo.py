@@ -489,6 +489,35 @@ class CheckoutTest(RepoTestCase):
         self.assertEqual(harness.check_integrity(run), [])
 
 
+class PythonLauncherTest(RepoTestCase):
+    """Research D22 decision 3: `python3` in `bin/` stands in for the interpreter's directory."""
+
+    def test_bin_holds_a_python3_launcher_for_the_harness_interpreter(self):
+        run = self.build()
+        launcher_path = run.bin_dir / "python3"
+        self.assertTrue(launcher_path.is_file() and os.access(launcher_path, os.X_OK))
+        text = launcher_path.read_text()
+        self.assertIn(run.python, text)
+        done = subprocess.run(
+            [str(launcher_path), "-c", "import sys; print(sys.executable)"],
+            capture_output=True,
+            text=True,
+            env={"PATH": "/usr/bin:/bin"},
+        )
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual(os.path.realpath(done.stdout.strip()), os.path.realpath(run.python))
+
+    def test_the_agents_path_has_no_interpreter_directory(self):
+        run = self.build()
+        launcher = launchers.LocalLauncher(
+            "m", 1, "medium", home=str(self.tmp), python=run.python, parent_env={}
+        )
+        env = launcher.build_env(run.repo, run.sidecar, run.harness_env())
+        parts = env["PATH"].split(":")
+        self.assertEqual(parts[0], str(run.bin_dir))
+        self.assertTrue(set(parts) <= {str(run.bin_dir), "/usr/bin", "/bin"}, parts)
+
+
 class LayoutTest(RepoTestCase):
     def test_layout_and_env(self):
         write(self.fixture, "gh.toml", '[[call]]\nargv = ["--version"]\nstdout = "gh 1\\n"\n')
@@ -681,6 +710,36 @@ class SandboxedEngineTest(unittest.TestCase):
         self.assertIn("Stopped at prerequisites", text)
         self.assertIn("gh shim: no fixture for", text)
         self.assertIn('"argv": ["auth", "status"', calls)
+
+    def test_python3_by_name_runs_through_the_bin_launcher(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp).resolve()
+            fixture = tmp / "fixture"
+            fixture.mkdir()
+            head = subprocess.run(
+                ["git", "-C", str(harness.REPO_ROOT), "rev-parse", "HEAD"],
+                capture_output=True,
+                text=True,
+                check=True,
+            ).stdout.strip()
+            run = harness.build_run(tmp / "run", fixture, toolkit_ref=head)
+            launcher = launchers.LocalLauncher("m", 1, "medium", home=str(Path.home()))
+            env = launcher.build_env(run.repo, run.sidecar, run.harness_env())
+            self.addCleanup(launcher.close)
+            sandbox = harness._sandbox(
+                run, launcher, run.python, None, str(tmp / "h"), str(tmp / "t"), str(tmp / "c")
+            )
+            for name in ("h", "t", "c"):
+                (tmp / name).mkdir()
+            out, err, timed_out = launcher.run(
+                ["/bin/sh", "-c", "exec python3 -c 'import sys; print(sys.version_info[0])'"],
+                str(run.repo),
+                env,
+                60,
+                sandbox=sandbox,
+            )
+        self.assertFalse(timed_out, err)
+        self.assertEqual(out.strip(), "3", err)
 
 
 class AgentConfigRefusalTest(RepoTestCase):

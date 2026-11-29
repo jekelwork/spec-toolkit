@@ -677,3 +677,47 @@ evaluation's validity.
 - **Consequence**: Phases 2 and 3 are never shown by measurement to make the guide behave no
   worse. Because 012 runs after the split, its first baseline measures the split skill,
   not the skill before Phase 2.
+
+## D22. Harness hardening after the Phase 1 security audit (T054, maintainer decision 2026-11-29)
+
+- **Finding**: The audit found no Critical, High or Medium issue. It found two Low gaps and one
+  informational one, each reachable only by code already running inside a sandbox:
+  1. When the maintainer exports the judge credential before starting `run.py`, the credential
+     stays in the harness process's start-up environment for the whole evaluation, which a
+     sandboxed process can read through the system's process information. The launchers comment
+     that nothing else is live while the credential is in an environment is therefore wrong for
+     the harness itself.
+  2. The shown-command sandbox profile allows reading everything under `/dev`, which includes the
+     maintainer's terminal devices.
+  3. The harness adds the Python interpreter's whole directory to `PATH`; with some installs that
+     directory also holds real `gh` or `git`, which a sandboxed command could then run by absolute
+     path, bypassing the harness's `gh` shim and git wrapper.
+- **Decision**:
+  1. When `run.py` starts with a judge credential variable set, it removes the variables and
+     re-executes itself without them, handing the value to the new process on an inherited pipe,
+     so the process's start-up environment never holds the credential; only `judge_env()` puts it
+     into the judge child. The launchers comment is corrected. After review (2026-11-29): the
+     value has a size limit, the inherited descriptor must be a pipe, any failure of the
+     hand-over or the re-execution stops with exit 2 without the error's text, and the
+     hand-over runs only on POSIX systems. The README tells maintainers to give the token on the
+     command itself rather than with `export`: the sandbox cannot hide the start-up environment of
+     other processes of the same user (it cannot gate that system information without breaking
+     Python), so a shell or program started with the token in its environment stays visible.
+  2. The shown-command sandbox reads only the device files Python, git and the engine need:
+     `/dev/null`, `/dev/zero`, `/dev/random`, `/dev/urandom`, `/dev/fd`, and `/dev/dtracehelper`
+     only if a probe shows it is needed. A test asserts the profile has no read of all of `/dev`.
+     After review (2026-11-29): the judge shares the profile and gets the same narrowed reads;
+     free probes showed it still starts and reaches the request step, to be confirmed on the
+     first real judge call in entry 012. `/dev/dtracehelper` was not needed. The unused `/dev/tty`
+     ioctl allowance is dropped. Shown commands, and only they, may write to their own stdout and
+     stderr by path (`/dev/fd/1` and `/dev/fd/2` literals).
+  3. The harness writes a `python3` launcher into its `bin/` directory, as it does for `gh` and
+     `git`, and stops adding the interpreter's directory to `PATH`.
+- **Rationale**: Small changes that close the gaps before entry 012's paid runs, so 012 starts on a
+  harness with no known gap.
+- **Alternatives considered**:
+  - Leave them for entry 012: rejected; the harness should be clean when 012 starts.
+  - A keychain-only credential source: rejected; it ties the harness to one machine's setup, while
+    the re-execution keeps the documented environment-variable workflow.
+  - Only removing the variables from the process's environment at start: rejected; the start-up
+    environment stays readable.

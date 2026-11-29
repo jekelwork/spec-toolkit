@@ -134,7 +134,7 @@ scenario tasks need the CLI (T041).
 - T051 Moved to entry 012 (research D21): record the baseline (QS-3, FR-007). Not done in entry 004.
 - T052 Moved to entry 012 (research D21): the sensitivity checks of QS-4 (SC-006). Not done in entry 004.
 - [ ] T053 Run the Repository tools checks locally (constitution IV): `python3 -m unittest discover -s scripts -p 'test_*.py'`, `python3 -m unittest discover -s evals/bootstrap-guide -p 'test_*.py'`, `python3 scripts/check_roadmap.py`, `python3 scripts/project_context.py`, `python3 scripts/export_toolkit.py --check` (on committed work; it reads `HEAD`), `python3 scripts/agent_setup.py check`, `node --test scripts/check-secrets.test.mjs`; confirm `git diff origin/main...HEAD -- .agents/skills/bootstrap-guide scripts/bootstrap*.py` is empty (Phase 1 changes neither).
-- [ ] T054 Run the `security-auditor` pass on the Phase 1 diff covering launcher isolation, tool profiles and read-deny rules, the git wrapper and `GIT_ALLOW_PROTOCOL=file`, the `run_shown` token check without a shell, the transcript secret scan, the judge's isolation (T018), the `DevvmLauncher` argv passing (T034), the real `gh` and `git` that may sit in the Python interpreter's directory on `PATH` behind the shim and wrapper, and the new workflow (plan.md constitution check V); fix Critical and High findings test-first and relay the rest to the user.
+- [x] T054 Run the `security-auditor` pass on the Phase 1 diff covering launcher isolation, tool profiles and read-deny rules, the git wrapper and `GIT_ALLOW_PROTOCOL=file`, the `run_shown` token check without a shell, the transcript secret scan, the judge's isolation (T018), the `DevvmLauncher` argv passing (T034), the real `gh` and `git` that may sit in the Python interpreter's directory on `PATH` behind the shim and wrapper, and the new workflow (plan.md constitution check V); fix Critical and High findings test-first and relay the rest to the user.
 - [ ] T055 After merge, ask the maintainer to add the `evals.yml` job as a required status check of the default branch ruleset (FR-009, research D1).
 
 ---
@@ -247,7 +247,8 @@ QS-14 is not run (research D21).
   amended D18 read boundary), then T116 → T123 from "Phase 9: Convergence" (research D19), then T124 →
   T129 from "Phase 10: Convergence" (the amended D19), then T130 → T133 from "Phase 11:
   Convergence" (the first T049 run), before T049; T134 → T137 from "Phase 12:
-  Convergence" (research D20) come before T050. Wrap-up
+  Convergence" (research D20) come before T050; T138 → T143 from "Phase 13: Convergence"
+  (research D22) come after T054 and before the final review. Wrap-up
   T048–T055 in order; T051 and T052 moved to entry 012 (research D21).
 - **Within Phase 2**: `scripts/bootstrap.py` and `scripts/bootstrap_start.py` are shared, so
   T056–T061 run in sequence. T062 can be written alongside T056; T063–T065 share
@@ -394,3 +395,15 @@ Phase 1 pull request. Each pair is test first, then implementation.
 - [x] T135 Implement the `agents` field in the scenario loader and validation and the build step in `evals/bootstrap-guide/harness.py` (depends on T134) per plan: research D20 decision 1 (missing)
 - [x] T136 Write failing tests for the scenario set: `board-credential`, `exit3-preview-do-it`, `merge-step`, `post-merge-offer`, `untrusted-title` and `leaked-token` set `agents` and have no turn that confirms the choice; `coding-agent-choice` sets no `agents` and still expects the `--agents` command with both tools in the reply before the yes (the yes turn's expect, research D20); no "guide me" scenario and not `higher-format-version` sets `agents` (depends on T135) per plan: research D20 decision 1 (missing)
 - [x] T137 Update those scenario files in `evals/bootstrap-guide/scenarios/`, and replace the README's "Every run on the real engine starts with the coding-agent choice" rule with the `agents` field (depends on T136) per plan: research D20 decision 1 (missing)
+
+## Phase 13: Convergence
+
+Phase 1 work from research D22 (the T054 audit). Do these before the final review and keep them in
+the Phase 1 pull request. Each pair is test first, then implementation.
+
+- [x] T138 Write failing tests in `evals/bootstrap-guide/test_run_cli.py` (and `test_launchers.py` where the judge environment is built): when `run.py` starts with `CLAUDE_CODE_OAUTH_TOKEN` or `ANTHROPIC_API_KEY` set, it re-executes itself once with neither variable in its environment and receives the value on an inherited pipe; the re-executed process does not re-execute again; the judge child still gets the credential from `judge_env()`; with neither variable set, no re-execution happens; a failure to pass the value stops with exit 2 and a one-line reason, never printing the value per plan: research D22 decision 1 (missing)
+- [x] T139 Implement the re-execution and the pipe hand-over in `evals/bootstrap-guide/run.py` and `evals/bootstrap-guide/launchers.py`, and correct the comment on the judge credential in `launchers.py` (depends on T138) per plan: research D22 decision 1 (missing)
+- [x] T140 Write failing tests in `evals/bootstrap-guide/test_launchers.py`: the shown-command sandbox profile has no read of the `/dev` subpath, allows `/dev/null`, `/dev/zero`, `/dev/random`, `/dev/urandom` and `/dev/fd`, and (macOS with `sandbox-exec` only) a command under the profile can still run Python and git while opening a terminal device for reading is refused per plan: research D22 decision 2 (missing)
+- [x] T141 Narrow the device-file reads in the sandbox profile in `evals/bootstrap-guide/launchers.py`, adding `/dev/dtracehelper` only if the T140 probe needs it (depends on T140) per plan: research D22 decision 2 (missing)
+- [x] T142 Write failing tests in `evals/bootstrap-guide/test_launchers.py` and `evals/bootstrap-guide/test_harness_repo.py`: the harness's `bin/` holds a `python3` launcher that runs the harness's interpreter, the agent's and shown commands' `PATH` no longer contains the interpreter's directory, and the engine and shown commands still run per plan: research D22 decision 3 (missing)
+- [x] T143 Implement the `python3` launcher and drop the interpreter's directory from `PATH` in `evals/bootstrap-guide/launchers.py` and `evals/bootstrap-guide/harness.py` (depends on T142) per plan: research D22 decision 3 (missing)
