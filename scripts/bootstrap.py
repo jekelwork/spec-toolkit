@@ -347,6 +347,10 @@ class _Parser(argparse.ArgumentParser):
         self.exit(2, f"{self.prog}: error: {display_text.printable(message)}\n")
 
 
+REPORT_EXIT_HELP = ("exit 0 and print `exit <n>` as the last line, where <n> is the code the "
+                    "command would have exited with")
+
+
 def build_parser():
     parser = _Parser(description=__doc__, formatter_class=argparse.RawTextHelpFormatter)
     commands = parser.add_subparsers(dest="command")
@@ -357,6 +361,7 @@ def build_parser():
     check_parser.add_argument(
         "--json", action="store_true", help="print the machine-readable report as JSON"
     )
+    check_parser.add_argument("--report-exit", action="store_true", help=REPORT_EXIT_HELP)
     # allow_abbrev=False: `--desc` or `--appl` must never mean another option (FR-014)
     init_parser = commands.add_parser(
         "init", help="write project-context.toml", allow_abbrev=False)
@@ -389,6 +394,7 @@ def build_parser():
     mode.add_argument(
         "--check", action="store_true", help="change nothing; exit 1 if anything differs"
     )
+    github_parser.add_argument("--report-exit", action="store_true", help=REPORT_EXIT_HELP)
     github_parser.add_argument(
         "--allow-weaken",
         action="store_true",
@@ -399,7 +405,7 @@ def build_parser():
     # owns the options (argparse cannot pass option-like arguments through a subparser)
     commands.add_parser(
         "start",
-        help="work through the bootstrap steps: start [--no-input] "
+        help="work through the bootstrap steps: start [--no-input] [--report-exit] "
         "[--agents TOOL,...] [--full-dry-run] [--review-notes] "
         "[--confirm STEP_ID@DIGEST [--issue N] [--guided]] [init flags]",
         add_help=False,
@@ -418,6 +424,24 @@ def main(argv=None, *, root=ROOT, run=run_command, is_tty=None, prompt=input,
         args = build_parser().parse_args(given)
     if is_tty is None:
         is_tty = sys.stdin.isatty()
+    code = _execute(args, root, run, is_tty, prompt, run_captured)
+    if args.command == "start" or not getattr(args, "report_exit", False):
+        return code  # `start` reports its own exit
+    # with --json the line goes to stderr: stdout stays one JSON document
+    _print_exit_line(code, to_stderr=args.command == "check" and getattr(args, "json", False))
+    return 0
+
+
+def _print_exit_line(code, to_stderr=False):
+    """`exit <n>` as the last line of stdout (or of stderr), after the other stream is flushed."""
+    other, stream = (sys.stdout, sys.stderr) if to_stderr else (sys.stderr, sys.stdout)
+    other.flush()
+    print(f"exit {code}", file=stream, flush=True)
+
+
+def _execute(args, root, run, is_tty, prompt, run_captured):
+    """Run the parsed command and return its exit code."""
+    start_reports_exit = args.command == "start" and "--report-exit" in args.start_arguments
     try:
         if args.command == "check" and getattr(args, "json", False):
             try:
@@ -453,13 +477,22 @@ def main(argv=None, *, root=ROOT, run=run_command, is_tty=None, prompt=input,
         init(args, Path(root), run, is_tty, prompt)
     except KeyboardInterrupt:
         print("Interrupted.", file=sys.stderr)
-        return 130
+        return _start_exit(130, start_reports_exit)
     except (CommandError, OSError, ValueError) as error:
         # init's messages quote the user's values: they stay on one line
         shown = display_text.error_text(error, single_line=args.command == "init")
         print(f"bootstrap {args.command} failed: {shown}", file=sys.stderr)
         json_check = args.command == "check" and getattr(args, "json", False)
-        return 2 if args.command in ("github", "start") or json_check else 1
+        return _start_exit(
+            2 if args.command in ("github", "start") or json_check else 1, start_reports_exit)
+    return 0
+
+
+def _start_exit(code, report_exit):
+    """`start`'s `--report-exit` for an error that `bootstrap_start.main` did not catch."""
+    if not report_exit:
+        return code
+    _print_exit_line(code)
     return 0
 
 
