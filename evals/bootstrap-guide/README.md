@@ -115,12 +115,12 @@ this order. A failure stops the evaluation with exit 2 and `error: ...` on stder
 1. The launcher starts, and `claude` is found, its version can be read (`claude --version`), it is
    the native binary when a judge will run, and it is logged in (`claude auth status`).
 2. `/usr/bin/sandbox-exec` can run, when a selected scenario has a `run_shown` turn or an `agents`
-   value. If it is missing, the launcher's own message is shown. Then `python3 -c pass` must run
-   under the same sandbox as a shown command, or the evaluation stops with a one-line reason (free,
-   no `claude` call; a failed build of the throwaway run is named as such). The interpreter that
-   runs `run.py` is started by its resolved path, so a venv's interpreter runs as its base
-   interpreter without the venv's site-packages; the harness and the engine use only the standard
-   library.
+   value. If it is missing, or the host is not macOS, the launcher's own message is shown. Then
+   `python3 -c pass` must run under the same sandbox as a shown command, or the evaluation stops
+   with a one-line reason (free, no `claude` call; a failed build of the throwaway run is named as
+   such). The interpreter that runs `run.py` is started by its resolved path, so a venv's
+   interpreter runs as its base interpreter without the venv's site-packages; the harness and the
+   engine use only the standard library.
 3. The secret scanner probe passes. It is free and runs before any paid call.
 4. When a selected scenario has a judgement rule, the judge is logged in, and then the judge
    credential check runs. It makes **one minimal real judge call** through the judge's own sandbox

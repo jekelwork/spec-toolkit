@@ -17,6 +17,7 @@ import sys
 import tempfile
 import time
 import unittest
+import warnings
 from pathlib import Path
 from unittest import mock
 
@@ -200,6 +201,13 @@ class TurnTestCase(unittest.TestCase):
     launcher_class = PlainLauncher
 
     def setUp(self):
+        if sys.platform != "darwin":
+            # Stopping an agent sweeps for its stray processes with macOS `ps -E`; elsewhere that
+            # sweep warns on every session (`test_launchers` checks the warning itself).
+            filters = warnings.catch_warnings()
+            filters.__enter__()
+            self.addCleanup(filters.__exit__, None, None, None)
+            warnings.filterwarnings("ignore", "stray processes", RuntimeWarning)
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.tmp = Path(tmp.name).resolve()

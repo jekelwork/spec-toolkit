@@ -404,12 +404,13 @@ def kill_call(call_id, dirs, protect=()):
     This is cleanup, not a boundary: a child that clears its environment and leaves the directories
     can survive, and `ps` hides the environment of Apple-signed system binaries, which only the
     directory test then catches. The sandbox is the boundary; the harness's integrity check is
-    advisory. Without `ps` or `lsof` a RuntimeWarning is issued for the part that could not run.
+    advisory. Without `ps` or `lsof`, or when `ps` exits with an error (as for an option it does
+    not support), a RuntimeWarning is issued for the part that could not run.
     """
     try:
         table = {}
         for line in subprocess.run(
-            [PS, "-axo", "pid=,ppid="], capture_output=True, text=True, timeout=30
+            [PS, "-axo", "pid=,ppid="], capture_output=True, text=True, timeout=30, check=True
         ).stdout.splitlines():
             pid, ppid = line.split()
             table[int(pid)] = int(ppid)
@@ -417,12 +418,16 @@ def kill_call(call_id, dirs, protect=()):
         marker = f"EVAL_CALL_ID={call_id}"
         victims = set()
         for line in subprocess.run(
-            [PS, "-Eww", "-axo", "pid=,command="], capture_output=True, text=True, timeout=30
+            [PS, "-Eww", "-axo", "pid=,command="],
+            capture_output=True,
+            text=True,
+            timeout=30,
+            check=True,
         ).stdout.splitlines():
             pid, _, command = line.strip().partition(" ")
             if marker in command.split() and pid.isdigit():
                 victims.add(int(pid))
-    except (OSError, ValueError, subprocess.TimeoutExpired) as error:
+    except (OSError, ValueError, subprocess.SubprocessError) as error:
         warnings.warn(f"stray processes were not cleaned up: ps failed ({error})", RuntimeWarning)
         return
     for directory in dirs:
@@ -458,11 +463,18 @@ def _text(value):
 
 
 class SandboxUnavailable(RuntimeError):
-    """`sandbox-exec` is missing, so a sandboxed run is impossible (no unsandboxed fallback)."""
+    """`sandbox-exec` is missing or the host is not macOS, so a sandboxed run is impossible (no
+    unsandboxed fallback)."""
 
 
 def require_sandbox_exec():
-    """Raises `SandboxUnavailable` unless `/usr/bin/sandbox-exec` exists (the check `run` makes)."""
+    """Raises `SandboxUnavailable` unless this is macOS and `/usr/bin/sandbox-exec` exists (the
+    check `run` makes). The profile's fixed system paths are checked against the host only on
+    macOS, so a `sandbox-exec` found on another host is never used."""
+    if sys.platform != "darwin":
+        raise SandboxUnavailable(
+            f"sandboxed run needs sandbox-exec, which only macOS has (this host is {sys.platform})"
+        )
     if not os.path.exists(SANDBOX_EXEC):
         raise SandboxUnavailable(
             "sandboxed run needs sandbox-exec (macOS); it was not found at " + SANDBOX_EXEC
@@ -686,9 +698,9 @@ class LocalLauncher:
         that marker, or with a working directory under the call's HOME or TMPDIR, are killed
         (`kill_call`, best effort; the sandbox is the boundary). The live agent and the run's
         other processes are never targeted; `close()` repeats the marker sweep only.
-        No unsandboxed fallback: a missing sandbox-exec raises `SandboxUnavailable` (a
-        RuntimeError), which the caller (T037/T040) turns into a setup failure (exit 2), never
-        into an unsandboxed run.
+        No unsandboxed fallback: a missing sandbox-exec, or a host other than macOS, raises
+        `SandboxUnavailable` (a RuntimeError), which the caller (T037/T040) turns into a setup
+        failure (exit 2), never into an unsandboxed run.
         """
         require_sandbox_exec()
         profile = sandbox_profile(sandbox)

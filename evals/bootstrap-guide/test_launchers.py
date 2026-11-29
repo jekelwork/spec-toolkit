@@ -583,9 +583,21 @@ class SandboxProfileTest(unittest.TestCase):
         original = launchers.SANDBOX_EXEC
         launchers.SANDBOX_EXEC = "/nonexistent/sandbox-exec"
         self.addCleanup(setattr, launchers, "SANDBOX_EXEC", original)
-        with self.assertRaisesRegex(launchers.SandboxUnavailable, "sandbox-exec"):
-            launcher.run(["true"], "/", {}, 5, sandbox=self.spec())
+        # On macOS, so the missing-file branch is the one tested on every host.
+        with mock.patch.object(launchers.sys, "platform", "darwin"):
+            with self.assertRaisesRegex(launchers.SandboxUnavailable, "not found at"):
+                launcher.run(["true"], "/", {}, 5, sandbox=self.spec())
         self.assertTrue(issubclass(launchers.SandboxUnavailable, RuntimeError))
+
+    def test_the_sandbox_gate_refuses_a_host_other_than_macos(self):
+        # The profile's fixed system paths are checked against the host only on macOS, so a
+        # `sandbox-exec` found elsewhere must not be used.
+        with mock.patch.object(launchers, "SANDBOX_EXEC", sys.executable):
+            with mock.patch.object(launchers.sys, "platform", "linux"):
+                with self.assertRaisesRegex(launchers.SandboxUnavailable, "macOS"):
+                    launchers.require_sandbox_exec()
+            with mock.patch.object(launchers.sys, "platform", "darwin"):
+                launchers.require_sandbox_exec()
 
 
 @unittest.skipUnless(ON_MAC, "sandboxed runs need macOS sandbox-exec")
@@ -989,6 +1001,16 @@ class KillCallTest(unittest.TestCase):
         self.addCleanup(setattr, launchers, "LSOF", original)
         with self.assertWarns(RuntimeWarning):
             launchers.kill_call("cafe", ["/tmp"])
+
+
+class KillCallPsErrorTest(unittest.TestCase):
+    # Not lsof-gated (no directory is swept), so it runs on Linux too.
+    def test_a_ps_that_exits_with_an_error_warns(self):
+        # An unsupported option (procps has no `-E`) makes `ps` fail with no output: that must
+        # warn, not pass as "nothing to clean up".
+        with mock.patch.object(launchers, "PS", "/usr/bin/false"):
+            with self.assertWarnsRegex(RuntimeWarning, "ps failed"):
+                launchers.kill_call("cafe", [])
 
 
 class SelectionTest(unittest.TestCase):
