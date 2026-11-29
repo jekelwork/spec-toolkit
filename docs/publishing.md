@@ -46,13 +46,13 @@ repository and checks that the export is uninitialized (`python3 scripts/project
 need (with `.claude/skills` as a symlink), passes its own unit tests and passes
 `scripts/agent_setup.py check`.
 
-The `Toolkit export` and `Evaluation unit tests` jobs should be required status checks in the
-`main` ruleset of this repository. The `Evaluation unit tests` job (workflow `Evals`, file
+The `Toolkit export` and `Evaluation unit tests` jobs are required status checks in the `main`
+ruleset of this repository. The `Evaluation unit tests` job (workflow `Evals`, file
 `.github/workflows/evals.yml`) runs the bootstrap-guide evaluation's unit tests, with read-only
 permissions, no secrets and no coding agent. It is skipped, which counts as passed, only when a
 pull request changes nothing but `specs/`, `ROADMAP.md` or the docs other than `docs/bootstrap.md`;
 any other change, including a new path, runs it, and so does a failed change check. It can
-therefore stay a required check. The maintainer adds them; the template has neither workflow.
+therefore stay a required check. The maintainer added them; the template has neither workflow.
 
 ## Fixes made in the template
 
