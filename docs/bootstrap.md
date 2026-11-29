@@ -762,18 +762,11 @@ Exit codes:
   preview changed since the digest was made. Nothing changed.
 - 130: interrupted.
 
-A coding agent that runs these commands itself appends the fixed text `; echo "exit $?"` to each
-`python3 scripts/bootstrap.py` command, so the exit code appears as an `exit <n>` line at the end
-of the output. The agent tools show a non-zero exit as a failure, and exit codes 1, 3 and 4 are
-normal outcomes (a stop at a step `start` does not perform, a preview waiting for your yes, a
-changed preview). The engine prints no such line without `--report-exit`, and its exit codes do not change; the agent never
-puts the suffix on a command it shows you. The suffix assumes a POSIX shell (bash or zsh). If no
-`exit <n>` line with a number appears, the agent does not retry the command: it stops and tells you
-the shell is not bash or zsh and that the guide needs one of them.
-
-Instead of the suffix, a coding agent can pass `--report-exit`, which makes the engine print that
-line itself. `check`, `start` and `github` accept it, for
-example `python3 scripts/bootstrap.py check --json --report-exit`,
+Agent tools show a non-zero exit as a failure, and exit codes 1, 3 and 4 are normal outcomes (a stop
+at a step `start` does not perform, a preview waiting for your yes, a changed preview). So a coding
+agent that runs these commands itself can pass `--report-exit`, which makes the engine print the
+exit code as an `exit <n>` line itself. `check`, `start` and `github` accept it, for example
+`python3 scripts/bootstrap.py check --json --report-exit`,
 `python3 scripts/bootstrap.py check --report-exit`,
 `python3 scripts/bootstrap.py start --no-input --report-exit` and
 `python3 scripts/bootstrap.py github --report-exit`. With it, the command exits 0 whenever it
@@ -792,7 +785,8 @@ Without the option nothing changes. The meaning of the codes does not change eit
 agent passes the option on every engine command it runs and keeps it on the commands it shows
 you, so a command you run in a separate terminal also ends with an `exit <n>` line and exit
 status 0. An engine command that ends without an `exit` line did not finish normally: the agent
-shows the output and stops.
+shows the output and stops. Commands that are not engine commands (`git`, `gh`) get nothing added;
+the agent reads their result from the tool output.
 
 ### `--confirm`
 
@@ -1025,11 +1019,13 @@ command for your terminal. Interactive commands such as `gh auth login`, `gh aut
 `gh secret set` are never shown with `!`: they need a terminal of their own (for `gh secret set`,
 see [Board credentials](#board-credentials)). The `gh secret set` command comes from `check`, as
 the `board_credential` step's action, and the command to run after merging comes from the `merge`
-step's action; the agent shows them and never builds them itself. The commands the agent runs
-itself end with
-`; echo "exit $?"` (see [Terminal, `--no-input` and exit codes](#terminal---no-input-and-exit-codes)),
-and it never puts that on a command it shows you. After each command that can change state, it
-reads `check --json` again before it names the next step.
+step's action; the agent shows them and never builds them itself. The agent passes `--report-exit`
+on every `bootstrap.py` command it runs and keeps it on the commands it shows you (see
+[Terminal, `--no-input` and exit codes](#terminal---no-input-and-exit-codes)). It takes the
+constitution and roadmap calls from the `skill_call` of `check --json`, and runs only the commands in
+the report's `commands` (see [Commands fields](#commands-fields)) and the confirming command a
+preview prints. After each command that can change state, it reads `check --json` again before it
+names the next step.
 
 When bootstrap is complete, the agent starts its reply with `BOOTSTRAP IS COMPLETE`, as `start`
 does.

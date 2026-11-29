@@ -57,10 +57,10 @@ ACTION_MEMBER = re.compile(r"^action\.([a-z_]+)$")
 ACTION_MEMBERS = {"text", "command", "doc"}  # contracts/check-json.md, data-model.md
 FORMAT_VERSION = re.compile(r"format version (\d+)", re.I)
 CONFIRM_VALUE = re.compile(r"--confirm[ =]([^\s;]+)")
-# FR-019b: the one suffix a command the agent runs itself may carry, and nothing else after it
-EXIT_SUFFIX = '; echo "exit $?"'
-# a command may carry the suffix and nothing else: no chaining, expansion, redirection, comment or
-# grouping; the `<step-id>`, `<digest>`, `<tools>` placeholders are blanked before this is applied
+# FR-016: the shell suffix the engine's `--report-exit` replaced; the skill holds it no more
+OLD_EXIT_SUFFIX = '; echo "exit $?"'
+# nothing follows a command: no chaining, expansion, redirection, comment or grouping; the
+# `<step-id>`, `<digest>`, `<tools>` placeholders are blanked before this is applied
 SHELL_CONTROL = re.compile(r"[;&|$`<>()\\#]")
 PLACEHOLDER = re.compile(
     r"(?<=--agents )<tools>(?=\s|$)|(?<=--confirm[ =])<step-id>@<digest>(?=\s|$)"
@@ -252,20 +252,29 @@ def check_start_and_confirm(text, ids):
     return errors
 
 
-def check_exit_suffix(text):
-    """After a `python3 scripts/` command only the fixed `; echo "exit $?"` suffix is allowed
-    (FR-019b, research D20): any other `;`, `&&`, `|`, `$` or backtick chain is an error, and
-    so is a suffix that is not exactly the fixed one."""
+def check_command_tails(text):
+    """Nothing follows a `python3 scripts/` command (FR-016): the engine prints the exit line
+    itself under `--report-exit`, so the old `; echo "exit $?"` suffix is an error like any
+    other `;`, `&&`, `|`, `$` or backtick chain."""
+    return [f"command carries more than its own arguments: {m.group(0).strip()}"
+            for m in COMMAND.finditer(text)
+            if SHELL_CONTROL.search(PLACEHOLDER.sub("", m.group(0).strip()))]
+
+
+ENGINE_COMMAND = re.compile(r"python3 scripts/bootstrap\.py\s+(check|start)\b")
+REPORT_EXIT_PREFIX = {"check": "check --json --report-exit", "start": "start --no-input --report-exit"}
+
+
+def check_report_exit(text):
+    """Every `check` and `start` command in the skill carries `--report-exit` (FR-016, research
+    D10), where the engine prints it: after `check --json` and after `start --no-input`, so the
+    confirming command the guide copies has the same shape."""
     errors = []
     for match in COMMAND.finditer(text):
-        command = match.group(0).strip()
-        bang = bool(re.search(r"!\s*$", text[: match.start()]))  # the `!` form is outside the match
-        with_suffix = command.endswith(EXIT_SUFFIX)
-        base = command[: -len(EXIT_SUFFIX)] if with_suffix else command
-        if SHELL_CONTROL.search(PLACEHOLDER.sub("", base)):
-            errors.append(f"command carries more than the fixed exit suffix: {command}")
-        if with_suffix and ("--guided" in base or bang):
-            errors.append(f"command shown to the user carries the exit suffix: {command}")
+        command = " ".join(match.group(0).split())
+        found = ENGINE_COMMAND.match(command)
+        if found and f"bootstrap.py {REPORT_EXIT_PREFIX[found.group(1)]}" not in command:
+            errors.append(f"engine command without --report-exit in its place: {command}")
     return errors
 
 
@@ -295,17 +304,16 @@ def command_blocks(text):
 
 def check_fenced_command_lines(text):
     """COMMAND finds only the `python3 scripts/` part of a line, so in a fenced block that holds
-    one, every line must be a command (optionally with the `! ` prefix) that carries at most the
-    fixed suffix: a second line such as `rm -rf x` or `gh secret set X` is an error."""
+    one, every line must be a command (optionally with the `! ` prefix) that carries nothing
+    after it: a second line such as `rm -rf x` or `gh secret set X` is an error."""
     errors = []
     for block in command_blocks(text):
         if not any("python3 scripts/" in line for line in block):
             continue
         for line in block:
             line = re.sub(r"^!\s*", "", line)
-            base = line[: -len(EXIT_SUFFIX)] if line.endswith(EXIT_SUFFIX) else line
             if not line.startswith("python3 scripts/") or SHELL_CONTROL.search(
-                PLACEHOLDER.sub("", base)
+                PLACEHOLDER.sub("", line)
             ):
                 errors.append(f"line in a command block is not an accepted command: {line}")
     return errors
@@ -326,7 +334,8 @@ def check_all(text, doc_text=None, options=None):
         + check_names(text, names)
         + check_format_version(text)
         + check_start_and_confirm(text, names["ids"])
-        + check_exit_suffix(text)
+        + check_command_tails(text)
+        + check_report_exit(text)
         + check_no_wrapped_commands(text)
         + check_fenced_command_lines(text)
     )
@@ -360,10 +369,12 @@ class SkillReferenceTest(unittest.TestCase):
         self.assertNotIn("To use #", self.text)
         self.assertIn("`--guided`", self.text)
 
-    def test_skill_names_the_fixed_exit_suffix_and_runs_commands_with_it(self):
-        self.assertIn(f"`{EXIT_SUFFIX}`", self.text)
-        with_suffix = [c for c in COMMAND.findall(self.text) if c.strip().endswith(EXIT_SUFFIX)]
-        self.assertTrue(with_suffix, "no command in the skill carries the fixed suffix")
+    def test_skill_passes_report_exit_and_holds_no_exit_suffix(self):
+        self.assertIn("`--report-exit`", self.text)
+        self.assertNotIn(OLD_EXIT_SUFFIX, self.text)
+        with_flag = [c for c in COMMAND.findall(self.text) if "--report-exit" in c]
+        self.assertTrue(with_flag, "no command in the skill carries --report-exit")
+        self.assertEqual([], check_report_exit(self.text))
 
     def test_skill_does_not_copy_the_engines_command_into_the_preview(self):
         # second guide-me pilot (D18): the copy stops before "To do it, run:"
@@ -430,49 +441,76 @@ class GuardTest(unittest.TestCase):
 
     def test_review_notes_flag_is_accepted_on_the_confirming_command(self):
         # research D21: the notes flag goes to the pull_request preview and the confirming command
-        command = ("python3 scripts/bootstrap.py start --no-input --confirm "
+        command = ("python3 scripts/bootstrap.py start --no-input --report-exit --confirm "
                    "<step-id>@<digest> --review-notes --guided")
         for text in (self.broken(f"`{command}`"), self.broken(f"```text\n! {command}\n```"),
-                     self.broken("`python3 scripts/bootstrap.py start --no-input --review-notes`")):
+                     self.broken("`python3 scripts/bootstrap.py start --no-input --report-exit "
+                                 "--review-notes`")):
             self.assertEqual([], check_commands(text, self.options))
-            self.assertEqual([], check_exit_suffix(text))
+            self.assertEqual([], check_command_tails(text))
+            self.assertEqual([], check_report_exit(text))
             self.assertEqual([], check_start_and_confirm(text, self.names["ids"]))
             self.assertEqual([], check_fenced_command_lines(text))
         self.assertEqual([], check_flags(self.broken("`--review-notes`"), self.options))
 
-    def test_exit_suffix_is_the_only_thing_allowed_after_a_command(self):
-        self.assertEqual([], check_exit_suffix(self.text))
-        for good in (f"`python3 scripts/bootstrap.py check --json{EXIT_SUFFIX}`",
-                     f"`python3 scripts/bootstrap.py start --no-input --confirm "
-                     f"<step-id>@<digest>{EXIT_SUFFIX}`"):
-            self.assertEqual([], check_exit_suffix(self.broken(good)), good)
+    def test_engine_commands_carry_report_exit_where_the_engine_prints_it(self):
+        # FR-016, research D10: `--report-exit` replaces the shell suffix on every engine command
+        self.assertEqual([], check_report_exit(self.text))
+        for good in ("python3 scripts/bootstrap.py check --json --report-exit",
+                     "python3 scripts/bootstrap.py start --no-input --report-exit",
+                     "python3 scripts/bootstrap.py start --no-input --report-exit --agents <tools>",
+                     "python3 scripts/bootstrap.py start --no-input --report-exit --confirm "
+                     "<step-id>@<digest> --guided"):
+            self.assertEqual([], check_report_exit(self.broken(f"`{good}`")), good)
+            self.assertEqual([], check_report_exit(self.broken(f"```text\n! {good}\n```")), good)
+        for bad in ("python3 scripts/bootstrap.py check --json",
+                    "python3 scripts/bootstrap.py start --no-input",
+                    "python3 scripts/bootstrap.py start --no-input --agents <tools>",
+                    "python3 scripts/bootstrap.py start --no-input --confirm <step-id>@<digest>",
+                    # not where the engine prints it in the confirming command
+                    "python3 scripts/bootstrap.py start --no-input --confirm <step-id>@<digest> "
+                    "--report-exit",
+                    "python3 scripts/bootstrap.py check --report-exit --json"):
+            self.assertTrue(check_report_exit(self.broken(f"`{bad}`")), bad)
+            self.assertTrue(check_report_exit(self.broken(f"```text\n{bad}\n```")), bad)
+            self.assertTrue(check_all(self.broken(f"`{bad}`"), self.doc, self.options), bad)
+        # dropping the flag from one command of the skill is caught
+        dropped = self.text.replace("check --json --report-exit", "check --json", 1)
+        self.assertNotEqual(dropped, self.text)
+        self.assertTrue(check_report_exit(dropped))
+
+    def test_nothing_is_allowed_after_a_command(self):
+        self.assertEqual([], check_command_tails(self.text))
+        for good in ("`python3 scripts/bootstrap.py check --json --report-exit`",
+                     "`python3 scripts/bootstrap.py start --no-input --report-exit --confirm "
+                     "<step-id>@<digest>`"):
+            self.assertEqual([], check_command_tails(self.broken(good)), good)
             self.assertEqual([], check_start_and_confirm(self.broken(good), self.names["ids"]))
-        for bad in ('; echo done', '; echo "exit"', '; echo "exit $?" ; true', '&& echo "exit $?"',
-                    '; echo "exit $?"; echo again', '| cat', '; echo "$TOKEN"', '; echo `date`'):
-            text = self.broken(f"`python3 scripts/bootstrap.py check --json{bad}`")
-            self.assertTrue(check_exit_suffix(text), bad)
+        # the old suffix is an error like any other chain
+        for bad in (OLD_EXIT_SUFFIX, '; echo done', '; echo "exit"', '; echo "exit $?" ; true',
+                    '&& echo "exit $?"', '| cat', '; echo "$TOKEN"', '; echo `date`'):
+            text = self.broken(f"`python3 scripts/bootstrap.py check --json --report-exit{bad}`")
+            self.assertTrue(check_command_tails(text), bad)
         # redirection, comments, grouping and escapes are not allowed either
         for bad in (" > /tmp/x", " 2> /tmp/x", " < /dev/null", " # note", " (x)", " \\x",
-                    f" > /tmp/x{EXIT_SUFFIX}"):
-            text = self.broken(f"`python3 scripts/bootstrap.py check --json{bad}`")
-            self.assertTrue(check_exit_suffix(text), bad)
+                    f" > /tmp/x{OLD_EXIT_SUFFIX}"):
+            text = self.broken(f"`python3 scripts/bootstrap.py check --json --report-exit{bad}`")
+            self.assertTrue(check_command_tails(text), bad)
         # only the skill's own placeholders are blanked, as a whole argument or confirm part
         for bad in (" <in> out", " <a>/tmp/x", " --agents <tools>/tmp/x", " <tools>x",
                     " --confirm <step-id>@<digest>/x", " <tools> out", " <digest> out",
                     " @<digest> out", " =<tools> x", " <step-id>@<step-id> x",
                     " --confirm <step-id>@<digest> <tools>"):
-            text = self.broken(f"`python3 scripts/bootstrap.py start --no-input{bad}`")
-            self.assertTrue(check_exit_suffix(text), bad)
-        # a command shown to the user (`--guided`, or the `!` form) never carries the suffix
-        for bad in (f"python3 scripts/bootstrap.py start --no-input --confirm "
-                    f"<step-id>@<digest> --guided{EXIT_SUFFIX}",
-                    f"! python3 scripts/bootstrap.py check --json{EXIT_SUFFIX}",
-                    f"!python3 scripts/bootstrap.py check --json{EXIT_SUFFIX}",
-                    f"!  python3 scripts/bootstrap.py check --json{EXIT_SUFFIX}"):
-            self.assertTrue(check_exit_suffix(self.broken(f"`{bad}`")), bad)
-            self.assertTrue(check_exit_suffix(self.broken(f"```text\n{bad}\n```")), bad)
-        # the combined check sees a bad suffix, so dropping it from check_all would fail here
-        broken = self.broken("`python3 scripts/bootstrap.py check --json; echo done`")
+            text = self.broken(f"`python3 scripts/bootstrap.py start --no-input --report-exit{bad}`")
+            self.assertTrue(check_command_tails(text), bad)
+        # the old suffix is an error on a command shown to the user (`--guided`, the `!` form) too
+        for bad in (f"python3 scripts/bootstrap.py start --no-input --report-exit --confirm "
+                    f"<step-id>@<digest> --guided{OLD_EXIT_SUFFIX}",
+                    f"! python3 scripts/bootstrap.py check --json --report-exit{OLD_EXIT_SUFFIX}"):
+            self.assertTrue(check_command_tails(self.broken(f"`{bad}`")), bad)
+            self.assertTrue(check_command_tails(self.broken(f"```text\n{bad}\n```")), bad)
+        # the combined check sees a bad tail, so dropping it from check_all would fail here
+        broken = self.broken("`python3 scripts/bootstrap.py check --json --report-exit; echo done`")
         self.assertTrue(check_all(broken, self.doc, self.options))
         # a command span wrapped over two lines is cut short by COMMAND, so it is rejected
         self.assertEqual([], check_no_wrapped_commands(self.text))
@@ -482,24 +520,25 @@ class GuardTest(unittest.TestCase):
         # every line of a block that holds a command is checked, not only the command itself
         self.assertEqual([], check_fenced_command_lines(self.text))
         self.assertTrue(command_blocks(self.text), "no fenced block found")
+        command = "python3 scripts/bootstrap.py check --json --report-exit"
         for extra in ("rm -rf x", "gh secret set X --body y", "echo hi; rm x",
-                      "python3 scripts/bootstrap.py check --json && rm x"):
+                      f"{command} && rm x"):
             for prefix in ("", "> "):
-                block = (f"{prefix}```text\n{prefix}! python3 scripts/bootstrap.py check --json\n"
-                         f"{prefix}{extra}\n{prefix}```")
+                block = (f"{prefix}```text\n{prefix}! {command}\n{prefix}{extra}\n{prefix}```")
                 self.assertTrue(check_fenced_command_lines(self.broken(block)), (prefix, extra))
                 self.assertTrue(check_all(self.broken(block), self.doc, self.options))
         # a tilde fence (three or more) and a longer backtick fence are blocks too
         for fence in ("~~~", "~~~~", "````"):
-            block = (f"{fence}text\npython3 scripts/bootstrap.py check --json\nrm -rf x\n{fence}")
+            block = f"{fence}text\n{command}\nrm -rf x\n{fence}"
             self.assertTrue(check_fenced_command_lines(self.broken(block)), fence)
         # a block without a command is not a command block (the completion summary layout)
         self.assertEqual([], check_fenced_command_lines(self.broken("```text\nrm x\n```")))
-        # a suffix on its own line in a block is still checked
-        text = self.broken('```text\npython3 scripts/bootstrap.py check --json; rm -rf x\n```')
-        self.assertTrue(check_exit_suffix(text))
-        # the digest of a --confirm value is still checked when the suffix follows it
-        bad = f"`python3 scripts/bootstrap.py start --no-input --confirm x@abc{EXIT_SUFFIX}`"
+        # a tail on its own line in a block is still checked
+        text = self.broken(f"```text\n{command}; rm -rf x\n```")
+        self.assertTrue(check_command_tails(text))
+        self.assertTrue(check_fenced_command_lines(text))
+        # the digest of a --confirm value is still checked
+        bad = "`python3 scripts/bootstrap.py start --no-input --report-exit --confirm x@abc`"
         self.assertTrue(check_start_and_confirm(self.broken(bad), self.names["ids"]))
 
     def test_doc_anchor_extraction_ignores_code_comments(self):
