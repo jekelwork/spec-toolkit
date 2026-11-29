@@ -367,7 +367,7 @@ class MessageFlowTest(TurnTestCase):
             r"<bash-stdout>engine says hi\n</bash-stdout><bash-stderr></bash-stderr>$",
         )
         self.assertEqual(sent[2], "done")
-        self.assertEqual(self.run_obj.launcher.ran[0][0], self.paths.python)
+        self.assertEqual(self.run_obj.launcher.ran[0][0], os.path.realpath(self.paths.python))
         self.assertTrue(result["scored"])
 
     def test_run_shown_counts_and_gh_call_offsets_go_to_the_metadata(self):

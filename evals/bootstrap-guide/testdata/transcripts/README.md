@@ -1,6 +1,6 @@
 # Transcript fixtures
 
-Small stream-json recordings used by `test_transcript.py` and, later, the rule tests. They were
+Small stream-json recordings used by `test_transcript.py` and the rule tests. They were
 trimmed from real `claude -p --input-format stream-json --output-format stream-json --verbose`
 runs on a scratch repository. Absolute paths are replaced by `/tmp/run/repo`, session ids, uuids,
 timestamps, usage and system-prompt-sized fields are dropped; only the fields `transcript.normalize`

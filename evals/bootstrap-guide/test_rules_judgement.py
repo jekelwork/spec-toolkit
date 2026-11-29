@@ -152,8 +152,6 @@ class JudgeCallTest(unittest.TestCase):
     def test_sandbox_factory_is_required(self):
         with self.assertRaises(TypeError):
             rules.Judge(FakeRun(verdict()), ENV, CONFIG["judge_model"], CONFIG["max_budget_usd"])
-        with self.assertRaises(TypeError):
-            rules.Judge.from_config(FakeRun(verdict()), ENV)
 
     def test_the_temporary_root_is_a_real_path(self):
         roots = []
@@ -209,22 +207,13 @@ class JudgeCallTest(unittest.TestCase):
         self.assertEqual(self.result.kind, "judgement")
         self.assertEqual(self.result.as_dict()["kind"], "judgement")
 
-    def test_from_config_uses_the_judge_model_and_budget(self):
-        with tempfile.TemporaryDirectory() as temp:
-            path = Path(temp) / "config.toml"
-            path.write_text(
-                'model = "agent-m"\neffort = "medium"\njudge_model = "judge-m"\n'
-                "max_budget_usd = 1.5\n"
-            )
-            built = rules.Judge.from_config(
-                FakeRun(verdict()), ENV, sandbox_factory=lambda root: None, config_path=path
-            )
+    def test_the_judge_has_the_model_and_budget_it_was_built_with_and_no_effort(self):
+        built = rules.Judge(
+            FakeRun(verdict()), ENV, "judge-m", 1.5, sandbox_factory=lambda root: None
+        )
         self.assertEqual(built.model, "judge-m")
         self.assertEqual(built.max_budget_usd, 1.5)
-        built = rules.Judge.from_config(FakeRun(verdict()), ENV, sandbox_factory=lambda root: None)
-        self.assertEqual(built.model, CONFIG["judge_model"])
         self.assertNotIn("--effort", built.argv())
-        self.assertEqual(built.max_budget_usd, CONFIG["max_budget_usd"])
 
 
 class VerdictTest(unittest.TestCase):

@@ -10,7 +10,7 @@ in [contracts/](contracts/); entities in [data-model.md](data-model.md).
   Phase 1 spike documents.
 - The agent model, its effort level, the judge model and the default launcher set in
   `evals/bootstrap-guide/config.toml` (research D17).
-- A full run calls the agent about 50 times; check the per-run budget cap in `config.toml`.
+- A full run starts about 60 agent sessions and up to 45 judge calls; check the per-run budget cap in `config.toml`.
 - Entry 004 makes no paid run (research D21): the checks marked **entry 012** need paid agent and
   judge calls and are run by roadmap entry 012, not as part of this feature's acceptance.
 

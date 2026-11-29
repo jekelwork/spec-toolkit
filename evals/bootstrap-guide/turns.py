@@ -487,6 +487,7 @@ def execute_run(
             fixture_dir,
             source_repo=source_repo,
             toolkit_ref=toolkit_ref,
+            python=getattr(launcher, "python", None),  # the interpreter the launcher reports
             agents=scenario.agents,  # saved at build time (research D20)
             launcher=launcher,
         )

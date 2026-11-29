@@ -1,4 +1,4 @@
-"""Launcher interface with the devvm and local launchers that start the agent.
+"""Launcher interface with the local launcher that starts the agent.
 
 A launcher has three methods (research D4a): `prepare()` once per evaluation, `start(run_dir,
 argv, env)` once per run (returns a process with streamed text stdin and stdout) and `close()` at
@@ -499,17 +499,6 @@ class LocalLauncher:
         prefixes = [python.resolve().parent.parent]
         if python.resolve() == Path(sys.executable).resolve():
             prefixes.append(Path(sys.base_prefix).resolve())
-        else:
-            # An injected venv interpreter: its pyvenv.cfg names the interpreter it was made from.
-            try:
-                cfg = python.parent.parent / "pyvenv.cfg"
-                lines = cfg.read_text(encoding="utf-8").splitlines()
-            except OSError:
-                lines = []
-            for line in lines:
-                key, _, value = line.partition("=")
-                if key.strip() == "home" and value.strip():
-                    prefixes.append(Path(value.strip()).resolve().parent)
         result = []
         for prefix in prefixes:
             if prefix.is_relative_to(home) and str(prefix) not in result:

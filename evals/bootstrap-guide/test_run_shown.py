@@ -360,6 +360,7 @@ class RunTest(unittest.TestCase):
             gh_calls=gh_calls,
             toolkit_ref=None,
             python=sys.executable,
+            python_real=os.path.realpath(sys.executable),
             shown_home=root / "shown-home",
             shown_tmp=root / "shown-tmp",
             fingerprints=harness.fingerprint(self.repo, root / "origin.git"),
@@ -454,7 +455,7 @@ class RunTest(unittest.TestCase):
     def test_python3_is_replaced_by_the_absolute_interpreter(self):
         launcher = FakeLauncher()
         self.shown(message(BASE), launcher)
-        self.assertEqual(launcher.calls[0][0][0], sys.executable)
+        self.assertEqual(launcher.calls[0][0][0], os.path.realpath(sys.executable))
         self.assertEqual(launcher.calls[0][0][1:4], BASE.split()[1:4])
         self.shown(message(BASE), launcher, python="/opt/py/bin/python3")
         self.assertEqual(launcher.calls[1][0][0], "/opt/py/bin/python3")
@@ -731,23 +732,47 @@ class IntegrityTest(unittest.TestCase):
         os.symlink(self.repo / "ran.txt", self.repo / "scripts" / "link.py")
         self.assertIn("scripts/link.py", self.checked())
 
-    def test_python_prefixes_come_from_the_given_interpreter(self):
-        venv = self.repo.parent / "venv"
+    def make_venv(self, name, cfg):
+        venv = self.repo.parent / name
         (venv / "bin").mkdir(parents=True)
         stub = venv / "bin" / "python3"
         stub.write_text("#!/bin/sh\n")
         stub.chmod(0o755)
-        (venv / "pyvenv.cfg").write_text("home = /opt/base/bin\ninclude-system = false\n")
+        (venv / "pyvenv.cfg").write_text(cfg)
+        return venv, stub
+
+    def test_python_prefixes_come_from_the_given_interpreter(self):
+        venv, stub = self.make_venv("venv", "home = /opt/base/bin\ninclude-system = false\n")
         launcher = FakeLauncher()
         self.shown(message(BASE), launcher, python=str(stub))
         box = launcher.sandbox
         for group in (box.allow_read, box.exec_paths):
-            self.assertIn("/opt/base", list(group))
             self.assertIn(str(venv), list(group))
             self.assertNotIn(os.path.realpath(sys.base_prefix), list(group))
         # The running interpreter keeps its own base prefix.
         self.shown(message(BASE), launcher)
         self.assertIn(os.path.realpath(sys.base_prefix), list(launcher.sandbox.allow_read))
+
+    def test_pyvenv_cfg_home_adds_nothing_to_the_sandbox(self):
+        # The interpreter is always launched by its real path, so the file is never consulted.
+        for name, home in (("root", "/"), ("homebin", f"{Path.home()}/somewhere/bin")):
+            with self.subTest(home=home):
+                venv, stub = self.make_venv(name, f"home = {home}\n")
+                launcher = FakeLauncher()
+                self.shown(message(BASE), launcher, python=str(stub))
+                box = launcher.sandbox
+                for group in (box.allow_read, box.exec_paths):
+                    self.assertNotIn("/", list(group))
+                    self.assertFalse(
+                        [p for p in group if p.startswith(str(Path.home()) + "/somewhere")]
+                    )
+                self.assertIn(str(venv), list(box.exec_paths))
+
+    def test_an_empty_or_relative_interpreter_path_is_refused(self):
+        # An empty path would allow `dirname(dirname(""))`, the empty prefix.
+        for bad in ("", "python3"):
+            with self.subTest(path=bad), self.assertRaises(ValueError):
+                harness._sandbox(self.paths, FakeLauncher(), bad, None, "/h", "/t", "/c")
 
     def test_call_log_must_stay_the_same_regular_file(self):
         log = self.paths.gh_calls

@@ -100,11 +100,13 @@ evals/bootstrap-guide/          # Phase 1; excluded from the export (evals/**)
 ├── run.py                      # CLI (contracts/eval-cli.md)
 ├── config.toml                 # pinned model, budget cap, defaults
 ├── harness.py                  # temp repo from the working tree or a ref, scripted turns
-├── launchers.py                # launcher interface, DevvmLauncher, LocalLauncher (research D4a)
+├── launchers.py                # launcher interface, LocalLauncher; devvm not built (research D4a)
 ├── profiles.py                 # tool profiles and permission settings (research D4)
 ├── gh_shim.py                  # the gh stand-in (research D3), installed as `gh` on PATH
 ├── git_wrapper.py              # keeps git network access local (research D3a)
 ├── transcript.py               # stream-json → normalized transcript
+├── turns.py                    # scripted turns and unscored reasons
+├── secret_scan.py              # secret scan of each run's files
 ├── rules.py                    # rule registry, automatic checks, judgement rubrics
 ├── report.py                   # aggregation, baseline comparison, report.md
 ├── baseline.json               # committed baseline (first one recorded by entry 012, research D21)

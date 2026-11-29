@@ -2262,14 +2262,23 @@ class JudgeCredentialPreflightTest(Fixture):
         super().setUp()
         self.sandbox_checks = 0
         self.sandbox_error = None
+        self.python_checks = 0
+        self.python_error = None
 
     def sandbox_check(self):
         self.sandbox_checks += 1
         if self.sandbox_error is not None:
             raise self.sandbox_error
 
+    def python_check(self, launcher, repo_root=None):
+        self.python_checks += 1
+        self.python_check_root = repo_root
+        if self.python_error is not None:
+            raise self.python_error
+
     def go(self, *args, **overrides):
         overrides.setdefault("sandbox_check", self.sandbox_check)
+        overrides.setdefault("python_check", self.python_check)
         return super().go(*args, **overrides)
 
     def factory_with(self, reply):
@@ -2415,9 +2424,58 @@ class JudgeCredentialPreflightTest(Fixture):
         self.assertEqual(self.go("--scenario", "alpha", "--runs", "1"), 0, self.err)
         self.assertEqual(self.sandbox_checks, 1)
 
+    def test_an_interpreter_the_sandbox_cannot_start_stops_before_any_paid_call(self):
+        self.add_run_shown((JUDGE,))
+        self.python_error = RuntimeError("python3 cannot start in the sandbox\nsecond line")
+        self.assert_exit2(self.go("--scenario", "alpha"), "python3 cannot start")
+        self.assertEqual(self.launchers[0].judge_calls, [])
+
+    def test_the_interpreter_check_runs_once_with_a_run_shown_turn_only(self):
+        self.add_run_shown((AUTO,))
+        self.assertEqual(self.go("--scenario", "alpha", "--runs", "1"), 0, self.err)
+        self.assertEqual(self.python_checks, 1)
+
+    def test_the_interpreter_check_builds_from_the_run_s_repository(self):
+        self.add_run_shown((AUTO,))
+        self.assertEqual(self.go("--scenario", "alpha", "--runs", "1"), 0, self.err)
+        self.assertEqual(self.python_check_root, self.repo)
+
+    def test_a_scenario_with_agents_runs_the_interpreter_check_once(self):
+        # The `agents` build step runs the engine under the same sandbox as a shown command.
+        self.add_scenario("alpha", (AUTO,), extra='agents = "claude"')
+        self.assertEqual(self.go("--scenario", "alpha", "--runs", "1"), 0, self.err)
+        self.assertEqual(self.python_checks, 1)
+        self.assertEqual(self.sandbox_checks, 1)
+
+    def test_no_interpreter_check_without_a_run_shown_turn(self):
+        self.assertEqual(self.go("--runs", "1"), 0, self.err)
+        self.assertEqual(self.python_checks, 0)
+
     def test_no_sandbox_check_without_a_run_shown_turn(self):
         self.assertEqual(self.go("--runs", "1"), 0, self.err)
         self.assertEqual(self.sandbox_checks, 0)
+
+
+class DocumentedOptionsTest(unittest.TestCase):
+    """The README's Options table and `run.parse_args` list the same options."""
+
+    def documented(self):
+        text = (EVALS_DIR / "README.md").read_text(encoding="utf-8")
+        table = text.split("| Option", 1)[1].split("\n\n", 1)[0]
+        return set(re.findall(r"^\| `(--[a-z-]+)", table, re.MULTILINE))
+
+    def implemented(self):
+        out = io.StringIO()
+        with mock.patch.object(sys, "stdout", out), self.assertRaises(SystemExit):
+            run.parse_args(["--help"])
+        return set(re.findall(r"^\s+(--[a-z-]+)", out.getvalue(), re.MULTILINE))
+
+    def test_every_documented_option_exists_and_every_option_is_documented(self):
+        documented, implemented = self.documented(), self.implemented()
+        self.assertIn("--scenario", documented)
+        self.assertIn("--scenario", implemented)
+        self.assertEqual(documented - implemented, set(), "documented but not implemented")
+        self.assertEqual(implemented - documented, set(), "implemented but not documented")
 
 
 FAKE_TOKEN = "oauth-" + "placeholder"

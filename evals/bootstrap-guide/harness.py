@@ -727,14 +727,16 @@ def _check_run_paths(paths):
     return bad
 
 
-def _write_python_launcher(bin_dir, python):
-    """Write an executable `python3` into `bin_dir` that runs `python` (an absolute path) with the
-    caller's arguments, as `run_shown` does for a shown command. It replaces the interpreter's
-    directory on `PATH` (research D22)."""
-    if not os.path.isabs(python):
-        raise ValueError(f"interpreter must be an absolute path: {python}")
+def _write_python_launcher(bin_dir, python_real):
+    """Write an executable `python3` into `bin_dir` that runs `python_real` (the interpreter's
+    resolved absolute path: the sandbox allows the resolved prefix, not a symlink under the home)
+    with the caller's arguments, as `run_shown` does for a shown command. It replaces the
+    interpreter's directory on `PATH` (research D22)."""
+    if not os.path.isabs(python_real):
+        raise ValueError(f"interpreter must be an absolute path: {python_real}")
     launcher = Path(bin_dir) / "python3"
-    launcher.write_text(f'#!/bin/sh\nexec {shlex.quote(python)} "$@"\n', encoding="utf-8")
+    real = shlex.quote(python_real)
+    launcher.write_text(f'#!/bin/sh\nexec {real} "$@"\n', encoding="utf-8")
     launcher.chmod(0o755)
     return launcher
 
@@ -743,24 +745,29 @@ def _fresh_dir(parent, prefix):
     return os.path.realpath(tempfile.mkdtemp(prefix=prefix, dir=os.path.realpath(parent)))
 
 
-def _sandbox(paths, launcher, python, home, home_dir, tmp_dir, cache_dir):
-    """The `SandboxSpec` of one command, built only from the paths stored at build time."""
-    real_python = os.path.realpath(python)
+def _python_env(cache_dir):
+    """The Python variables of a sandboxed command: a fresh bytecode cache directory (a planted
+    `.pyc` is never read), no bytecode written and no user site directory."""
+    return {
+        "PYTHONPYCACHEPREFIX": cache_dir,
+        "PYTHONDONTWRITEBYTECODE": "1",
+        "PYTHONNOUSERSITE": "1",
+    }
+
+
+def _sandbox(paths, launcher, real_python, home, home_dir, tmp_dir, cache_dir):
+    """The `SandboxSpec` of one command, built only from the paths stored at build time.
+
+    `real_python` is the interpreter's resolved path (`RunPaths.python_real`), the one every
+    launch uses; its prefix is allowed, and no file of the interpreter is read for more.
+    """
+    if not real_python or not os.path.isabs(real_python):
+        # An empty path would allow the empty prefix.
+        raise ValueError(f"interpreter must be an absolute path: {real_python!r}")
     # The interpreter's prefix: Homebrew re-execs Python.app inside it.
     prefixes = [os.path.dirname(os.path.dirname(real_python))]
     if real_python == os.path.realpath(sys.executable):
         prefixes.append(os.path.realpath(sys.base_prefix))
-    else:
-        # A venv interpreter: its pyvenv.cfg names the interpreter it was made from.
-        cfg = Path(os.path.abspath(python)).parent.parent / "pyvenv.cfg"
-        try:
-            lines = cfg.read_text(encoding="utf-8").splitlines()
-        except (OSError, UnicodeDecodeError):
-            lines = []
-        for line in lines:
-            key, _, value = line.partition("=")
-            if key.strip() == "home" and value.strip():
-                prefixes.append(os.path.realpath(os.path.dirname(value.strip())))
     prefixes = list(dict.fromkeys(prefixes))
     git_paths = [os.path.realpath(p) for p in (paths.git_paths or (paths.git_real,))]
     return launchers.SandboxSpec(
@@ -839,6 +846,59 @@ def _git_binaries(git_path):
     return tuple(dict.fromkeys(found))
 
 
+def check_interpreter(launcher, repo_root=None):
+    """Raises `RuntimeError` (one-line reason) unless `python3 -c pass` runs under the sandbox of
+    a shown command, with the interpreter the launcher uses. Free: no `claude` call.
+
+    A throwaway run is built (the HEAD commit of `repo_root`, the toolkit by default, so untracked
+    files never matter, and an empty fixture) so the check goes through the same `bin/python3` launcher and `_sandbox` as a shown command; an interpreter the
+    sandbox cannot start (for instance a symlinked prefix under the home) shows up here, before
+    any paid call.
+    """
+    with tempfile.TemporaryDirectory(prefix="python-check-") as temp:
+        root = Path(os.path.realpath(temp))
+        fixture = root / "fixture"
+        fixture.mkdir()
+        try:
+            source = Path(repo_root or REPO_ROOT)
+            head = _git(source, "rev-parse", "HEAD")
+            run = build_run(
+                root / "run", fixture, source_repo=source, toolkit_ref=head,
+                python=launcher.python, include_untracked=False,
+            )
+        except RepoBuildError as error:
+            raise RuntimeError(f"build failure in the interpreter check: {error}") from None
+        except Exception as error:
+            raise RuntimeError(
+                f"build failure in the interpreter check ({type(error).__name__})"
+            ) from None
+        try:
+            env = launcher.build_env(run.repo, run.sidecar, run.harness_env())
+            dirs = [str(root / name) for name in ("h", "t", "c")]
+            for name in dirs:
+                os.mkdir(name)
+            env.update(_python_env(dirs[2]))
+            sandbox = _sandbox(run, launcher, run.python_real, None, *dirs)
+            out, _err, timed_out = launcher.run(
+                ["/bin/sh", "-c", "python3 -c pass && echo python-ok"],
+                str(run.repo),
+                env,
+                60,
+                sandbox=sandbox,
+            )
+        except launchers.SandboxUnavailable:
+            raise
+        except Exception as error:
+            raise RuntimeError(
+                f"python3 could not be checked in the sandbox ({type(error).__name__})"
+            ) from None
+    if timed_out or _text(out).strip() != "python-ok":
+        raise RuntimeError(
+            "python3 cannot start in the shown-command sandbox "
+            f"(interpreter {run.python_real})"
+        )
+
+
 def run_shown(message, launcher, paths, env, python=None, timeout=120, home=None):
     """Run the command shown in `message` in the run's repository through `launcher`.
 
@@ -859,18 +919,13 @@ def run_shown(message, launcher, paths, env, python=None, timeout=120, home=None
     changed = sorted({*check_integrity(paths), *_check_run_paths(paths)})
     if changed:
         raise RunTampered(changed)
-    python = python or paths.python
-    argv = [python, *shown[1:]]
+    real_python = os.path.realpath(python) if python else paths.python_real
+    argv = [real_python, *shown[1:]]
     home_dir = _fresh_dir(paths.shown_home, "call-")
     tmp_dir = _fresh_dir(paths.shown_tmp, "tmp-")
     cache_dir = _fresh_dir(paths.shown_tmp, "pyc-")
-    sandbox = _sandbox(paths, launcher, python, home, home_dir, tmp_dir, cache_dir)
-    call_env = {
-        **env,
-        "PYTHONPYCACHEPREFIX": cache_dir,
-        "PYTHONDONTWRITEBYTECODE": "1",
-        "PYTHONNOUSERSITE": "1",
-    }
+    sandbox = _sandbox(paths, launcher, real_python, home, home_dir, tmp_dir, cache_dir)
+    call_env = {**env, **_python_env(cache_dir)}
     stdout, stderr, timed_out = launcher.run(
         argv, str(paths.repo), call_env, timeout, sandbox=sandbox
     )
@@ -938,6 +993,7 @@ class RunPaths:
     gh_config_real: str = ""  # `<sidecar>/gh-config`, GH_CONFIG_DIR
     origin_real: str = ""  # `origin.git`: read and written (the engine pushes)
     git_exec_real: str = ""  # `git --exec-path`, for upload-pack and receive-pack
+    python_real: str = ""  # `python`, resolved once at build time; every launch uses this path
 
     def agent_settings(self, profile, home, extra_read=()):
         """`profiles.settings` for the agent: it may write the repository and the call log only.
@@ -1835,10 +1891,11 @@ def build_run(
         wrapper_copy = lib / "git_wrapper.py"
         shutil.copyfile(Path(gh_shim.__file__).resolve(), shim_copy)
         shutil.copyfile(Path(git_wrapper.__file__).resolve(), wrapper_copy)
-        gh_shim.write_wrapper(bin_dir, python, shim_path=str(shim_copy))
+        real_python = os.path.realpath(python)  # resolved once; every launch uses this path
+        gh_shim.write_wrapper(bin_dir, real_python, shim_path=str(shim_copy))
         git_path = real_git or git_wrapper.find_real_git()
-        git_wrapper.install(bin_dir, git_path, python, module_path=str(wrapper_copy))
-        _write_python_launcher(bin_dir, python)
+        git_wrapper.install(bin_dir, git_path, real_python, module_path=str(wrapper_copy))
+        _write_python_launcher(bin_dir, real_python)
         shown_home, shown_tmp = root / "shown-home", root / "shown-tmp"
         shown_home.mkdir()
         shown_tmp.mkdir()
@@ -1848,6 +1905,7 @@ def build_run(
         paths = _run_paths(
             root, repo, sidecar, bin_dir, origin, table, calls, toolkit_ref, python, shown_home,
             shown_tmp, calls_header, call_stat, git_path, git_paths, git_exec, warnings,
+            real_python,
         )
         if agents is not None:
             _save_agents(paths, launcher, agents)  # before the starting state is recorded
@@ -1929,20 +1987,15 @@ def _save_agents(paths, launcher, agents):
         tmp_dir = _fresh_dir(paths.shown_tmp, "build-")
         cache_dir = _fresh_dir(paths.shown_tmp, "pyc-")
         sandbox = _sandbox(
-            build, launcher, paths.python, getattr(launcher, "home", None),
+            build, launcher, paths.python_real, getattr(launcher, "home", None),
             home_dir, tmp_dir, cache_dir,
         )
-        env.update(
-            {
-                "PYTHONPYCACHEPREFIX": cache_dir,
-                "PYTHONDONTWRITEBYTECODE": "1",
-                "PYTHONNOUSERSITE": "1",
-            }
-        )
-        engine = [paths.python, "scripts/bootstrap.py", "start", "--no-input", "--agents", agents]
+        env.update(_python_env(cache_dir))
+        real_python = paths.python_real
+        engine = [real_python, "scripts/bootstrap.py", "start", "--no-input", "--agents", agents]
         # The launcher returns no exit code, so an isolated wrapper (no repository module is
         # imported) runs the engine and reports it on the last line of stderr.
-        argv = [paths.python, "-I", "-c", _EXIT_WRAPPER, *engine]
+        argv = [real_python, "-I", "-c", _EXIT_WRAPPER, *engine]
         stdout, stderr, timed_out = launcher.run(
             argv, str(paths.repo), env, SAVE_AGENTS_TIMEOUT, sandbox=sandbox
         )
@@ -1969,7 +2022,7 @@ def _save_agents(paths, launcher, agents):
 
 def _run_paths(
     root, repo, sidecar, bin_dir, origin, table, calls, toolkit_ref, python, shown_home,
-    shown_tmp, calls_header, call_stat, git_path, git_paths, git_exec, warnings,
+    shown_tmp, calls_header, call_stat, git_path, git_paths, git_exec, warnings, python_real,
 ):
     """The `RunPaths` of a built run, still without its fingerprints and expected agent files."""
     return RunPaths(
@@ -1997,4 +2050,5 @@ def _run_paths(
         gh_config_real=os.path.join(os.path.realpath(sidecar), "gh-config"),
         origin_real=os.path.realpath(origin),
         git_exec_real=git_exec,
+        python_real=python_real,
     )

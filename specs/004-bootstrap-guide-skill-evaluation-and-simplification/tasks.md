@@ -5,7 +5,7 @@ description: "Task list for Bootstrap-guide skill evaluation and simplification"
 # Tasks: Bootstrap-guide skill evaluation and simplification
 
 **Input**: Design documents from `specs/004-bootstrap-guide-skill-evaluation-and-simplification/`
-(plan.md, spec.md, research.md D1–D14, data-model.md, contracts/eval-cli.md,
+(plan.md, spec.md, research.md D1–D22, data-model.md, contracts/eval-cli.md,
 contracts/eval-report.md, contracts/check-json-changes.md, contracts/start-cli-changes.md,
 quickstart.md QS-1–QS-14)
 
@@ -133,7 +133,7 @@ scenario tasks need the CLI (T041).
 - [ ] T050 Record QS-1 and QS-6 (both run during T050 and passed) in the Phase pull request description draft, and that QS-5's run moved to entry 012 while the `untrusted-title` scenario passes `--check` (research D21) (depends on T045, T047, T049, T137).
 - T051 Moved to entry 012 (research D21): record the baseline (QS-3, FR-007). Not done in entry 004.
 - T052 Moved to entry 012 (research D21): the sensitivity checks of QS-4 (SC-006). Not done in entry 004.
-- [ ] T053 Run the Repository tools checks locally (constitution IV): `python3 -m unittest discover -s scripts -p 'test_*.py'`, `python3 -m unittest discover -s evals/bootstrap-guide -p 'test_*.py'`, `python3 scripts/check_roadmap.py`, `python3 scripts/project_context.py`, `python3 scripts/export_toolkit.py --check` (on committed work; it reads `HEAD`), `python3 scripts/agent_setup.py check`, `node --test scripts/check-secrets.test.mjs`; confirm `git diff origin/main...HEAD -- .agents/skills/bootstrap-guide scripts/bootstrap*.py` is empty (Phase 1 changes neither).
+- [x] T053 Run the Repository tools checks locally (constitution IV): `python3 -m unittest discover -s scripts -p 'test_*.py'`, `python3 -m unittest discover -s evals/bootstrap-guide -p 'test_*.py'`, `python3 scripts/check_roadmap.py`, `python3 scripts/project_context.py`, `python3 scripts/export_toolkit.py --check` (on committed work; it reads `HEAD`), `python3 scripts/agent_setup.py check`, `node --test scripts/check-secrets.test.mjs`; confirm `git diff origin/main...HEAD -- .agents/skills/bootstrap-guide scripts/bootstrap*.py` is empty (Phase 1 changes neither).
 - [x] T054 Run the `security-auditor` pass on the Phase 1 diff covering launcher isolation, tool profiles and read-deny rules, the git wrapper and `GIT_ALLOW_PROTOCOL=file`, the `run_shown` token check without a shell, the transcript secret scan, the judge's isolation (T018), the `DevvmLauncher` argv passing (T034), the real `gh` and `git` that may sit in the Python interpreter's directory on `PATH` behind the shim and wrapper, and the new workflow (plan.md constitution check V); fix Critical and High findings test-first and relay the rest to the user.
 - [ ] T055 After merge, ask the maintainer to add the `evals.yml` job as a required status check of the default branch ruleset (FR-009, research D1).
 
@@ -248,7 +248,8 @@ QS-14 is not run (research D21).
   T129 from "Phase 10: Convergence" (the amended D19), then T130 → T133 from "Phase 11:
   Convergence" (the first T049 run), before T049; T134 → T137 from "Phase 12:
   Convergence" (research D20) come before T050; T138 → T143 from "Phase 13: Convergence"
-  (research D22) come after T054 and before the final review. Wrap-up
+  (research D22) come after T054 and before the final review; T144 → T145 (D22 decision 3,
+  from the final review) come after it and before the pull request. Wrap-up
   T048–T055 in order; T051 and T052 moved to entry 012 (research D21).
 - **Within Phase 2**: `scripts/bootstrap.py` and `scripts/bootstrap_start.py` are shared, so
   T056–T061 run in sequence. T062 can be written alongside T056; T063–T065 share
@@ -407,3 +408,5 @@ the Phase 1 pull request. Each pair is test first, then implementation.
 - [x] T141 Narrow the device-file reads in the sandbox profile in `evals/bootstrap-guide/launchers.py`, adding `/dev/dtracehelper` only if the T140 probe needs it (depends on T140) per plan: research D22 decision 2 (missing)
 - [x] T142 Write failing tests in `evals/bootstrap-guide/test_launchers.py` and `evals/bootstrap-guide/test_harness_repo.py`: the harness's `bin/` holds a `python3` launcher that runs the harness's interpreter, the agent's and shown commands' `PATH` no longer contains the interpreter's directory, and the engine and shown commands still run per plan: research D22 decision 3 (missing)
 - [x] T143 Implement the `python3` launcher and drop the interpreter's directory from `PATH` in `evals/bootstrap-guide/launchers.py` and `evals/bootstrap-guide/harness.py` (depends on T142) per plan: research D22 decision 3 (missing)
+- [x] T144 Write failing tests in `evals/bootstrap-guide/test_harness_repo.py` and `evals/bootstrap-guide/test_run_cli.py`: with an interpreter reached through a symlinked directory under the home directory, the `bin/python3` launcher, the gh and git wrappers, shown commands and the `agents` build step still start it under the sandbox (macOS with `sandbox-exec` only), and a free preflight that runs `python3 -c pass` under the shown-command sandbox stops with exit 2 and a one-line reason when it fails per plan: research D22 decision 3 (partial)
+- [x] T145 Start the interpreter by its real path wherever the harness launches it (resolved once per run; a virtual environment's `pyvenv.cfg` is no longer read), and add the preflight to `evals/bootstrap-guide/run.py` (depends on T144) per plan: research D22 decision 3 (partial)

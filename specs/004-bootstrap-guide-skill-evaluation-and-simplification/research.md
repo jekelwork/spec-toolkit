@@ -132,8 +132,9 @@ repeated here. Revised 2026-11-23 after the code review of the spec and plan.
   - `LocalLauncher`: the agent runs on the host with a scrubbed environment: a minimal `PATH`
     (shim and wrapper first, then the directory of the maintainer's Python 3.11+ interpreter, then
     system directories, so macOS's older `/usr/bin/python3` is never chosen; the shim and wrapper
-    start with that interpreter's absolute path), an empty `GH_CONFIG_DIR`, `GH_TOKEN`,
-    `GITHUB_TOKEN` and `SSH_AUTH_SOCK` unset, `GIT_CONFIG_GLOBAL` pointing to a harness file,
+    start with that interpreter's absolute path; D22 replaced this: `PATH` is `bin`, `/usr/bin`,
+    `/bin`, and `bin/python3` starts the interpreter by its real path), an empty `GH_CONFIG_DIR`,
+    `GH_TOKEN`, `GITHUB_TOKEN` and `SSH_AUTH_SOCK` unset, `GIT_CONFIG_GLOBAL` pointing to a harness file,
     `GIT_CONFIG_NOSYSTEM=1`, `GIT_TERMINAL_PROMPT=0`, `GIT_ALLOW_PROTOCOL=file`; permission deny
     rules for the home directory; Claude Code's own Bash sandbox if the spike shows it works with
     `-p` (D18: no `../**` deny rules, which Claude Code would turn into sandbox write blocks).
@@ -712,7 +713,17 @@ evaluation's validity.
      ioctl allowance is dropped. Shown commands, and only they, may write to their own stdout and
      stderr by path (`/dev/fd/1` and `/dev/fd/2` literals).
   3. The harness writes a `python3` launcher into its `bin/` directory, as it does for `gh` and
-     `git`, and stops adding the interpreter's directory to `PATH`.
+     `git`, and stops adding the interpreter's directory to `PATH`. After the final review
+     (2026-11-29): the harness starts the interpreter by its real path everywhere, because the
+     sandbox allows only the resolved prefix and an interpreter reached through a symlinked
+     directory under the home directory (as some installers lay it out) could not start; a free
+     preflight runs `python3 -c pass` under the shown-command sandbox before any paid call and
+     stops with exit 2 if it fails. The real path is resolved once per run and used everywhere;
+     the sandbox no longer adds prefixes from a virtual environment's `pyvenv.cfg`, so a venv's
+     interpreter runs as its base interpreter. The preflight runs when a selected scenario has a
+     `run_shown` turn or an `agents` value, after the `sandbox-exec` check and before the secret
+     probe and any paid call; it builds its throwaway run from the `HEAD` commit without untracked
+     files and names a build failure as such.
 - **Rationale**: Small changes that close the gaps before entry 012's paid runs, so 012 starts on a
   harness with no known gap.
 - **Alternatives considered**:

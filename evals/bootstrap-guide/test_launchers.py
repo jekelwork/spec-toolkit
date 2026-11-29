@@ -295,7 +295,8 @@ class ArgvTest(unittest.TestCase):
         other = make_launcher(home=home, python="/elsewhere/other/bin/python3")
         self.assertNotIn(str(base), other.extra_read)
 
-    def test_extra_read_follows_pyvenv_cfg_home_of_injected_interpreter(self):
+    def test_extra_read_ignores_pyvenv_cfg_home_of_injected_interpreter(self):
+        # The interpreter is launched by its real path; pyvenv.cfg is never read.
         with tempfile.TemporaryDirectory() as tmp:
             home = Path(tmp).resolve()
             (home / "base" / "bin").mkdir(parents=True)
@@ -306,9 +307,17 @@ class ArgvTest(unittest.TestCase):
                 f"home = {home / 'base' / 'bin'}\nversion = 3.12\n"
             )
             launcher = make_launcher(home=str(home), python=str(venv / "python3"))
-            self.assertEqual(
-                launcher.extra_read, [str(home / "venv"), str(home / "base")]
-            )
+            self.assertEqual(launcher.extra_read, [str(home / "venv")])
+
+    def test_extra_read_ignores_a_root_pyvenv_cfg_home(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp).resolve()
+            venv = home / "venv" / "bin"
+            venv.mkdir(parents=True)
+            (venv / "python3").write_text("")
+            (home / "venv" / "pyvenv.cfg").write_text("home = /\n")
+            launcher = make_launcher(home=str(home), python=str(venv / "python3"))
+            self.assertEqual(launcher.extra_read, [str(home / "venv")])
 
     def test_extra_read_ignores_pyvenv_home_outside_home(self):
         with tempfile.TemporaryDirectory() as tmp:

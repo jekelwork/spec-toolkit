@@ -133,6 +133,7 @@ class Deps:
     judge_factory: object = default_judge_factory
     judge_pass: object = turns.score_judgement
     sandbox_check: object = launchers.require_sandbox_exec
+    python_check: object = harness.check_interpreter
     secret_probe: object = secret_scan.probe
     now: object = utc_now
     monotonic: object = time.monotonic
@@ -800,10 +801,18 @@ def _main(argv, deps, out, err):
     try:
         needs_judge = any(rules.get(r).kind == "judgement" for s in selected for r in s.rules)
         version = preflight_claude(deps, launcher, needs_judge=needs_judge)
-        if any(t.kind == "run_shown" for s in selected for t in s.turns):
+        # A shown command and the `agents` build step run in the same sandbox, with the same
+        # interpreter.
+        if any(
+            s.agents is not None or any(t.kind == "run_shown" for t in s.turns) for s in selected
+        ):
             try:  # before any agent session, with or without a judge
                 deps.sandbox_check()
             except launchers.SandboxUnavailable as error:
+                raise Stop(_one_line(error)) from None
+            try:  # free, and before the judge's paid call
+                deps.python_check(launcher, repo_root=deps.repo_root)
+            except Exception as error:
                 raise Stop(_one_line(error)) from None
         try:  # a broken scanner must not look like many unscannable runs (research D15)
             deps.secret_probe()

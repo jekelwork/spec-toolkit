@@ -5,6 +5,8 @@ import unittest
 from pathlib import Path
 
 WORKFLOW = Path(__file__).resolve().parents[2] / ".github/workflows/evals.yml"
+TOOLKIT_WORKFLOW = WORKFLOW.with_name("toolkit.yml")
+SETUP_NODE = re.compile(r"uses:\s*(actions/setup-node@[0-9a-f]{40})")
 USES = re.compile(r"^\s*(?:-\s+)?uses:\s*(\S+)([^\n]*)", re.MULTILINE)
 PINNED = re.compile(r"^[\w.-]+/[\w.-]+(?:/[\w./-]+)?@[0-9a-f]{40}$")
 VERSION_COMMENT = re.compile(r"^\s+# v\d+(\.\d+)*\s*$")
@@ -64,8 +66,18 @@ class EvalsWorkflowTest(unittest.TestCase):
     def test_runs_the_evaluation_unit_tests(self):
         self.assertIn(COMMAND, self.text)
 
+    def test_sets_up_node_from_nvmrc_with_the_pin_toolkit_uses(self):
+        # The export tests run the secret scan (`scripts/check-secrets.mjs`), which needs node.
+        toolkit = SETUP_NODE.search(TOOLKIT_WORKFLOW.read_text(encoding="utf-8"))
+        ours = SETUP_NODE.search(self.text)
+        self.assertIsNotNone(toolkit)
+        self.assertIsNotNone(ours)
+        self.assertEqual(ours.group(1), toolkit.group(1))
+        self.assertRegex(self.code, r"node-version-file: \.nvmrc")
+        self.assertIn("package-manager-cache: false", self.code)
+
     def test_never_installs_or_starts_a_coding_agent(self):
-        for word in ("claude", "codex", "copilot", "gemini", "npm ", "npx ", "pip ", "setup-node"):
+        for word in ("claude", "codex", "copilot", "gemini", "npm ", "npx ", "pip "):
             with self.subTest(word=word):
                 self.assertNotIn(word, self.code.lower())
 

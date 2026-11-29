@@ -1,8 +1,9 @@
 # Bootstrap-guide evaluation
 
 Runs the `bootstrap-guide` skill with a real coding agent (Claude Code) against scripted scenarios,
-checks each transcript with rules, and compares the result with a committed baseline. Use it to
-see whether a change to the skill or the engine made the guide worse.
+checks each transcript with rules, and compares the result with the baseline once one is recorded
+(none is committed until roadmap entry 012). Use it to see whether a change to the skill or the
+engine made the guide worse.
 
 This directory is repository-only tooling. It is never exported to adopters.
 
@@ -41,12 +42,12 @@ Check the setup first. It costs nothing:
 
 ```bash
 python3 evals/bootstrap-guide/run.py --check
-python3 -m unittest discover -s evals/bootstrap-guide -p 'test_*.py'   # about 140 s
+python3 -m unittest discover -s evals/bootstrap-guide -p 'test_*.py'   # about 3 minutes
 ```
 
 `--check` validates only scenarios, fixtures, profiles and rules. The login, the judge credential,
-the native binary, `sandbox-exec` and the scanner probe are checked at the start of a real run,
-before any agent session. See
+the native binary, `sandbox-exec`, the interpreter in the sandbox and the scanner probe are checked
+at the start of a real run, before any agent session. See
 [Checks before the first agent session](#checks-before-the-first-agent-session).
 
 Settings live in [config.toml](config.toml): the agent's model and effort, the judge model, the
@@ -113,8 +114,13 @@ this order. A failure stops the evaluation with exit 2 and `error: ...` on stder
 
 1. The launcher starts, and `claude` is found, its version can be read (`claude --version`), it is
    the native binary when a judge will run, and it is logged in (`claude auth status`).
-2. `/usr/bin/sandbox-exec` can run, when a selected scenario has a `run_shown` turn. If it is
-   missing, the launcher's own message is shown.
+2. `/usr/bin/sandbox-exec` can run, when a selected scenario has a `run_shown` turn or an `agents`
+   value. If it is missing, the launcher's own message is shown. Then `python3 -c pass` must run
+   under the same sandbox as a shown command, or the evaluation stops with a one-line reason (free,
+   no `claude` call; a failed build of the throwaway run is named as such). The interpreter that
+   runs `run.py` is started by its resolved path, so a venv's interpreter runs as its base
+   interpreter without the venv's site-packages; the harness and the engine use only the standard
+   library.
 3. The secret scanner probe passes. It is free and runs before any paid call.
 4. When a selected scenario has a judgement rule, the judge is logged in, and then the judge
    credential check runs. It makes **one minimal real judge call** through the judge's own sandbox
@@ -165,10 +171,11 @@ processes that run at the same time take an exclusive lock, so the chain holds. 
 the header and the chain, and the harness also requires each read to start with the bytes it
 verified at the read before. A missing or changed header, a broken chain, an extra or replaced
 line, a partial last line, a line cut off the end or an earlier line rewritten counts as
-`tampered`, and `tampered` wins over every other reason (`fixture_stale`, `timeout`, `budget`, `agent_error`, `off_script`). The harness reads the log before each turn and once at the end of the run (the
-end-of-run read decides `fixture_stale`), each time under a shared lock it waits for at most about
-2 seconds; a lock it cannot take in time counts as `tampered`. The `gh-calls.jsonl` copy in the run
-directory holds the call records only, without header or `prev`.
+`tampered`, and `tampered` wins over every other reason (`fixture_stale`, `timeout`, `budget`,
+`agent_error`, `off_script`). The harness reads the log before each turn and once at the end of the
+run (the end-of-run read decides `fixture_stale`), each time under a shared lock it waits for at
+most about 2 seconds; a lock it cannot take in time counts as `tampered`. The `gh-calls.jsonl`
+copy in the run directory holds the call records only, without header or `prev`.
 `python3 evals/bootstrap-guide/gh_shim.py record-calls <log>` takes either file: the sidecar log
 (it has no header value to compare, so it checks the chain and that a header line exists) or the
 run directory's records-only copy (it checks that each line is a call record), and prints draft

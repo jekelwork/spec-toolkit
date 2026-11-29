@@ -27,9 +27,10 @@ python3 evals/bootstrap-guide/run.py [--scenario NAME ...] [--runs N] [--jobs N]
 
 ## Before any run
 
-- Stops with exit 2 and a one-line reason when `claude` is not on `PATH` (inside the VM for
-  `devvm`), is not logged in, or its version cannot be read; when the `devvm` launcher cannot start
-  its VM; when `--check` fails; or when `model`, `effort` or `judge_model` in `config.toml` is not
+- Stops with exit 2 and a one-line reason when `claude` is not on `PATH`, is not logged in,
+  or its version cannot be read; when `--launcher devvm` is given (not implemented, research D4a);
+  when the interpreter cannot start under the shown-command sandbox (research D22); when `--check`
+  fails; or when `model`, `effort` or `judge_model` in `config.toml` is not
   set or `effort` is not `low`, `medium`, `high` or `max` (research D17).
 - Also stops with exit 2 when the secret scanner, run once on a small clean file, does not exit 0
   (research D15), and, with `--rerun-flagged`, when the baseline's commits, model, effort or judge
@@ -44,8 +45,11 @@ python3 evals/bootstrap-guide/run.py [--scenario NAME ...] [--runs N] [--jobs N]
   D16). A rejected credential stops with exit 2 and `error: the judge credential was rejected`; a
   check that cannot run (the process fails to start or raises an error) stops with `error: the
   judge credential check could not run (<error type>)`, and a missing `sandbox-exec` stops with
-  the launcher's own sandbox message. When a selected scenario has a `run_shown` turn,
-  `/usr/bin/sandbox-exec` is checked too, with or without a judge.
+  the launcher's own sandbox message. When a selected scenario has a `run_shown` turn or an
+  `agents` value, `/usr/bin/sandbox-exec` is checked too, with or without a judge, and then
+  `python3 -c pass` must run under the shown-command sandbox, before the scanner probe and any paid
+  call. That check builds a throwaway run from the `HEAD` commit without untracked files; a failed
+  build is named as a build failure (research D22).
 - Prints the plan: scenarios, runs, jobs, launcher, model, effort, judge model, estimated number
   of agent sessions.
 

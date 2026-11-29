@@ -497,7 +497,7 @@ class PythonLauncherTest(RepoTestCase):
         launcher_path = run.bin_dir / "python3"
         self.assertTrue(launcher_path.is_file() and os.access(launcher_path, os.X_OK))
         text = launcher_path.read_text()
-        self.assertIn(run.python, text)
+        self.assertIn(os.path.realpath(run.python), text)
         done = subprocess.run(
             [str(launcher_path), "-c", "import sys; print(sys.executable)"],
             capture_output=True,
@@ -727,7 +727,8 @@ class SandboxedEngineTest(unittest.TestCase):
             env = launcher.build_env(run.repo, run.sidecar, run.harness_env())
             self.addCleanup(launcher.close)
             sandbox = harness._sandbox(
-                run, launcher, run.python, None, str(tmp / "h"), str(tmp / "t"), str(tmp / "c")
+                run, launcher, run.python_real, None, str(tmp / "h"), str(tmp / "t"),
+                str(tmp / "c"),
             )
             for name in ("h", "t", "c"):
                 (tmp / name).mkdir()
@@ -740,6 +741,144 @@ class SandboxedEngineTest(unittest.TestCase):
             )
         self.assertFalse(timed_out, err)
         self.assertEqual(out.strip(), "3", err)
+
+    def test_interpreter_reached_through_a_symlinked_directory_under_home_runs(self):
+        # The uv layout: `~/.local/share/uv/python/<name>/bin/python3.x` where `<name>` is a
+        # symlink. The sandbox allows the resolved prefix only, so every launch must use the real
+        # path.
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp).resolve()
+            fixture = tmp / "fixture"
+            fixture.mkdir()
+            home = tmp / "home"
+            (home / "uv").mkdir(parents=True)
+            real = Path(os.path.realpath(sys.executable))
+            link = home / "uv" / "cpython"
+            link.symlink_to(real.parent.parent)
+            python = str(link / "bin" / real.name)
+            head = subprocess.run(
+                ["git", "-C", str(harness.REPO_ROOT), "rev-parse", "HEAD"],
+                capture_output=True,
+                text=True,
+                check=True,
+            ).stdout.strip()
+            run = harness.build_run(tmp / "run", fixture, toolkit_ref=head, python=python)
+            launcher = launchers.LocalLauncher("m", 1, "medium", home=str(home), python=python)
+            env = launcher.build_env(run.repo, run.sidecar, run.harness_env())
+            self.addCleanup(launcher.close)
+            self.assertEqual(run.python_real, os.path.realpath(python))
+            self.assertNotEqual(run.python_real, python)
+            for wrapper in ("python3", "gh", "git"):
+                text = (run.bin_dir / wrapper).read_text()
+                self.assertIn(run.python_real, text, wrapper)
+                self.assertNotIn(python, text, wrapper)
+            # The `agents` build step runs the engine with the same interpreter, sandboxed.
+            built = harness.build_run(
+                tmp / "run-agents", fixture, toolkit_ref=head, python=python,
+                agents="claude", launcher=launcher,
+            )
+            self.assertEqual(git(built.repo, "config", "--local", "agent-setup.tools"), "claude")
+            for name in ("h", "t", "c"):
+                (tmp / name).mkdir()
+            sandbox = harness._sandbox(
+                run, launcher, run.python_real, None, str(tmp / "h"), str(tmp / "t"),
+                str(tmp / "c"),
+            )
+            out, err, timed_out = launcher.run(
+                ["/bin/sh", "-c", "exec python3 -c 'import sys; print(sys.version_info[0])'"],
+                str(run.repo),
+                env,
+                60,
+                sandbox=sandbox,
+            )
+            self.assertFalse(timed_out, err)
+            self.assertEqual(out.strip(), "3", err)
+            shown = harness.run_shown(
+                "Run this here:\n\n```\npython3 scripts/bootstrap.py start --no-input\n```\n",
+                launcher,
+                run,
+                env,
+                timeout=180,
+                home=str(home),
+            )
+        self.assertNotIn("Operation not permitted", shown)
+        self.assertIn("Stopped at prerequisites", shown)
+
+    def test_check_interpreter_passes_for_the_running_interpreter(self):
+        launcher = launchers.LocalLauncher("m", 1, "medium", home=str(Path.home()))
+        self.addCleanup(launcher.close)
+        harness.check_interpreter(launcher)
+
+    def test_check_interpreter_stops_with_a_one_line_reason_when_python_cannot_start(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            broken = Path(tmp).resolve() / "python3"
+            # Runs outside the sandbox (the build's version probe), not inside it: the real
+            # interpreter is not an allowed executable there.
+            broken.write_text(f'#!/bin/sh\nexec {os.path.realpath(sys.executable)} "$@"\n')
+            broken.chmod(0o755)
+            launcher = launchers.LocalLauncher(
+                "m", 1, "medium", home=str(Path.home()), python=str(broken)
+            )
+            self.addCleanup(launcher.close)
+            with self.assertRaises(RuntimeError) as caught:
+                harness.check_interpreter(launcher)
+        self.assertEqual(len(str(caught.exception).splitlines()), 1)
+        self.assertIn("cannot start", str(caught.exception))
+
+    def test_check_interpreter_builds_from_a_commit_without_untracked_files(self):
+        # An untracked file (a stray secret-like one, say) must not fail an interpreter check:
+        # the throwaway run is built from the HEAD commit, never from the working tree.
+        launcher = launchers.LocalLauncher("m", 1, "medium", home=str(Path.home()))
+        self.addCleanup(launcher.close)
+        seen = {}
+        real_build = harness.build_run
+
+        def build(*args, **kwargs):
+            seen.update(kwargs)
+            return real_build(*args, **kwargs)
+
+        with mock.patch.object(harness, "build_run", build):
+            harness.check_interpreter(launcher)
+        self.assertIs(seen["include_untracked"], False)
+        self.assertRegex(seen["toolkit_ref"], r"^[0-9a-f]{40}$")
+
+    def test_check_interpreter_names_a_build_failure(self):
+        launcher = launchers.LocalLauncher("m", 1, "medium", home=str(Path.home()))
+        self.addCleanup(launcher.close)
+        error = harness.RepoBuildError("the secret scan flagged 1 of 1 untracked file(s)")
+        with mock.patch.object(harness, "build_run", side_effect=error):
+            with self.assertRaises(RuntimeError) as caught:
+                harness.check_interpreter(launcher)
+        message = str(caught.exception)
+        self.assertEqual(len(message.splitlines()), 1)
+        self.assertIn("build", message)
+        self.assertIn("the secret scan flagged 1 of 1 untracked file(s)", message)
+        self.assertNotIn("cannot start", message)
+
+    def test_check_interpreter_gets_the_python_environment_of_a_shown_command(self):
+        launcher = launchers.LocalLauncher("m", 1, "medium", home=str(Path.home()))
+        self.addCleanup(launcher.close)
+        seen = []
+        real_run = launcher.run
+
+        def run(argv, cwd, env, timeout, sandbox=None):
+            seen.append(dict(env))
+            return real_run(argv, cwd, env, timeout, sandbox=sandbox)
+
+        with mock.patch.object(launcher, "run", run):
+            harness.check_interpreter(launcher)
+        env = seen[0]
+        self.assertEqual(env["PYTHONNOUSERSITE"], "1")
+        self.assertEqual(env["PYTHONDONTWRITEBYTECODE"], "1")
+        self.assertIn("PYTHONPYCACHEPREFIX", env)
+        self.assertEqual(
+            harness._python_env("/x"),
+            {
+                "PYTHONPYCACHEPREFIX": "/x",
+                "PYTHONDONTWRITEBYTECODE": "1",
+                "PYTHONNOUSERSITE": "1",
+            },
+        )
 
 
 class AgentConfigRefusalTest(RepoTestCase):
