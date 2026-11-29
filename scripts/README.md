@@ -17,6 +17,8 @@ python3 scripts/bootstrap.py init --description "What it does" --create-board
 python3 scripts/bootstrap.py github            # preview
 python3 scripts/bootstrap.py github --apply    # make the changes
 python3 scripts/bootstrap.py github --check    # exit 1 if anything differs
+python3 scripts/bootstrap.py check --json --report-exit  # exit 0, `exit <n>` as the last line of stderr
+python3 scripts/bootstrap.py start --no-input --report-exit  # exit 0, `exit <n>` as the last line of stdout
 python3 -m unittest scripts.test_bootstrap scripts.test_bootstrap_github scripts.test_bootstrap_check scripts.test_bootstrap_steps scripts.test_bootstrap_start
 ```
 
@@ -27,6 +29,11 @@ settings (the `github --check` logic; skipped with a note without `gh`, when `gh
 or before `project-context.toml` is valid), the board credential (optional; a non-failing hint appears when reviews are required and only `PROJECT_BOARD_TOKEN` is set), and the agent files
 of the selected tools, compared by content like `agent_setup.py sync` does. It writes nothing
 locally or on GitHub.
+
+`check`, `start` and `github` accept `--report-exit`: the process then exits 0 and prints
+`exit <n>`, the code it would have exited with, as the last line of stdout (of stderr with
+`check --json`, whose stdout stays one JSON document). A usage error prints none. See
+[Terminal, `--no-input` and exit codes](../docs/bootstrap.md#terminal---no-input-and-exit-codes).
 
 `check --json` (code in `bootstrap_steps.py`) prints exactly one JSON document on stdout, with all
 11 steps (`id`, `state`, `blocking`, `actor`, `needs_confirmation`, `performable`, `action`,

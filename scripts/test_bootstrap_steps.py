@@ -2828,6 +2828,9 @@ class DocumentedStatusTest(unittest.TestCase):
         self.assertEqual(set(reports[0]), set(tables["Report fields"]))
         step_fields = set(reports[0]["steps"][0])
         self.assertEqual(step_fields, set(tables["Step fields"]))
+        self.assertEqual(set(reports[0]["commands"]), set(tables["Commands fields"]))
+        self.assertEqual({"slash", "dollar"}, backticked(tables["Step fields"]["skill_call"])
+                         & {"slash", "dollar"})
         self.assertEqual(list(IDS), list(tables["Steps and details keys"]))
         self.assertEqual(engine_steps, details_keys(tables))
         self.assertEqual(set(bootstrap_steps.STATES), backticked(tables["Step fields"]["state"]))
@@ -2877,6 +2880,18 @@ class DocumentedStatusTest(unittest.TestCase):
 
         self.assertIsNotNone(example, "no json example in the section")
         self.assertEqual(set(tables["Report fields"]), set(example))
+        self.assertEqual(set(tables["Commands fields"]), set(example["commands"]))
+        for key in ("read_only", "agent_after_yes", "user_only", "agents_values",
+                    "preview_flags"):
+            self.assertIsInstance(example["commands"][key], list, key)
+        self.assertEqual(list(bootstrap_steps.READ_ONLY_COMMANDS),
+                         example["commands"]["read_only"])
+        self.assertEqual(bootstrap_steps.AGENTS_PREFIX, example["commands"]["agents_prefix"])
+        self.assertEqual(list(agent_setup.TOOLS), example["commands"]["agents_values"])
+        calls = [step["skill_call"] for step in example["steps"] if step["skill_call"]]
+        self.assertTrue(calls, "the example shows one skill call")
+        for call in calls:
+            self.assertEqual({"slash", "dollar"}, set(call))
         self.assertEqual(bootstrap_steps.FORMAT_VERSION, example["format_version"])
         self.assertIn(example["result"], backticked(tables["Report fields"]["result"]))
         for step in example["steps"]:

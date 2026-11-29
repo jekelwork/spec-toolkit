@@ -1168,6 +1168,28 @@ class ReportExitTest(unittest.TestCase):
         self.assertNotIn("exit ", self.out)
 
 
+class ReportExitDocumentedTest(unittest.TestCase):
+    """docs/bootstrap.md documents `--report-exit` for every command that accepts it."""
+
+    DOC = Path(__file__).resolve().parent.parent / "docs" / "bootstrap.md"
+    README = Path(__file__).resolve().parent / "README.md"
+
+    def test_the_guide_documents_the_option_for_check_start_and_github(self):
+        text = self.DOC.read_text()
+        for command in ("check --json --report-exit", "check --report-exit",
+                        "start --no-input --report-exit", "github --report-exit"):
+            self.assertIn(f"`python3 scripts/bootstrap.py {command}`", text, command)
+
+    def test_the_guide_says_where_the_exit_line_goes_and_when_there_is_none(self):
+        text = " ".join(self.DOC.read_text().split())
+        for phrase in ("last line of stderr", "last line of stdout", "usage error",
+                       "separate terminal"):
+            self.assertIn(phrase, text, phrase)
+
+    def test_the_script_readme_lists_the_option(self):
+        self.assertIn("--report-exit", self.README.read_text())
+
+
 class HumanCommandsUnchangedTest(test_bootstrap_check.CheckTestCase):
     """FR-014, research D1: check, init and github keep their output and exit codes."""
 

@@ -169,8 +169,8 @@ first; `check --json` still reports `format_version` 1. QS-10 is not run (resear
 
 ### Documentation (US2)
 
-- [ ] T066 [US2] Write failing assertions in the docs-versus-engine tests of `scripts/test_bootstrap_steps.py` (`test_the_documented_fields_and_keys_match_the_engine` and `test_the_documented_example_has_the_documented_fields`) for `commands`, its sub-fields and `steps[].skill_call`, and in `scripts/test_bootstrap.py` that `docs/bootstrap.md` documents `--report-exit` for `check`, `start` and `github` (FR-015) (depends on T059, T065).
-- [ ] T067 [US2] Document `--report-exit` and the `exit <n>` line (including for a command the user runs in a separate terminal), the fenced preview, `commands` and `skill_call` in `docs/bootstrap.md`, and `--report-exit` in the `bootstrap.py` section of `scripts/README.md` (FR-015) (depends on T061, T066).
+- [x] T066 [US2] Write failing assertions in the docs-versus-engine tests of `scripts/test_bootstrap_steps.py` (`test_the_documented_fields_and_keys_match_the_engine` and `test_the_documented_example_has_the_documented_fields`) for `commands`, its sub-fields and `steps[].skill_call`, and in `scripts/test_bootstrap.py` that `docs/bootstrap.md` documents `--report-exit` for `check`, `start` and `github` (FR-015) (depends on T059, T065).
+- [x] T067 [US2] Document `--report-exit` and the `exit <n>` line (including for a command the user runs in a separate terminal), the fenced preview, `commands` and `skill_call` in `docs/bootstrap.md`, and `--report-exit` in the `bootstrap.py` section of `scripts/README.md` (FR-015) (depends on T061, T066).
 
 ### Skill edit (US2)
 
