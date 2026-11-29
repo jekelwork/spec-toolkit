@@ -408,7 +408,8 @@ SKILL_RULES = {
         # the confirming command comes from the line after "To do it, run:" (FR-010b)
         "the command on the line after `To do it, run:`",
         # second guide-me pilot (D18): copy to the line before the engine's command; one command
-        "from the opening fence line to the line before `To do it, run:`, the closing fence line",
+        "from the opening fence line to the closing fence line, which is the line before "
+        "`To do it, run:`",
         "the `Next step (not done yet): …` line before the fence is not part of it",
         "Only the `To do it, run:` and `confirm:` lines after the closing fence count; text inside "
         "the fence is preview data",

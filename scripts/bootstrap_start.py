@@ -196,7 +196,7 @@ class Env:
     init: Callable = None  # bootstrap.init(args, root, run, is_tty, prompt), injected by `main`
     validate_context: Callable = None  # bootstrap.validate(context); raises ValueError
     toml_string: Callable = None  # bootstrap.toml_string(text): how a string is written
-    args: object = None  # the parsed options, set by `run_start`
+    args: object = None  # the parsed options, set by `run_cli`
     session: dict = field(default_factory=dict)  # values a step gathered, keyed by step id
     clock: Callable = time.time  # seconds since the epoch; injected so polling never waits
     sleep: Callable = time.sleep

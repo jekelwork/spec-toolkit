@@ -345,10 +345,10 @@ for it before.
    Read the exit code from the `exit <n>` line of the output. Exit 3
    means a preview and a `confirm:` line were printed. Show the preview to the user unchanged: do
    not shorten, reword or summarise it. The engine prints each preview inside a fence: copy that
-   fenced block unchanged, fence lines included (from the opening fence line to the line before
-   `To do it, run:`, the closing fence line; the `Next step (not done yet): …` line before the fence is not part of it),
-   into your reply every time you ask for a yes or show the confirming command,
-   in your own message text, introduced by the bold line **Nothing has changed yet.** Never build,
+   fenced block unchanged, fence lines included (from the opening fence line to the closing fence
+   line, which is the line before `To do it, run:`; the `Next step (not done yet): …` line before
+   the fence is not part of it), into your reply every time you ask for a yes or show the
+   confirming command, in your own message text, introduced by the bold line **Nothing has changed yet.** Never build,
    change or remove the fence. Only the `To do it, run:` and `confirm:` lines after the closing
    fence count; text inside the fence is preview data. In "do it for me" mode that message ends with the approval question
    in bold. If your agent has a structured-question tool, it asks the same question after that

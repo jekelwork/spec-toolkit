@@ -1152,9 +1152,11 @@ class ReportExitTest(unittest.TestCase):
                 self.assertNotEqual("", self.err)
 
     def test_an_init_flag_value_that_looks_like_the_option_does_not_report_exit(self):
-        code = self.run_main(["start", "--no-input", "--description", "--report-exit"])
+        code = self.run_main(["start", "--no-input", "--description=--report-exit"],
+                             steps__build_report=mock.Mock(side_effect=RuntimeError("boom")))
+        self.assertIn("boom", self.err)
         self.assertNotIn("exit ", self.out)
-        self.assertNotEqual(0, code)
+        self.assertEqual(2, code)
 
     def test_without_the_option_nothing_changes(self):
         code = self.run_main(["check", "--json"],
