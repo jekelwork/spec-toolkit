@@ -135,7 +135,7 @@ scenario tasks need the CLI (T041).
 - T052 Moved to entry 012 (research D21): the sensitivity checks of QS-4 (SC-006). Not done in entry 004.
 - [x] T053 Run the Repository tools checks locally (constitution IV): `python3 -m unittest discover -s scripts -p 'test_*.py'`, `python3 -m unittest discover -s evals/bootstrap-guide -p 'test_*.py'`, `python3 scripts/check_roadmap.py`, `python3 scripts/project_context.py`, `python3 scripts/export_toolkit.py --check` (on committed work; it reads `HEAD`), `python3 scripts/agent_setup.py check`, `node --test scripts/check-secrets.test.mjs`; confirm `git diff origin/main...HEAD -- .agents/skills/bootstrap-guide scripts/bootstrap*.py` is empty (Phase 1 changes neither).
 - [x] T054 Run the `security-auditor` pass on the Phase 1 diff covering launcher isolation, tool profiles and read-deny rules, the git wrapper and `GIT_ALLOW_PROTOCOL=file`, the `run_shown` token check without a shell, the transcript secret scan, the judge's isolation (T018), the `DevvmLauncher` argv passing (T034), the real `gh` and `git` that may sit in the Python interpreter's directory on `PATH` behind the shim and wrapper, and the new workflow (plan.md constitution check V); fix Critical and High findings test-first and relay the rest to the user.
-- [ ] T055 After merge, ask the maintainer to add the `evals.yml` job as a required status check of the default branch ruleset (FR-009, research D1).
+- [x] T055 After merge, ask the maintainer to add the `evals.yml` job as a required status check of the default branch ruleset (FR-009, research D1).
 
 ---
 
