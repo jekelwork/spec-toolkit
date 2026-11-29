@@ -244,13 +244,16 @@ _DEVICE_SUBPATHS = ("/dev/fd",)
 _SYSTEM_EXEC = ("/bin/sh", "/bin/bash", "/bin/dash", "/bin/zsh", "/usr/bin/env")
 
 
-def _path(path):
-    """A spec path, checked and returned unchanged (never resolved)."""
+def _path(path, host=True):
+    """A spec path, checked and returned unchanged (never resolved). With `host` false, the
+    symlink checks against this machine are skipped (the format checks still run)."""
     path = str(path)
     if not os.path.isabs(path) or os.path.normpath(path) != path:
         raise ValueError(f"path {path!r} must be absolute and normalised")
     if '"' in path or "\\" in path:
         raise ValueError(f"path {path!r} contains a quote or backslash")
+    if not host:
+        return path
     try:
         if stat.S_ISLNK(os.lstat(path).st_mode):
             raise ValueError(f"path {path!r} is a symlink")
@@ -261,8 +264,15 @@ def _path(path):
     return path
 
 
-def _rules(paths, kind="subpath"):
-    return " ".join(f'({kind} "{_path(p)}")' for p in paths)
+def _rules(paths, kind="subpath", host=True):
+    return " ".join(f'({kind} "{_path(p, host)}")' for p in paths)
+
+
+def _system_rules(paths, kind="subpath"):
+    """Rules for the fixed macOS system paths. They are checked against this machine only on
+    macOS, where the profile runs: elsewhere (the CI unit tests on Linux, where `/bin` links to
+    `usr/bin`) only the profile text is built."""
+    return _rules(paths, kind, host=sys.platform == "darwin")
 
 
 def _metadata_rules(spec, readable_paths):
@@ -322,7 +332,7 @@ def sandbox_profile(spec):
     inspecting other processes, reading under `home`. File metadata (stat) outside home stays
     visible; under home it is visible only for the allowed paths and their ancestors.
     """
-    system_read = _rules(_SYSTEM_READ)
+    system_read = _system_rules(_SYSTEM_READ)
     readable_paths = [
         *spec.allow_read,
         *spec.exec_paths,
@@ -346,7 +356,7 @@ def sandbox_profile(spec):
         + " ".join(
             part
             for part in (
-                _rules(_SYSTEM_EXEC, "literal") if spec.system_exec else "",
+                _system_rules(_SYSTEM_EXEC, "literal") if spec.system_exec else "",
                 _rules(spec.exec_paths),
             )
             if part
@@ -356,8 +366,9 @@ def sandbox_profile(spec):
         f"(deny file-read* {home_rule})"
         # The call log file is read too: the `gh` shim reads the last line to chain its next
         # one (research D19). Exact file only.
-        f'(allow file-read* (literal "/") {system_read} {_rules(_DEVICE_LITERALS, "literal")} '
-        f"{_rules(_DEVICE_SUBPATHS)} {readable} "
+        f'(allow file-read* (literal "/") {system_read} '
+        f'{_system_rules(_DEVICE_LITERALS, "literal")} {_system_rules(_DEVICE_SUBPATHS)} '
+        f"{readable} "
         f'{_rules(spec.write_files, "literal")})'
         "(allow file-read-metadata)"
         f"(deny file-read-metadata {home_rule})"

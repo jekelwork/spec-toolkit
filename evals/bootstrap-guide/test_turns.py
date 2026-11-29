@@ -1112,21 +1112,29 @@ class LifecycleTest(TurnTestCase):
             return False
         return True
 
-    def test_the_agents_tool_children_are_stopped_with_it(self):
+    def check_children_are_stopped(self, actions):
         pids = self.tmp / "pids.txt"
         plan_extra = {"pids": str(pids)}
-        launcher = self.make_launcher(
-            [reply(actions=["child", "detached_child"])], extra=plan_extra
-        )
+        launcher = self.make_launcher([reply(actions=actions)], extra=plan_extra)
         self.play([turn("say", "one")], [], launcher=launcher)
         spawned = [int(p) for p in pids.read_text().split()]
-        self.assertEqual(len(spawned), 2)
+        self.assertEqual(len(spawned), len(actions))
         for pid in spawned:
             self.addCleanup(lambda pid=pid: self.alive(pid) and os.kill(pid, 9))
         deadline = time.monotonic() + 5
         while any(self.alive(p) for p in spawned) and time.monotonic() < deadline:
             time.sleep(0.05)
         self.assertEqual([p for p in spawned if self.alive(p)], [])
+
+    def test_the_agents_tool_children_in_its_group_are_stopped_with_it(self):
+        # Stopped by the process-group kill, on any platform.
+        self.check_children_are_stopped(["child"])
+
+    # A child in its own session is found only with macOS `ps -E` (`launchers.kill_call`); the
+    # supported harness host is macOS (README Prerequisites).
+    @unittest.skipUnless(sys.platform == "darwin", "detached children are found with macOS ps -E")
+    def test_the_agents_tool_children_are_stopped_with_it(self):
+        self.check_children_are_stopped(["child", "detached_child"])
 
     def test_the_group_is_killed_before_the_agent_is_reaped(self):
         # Once the leader is reaped its pid may be reused, and so may the group id.

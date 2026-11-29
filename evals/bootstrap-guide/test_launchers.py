@@ -551,6 +551,33 @@ class SandboxProfileTest(unittest.TestCase):
             with self.assertRaises(ValueError):  # a symlinked ancestor
                 launchers.sandbox_profile(self.spec(allow_read=[str(root / "link" / "x")]))
 
+    def test_the_fixed_system_paths_are_checked_on_the_host_only_on_macos(self):
+        # The profile only runs on macOS; on Linux `/bin` links to `usr/bin`, which must not stop
+        # the profile text from being built and tested there. The spec's own paths are checked
+        # on every host.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(os.path.realpath(tmp))
+            (root / "real").mkdir()
+            (root / "link").symlink_to(root / "real")
+            system = (*launchers._SYSTEM_READ, str(root / "link"))
+            with mock.patch.object(launchers, "_SYSTEM_READ", system):
+                with mock.patch.object(launchers.sys, "platform", "linux"):
+                    self.assertIn(
+                        f'(subpath "{root / "link"}")', launchers.sandbox_profile(self.spec())
+                    )
+                    with self.assertRaises(ValueError):
+                        launchers.sandbox_profile(self.spec(allow_read=[str(root / "link")]))
+            # On Linux the real `/bin` is a symlink too, so only the added path is listed here:
+            # the error must name it.
+            with mock.patch.object(launchers, "_SYSTEM_READ", (str(root / "link"),)):
+                with mock.patch.object(launchers.sys, "platform", "darwin"):
+                    with self.assertRaisesRegex(ValueError, re.escape(str(root / "link"))):
+                        launchers.sandbox_profile(self.spec())
+            with mock.patch.object(launchers, "_SYSTEM_READ", ("/usr/./lib",)):
+                with mock.patch.object(launchers.sys, "platform", "linux"):
+                    with self.assertRaisesRegex(ValueError, "normalised"):
+                        launchers.sandbox_profile(self.spec())
+
     def test_missing_sandbox_exec_raises_without_fallback(self):
         launcher = make_launcher()
         original = launchers.SANDBOX_EXEC
