@@ -715,5 +715,42 @@ class DependencyCliTest(unittest.TestCase):
                             '* **Depends on:** 002\n' + entry('002'), 'depends on')
 
 
+class FieldRegexPerformanceTest(unittest.TestCase):
+    def test_label_regexes_do_not_backtrack_on_marker_runs(self):
+        # Each match runs in a child process so a regression fails at the
+        # timeout instead of stalling the run for minutes.
+        snippet = (
+            'import importlib.util, sys\n'
+            'spec = importlib.util.spec_from_file_location("m", sys.argv[1])\n'
+            'module = importlib.util.module_from_spec(spec)\n'
+            'spec.loader.exec_module(module)\n'
+            'found = getattr(module, sys.argv[2]).match(sys.stdin.read())\n'
+            'print("match" if found else "no match")\n'
+        )
+        timeout = 5
+        n = 1500
+        # (line, expected result for both regexes); the expectations come from
+        # the original regexes run at n=15, where they finish at once.
+        lines = {
+            'stars then letters': ('- ' + '*' * n + 'a' * n, 'no match'),
+            'underscores then spaces': ('- ' + '_' * n + ' ' * n + 'a', 'no match'),
+            'stars only': ('*' * n, 'no match'),
+            'leading blanks then letters': (' ' * 40000 + 'a' * 40000, 'no match'),
+            'marker run with colon': ('- a' + '*' * n + 'b:', 'match'),
+        }
+        for name in ('STRUCTURED_FIELD', 'PLAIN_STRUCTURED_FIELD'):
+            for label, (line, expected) in lines.items():
+                with self.subTest(regex=name, line=label):
+                    try:
+                        process = subprocess.run(
+                            [sys.executable, '-I', '-c', snippet, str(SCRIPT), name],
+                            input=line, capture_output=True, text=True, timeout=timeout,
+                        )
+                    except subprocess.TimeoutExpired:
+                        self.fail(f'match did not finish within {timeout} s (regex backtracking)')
+                    self.assertEqual(process.returncode, 0, process.stderr)
+                    self.assertEqual(process.stdout.strip(), expected)
+
+
 if __name__ == '__main__':
     unittest.main()
