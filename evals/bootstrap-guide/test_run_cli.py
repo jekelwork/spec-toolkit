@@ -1750,7 +1750,7 @@ class SandboxedCallsDoNotOverlapTest(unittest.TestCase):
             launcher.run(["/c"], "/", {"PATH": "/x"}, 5, sandbox=spec)
 
         patches = (
-            mock.patch.object(launchers.os.path, "exists", return_value=True),
+            mock.patch.object(launchers, "require_sandbox_exec", return_value=None),
             mock.patch.object(launchers.subprocess, "Popen", lambda *a, **k: Done()),
             mock.patch.object(launchers, "kill_call"),
             mock.patch.object(launchers, "sandbox_profile", return_value="(version 1)"),
@@ -1978,7 +1978,9 @@ class StdinCloseTest(unittest.TestCase):
             def wait(self):
                 pass
 
-        with mock.patch.object(launchers.os.path, "exists", return_value=True), mock.patch.object(
+        with mock.patch.object(
+            launchers, "require_sandbox_exec", return_value=None
+        ), mock.patch.object(
             launchers.subprocess, "Popen", lambda *a, **k: Stuck()
         ), mock.patch.object(launchers, "kill_call"), mock.patch.object(
             launchers, "sandbox_profile", return_value="(version 1)"
@@ -2010,7 +2012,9 @@ class RunStdinTest(unittest.TestCase):
             seen["argv"] = argv
             return Done()
 
-        with mock.patch.object(launchers.os.path, "exists", return_value=True), mock.patch.object(
+        with mock.patch.object(
+            launchers, "require_sandbox_exec", return_value=None
+        ), mock.patch.object(
             launchers.subprocess, "Popen", popen
         ), mock.patch.object(launchers, "kill_call"), mock.patch.object(
             launchers, "sandbox_profile", return_value="(version 1)"
