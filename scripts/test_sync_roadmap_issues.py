@@ -1234,6 +1234,63 @@ class RoadmapIssueSyncTest(unittest.TestCase):
         self.assertNotEqual(old["number"], new["number"])
         self.assertEqual("Planned", self.fake.project_items[new["number"]]["status"])
 
+    def auto_added_first(self, hidden):
+        """Create the issues, then put each one on the board as the board's auto-add would."""
+        self.write_roadmap(roadmap_entry("900", "Planned Feature"))
+        self.run_sync("--apply")
+        epic = self.find(roadmap_issues.roadmap_marker("900"))
+        planning = [
+            self.find(roadmap_issues.planning_marker("900", key))
+            for key, _ in roadmap_issues.PLANNING
+        ]
+        phase1 = self.phase1()
+        issues = [epic, *planning, phase1]
+        for issue in issues:
+            self.fake.project_items[issue["number"]] = {
+                "id": f"PVTI_{issue['number']}", "status": "Backlog", "order": None,
+            }
+            if hidden:
+                self.fake.hidden_items.add(issue["number"])
+        return epic, planning, phase1
+
+    def assert_sync_set_order_and_status(self, epic, planning, phase1):
+        items = self.fake.project_items
+        self.assertEqual(1, items[epic["number"]]["order"])
+        self.assertEqual("Planned", items[phase1["number"]]["status"])
+        # Only the provisional Phase 1 is moved to Planned; the others keep the board's status.
+        self.assertEqual("Backlog", items[epic["number"]]["status"])
+        self.assertEqual(
+            ["Backlog"] * len(planning), [items[issue["number"]]["status"] for issue in planning]
+        )
+
+    def test_sync_keeps_items_the_board_auto_added_first_when_visible(self):
+        epic, planning, phase1 = self.auto_added_first(hidden=False)
+
+        with patch.object(
+            sync_roadmap_issues.project_board, "add_issue_to_project",
+            wraps=sync_roadmap_issues.project_board.add_issue_to_project,
+        ) as add:
+            self.run_sync("--apply", skip_project=False)
+
+        add.assert_not_called()  # a visible item is looked up first, never added again
+        self.assert_sync_set_order_and_status(epic, planning, phase1)
+
+    def test_sync_keeps_items_the_board_auto_added_first_when_the_add_is_refused(self):
+        epic, planning, phase1 = self.auto_added_first(hidden=True)
+
+        with patch.object(
+            sync_roadmap_issues.project_board, "add_issue_to_project",
+            wraps=sync_roadmap_issues.project_board.add_issue_to_project,
+        ) as add:
+            self.run_sync("--apply", skip_project=False)
+
+        # Each add was attempted and refused; the item the board added first is kept.
+        added = sorted(call.args[2] for call in add.call_args_list)
+        self.assertEqual(
+            sorted([epic["number"], *(i["number"] for i in planning), phase1["number"]]), added
+        )
+        self.assert_sync_set_order_and_status(epic, planning, phase1)
+
     def test_project_items_are_still_added_when_order_field_is_missing(self):
         self.write_roadmap(roadmap_entry("900", "Planned Feature"))
         self.fake.has_roadmap_order = False
