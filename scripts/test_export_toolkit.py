@@ -14,6 +14,7 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import export_toolkit  # noqa: E402
+from skill_text_helpers import BOOTSTRAP_GUIDE_REFERENCES  # noqa: E402
 
 SCRIPT = Path(__file__).with_name("export_toolkit.py")
 MANIFEST = """\
@@ -1229,11 +1230,26 @@ class MainRobustnessTest(ExportCase):
 
 
 REAL_MANIFEST = Path(__file__).with_name("toolkit-export.toml")
+REPO_ROOT = Path(__file__).resolve().parent.parent
 EVAL_PATHS = (
     "evals/bootstrap-guide/run.py",
     "evals/bootstrap-guide/baseline.json",
     ".github/workflows/evals.yml",
 )
+
+
+class GuideReferencesExportedTest(unittest.TestCase):
+    """The bootstrap-guide reference files exist on the working tree and are exported (research D11)."""
+
+    def test_reference_files_exist_and_are_exported(self):
+        include, exclude, _ = export_toolkit.parse_manifest(
+            REAL_MANIFEST.read_text(encoding="utf-8"), "toolkit-export.toml"
+        )
+        paths = [f".agents/skills/bootstrap-guide/references/{n}.md" for n in BOOTSTRAP_GUIDE_REFERENCES]
+        for path in paths:
+            self.assertTrue((REPO_ROOT / path).is_file(), path)
+        included, excluded, unclassified = export_toolkit.classify(paths, include, exclude)
+        self.assertEqual((sorted(paths), [], []), (included, excluded, unclassified))
 
 
 class EvalsExcludedTest(ExportCase):
