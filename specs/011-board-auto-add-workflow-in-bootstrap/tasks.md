@@ -86,7 +86,7 @@ says the engine does not report this workflow; `references/board.md` and `SKILL.
 
 ### Evaluation fixtures
 
-- [ ] T015 Run the offline evaluation tests (`python3 -m unittest discover -s evals/bootstrap-guide -p 'test_*.py'`) and `python3 evals/bootstrap-guide/run.py --check`; for each fixture under `evals/bootstrap-guide/fixtures/*/gh.toml` whose board-workflows read now reads "Auto-add to project" as not listed, add `{"name":"Auto-add to project","enabled":true}` to its scripted `nodes` so each scenario keeps the starting state it was written for (no expected text, rule or scenario changes; research D10 leaves those to entry 012), and record the list of fixtures changed for the Phase pull request (depends on T009).
+- [x] T015 Run the offline evaluation tests (`python3 -m unittest discover -s evals/bootstrap-guide -p 'test_*.py'`) and `python3 evals/bootstrap-guide/run.py --check`; for each fixture under `evals/bootstrap-guide/fixtures/*/gh.toml` whose board-workflows read now reads "Auto-add to project" as not listed, add `{"name":"Auto-add to project","enabled":true}` to its scripted `nodes` so each scenario keeps the starting state it was written for (no expected text, rule or scenario changes; research D10 leaves those to entry 012), and record the list of fixtures changed for the Phase pull request (depends on T009).
 
 ### Phase 1 wrap-up
 
