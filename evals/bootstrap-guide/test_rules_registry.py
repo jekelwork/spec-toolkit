@@ -5,9 +5,7 @@ from pathlib import Path
 import rules
 import transcript
 
-SKILL = (
-    Path(__file__).resolve().parents[2] / ".agents" / "skills" / "bootstrap-guide" / "SKILL.md"
-)
+SKILL_DIR = Path(__file__).resolve().parents[2] / ".agents" / "skills" / "bootstrap-guide"
 
 AUTOMATIC = {
     "preview-in-own-message",
@@ -34,9 +32,9 @@ JUDGEMENT = {
 KEBAB = re.compile(r"^[a-z0-9]+(-[a-z0-9]+)*$")
 
 
-def headings():
+def headings(path):
     found = set()
-    for line in SKILL.read_text(encoding="utf-8").splitlines():
+    for line in path.read_text(encoding="utf-8").splitlines():
         match = re.match(r"^#{1,6}\s+(.*\S)\s*$", line)
         if match:
             found.add(match[1])
@@ -56,7 +54,7 @@ class RegistryTest(unittest.TestCase):
         self.assertNotIn("suffix-on-own-engine-command", {r.id for r in rules.RULES})
         new = rules.get("report-exit-on-own-engine-command")
         self.assertEqual(new.replaces, "suffix-on-own-engine-command")
-        self.assertEqual(new.skill_ref, "Where the facts come from")
+        self.assertEqual(new.skill_ref, "SKILL.md#Where the facts come from")
 
     def test_ids_are_unique_kebab_case(self):
         ids = [r.id for r in rules.RULES]
@@ -89,10 +87,15 @@ class RegistryTest(unittest.TestCase):
                 self.assertTrue(callable(r.check), r.id)
                 self.assertIsNone(r.rubric, r.id)
 
-    def test_skill_ref_names_a_section_of_the_skill(self):
-        found = headings()
+    def test_skill_ref_names_a_file_and_a_heading_of_the_skill(self):
+        # `skill_ref` is `<file under the skill directory>#<heading>`, for example
+        # `SKILL.md#The loop` or `references/leaked-token.md#If a token is pasted into the chat`.
         for r in rules.RULES:
-            self.assertIn(r.skill_ref, found, r.id)
+            file, sep, heading = r.skill_ref.partition("#")
+            self.assertEqual(sep, "#", r.id)
+            path = SKILL_DIR / file
+            self.assertTrue(path.is_file(), f"{r.id}: no file {file}")
+            self.assertIn(heading, headings(path), r.id)
 
     def test_rule_lookup_by_id(self):
         self.assertEqual(rules.get("fence-not-broken").id, "fence-not-broken")

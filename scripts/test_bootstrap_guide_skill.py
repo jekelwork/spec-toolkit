@@ -12,7 +12,9 @@ the skill and checks against the engine and `docs/bootstrap.md`:
   underscore are taken for `check --json` names, so the one-word step IDs (`constitution`,
   `roadmap`, `prerequisites`) are not checked in prose; the catalogue-versus-docs ID check still
   covers them;
-- every relative link resolves from the skill's directory, with its anchor;
+- every relative link of the core and of each file in `references/` resolves from that file, with
+  its anchor; the core links each reference file; no reference file repeats a sentence of more
+  than 12 words of the docs (the other checks run on the text of the whole skill);
 - the format version the skill knows equals the engine's (`format version N`);
 - every `bootstrap.py start` command passes `--no-input`, and every `--confirm` uses the
   `<step-id>@<digest>` form.
@@ -37,7 +39,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import bootstrap  # noqa: E402
 import bootstrap_steps  # noqa: E402
-from skill_text_helpers import CODE_SPAN, FENCE, check_links, doc_anchors  # noqa: E402
+from skill_text_helpers import (  # noqa: E402
+    BOOTSTRAP_GUIDE_REFERENCES, CODE_SPAN, FENCE, LINK, check_links, doc_anchors, skill_text,
+    squash,
+)
 
 SKILL = ROOT / ".agents" / "skills" / "bootstrap-guide" / "SKILL.md"
 DOC = ROOT / "docs" / "bootstrap.md"
@@ -320,6 +325,7 @@ def check_fenced_command_lines(text):
 
 
 def check_all(text, doc_text=None, options=None):
+    """Every check on the text of the whole skill; links are per file (`check_file_links`)."""
     doc_text = DOC.read_text() if doc_text is None else doc_text
     names = known_names(doc_text)
     options = options or bootstrap_options()
@@ -327,7 +333,6 @@ def check_all(text, doc_text=None, options=None):
         check_frontmatter(text)
         + check_commands(text, options)
         + check_flags(text, options)
-        + check_links(text, SKILL)
         + check_stops_on_higher_version(text)
         + check_preview_exit_rule(text)
         + check_anchors(text, doc_anchors(doc_text))
@@ -341,15 +346,70 @@ def check_all(text, doc_text=None, options=None):
     )
 
 
+def reference_files():
+    """Every file in `references/`, the same glob as `skill_text`."""
+    return sorted((SKILL.parent / "references").glob("*.md"))
+
+
+def skill_files():
+    return [SKILL, *reference_files()]
+
+
+def check_file_links(files):
+    """FR-020: in each file every relative link resolves from that file, with its anchor."""
+    return [f"{path.name}: {error}" for path in files
+            for error in check_links(path.read_text(), path)]
+
+
+def check_core_links_references(core):
+    """The core links each reference file."""
+    linked = {link.partition("#")[0] for link in LINK.findall(FENCE.sub("", core))}
+    return [f"the core does not link references/{name}.md" for name in BOOTSTRAP_GUIDE_REFERENCES
+            if f"references/{name}.md" not in linked]
+
+
+def doc_sentences(text):
+    """The sentences, list items and paragraphs of a Markdown text with more than 12 words."""
+    parts = re.split(r"(?<=[.!?])\s+|\n\s*\n|\n\s*(?:[-*]|\d+\.)\s+", text)
+    return [squash(p) for p in parts if len(p.split()) > 12]
+
+
+def check_no_doc_sentences(text, doc_text):
+    """FR-018: a reference file repeats no sentence of more than 12 words of `docs/bootstrap.md`.
+    Each docs sentence is looked up in the file, so a copied sentence that was extended is found."""
+    flat = squash(text)
+    return [f"repeats the docs verbatim: {s}" for s in doc_sentences(doc_text) if s in flat]
+
+
 class SkillReferenceTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.text = SKILL.read_text()
+        cls.text = skill_text(SKILL.parent)
         cls.doc = DOC.read_text()
         cls.options = bootstrap_options()
 
     def test_references_exist(self):
         self.assertEqual([], check_all(self.text, self.doc, self.options))
+
+    def test_links_of_the_core_and_every_reference_file_resolve(self):
+        self.assertEqual(sorted(BOOTSTRAP_GUIDE_REFERENCES),
+                         [path.stem for path in reference_files()])
+        self.assertEqual([], check_file_links(skill_files()))
+
+    def test_the_core_links_each_reference_file(self):
+        self.assertEqual([], check_core_links_references(SKILL.read_text()))
+        self.assertEqual(len(BOOTSTRAP_GUIDE_REFERENCES),
+                         len(check_core_links_references("[x](#acting-on-a-step)")))
+
+    def test_no_reference_file_repeats_a_docs_sentence(self):
+        doc_text = self.doc
+        # the check finds a long sentence of the docs, and not a short one
+        sentence = next(s for s in doc_sentences(doc_text) if "`" not in s)
+        self.assertEqual([f"repeats the docs verbatim: {sentence}"],
+                         check_no_doc_sentences(f"Rule one.\n\n{sentence}\n", doc_text))
+        self.assertEqual([], check_no_doc_sentences("Run the preview first.", doc_text))
+        for path in reference_files():
+            self.assertEqual([], check_no_doc_sentences(path.read_text(), doc_text), path.name)
 
     def test_skill_uses_each_kind_of_reference(self):
         # an extraction that finds nothing would pass every check above
