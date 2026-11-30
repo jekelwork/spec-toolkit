@@ -80,17 +80,19 @@ error, 130 when interrupted; meanings unchanged).
 
 ```json
 "skill_call": {
-  "slash": "/speckit-constitution Required approvals: 0. Cover every section listed in ... Project: \"A to-do app for small teams.\". Draft a first version.",
-  "dollar": "$speckit-constitution Required approvals: 0. Cover every section listed in ... Project: \"A to-do app for small teams.\". Draft a first version."
+  "slash": "/speckit-constitution Required approvals: 0. Cover every section listed in ... Read the project name and description from `project-context.toml`. Draft a first version.",
+  "dollar": "$speckit-constitution Required approvals: 0. Cover every section listed in ... Read the project name and description from `project-context.toml`. Draft a first version."
 }
 ```
 
 - `slash` is for Claude Code and Copilot, `dollar` for Codex. The text follows the one template in
   the skill's "Decisions that stay with the user" section today, which moves into the engine
-  verbatim; the roadmap call holds only the skill name and the `Project:` line.
+  verbatim; the roadmap call holds only the skill name and the "Read the project name and
+  description" line.
 - The constitution's section list is a constant in the engine. A unit test checks that the
   `Constitution` section of `docs/bootstrap.md` names the same sections, so neither can change
   alone.
-- The description comes from `project-context.toml` (validated there, at most 350 characters) and is
-  inserted as data between double quotes; it is escaped like other display text.
-- `skill_call` is `null` on other steps and when `project-context.toml` is not valid yet.
+- The description is never copied into the call: repository text must not become part of a call the
+  user sends, so the call tells the skill to read it from `project-context.toml` itself.
+- `skill_call` is `null` on other steps and when `project-context.toml` is not valid yet (the
+  approval count comes from it).

@@ -106,6 +106,14 @@ Decisions from the review of the entry 012 roadmap change.
 - Q: Which pilot can check Phases 2 and 3 where needed? → A: A manual pilot, not entry 008's:
   entry 008 depends on this entry and cannot check this entry's own Phases.
 
+### Session 2026-11-30
+
+Decision from the follow-up fix after Phase 3.
+
+- Q: Does the constitution or roadmap skill call carry the project description? → A: No. The call
+  tells the skill to read the project name and description from `project-context.toml`, because
+  repository text must not become part of a call the user sends (FR-012).
+
 ## User Scenarios & Testing *(mandatory)*
 
 ### User Story 1 - Measure the skill with a repeatable evaluation (Priority: P1)
@@ -308,7 +316,8 @@ it, and the reference test. No evaluation run checks this Phase (Clarifications 
   unchanged.
 - **FR-012**: For the constitution and roadmap steps, the engine MUST supply the complete skill call,
   in the forms for each supported coding agent, with the project facts filled in (approval count,
-  section list, project description as quoted data) and no placeholder.
+  section list) and no placeholder. The call does not carry the project description; it tells the
+  skill to read the project name and description from `project-context.toml`.
 - **FR-013**: Every engine command the guide runs MUST end its output with an exit status line that
   states the exit code, so the guide no longer adds a shell suffix; exit codes and their meanings
   MUST NOT change.

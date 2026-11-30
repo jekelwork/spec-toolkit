@@ -14,9 +14,16 @@ python3 scripts/bootstrap.py start [--no-input] [--report-exit] [--agents TOOL,�
 - A usage error from the argument parser (`UsageError`) prints `bootstrap start failed: …` (followed
   by the "Go back to your coding agent…" closing line when `--guided` is in the arguments) and exits
   2 with no `exit` line, because `--report-exit` was not parsed.
-- Handled errors after parsing, such as `--guided` without `--confirm` and every exception caught
-  by `bootstrap_start.main` or by `bootstrap.py`'s `main`, print their message (and the `--guided` closing line when present), then `exit 2`; the
-  process exits 0.
+- Handled errors after parsing, such as `--guided` without `--confirm`, a `ValueError` caught by
+  `run_cli` and any other exception caught by `bootstrap_start.main`, print their message (and the
+  `--guided` closing line when present), then `exit 2`; an interrupt prints `exit 130`. The process
+  exits 0.
+- An exception raised before the arguments are parsed has no `exit` line, because `--report-exit` is
+  not known yet: a parser error that is not a `UsageError` prints its message (and the `--guided`
+  closing line when present) and exits 2; one raised while `bootstrap_start.main` builds its
+  environment, before its `try`, reaches `bootstrap.py`'s `_execute`, which prints
+  `bootstrap start failed: …` and exits 2 for a `CommandError`, `OSError` or `ValueError`, or 130
+  when interrupted.
 - The confirming command printed after `To do it, run:` carries `--report-exit` when the preview run
   had it, so the guide copies it unchanged and adds only `--guided` at the end in "guide me" mode.
   A user who runs that command in a separate terminal therefore also sees `exit <n>` and gets exit
