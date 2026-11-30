@@ -570,6 +570,10 @@ SKILL_RULES = {
         "Quote each value for the shell", "wrap each value in single quotes",
         "replace each `'` inside it with `'\\''`", "shlex.quote",
         "Show the full command before running it",
+        # the user acts on a "to decide" choice; a performable step still previews
+        "acting on the choice (`--apply --allow-weaken`, or changing `required_approvals`) is "
+        "the user's",
+        "When the step is performable, go on with its preview for the other changes",
         # FR-023b: the "not final" sentences in bold, one constitution call template
         "**It doesn't have to be final. A first version is enough, the constitution is "
         "versioned, and you can amend it later.**",
