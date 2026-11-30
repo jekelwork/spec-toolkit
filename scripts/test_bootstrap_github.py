@@ -663,6 +663,156 @@ class BoardTest(GitHubTestCase):
         self.assert_one_blank_line_before_manual(out)
 
 
+class AutoAddLineTest(GitHubTestCase):
+    """Contract: contracts/github-output.md (the four lines and "Placement, per mode")."""
+
+    URL = "https://github.com/orgs/acme/projects/3"
+    PREFIX = 'Board workflow "Auto-add to project":'
+    MANUAL = BoardTest.MANUAL
+    ON = PREFIX + " on (its repository and filter are not checked)"
+    ERROR = PREFIX + " could not be read"
+    OFF = (PREFIX + f' off. To do: in {URL} open Workflows, edit the existing '
+           '"Auto-add to project" workflow (do not create another), choose this repository and '
+           'set the filter "is:issue is:open" (not "label:bug", not pull requests); existing '
+           "issues are added only when they are next updated.")
+    NOT_LISTED = (PREFIX + f" not found in the board's list. To do: in {URL} open Workflows, "
+                  'check it, and edit or enable the existing "Auto-add to project" workflow '
+                  '(do not create another) with this repository and the filter "is:issue is:open" '
+                  '(not "label:bug", not pull requests); existing issues are added only when they '
+                  "are next updated.")
+
+    def applied(self):
+        run = FakeGitHub()
+        self.github(run, "--apply")
+        return run
+
+    @staticmethod
+    def state(run, state):
+        run.workflows = [w for w in run.workflows if w["name"] != "Auto-add to project"]
+        if state == "off":
+            run.workflows.append({"name": "Auto-add to project", "enabled": False})
+        elif state == "on":
+            run.workflows.append({"name": "Auto-add to project", "enabled": True})
+        elif state == "error":
+            run.workflow_error = "boom"
+
+    LINES = {"on": ON, "error": ERROR, "off": OFF, "not_listed": NOT_LISTED}
+
+    def lines_of(self, out):
+        return [line for line in out.splitlines() if line.startswith(self.PREFIX)]
+
+    def test_the_four_lines_are_printed_exactly_in_every_state(self):
+        for state, expected in self.LINES.items():
+            run = self.applied()
+            self.state(run, state)
+            _, out, _ = self.github(run, "--check")
+            self.assertEqual([expected], self.lines_of(out), state)
+
+    def test_a_failed_read_prints_could_not_be_read_and_never_raises_or_exits_2(self):
+        run = self.applied()
+        self.state(run, "error")
+        code, out, err = self.github(run, "--check")
+        self.assertEqual(0, code, err)
+        self.assertEqual("", err)
+        self.assertIn(self.ERROR, out)
+        code, out, err = self.github(run, "--apply")
+        self.assertEqual(0, code, err)
+        self.assertIn(self.ERROR, out)
+
+    def test_a_malformed_read_prints_could_not_be_read(self):
+        run = self.applied()
+        run.workflow_raw = "not json"
+        code, out, _ = self.github(run, "--check")
+        self.assertEqual(0, code)
+        self.assertIn(self.ERROR, out)
+
+    def test_check_exit_codes_are_unchanged_by_the_workflow_state(self):
+        for state in self.LINES:
+            run = self.applied()
+            self.state(run, state)
+            code, _, _ = self.github(run, "--check")
+            self.assertEqual(0, code, f"{state}: auto-add is not drift")
+            code, _, _ = self.github(self.state_run(state), "--check")
+            self.assertEqual(1, code, f"{state}: drift still exits 1")
+
+    def state_run(self, state):
+        run = FakeGitHub()
+        self.state(run, state)
+        return run
+
+    def assert_order(self, out, *markers):
+        positions = [out.index(marker) for marker in markers]
+        self.assertEqual(sorted(positions), positions, out)
+        self.assertEqual(1, out.count(self.PREFIX), out)
+
+    def credential_line(self, out):
+        return next(line for line in out.splitlines() if line.startswith("Board credential:"))
+
+    def test_check_places_the_line_after_the_manual_line_and_before_the_credentials(self):
+        for state, expected in self.LINES.items():
+            run = self.applied()
+            self.state(run, state)
+            _, out, _ = self.github(run, "--check")
+            self.assert_order(out, self.MANUAL, expected, self.credential_line(out))
+            self.assertIn("\n\n" + self.MANUAL + "\n" + expected + "\n", out)
+
+    def test_a_preview_with_no_changes_has_the_same_placement(self):
+        for state, expected in self.LINES.items():
+            run = self.applied()
+            self.state(run, state)
+            _, out, _ = self.github(run)
+            self.assertIn("Nothing to change", out)
+            self.assert_order(out, self.MANUAL, expected, self.credential_line(out))
+
+    def test_a_preview_with_changes_has_the_line_after_a_blank_and_before_the_hint(self):
+        for state, expected in self.LINES.items():
+            run = self.state_run(state)
+            _, out, _ = self.github(run)
+            self.assertNotIn("Manual step", out)
+            self.assert_order(out, "Labels: create", "\n\n" + expected + "\n",
+                              self.credential_line(out), "Preview only")
+
+    def test_apply_has_the_line_before_applied_and_the_manual_line_last(self):
+        for state, expected in self.LINES.items():
+            run = self.state_run(state)
+            _, out, _ = self.github(run, "--apply")
+            self.assert_order(out, "\n\n" + expected + "\n", self.credential_line(out),
+                              "Applied ", "\n\n" + self.MANUAL)
+            self.assertEqual(self.MANUAL, out.rstrip("\n").splitlines()[-1])
+
+    def test_apply_with_nothing_to_change_has_the_line_once_before_the_manual_line(self):
+        run = self.applied()
+        _, out, _ = self.github(run, "--apply")
+        self.assertIn("Nothing to change", out)
+        self.assert_order(out, "\n\n" + self.ON + "\n", self.credential_line(out),
+                          "\n\n" + self.MANUAL)
+
+    def test_the_pull_request_linked_manual_line_is_unconditional(self):
+        for state in self.LINES:
+            run = self.applied()
+            self.state(run, state)
+            _, out, _ = self.github(run, "--check")
+            self.assertEqual(1, out.count(self.MANUAL), state)
+
+    def test_the_board_workflows_are_read_with_exactly_one_extra_graphql_call(self):
+        run = self.applied()
+        before = len(run.workflow_requests)
+        self.github(run, "--check")
+        self.assertEqual(1, len(run.workflow_requests) - before)
+        run = FakeGitHub()
+        self.github(run, "--apply")
+        self.assertEqual(1, len(run.workflow_requests))
+
+    def test_the_line_is_escaped_like_the_others_and_holds_the_board_url(self):
+        run = self.applied()
+        self.state(run, "off")
+        run.board["url"] = f"{self.URL}{BIDI}"
+        _, out, _ = self.github(run, "--check")
+        self.assertFalse(raw_unsafe(out), repr(out))
+        line = self.lines_of(out)[0]
+        self.assertIn("in https://github.com/orgs/acme/projects/3\\u202e open Workflows", line)
+
+
 class RulesetTest(GitHubTestCase):
     def test_new_ruleset_has_the_managed_rules(self):
         run = FakeGitHub()
