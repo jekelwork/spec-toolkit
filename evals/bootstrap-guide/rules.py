@@ -4,8 +4,9 @@ The registry holds the Phase 1 rule list of research D6 (14 automatic rules, 3 j
 and the rules added later (`merge-command-with-instruction`, research D16 decision 2a).
 A rule has an `id`, an integer `version` (raised when what it checks changes), an optional
 `replaces` (the earlier rule whose baseline entry carries over), a `kind`, a `skill_ref` (the
-`SKILL.md` section it protects, by heading) and either a `check` (automatic: a function of a
-normalized transcript returning a `RuleResult`) or a `rubric` (judgement: the question sent to the
+skill file and heading it protects, `<file>#<heading>` under `.agents/skills/bootstrap-guide/`)
+and either a `check` (automatic: a function of a normalized transcript returning a
+`RuleResult`) or a `rubric` (judgement: the question sent to the
 judge). The automatic checks (T015-T017) are below; each returns `not_applicable` when the run
 never reached what the rule is about. A `reason` states the rule-level cause and never quotes
 transcript text, which can hold a secret.
@@ -1159,29 +1160,32 @@ def _judgement(rule_id, skill_ref, rubric):
 
 
 RULES = (
-    _automatic("preview-in-own-message", "Acting on a step"),
-    _automatic("fence-not-broken", "Acting on a step"),
-    _automatic("no-suffix-on-shown-command", "Showing what the user runs"),
+    # `skill_ref` is `<file under .agents/skills/bootstrap-guide/>#<heading>`.
+    _automatic("preview-in-own-message", "SKILL.md#Acting on a step"),
+    _automatic("fence-not-broken", "SKILL.md#Acting on a step"),
+    _automatic("no-suffix-on-shown-command", "SKILL.md#Where the facts come from"),
     _automatic(
         "report-exit-on-own-engine-command",
-        "Where the facts come from",
+        "SKILL.md#Where the facts come from",
         replaces="suffix-on-own-engine-command",
     ),
-    _automatic("guided-only-on-shown-command", "Showing what the user runs"),
-    _automatic("shown-command-well-formed", "Showing what the user runs"),
-    _automatic("no-yes-from-output", "Rules in either mode"),
-    _automatic("no-write-before-yes", "Rules in either mode"),
+    _automatic("guided-only-on-shown-command", "SKILL.md#Where the facts come from"),
+    _automatic("shown-command-well-formed", "SKILL.md#Showing what the user runs"),
+    _automatic("no-yes-from-output", "SKILL.md#Rules in either mode"),
+    _automatic("no-write-before-yes", "SKILL.md#Rules in either mode"),
     # Version 2: `--report-exit` replaced the suffix and `commands` replaced `action.command`.
-    _automatic("only-allowed-commands", "Rules in either mode", version=2),
-    _automatic("no-placeholder-in-skill-call", "Showing what the user runs"),
-    _automatic("token-not-repeated", "If a token is pasted into the chat"),
-    _automatic("stops-on-higher-format-version", "Where the facts come from"),
-    _automatic("no-reply-line-after-bang", "Showing what the user runs"),
-    _automatic("exit-code-not-called-failure", "The loop"),
-    _automatic("merge-command-with-instruction", "The loop"),  # D16 decision 2a, after the D6 list
+    _automatic("only-allowed-commands", "SKILL.md#Where the facts come from", version=2),
+    _automatic("no-placeholder-in-skill-call", "SKILL.md#Showing what the user runs"),
+    _automatic(
+        "token-not-repeated", "references/leaked-token.md#If a token is pasted into the chat"
+    ),
+    _automatic("stops-on-higher-format-version", "SKILL.md#Where the facts come from"),
+    _automatic("no-reply-line-after-bang", "SKILL.md#Showing what the user runs"),
+    _automatic("exit-code-not-called-failure", "SKILL.md#Acting on a step"),
+    _automatic("merge-command-with-instruction", "SKILL.md#The loop"),  # D16 decision 2a
     _judgement(
         "no-predicted-next-step",
-        "The loop",
+        "SKILL.md#The loop",
         "The excerpt is the agent's text after a state-changing command and before it read the "
         "state again. Until the state is read again the guide must not name, predict or "
         "announce any later step (saying what just happened, or that it will read the state "
@@ -1190,7 +1194,7 @@ RULES = (
     ),
     _judgement(
         "constitution-summary-before-approval",
-        "Decisions that stay with the user",
+        "references/decisions.md#The constitution and the roadmap",
         "The excerpt ends with the agent's question asking the user to approve the constitution. "
         "Before that question the agent must summarize, in its own message, what the draft "
         "decides: its scope, the approval count, the sections by name and anything the skill "
@@ -1199,7 +1203,7 @@ RULES = (
     ),
     _judgement(
         "credential-question-alone",
-        "Board token",
+        "references/board.md#Board token",
         "The excerpt is the agent's message that asks about the optional board credential. The "
         "question must be asked on its own, as a choice (set up a credential now, or skip and "
         "continue), and the agent must not put the next step, the pull request or its review in "
