@@ -90,9 +90,9 @@ says the engine does not report this workflow; `references/board.md` and `SKILL.
 
 ### Phase 1 wrap-up
 
-- [ ] T016 Run the quickstart automated checks (all seven test modules, the full `scripts/` suite, `python3 scripts/check_roadmap.py`, `python3 scripts/agent_setup.py check`) and `python3 scripts/bootstrap.py check --json` in this repository: `format_version` 1, `details.workflows` with three names, `details.not_listed` present; confirm every new test was seen failing first and record the results for the Phase pull request (depends on T011, T013, T014, T015).
+- [x] T016 Run the quickstart automated checks (all seven test modules, the full `scripts/` suite, `python3 scripts/check_roadmap.py`, `python3 scripts/agent_setup.py check`) and `python3 scripts/bootstrap.py check --json` in this repository: `format_version` 1, `details.workflows` with three names, `details.not_listed` present; confirm every new test was seen failing first and record the results for the Phase pull request (depends on T011, T013, T014, T015).
 - [ ] T017 Run W1–W3, W8 and W9 of quickstart.md against a scratch repository and board (no guide involved) and record each scenario's starting state, input and result for the Phase pull request (depends on T016).
-- [ ] T018 Run the Repository tools checks of the Toolkit workflow locally and check neutrality (FR-015, constitution VI): the published files changed in the Phase diff (`git diff --name-only origin/main...HEAD`, minus `specs/` and other excluded paths) and the new engine text name no adopter, maintainer, this repository or its issues or roadmap entries; record the result for the pull request (depends on T017).
+- [x] T018 Run the Repository tools checks of the Toolkit workflow locally and check neutrality (FR-015, constitution VI): the published files changed in the Phase diff (`git diff --name-only origin/main...HEAD`, minus `specs/` and other excluded paths) and the new engine text name no adopter, maintainer, this repository or its issues or roadmap entries; record the result for the pull request (depends on T017).
 
 ---
 

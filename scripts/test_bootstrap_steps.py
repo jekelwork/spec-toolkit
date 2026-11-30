@@ -1549,7 +1549,7 @@ def board_step(root, linked, auto):
 
 
 class BoardWorkflowsDecisionTableTest(LocalFilesTestCase):
-    """One test per row of the decision table in specs/011-*/data-model.md."""
+    """One test per row of the board_workflows decision table (data-model.md)."""
 
     def setUp(self):
         super().setUp()
