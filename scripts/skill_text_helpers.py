@@ -66,7 +66,8 @@ def check_links(text, skill_path):
                 errors.append(f"link target does not exist from the skill: {link}")
                 continue
         if anchor and path.suffix == ".md":
-            headings = doc_anchors(prose if path == skill_path else path.read_text())
+            body = prose if path == skill_path else path.read_text(encoding="utf-8")
+            headings = doc_anchors(body)
             if anchor not in headings:
                 errors.append(f"no heading for the anchor in link: {link}")
     return errors
@@ -86,7 +87,7 @@ def remove_phrase(text, phrase):
 
 def rule_text(skill_dir, rule_files, rule):
     """The text of the file of a skill's directory in which `rule_files` says the rule is stated."""
-    return (Path(skill_dir) / rule_files[rule]).read_text()
+    return (Path(skill_dir) / rule_files[rule]).read_text(encoding="utf-8")
 
 
 def skill_text(skill_dir):
@@ -94,7 +95,7 @@ def skill_text(skill_dir):
     whole skill."""
     skill_dir = Path(skill_dir)
     files = [skill_dir / "SKILL.md", *sorted((skill_dir / "references").glob("*.md"))]
-    return "\n".join(path.read_text() for path in files)
+    return "\n".join(path.read_text(encoding="utf-8") for path in files)
 
 
 # The reference files of the `bootstrap-guide` skill (research D11), in `references/<name>.md`.
@@ -108,6 +109,7 @@ BOOTSTRAP_GUIDE_REFERENCES = (
 BOOTSTRAP_GUIDE_RULE_FILES = {
     "rules-in-either-mode": "SKILL.md",
     "facts": "SKILL.md",
+    "session-start": "SKILL.md",
     "loop": "SKILL.md",
     "coding-agents": "references/coding-agents.md",
     "board-settings": "references/board.md",

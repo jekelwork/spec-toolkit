@@ -217,8 +217,8 @@ QS-14 is not run (research D21).
 
 ### Phase 3 wrap-up
 
-- [ ] T083 Run the size check of QS-11 (SC-004) without an agent: `report.skill_words` on `.agents/skills/bootstrap-guide` from `main` just before Phase 3 started and from the Phase branch; `core` at most half of `main`'s and `total` no more than `main`'s; record both counts, and that no evaluation run was made because QS-14 is not run (FR-021, research D21), for the Phase pull request (depends on T082).
-- [ ] T084 Run the Repository tools checks locally and the neutrality check of T074 on the Phase 3 diff, including every file under `.agents/skills/bootstrap-guide/references/` (depends on T083).
+- [x] T083 Run the size check of QS-11 (SC-004) without an agent: `report.skill_words` on `.agents/skills/bootstrap-guide` from `main` just before Phase 3 started and from the Phase branch; `core` at most half of `main`'s and `total` no more than `main`'s; record both counts, and that no evaluation run was made because QS-14 is not run (FR-021, research D21), for the Phase pull request (depends on T082).
+- [x] T084 Run the Repository tools checks locally and the neutrality check of T074 on the Phase 3 diff, including every file under `.agents/skills/bootstrap-guide/references/` (depends on T083).
 
 ---
 

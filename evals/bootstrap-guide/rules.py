@@ -1160,7 +1160,6 @@ def _judgement(rule_id, skill_ref, rubric):
 
 
 RULES = (
-    # `skill_ref` is `<file under .agents/skills/bootstrap-guide/>#<heading>`.
     _automatic("preview-in-own-message", "SKILL.md#Acting on a step"),
     _automatic("fence-not-broken", "SKILL.md#Acting on a step"),
     _automatic("no-suffix-on-shown-command", "SKILL.md#Where the facts come from"),

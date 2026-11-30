@@ -20,7 +20,8 @@ workflow check once, not again at the merge step or in the completion summary.
 
 The `board_credential` step is optional; the bootstrap works without it, so offer to skip it and
 carry on. Ask the credential question on its own, as a choice, when the engine first reports it
-(your agent's structured-question tool, when it has one, with the options "Set up a credential now"
+(the note `start` prints after `Done: github_settings: …`, or `check --json` when `github_settings`
+was done earlier; not before) (your agent's structured-question tool, when it has one, with the options "Set up a credential now"
 or "Skip and continue"), and describe the next step only after the answer; do not put the next step,
 the pull request or its review in the same message. If the user wants board sync, explain which
 credential fits from [Board credentials](../../../../docs/bootstrap.md#board-credentials).

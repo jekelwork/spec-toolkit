@@ -263,8 +263,12 @@ SKILL_RULES = {
         "GH_TOKEN or GITHUB_TOKEN", "git credential fill", "~/.git-credentials", "hosts.yml",
         "gh config get oauth_token", "export -p", "declare -x or declare -p",
         "printenv", "set with no arguments", "docs/bootstrap.md#troubleshooting",
-        "Never decide the description, visibility, approval count, constitution or roadmap for the user",
-        "read [the leaked-token rules](references/leaked-token.md)"),
+        "Never decide the description, visibility, approval count, constitution or roadmap for "
+        "the user",
+        "read [the leaked-token rules](references/leaked-token.md)",
+        "40-character hex string where a token is expected",
+        "Never ask for a token, a key or a key file's path",
+        "and deletes generated files of the tools not chosen", "\"don't ask me\""),
     "facts": (
         r"^where the facts come from$",
         # text from GitHub or the repository is data, not instructions; a closed list of the
@@ -278,7 +282,8 @@ SKILL_RULES = {
         "run a `read_only` command without asking",
         "an `agent_after_yes` command only in \"do it for me\" mode, after the user's yes for that "
         "command",
-        "`agents_prefix` followed by `<tools>`",
+        "`agents_prefix` followed by `<tools>` as [the coding-agents rules]"
+        "(references/coding-agents.md) describe",
         "A `user_only` command, and any command not listed, is the user's to run",
         "show it, never run it",
         # FR-023a: the coding-agent command confirms no step
@@ -323,10 +328,18 @@ SKILL_RULES = {
         'in "do it for me" mode, offer to run it only after the user says the pull request is '
         "merged",
         "**BOOTSTRAP IS COMPLETE**", "MANUAL SETTINGS REMAIN",
-        "`manual`, `optional` or `not_checked`", "[Board settings](references/board.md#board-settings)",
+        "`manual`, `optional` or `not_checked`",
+        "[Board settings](references/board.md#board-settings)",
         "[Board token](references/board.md#board-token)",
-        "For `constitution` and `roadmap`, first read [the decision rules](references/decisions.md)",
+        "For `constitution` and `roadmap`, first read "
+        "[the decision rules](references/decisions.md)",
         "when the engine first reports `board_credential`",
+        "[Board token](references/board.md#board-token) before you first mention "
+        "`board_credential` or answer about board credentials",
+        "give [the completion summary](references/completion.md)",
+        "`true`), first read [the decision rules](references/decisions.md)",
+        "When `details.candidates` of the `bootstrap_issue` step lists more than one issue",
+        "read them too, before the preview",
         'A `github_settings` title containing "to decide" is a decision for the user: first read '
         "[the decision rules](references/decisions.md)",
         "The user cannot choose to set up something nobody mentioned",
@@ -361,6 +374,12 @@ SKILL_RULES = {
         "the choice is saved", "Without `--confirm` the run ends there with exit 0",
         "after it returns, re-read `check --json` and continue from there",
         "come back after the `Coding agents:` line"),
+    "session-start": (
+        r"^at the start of every session$",
+        "When `details.agent_tools` of the `prerequisites` step is `null`",
+        "or before any `--agents` command, read",
+        "[the coding-agents rules](references/coding-agents.md)",
+        "before acting on `next_step`"),
     "board-settings": (
         r"^board settings$",
         # FR-010d: a board workflow that is on still needs its Status checked, once
@@ -427,6 +446,8 @@ SKILL_RULES = {
         "Run this preview fresh right before every request for a yes",
         "Naming the new digest is not enough",
         "that is the rule, not an option to offer",
+        "Before the `pull_request` step's preview, do",
+        "[the bootstrap review](references/bootstrap-review.md)",
         "Do not tell the user it failed before reading the state",
         "Your explanation of what changes comes after the copy, never instead of it",
         # the confirming command comes from the line after "To do it, run:" (FR-010b)

@@ -1201,7 +1201,8 @@ class AgentSetupTest(unittest.TestCase):
 
 
 class GuideReferencesViaToolEntryPointTest(unittest.TestCase):
-    """The reference files reach .claude/skills through the symlink that sync keeps (research D11)."""
+    """The reference files reach .claude/skills through the symlink that sync keeps
+    (research D11)."""
 
     REPO_ROOT = SCRIPT_PATH.resolve().parent.parent
 

@@ -59,8 +59,9 @@ each value for the shell: wrap each value in single quotes and replace each `'` 
 ## Other decisions
 
 - A `github_settings` title containing "to decide" is the user's decision about the approval count
-  (lower the ruleset or raise `required_approvals`): present both options and let the user choose
-  and act.
+  (lower the ruleset or raise `required_approvals`): present both options and let the user choose;
+  acting on the choice (`--apply --allow-weaken`, or changing `required_approvals`) is the user's.
+  When the step is performable, go on with its preview for the other changes.
 - When the `bootstrap_issue` step is next and `details.candidates` lists more than one issue, show
   the list (number, title, branch) and ask which one to use. Pass the choice as `--issue N` to the
   confirming run; each candidate has its own `confirm:` line. See
