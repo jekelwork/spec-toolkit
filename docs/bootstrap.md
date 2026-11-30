@@ -254,9 +254,10 @@ Set the repository to this repository and the filter to `is:issue is:open`. GitH
 and change `is:issue,pr` to `is:issue`, because a pull request with `Closes #n` already moves its issue. The free
 plan limits the number of auto-add workflows. The API can read whether the workflow is on but cannot
 set it, and the toolkit's query does not return its repository or filter, so enabling it and
-choosing the filter are manual steps. `bootstrap.py github` and `check` do not report this workflow
-yet (roadmap entry 011). Existing issues are not added all at once: each is added only when it is
-next updated.
+choosing the filter are manual steps. `bootstrap.py github` and `check` report whether
+"Auto-add to project" is on, give a to-do when it is off or not found in the board's list, and say
+when it could not be read; they never check its repository or filter. Existing issues are not
+added all at once: each is added only when it is next updated.
 
 ## Board credentials
 
@@ -1160,7 +1161,14 @@ A shortened report: a real one always lists all 11 steps.
         "command": null,
         "doc": "docs/bootstrap.md#github-settings"
       },
-      "details": {"workflows": {"Pull request linked to issue": false}},
+      "details": {
+        "workflows": {
+          "Pull request linked to issue": false,
+          "Auto-add sub-issues to project": true,
+          "Auto-add to project": true
+        },
+        "not_listed": []
+      },
       "skill_call": null
     }
   ],
@@ -1239,14 +1247,15 @@ The steps are in report order. A `details` key is present only when it applies: 
 | `roadmap`          | none                                                                                                 |
 | `github_settings`  | `ruleset_warning`: a note when the ruleset could not be read as expected.                            |
 | `board_credential` | `secrets`: the names of the board secrets that exist, never their values.                            |
-| `board_workflows`  | `workflows`: board workflow name to `true`, `false` or `null` (not readable).                        |
+| `board_workflows`  | `workflows`: the three workflow names ("Pull request linked to issue", "Auto-add sub-issues to project", "Auto-add to project") to `true`, `false` or `null` (not readable); `not_listed`: the workflows the board's list does not contain (only "Auto-add to project" can appear; `[]` otherwise), and such a workflow is `null` in `workflows`. |
 | `pull_request`     | `pull_request`: `{number, branch}` of the open one; `earlier_pull_request`: `{number, state}` of an earlier one, `state` being `merged` or `closed`. |
 | `merge`            | `pull_request`: `{number, branch}` of the open one; `failing_checks`: the names of failing checks.   |
 | `first_sync`       | `pending_changes`: an integer, or `null` when the dry run did not run or failed; information only, it never changes a `state` or `result`. |
 
-A `board_workflows` step that is `done` still carries a reminder in its title: `Board workflow "Pull
-request linked to issue" is on; check that it sets Status to In review (the API cannot read it)`.
-Its `action` is `null`, and the format version stays `1`.
+A `board_workflows` step that is `done` (both "Pull request linked to issue" and "Auto-add to
+project" are on) still carries a reminder in its title: `Board workflows "Pull request linked to
+issue" and "Auto-add to project" are on; check that the first sets Status to In review (the API
+cannot read it)`. Its `action` is `null`, and the format version stays `1`.
 
 ### Exit codes
 

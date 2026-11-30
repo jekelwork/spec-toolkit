@@ -31,7 +31,8 @@ required_approvals = {approvals}
 """
 
 
-# Recorded by the T001 pilot on a fresh user-owned board: every built-in workflow starts enabled.
+# The workflows a brand-new board returns, as recorded: every one starts enabled, and
+# "Auto-add to project" is not in the list.
 PILOT_WORKFLOWS = (
     "Auto-add sub-issues to project", "Auto-close issue", "Item added to project",
     "Item closed", "Pull request linked to issue", "Pull request merged",
@@ -92,7 +93,8 @@ class FakeGitHub:
         self.fail_mutation = None
         self.cwds = {}
         self.next_option = 0
-        self.workflows = [{"name": name, "enabled": True} for name in PILOT_WORKFLOWS]
+        self.workflows = [{"name": name, "enabled": True}
+                          for name in (*PILOT_WORKFLOWS, "Auto-add to project")]
         self.workflow_error = None
         self.workflow_raw = None
         self.workflow_requests = []
@@ -1271,55 +1273,140 @@ WORKFLOWS = SCRIPTS.parent / ".github" / "workflows"
 class BoardWorkflowsTest(unittest.TestCase):
     LINKED = "Pull request linked to issue"
     SUB_ISSUES = "Auto-add sub-issues to project"
+    AUTO_ADD = "Auto-add to project"
 
     def load(self, run):
         return bootstrap_github.load_board_workflows(run, "acme", 3)
 
-    def test_reports_both_target_workflows_enabled(self):
-        self.assertEqual(self.load(FakeGitHub()), {self.LINKED: True, self.SUB_ISSUES: True})
+    @staticmethod
+    def set_enabled(run, name, enabled):
+        for workflow in run.workflows:
+            if workflow["name"] == name:
+                workflow["enabled"] = enabled
 
     def test_reports_a_disabled_workflow_as_false(self):
         run = FakeGitHub()
         for workflow in run.workflows:
             if workflow["name"] == self.LINKED:
                 workflow["enabled"] = False
-        self.assertEqual(self.load(run), {self.LINKED: False, self.SUB_ISSUES: True})
+        self.assertEqual(self.load(run), {self.LINKED: False, self.SUB_ISSUES: True,
+                                          self.AUTO_ADD: True})
 
     def test_reports_a_missing_workflow_as_none_and_ignores_others(self):
         run = FakeGitHub()
         run.workflows = [w for w in run.workflows if w["name"] != self.SUB_ISSUES]
-        self.assertEqual(self.load(run), {self.LINKED: True, self.SUB_ISSUES: None})
+        self.assertEqual(self.load(run), {self.LINKED: True, self.SUB_ISSUES: None,
+                                          self.AUTO_ADD: True})
 
     def test_query_error_gives_all_none(self):
         run = FakeGitHub()
         run.workflow_error = "Your token has not been granted the required scopes"
-        self.assertEqual(self.load(run), {self.LINKED: None, self.SUB_ISSUES: None})
+        self.assertEqual(self.load(run), {self.LINKED: None, self.SUB_ISSUES: None,
+                                          self.AUTO_ADD: None})
 
     def test_bad_json_gives_all_none(self):
         run = FakeGitHub()
         run.workflow_raw = "not json"
-        self.assertEqual(self.load(run), {self.LINKED: None, self.SUB_ISSUES: None})
+        self.assertEqual(self.load(run), {self.LINKED: None, self.SUB_ISSUES: None,
+                                          self.AUTO_ADD: None})
 
     def test_null_project_gives_all_none(self):
         self.assertEqual(self.load(FakeGitHub(board=False)),
-                         {self.LINKED: None, self.SUB_ISSUES: None})
+                         {self.LINKED: None, self.SUB_ISSUES: None, self.AUTO_ADD: None})
 
     def test_user_owner_resolves_like_load_board(self):
         run = FakeGitHub(owner_type="User")
-        self.assertEqual(self.load(run), {self.LINKED: True, self.SUB_ISSUES: True})
+        self.assertEqual(self.load(run), {self.LINKED: True, self.SUB_ISSUES: True,
+                                          self.AUTO_ADD: True})
         [(query, variables)] = run.workflow_requests
         self.assertIn("workflows(", query)
         self.assertEqual(variables, {"login": "acme", "number": 3})
 
     def test_owner_that_is_neither_user_nor_organization_gives_all_none(self):
         run = FakeGitHub(owner_type="Bot")
-        self.assertEqual(self.load(run), {self.LINKED: None, self.SUB_ISSUES: None})
+        self.assertEqual(self.load(run), {self.LINKED: None, self.SUB_ISSUES: None,
+                                          self.AUTO_ADD: None})
 
     def test_node_with_enabled_none_gives_none_for_that_name(self):
         run = FakeGitHub()
         run.workflows = [{"name": self.LINKED, "enabled": None},
-                         {"name": self.SUB_ISSUES, "enabled": True}]
-        self.assertEqual(self.load(run), {self.LINKED: None, self.SUB_ISSUES: True})
+                         {"name": self.SUB_ISSUES, "enabled": True},
+                         {"name": self.AUTO_ADD, "enabled": True}]
+        self.assertEqual(self.load(run), {self.LINKED: None, self.SUB_ISSUES: True,
+                                          self.AUTO_ADD: True})
+
+    def test_reports_all_three_workflows_enabled_in_one_call(self):
+        run = FakeGitHub()
+        self.assertEqual(self.load(run), {self.LINKED: True, self.SUB_ISSUES: True,
+                                          self.AUTO_ADD: True})
+        self.assertEqual(1, len(run.workflow_requests))
+
+    def test_reads_auto_add_off_as_false(self):
+        run = FakeGitHub()
+        self.set_enabled(run, self.AUTO_ADD, False)
+        self.assertIs(self.load(run)[self.AUTO_ADD], False)
+
+    def test_auto_add_enabled_none_is_none_not_the_marker(self):
+        run = FakeGitHub()
+        self.set_enabled(run, self.AUTO_ADD, None)
+        self.assertIsNone(self.load(run)[self.AUTO_ADD])
+
+    def test_auto_add_missing_from_a_successful_read_is_the_not_listed_marker(self):
+        run = FakeGitHub()
+        run.workflows = [w for w in run.workflows if w["name"] != self.AUTO_ADD]
+        result = self.load(run)
+        self.assertIs(result[self.AUTO_ADD], bootstrap_github.WORKFLOW_NOT_LISTED)
+        self.assertEqual({self.LINKED: True, self.SUB_ISSUES: True},
+                         {k: v for k, v in result.items() if k != self.AUTO_ADD})
+
+    def test_a_brand_new_board_list_leaves_only_auto_add_not_listed(self):
+        run = FakeGitHub()
+        run.workflows = [{"name": name, "enabled": True} for name in PILOT_WORKFLOWS]
+        self.assertEqual(self.load(run), {
+            self.LINKED: True, self.SUB_ISSUES: True,
+            self.AUTO_ADD: bootstrap_github.WORKFLOW_NOT_LISTED})
+
+    def test_linked_missing_from_a_successful_read_stays_none(self):
+        run = FakeGitHub()
+        run.workflows = [w for w in run.workflows if w["name"] != self.LINKED]
+        result = self.load(run)
+        self.assertIsNone(result[self.LINKED])
+        self.assertIs(result[self.AUTO_ADD], True)
+
+    def test_null_workflows_is_a_read_error_for_every_key(self):
+        run = FakeGitHub()
+        run.workflow_raw = json.dumps(
+            {"data": {"repositoryOwner": {"projectV2": {"workflows": None}}}})
+        self.assertEqual(self.load(run), {self.LINKED: None, self.SUB_ISSUES: None,
+                                          self.AUTO_ADD: None})
+
+    def test_null_missing_or_non_list_nodes_is_a_read_error_for_every_key(self):
+        for workflows in ({"nodes": None}, {}, {"nodes": {"name": self.AUTO_ADD}}, {"nodes": "x"}):
+            with self.subTest(workflows=workflows):
+                run = FakeGitHub()
+                run.workflow_raw = json.dumps(
+                    {"data": {"repositoryOwner": {"projectV2": {"workflows": workflows}}}})
+                self.assertEqual(self.load(run), {self.LINKED: None, self.SUB_ISSUES: None,
+                                                  self.AUTO_ADD: None})
+
+    def test_null_project_is_a_read_error_not_the_marker(self):
+        run = FakeGitHub()
+        run.workflow_raw = json.dumps({"data": {"repositoryOwner": {"projectV2": None}}})
+        self.assertEqual(self.load(run), {self.LINKED: None, self.SUB_ISSUES: None,
+                                          self.AUTO_ADD: None})
+
+    def test_auto_add_last_of_twenty_nodes_is_read(self):
+        run = FakeGitHub()
+        run.workflows = [{"name": f"Other {i}", "enabled": False} for i in range(19)]
+        run.workflows.append({"name": self.AUTO_ADD, "enabled": True})
+        self.assertEqual(20, len(run.workflows))
+        self.assertIs(self.load(run)[self.AUTO_ADD], True)
+
+    def test_a_malformed_node_makes_every_key_none(self):
+        run = FakeGitHub()
+        run.workflows = [{"name": self.LINKED, "enabled": True}, "not a node"]
+        self.assertEqual(self.load(run), {self.LINKED: None, self.SUB_ISSUES: None,
+                                          self.AUTO_ADD: None})
 
     def test_board_query_does_not_read_workflows(self):
         self.assertNotIn("workflows", bootstrap_github.BOARD_QUERY)

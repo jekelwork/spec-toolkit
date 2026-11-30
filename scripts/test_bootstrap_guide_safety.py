@@ -761,7 +761,8 @@ DOC_RULES = {
         "`npm run setup-agents` again whenever you change coding agents"),
     ("Machine-readable status", None): (
         "`agent_tools`",
-        "Board workflow \"Pull request linked to issue\" is on; check that it sets Status to In review",
+        "Board workflows \"Pull request linked to issue\" and \"Auto-add to project\" are on; "
+        "check that the first sets Status to In review",
         "the API cannot read it"),
     ("GitHub settings", None): (
         'Manual step (the API cannot read or set it)', "Status = In review",

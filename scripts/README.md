@@ -601,8 +601,9 @@ python3 scripts/sync-project-status.py --all --project-owner example-org --proje
   pull requests labelled `bug`; a PR with `Closes #n` already moves its issue. The free plan limits auto-add
   workflows. The API can read whether the workflow is on but cannot set it, and the toolkit's query
   does not return its repository or filter, so enabling it and choosing the filter are manual
-  steps. `bootstrap.py github` and `check` do not report this workflow yet (roadmap entry 011).
-  Existing issues are added only when next updated, not all at once.
+  steps. `bootstrap.py github` and `check` report whether "Auto-add to project" is on, give a to-do
+  when it is off or not found in the board's list, and say when it could not be read; they never
+  check its repository or filter. Existing issues are added only when next updated, not all at once.
 - The workflow reconciles phase-branch pushes, phase PR changes, issue close/reopen
   and label events, and runs a daily `--all` safety pass. Dispatch it with an issue
   number for a targeted run or leave it empty to apply to all issues.

@@ -101,7 +101,13 @@ query($login: String!, $number: Int!) {
   }
 }
 """
-BOARD_WORKFLOWS = ("Pull request linked to issue", "Auto-add sub-issues to project")
+AUTO_ADD_WORKFLOW = "Auto-add to project"
+BOARD_WORKFLOWS = ("Pull request linked to issue", "Auto-add sub-issues to project",
+                   AUTO_ADD_WORKFLOW)
+# A successful read whose list lacks "Auto-add to project": distinct from None (a read error).
+# A truthy string: compare it by identity (`is WORKFLOW_NOT_LISTED`), never by truthiness, and
+# never let it reach JSON output.
+WORKFLOW_NOT_LISTED = "not listed"
 REPOSITORY_ID_QUERY = """
 query($owner: String!, $name: String!) { repository(owner: $owner, name: $name) { id } }
 """
@@ -254,15 +260,28 @@ def load_board(owner, number, name, run):
 
 
 def load_board_workflows(run, owner, number):
-    """{name: True|False|None} for the board workflows the toolkit needs; None means unknown."""
+    """{name: True|False|None|WORKFLOW_NOT_LISTED} for the board workflows the toolkit needs.
+
+    None means unknown. "Auto-add to project" alone can be WORKFLOW_NOT_LISTED: the read worked,
+    the board lacks it.
+    """
     result = dict.fromkeys(BOARD_WORKFLOWS)
     try:
         data = graphql(run, BOARD_WORKFLOWS_QUERY, {"login": owner, "number": number})
         project = ((data.get("data") or {}).get("repositoryOwner") or {}).get("projectV2")
-        nodes = (((project or {}).get("workflows") or {}).get("nodes")) or []
+        workflows = (project or {}).get("workflows")
+        if workflows is None:
+            raise ValueError("the board's workflows were not returned")
+        nodes = workflows.get("nodes")
+        if not isinstance(nodes, list):
+            raise ValueError("the board's workflow list was not returned")
+        listed = set()
         for node in nodes:
+            listed.add(node.get("name"))
             if node.get("name") in result and isinstance(node.get("enabled"), bool):
                 result[node["name"]] = node["enabled"]
+        if AUTO_ADD_WORKFLOW not in listed:
+            result[AUTO_ADD_WORKFLOW] = WORKFLOW_NOT_LISTED
     except (CommandError, ValueError, AttributeError, TypeError):
         # D6: any error, including a malformed node, makes the whole result None on purpose.
         return dict.fromkeys(BOARD_WORKFLOWS)
