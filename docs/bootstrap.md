@@ -1141,8 +1141,8 @@ A shortened report: a real one always lists all 11 steps.
       },
       "details": {"required_approvals": 0},
       "skill_call": {
-        "slash": "/speckit-constitution Required approvals: 0. Cover each of these principles or sections by name: Scope boundaries, Spec-driven development, ..., Dev environment. Project: \"A to-do app for small teams.\". Draft a first version.",
-        "dollar": "$speckit-constitution Required approvals: 0. Cover each of these principles or sections by name: Scope boundaries, Spec-driven development, ..., Dev environment. Project: \"A to-do app for small teams.\". Draft a first version."
+        "slash": "/speckit-constitution Required approvals: 0. Cover each of these principles or sections by name: Scope boundaries, Spec-driven development, ..., Dev environment. Read the project name and description from `project-context.toml`. Draft a first version.",
+        "dollar": "$speckit-constitution Required approvals: 0. Cover each of these principles or sections by name: Scope boundaries, Spec-driven development, ..., Dev environment. Read the project name and description from `project-context.toml`. Draft a first version."
       }
     },
     {
@@ -1206,7 +1206,7 @@ A shortened report: a real one always lists all 11 steps.
 | `bypasses_review`    | `true` when the step changes something without a pull request review.                              |
 | `action`             | `null`, or `{text, command, doc}`: what to do, a command to run as is from the repository root (or `null`, never with a secret), and the documentation anchor. |
 | `details`            | Step-specific facts, see the last table. It never contains a secret value.                         |
-| `skill_call`         | `null`, or on `constitution` and `roadmap` the complete skill call as `{slash, dollar}`: `slash` for Claude Code and Copilot, `dollar` for Codex. It holds the approval count, the constitution's section list and the project description from `project-context.toml`, with no placeholder, and is present whether or not the step is done. It is `null` on every other step and while `project-context.toml` is not valid. The description sits between double quotes as data and is escaped like other display text, so a backslash in it appears doubled. |
+| `skill_call`         | `null`, or on `constitution` and `roadmap` the complete skill call as `{slash, dollar}`: `slash` for Claude Code and Copilot, `dollar` for Codex. It holds the approval count and the constitution's section list, with no placeholder, and is present whether or not the step is done. It never holds the project description: it tells the skill to read the name and description from `project-context.toml` itself. It is `null` on every other step and while `project-context.toml` is not valid. |
 
 ### Commands fields
 

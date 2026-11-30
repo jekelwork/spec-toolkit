@@ -1232,8 +1232,10 @@ CONSTITUTION_SECTIONS = (
     "Merge gates", "Team-decision rules", "Security principle", "Quality gate",
     "Technology baseline", "Dev environment")
 CONSTITUTION_CALL = ('Required approvals: {approvals}. Cover each of these principles or '
-                     'sections by name: {sections}. Project: "{description}". Draft a first version.')
-ROADMAP_CALL = 'Project: "{description}". Draft a first version with one entry.'
+                     'sections by name: {sections}. Read the project name and description from '
+                     '`project-context.toml`. Draft a first version.')
+ROADMAP_CALL = ('Read the project name and description from `project-context.toml`. '
+                'Draft a first version with one entry.')
 SKILL_CALLS = {"constitution": ("speckit-constitution", CONSTITUTION_CALL),
                "roadmap": ("roadmap-write", ROADMAP_CALL)}
 
@@ -1251,14 +1253,13 @@ def _valid_context(root, ctx):
 
 def skill_calls(root, ctx):
     """Step id to the `slash` and `dollar` forms of its skill call, with the facts filled in;
-    empty while project-context.toml is not valid. The description is data, inserted between
-    double quotes and escaped later with the other display text."""
+    empty while project-context.toml is not valid (the approval count comes from it). The call
+    never holds the project description: the skill reads it from project-context.toml itself."""
     config = _valid_context(root, ctx)
     if config is None:
         return {}
     facts = {"approvals": project_context.required_approvals(config),
-             "sections": ", ".join(CONSTITUTION_SECTIONS),
-             "description": config["project"]["description"]}
+             "sections": ", ".join(CONSTITUTION_SECTIONS)}
     return {step_id: {"slash": f"/{skill} {template.format(**facts)}",
                       "dollar": f"${skill} {template.format(**facts)}"}
             for step_id, (skill, template) in SKILL_CALLS.items()}
