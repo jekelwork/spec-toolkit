@@ -40,8 +40,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import bootstrap  # noqa: E402
 import bootstrap_steps  # noqa: E402
 from skill_text_helpers import (  # noqa: E402
-    BOOTSTRAP_GUIDE_REFERENCES, CODE_SPAN, FENCE, LINK, check_links, doc_anchors, skill_text,
-    squash,
+    BOOTSTRAP_GUIDE_REFERENCES, CODE_SPAN, FENCE, LINK, check_links, doc_anchors, section_of,
+    skill_text, squash,
 )
 
 SKILL = ROOT / ".agents" / "skills" / "bootstrap-guide" / "SKILL.md"
@@ -410,6 +410,23 @@ class SkillReferenceTest(unittest.TestCase):
         self.assertEqual([], check_no_doc_sentences("Run the preview first.", doc_text))
         for path in reference_files():
             self.assertEqual([], check_no_doc_sentences(path.read_text(), doc_text), path.name)
+
+    def test_board_settings_names_only_what_exists(self):
+        # 011 T020: the section names the step, both details keys, the check command and the
+        # docs anchor; names, commands and anchors are checked by `check_all` above on the
+        # whole skill, so here the section must contain them (an extraction that finds nothing
+        # would pass) and a made-up one must fail
+        board = section_of(
+            (SKILL.parent / "references" / "board.md").read_text(), r"^board settings$")
+        for name in ("`board_workflows`", "`details.workflows`", "`details.not_listed`",
+                     "python3 scripts/bootstrap.py check --json",
+                     "docs/bootstrap.md#github-settings"):
+            self.assertIn(name, board)
+        self.assertEqual([], check_names(board, known_names(self.doc)))
+        self.assertEqual([], check_commands(board, self.options))
+        self.assertEqual([], check_anchors(board, doc_anchors(self.doc)))
+        self.assertTrue(check_names(board + "`details.made_up`", known_names(self.doc)))
+        self.assertTrue(check_anchors(board + "docs/bootstrap.md#made-up", doc_anchors(self.doc)))
 
     def test_skill_uses_each_kind_of_reference(self):
         # an extraction that finds nothing would pass every check above
