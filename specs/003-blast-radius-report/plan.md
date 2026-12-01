@@ -1,0 +1,141 @@
+# Implementation Plan: Blast radius report
+
+**Branch**: `107-spec-003-create-and-approve-spec-and-plan` | **Date**: 2026-12-01 | **Spec**: [spec.md](spec.md)
+
+**Input**: Feature specification from `specs/003-blast-radius-report/spec.md`
+
+## Summary
+
+Give every piece of work a short Blast radius report: its route and agent profile, any
+irreversible failure in reach, and its overlaps with other work in flight, with the counts
+compared. One standard-library script, `scripts/blast_radius.py`, holds the collision core and
+renders the report in four places: a `collisions` report on demand, a block in a typed issue's body
+(`issue-block`), a section in a feature's `plan.md` (`plan-section`, run by a new mandatory
+`after_plan` hook), and a warning when a branch starts (`recheck`, called by
+`roadmap-dependency-check` and by a new `AGENTS.md` rule for typed-issue branches). The route
+table and the irreversible-failure list are an optional `[blast_radius]` section of
+`project-context.toml`, validated by `project_context.py` against the profiles in `agents.toml`.
+Decisions and alternatives are in [research.md](research.md).
+
+## Technical Context
+
+**Language/Version**: Python 3.11+, standard library only (constitution, Technology Baseline)
+
+**Primary Dependencies**: `gh` CLI (issue list, issue edit, GraphQL `linkedBranches`, contents
+API) and `git` (`ls-files`, `show`); existing helpers `roadmap_issues` (Phase markers, trusted
+authors) and `project_context`
+
+**Storage**: None; configuration in `project-context.toml`, output in issue bodies and `plan.md`
+
+**Testing**: `unittest`, with `scripts/fake_github.py` for GitHub calls and temporary Git
+repositories for `git ls-files`; no network in tests (FR-021)
+
+**Target Platform**: Maintainer and agent machines (macOS, Linux) and the Toolkit workflow's
+Repository tools job
+
+**Project Type**: CLI script plus skill and governance text in a toolkit repository
+
+**Performance Goals**: A report over 50 open items within 30 seconds (SC-005): one issue-list call,
+plus at most two file reads per feature with an open Phase
+
+**Constraints**: Collisions never block (FR-010); exit 2, never "No overlap", when items cannot be
+read (FR-009); published files stay neutral (constitution VI); no Spec Kit-generated file edited
+(SC-006)
+
+**Scale/Scope**: Tens of open issues and a handful of features with open Phases per repository
+
+## Constitution Check
+
+*GATE: Must pass before Phase 0 research. Re-check after Phase 1 design.*
+
+| Principle | Check | Result |
+| --- | --- | --- |
+| I. Toolkit Scope | Serves every adopter through the template; the repository's own list and routes live in its unpublished `project-context.toml`. | Pass |
+| II. Spec-Driven Development | Entry 003 is `planned`; this spec-and-plan PR merges before tasks. | Pass |
+| III. Traceable Work Tracking | Reads Phase issues by the sync's markers; creates no issues; `T###` tasks unaffected. | Pass |
+| IV. Quality Gate | Tests first for the script and the `project_context.py` validation; reference tests for the new skill, the `AGENTS.md` rule and the `roadmap-dependency-check` step; a guard test shows the escalation failing without its rule. | Pass |
+| V. Security | No workflow, token or permission change. Untrusted issue authors are skipped (R4); the script writes only with `--apply`, and only the issue body or `plan.md` it was given. `security-auditor` is not required. | Pass |
+| VI. Neutrality | The example section uses neutral values; skill and docs text name no adopter or issue; `toolkit-export.toml` already includes `scripts/**` and `.agents/**`. | Pass |
+| VII. Git Workflow | Issue-backed branches; no commits without approval (granted for this thread). | Pass |
+| Technology Baseline | Standard library, `gh`, `git`; no new dependency. | Pass |
+
+Post-design re-check: unchanged, all pass.
+
+## Blast radius
+
+Irreversible failure in reach: leak-to-template — the new script, skill, example configuration
+and documentation are published, so a name of this repository, its maintainers or its issues in
+them would be copied into every new project; and protection-weakened — `project_context.py` is
+shared with `bootstrap_github.py`, so a schema change that misreads `[review]` could set the wrong
+approval count on a real repository.
+
+- Escalated: needs a full plan and a `critical-review` review before the branch starts (the
+  spec-and-plan review by `code-reviewer`); shared contracts change (a CLI, the
+  `project-context.toml` format, a Spec Kit hook).
+- Files: `scripts/blast_radius.py`, `scripts/test_blast_radius.py`, `scripts/project_context.py`,
+  `scripts/test_project_context.py`, `project-context.example.toml`, `project-context.toml`,
+  `.specify/extensions.yml`, `.agents/skills/blast-radius-plan/SKILL.md`,
+  `.agents/skills/roadmap-dependency-check/SKILL.md`, `AGENTS.md`, `docs/spec-workflow.md`,
+  `scripts/README.md`
+- Route: code · profile: critical-review
+- Overlaps: #45 same file `AGENTS.md` and `scripts/README.md`: parallel work is possible, with
+  mechanical conflicts; specs/011-board-auto-add-workflow-in-bootstrap same file
+  `scripts/README.md`: parallel work is possible, with mechanical conflicts
+- Compared: 7 typed issues and 7 features with open Phases, by hand before the script exists
+  (6 of the features have no `tasks.md` or `plan.md` yet)
+
+<!-- blast-radius: route=code profile=critical-review compared=14 -->
+
+## Project Structure
+
+### Documentation (this feature)
+
+```text
+specs/003-blast-radius-report/
+├── plan.md              # This file
+├── research.md          # Phase 0: decisions R1–R11
+├── data-model.md        # Phase 1: configuration, items, citations, overlaps, report
+├── quickstart.md        # Phase 1: validation scenarios
+├── contracts/
+│   ├── cli.md           # blast_radius.py subcommands and exit codes
+│   ├── report-format.md # block, section, overlap and provenance lines
+│   └── project-context.md # [blast_radius] section and messages
+└── tasks.md             # Generated on the Phase 1 branch, not here
+```
+
+### Source Code (repository root)
+
+```text
+scripts/
+├── blast_radius.py            # new: collisions, issue-block, plan-section, recheck
+├── test_blast_radius.py       # new
+├── project_context.py         # optional [blast_radius] section and its validation
+├── test_project_context.py    # new cases
+└── README.md                  # new blast_radius.py section; project_context.py section
+.agents/skills/
+├── blast-radius-plan/SKILL.md          # new: the after_plan hook's skill
+└── roadmap-dependency-check/SKILL.md   # collision recheck step (warning only)
+.specify/extensions.yml        # after_plan: blast-radius.plan (mandatory)
+project-context.example.toml   # neutral example section
+project-context.toml           # this repository's routes and two irreversible failures
+AGENTS.md                      # typed-issue block rule, escalation rule, branch-start recheck rule,
+                               # "Where to find what" row
+docs/spec-workflow.md          # hooks table row and a "Blast radius report" section
+```
+
+**Structure Decision**: Follow the existing layout: scripts and their `test_*.py` in `scripts/`,
+skills in `.agents/skills/` (generated tool folders refreshed with `agent_setup.py sync`), hooks
+in `.specify/extensions.yml`.
+
+### Suggested order of work (from the roadmap entry)
+
+1. Configuration: `[blast_radius]` in `project_context.py`, the example and this repository's
+   values (FR-001–FR-003).
+2. Collision core and `collisions`, with tests (FR-004–FR-010).
+3. `issue-block` and the `AGENTS.md` rules (FR-011–FR-016).
+4. `recheck`, the `roadmap-dependency-check` step and the typed-issue rule (FR-018–FR-019).
+5. `plan-section`, the skill and the `after_plan` hook (FR-017), then documentation (FR-020).
+
+## Complexity Tracking
+
+No constitution violations.

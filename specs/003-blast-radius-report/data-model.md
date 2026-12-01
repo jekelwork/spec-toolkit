@@ -1,0 +1,73 @@
+# Data model: Blast radius report
+
+All data is in memory for one run; nothing is stored apart from the configuration, the issue-body
+block and the `plan.md` section.
+
+## Configuration (`[blast_radius]` in `project-context.toml`, optional)
+
+| Field | Type | Rules |
+| --- | --- | --- |
+| `routes` | table: route name → profile name | Route names match `[a-z0-9]+(-[a-z0-9]+)*`; each profile is a `[profiles.<name>]` in `agent-definitions/agents.toml`. At least one route when the section is present. |
+| `irreversible_failures` | array of tables | 0–5 entries (the guidance is two or three). |
+| `irreversible_failures[].name` | string | Same pattern as route names; unique. |
+| `irreversible_failures[].outcome` | string | Non-empty, single line: what goes wrong, its direction and magnitude. |
+| `irreversible_failures[].paths` | array of strings | Non-empty; globs over tracked files with the `toolkit-export.toml` glob rules. |
+
+Unknown keys are errors, as in the rest of the file. A missing section is valid; reports then say
+"no route table set" or "no irreversible-failure list set".
+
+## Work item
+
+| Field | Meaning |
+| --- | --- |
+| `id` | `#<issue>` for a typed issue; `<feature dir>` (for example `specs/011-board-auto-add-workflow-in-bootstrap`) for a feature with an open Phase; the `--as` value for a draft. |
+| `kind` | `typed-issue`, `feature` or `draft`. |
+| `citations` | list of Citation; may be empty. |
+| `source` | where it was read: issue body, or `tasks.md` / `plan.md` and the ref (branch or `origin/main`). |
+
+A draft with the same `id` as an open item replaces it. Untrusted issue authors are skipped and
+counted.
+
+## Citation
+
+| Field | Meaning |
+| --- | --- |
+| `path` | a tracked file path |
+| `start`, `end` | line range; both empty for a whole-file citation. A single line has `start == end`. A range wider than 40 lines is treated as whole-file. |
+
+## Overlap
+
+| Field | Meaning |
+| --- | --- |
+| `items` | the two item ids, ordered |
+| `class` | `same-lines`, `same-area` or `same-file` (tightest first) |
+| `path` | the file that gave the tightest class |
+| `evidence` | the two citations that gave it (ranges or "whole file") |
+
+One overlap per item pair.
+
+## Comparison counts
+
+| Field | Meaning |
+| --- | --- |
+| `typed_issues` | open typed issues compared |
+| `features` | features with an open Phase compared |
+| `without_citations` | of those, how many cited no tracked file |
+| `skipped_untrusted` | issues skipped because their author is not trusted |
+
+`compared = typed_issues + features`. "Nothing compared" is `compared - without_citations == 0`.
+
+## Blast radius report
+
+| Field | Meaning |
+| --- | --- |
+| `item` | the item the report is about |
+| `files` | its citations |
+| `route`, `profile` | from the route table; profile is `critical-review` when escalated |
+| `in_reach` | irreversible failures in reach (path candidates plus `--in-reach`) |
+| `contract_change` | true when `--contract-change` was given |
+| `overlaps` | overlaps that involve `item` |
+| `counts` | Comparison counts |
+
+Rendered as the issue-body block or the `plan.md` section; see
+[contracts/report-format.md](contracts/report-format.md).
