@@ -342,7 +342,7 @@ ADVICE = {
     SAME_AREA: "do one after the other",
     SAME_FILE: "fine in parallel, expect merge conflicts",
 }
-LABELS = {SAME_LINES: "same lines", SAME_AREA: "nearby lines"}
+LABELS = {SAME_LINES: "the same lines", SAME_AREA: "nearby lines", SAME_FILE: "the same file"}
 NOTHING_COMPARED = (
     "Nothing compared: no open issue or feature in progress names a file in this repository."
 )
@@ -359,26 +359,38 @@ def span(citation):
     return f"{citation.start}-{citation.end}"
 
 
+def in_id_order(overlap):
+    """The overlap with its two items, and the ranges that go with them, in ID order."""
+    if item_sort_key(overlap.items[0]) <= item_sort_key(overlap.items[1]):
+        return overlap
+    return overlap._replace(items=overlap.items[::-1], evidence=overlap.evidence[::-1])
+
+
 def overlap_line(overlap, me=None):
-    """One overlap as a line. With `me`, only the other item is named."""
-    first, second = overlap.items
-    names = (second if first == me else first) if me else f"{first} and {second}"
-    if overlap.cls == SAME_FILE:
-        place = f"same file `{overlap.path}`"
+    """One overlap as a line. With `me`, only the other item is named, with its own range."""
+    overlap = in_id_order(overlap)
+    if me:
+        index = 1 if overlap.items[0] == me else 0
+        who, verb = overlap.items[index], "changes"
+        ranges = [overlap.evidence[index]]
     else:
-        a, b = overlap.evidence
-        place = f"{LABELS[overlap.cls]} in `{overlap.path}` ({span(a)} and {span(b)})"
-    return f"{names} {place}: {ADVICE[overlap.cls]}"
+        who, verb = " and ".join(overlap.items), "change"
+        ranges = list(overlap.evidence)
+    place = f"{LABELS[overlap.cls]} `{overlap.path}`"
+    if overlap.cls != SAME_FILE:
+        place = f"{LABELS[overlap.cls]} in `{overlap.path}` ({' and '.join(map(span, ranges))})"
+    return f"{who} {verb} {place}: {ADVICE[overlap.cls]}"
 
 
 def sorted_overlaps(overlaps):
+    overlaps = [in_id_order(o) for o in overlaps]
     return sorted(overlaps, key=lambda o: (CLASSES.index(o.cls), *map(item_sort_key, o.items)))
 
 
 def counts_line(counts):
-    return (f"Checked {counts.typed_issues} issues and {counts.features} features in progress "
+    return (f"Compared {counts.typed_issues} issues and {counts.features} features in progress "
             f"({counts.without_citations} name no files; "
-            f"{counts.skipped_untrusted} from outside contributors skipped).")
+            f"skipped {counts.skipped_untrusted} from outside contributors).")
 
 
 # -- the collisions command ---------------------------------------------------------------------

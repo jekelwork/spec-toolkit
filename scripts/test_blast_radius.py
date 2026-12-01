@@ -251,6 +251,40 @@ class ClassificationTest(unittest.TestCase):
         self.assertEqual(overlap.path, "y.py")
         self.assertEqual(overlap.evidence, (lines("y.py", 10, 20), lines("y.py", 15, 25)))
 
+    def test_lines_name_items_in_id_order_with_their_own_ranges(self):
+        [overlap] = blast_radius.find_overlaps([
+            item("specs/011-x", lines("a.py", 420, 431)), item("#90", lines("a.py", 380, 388))])
+        self.assertEqual(
+            blast_radius.overlap_line(overlap),
+            "#90 and specs/011-x change nearby lines in `a.py` (380-388 and 420-431): "
+            "do one after the other")
+        [overlap] = blast_radius.find_overlaps([
+            item("#71", lines("a.py", 385, 390)), item("#63", lines("a.py", 380, 388))])
+        self.assertEqual(
+            blast_radius.overlap_line(overlap),
+            "#63 and #71 change the same lines in `a.py` (380-388 and 385-390): "
+            "don't work on both at once")
+        [overlap] = blast_radius.find_overlaps([item("#9", Citation("a.py")), item("#10", Citation("a.py"))])
+        self.assertEqual(
+            blast_radius.overlap_line(overlap),
+            "#9 and #10 change the same file `a.py`: fine in parallel, expect merge conflicts")
+
+    def test_the_single_item_form_names_only_the_other_item(self):
+        [overlap] = blast_radius.find_overlaps([
+            item("#63", lines("a.py", 380, 388)), item("#71", lines("a.py", 420, 431))])
+        self.assertEqual(
+            blast_radius.overlap_line(overlap, me="#63"),
+            "#71 changes nearby lines in `a.py` (420-431): do one after the other")
+        self.assertEqual(
+            blast_radius.overlap_line(overlap, me="#71"),
+            "#63 changes nearby lines in `a.py` (380-388): do one after the other")
+        [overlap] = blast_radius.find_overlaps([item("#1", lines("a.py", 5)), item("#2", lines("a.py", 5))])
+        self.assertEqual(blast_radius.overlap_line(overlap, me="#1"),
+                         "#2 changes the same lines in `a.py` (5): don't work on both at once")
+        [overlap] = blast_radius.find_overlaps([item("#1", Citation("a.py")), item("#2", Citation("a.py"))])
+        self.assertEqual(blast_radius.overlap_line(overlap, me="#2"),
+                         "#1 changes the same file `a.py`: fine in parallel, expect merge conflicts")
+
     def test_the_closest_pair_of_citations_in_a_file_decides(self):
         a = [lines(WHOLE, 10), lines(WHOLE, 500)]
         b = [lines(WHOLE, 505)]
@@ -469,8 +503,8 @@ number = 123
 required_approvals = 1
 """
 AGENTS = "[profiles.default.claude]\nmodel = \"m\"\n"
-COUNTS = ("Checked {} issues and {} features in progress "
-          "({} name no files; {} from outside contributors skipped).")
+COUNTS = ("Compared {} issues and {} features in progress "
+          "({} name no files; skipped {} from outside contributors).")
 
 
 class CollisionsTest(unittest.TestCase):
@@ -501,7 +535,7 @@ class CollisionsTest(unittest.TestCase):
         code, out, _ = self.collisions()
         self.assertEqual(code, 0)
         self.assertEqual(out.splitlines(), [
-            "#1 and #2 same lines in `scripts/a.py` (10-20 and 15-25): don't work on both at once",
+            "#1 and #2 change the same lines in `scripts/a.py` (10-20 and 15-25): don't work on both at once",
             COUNTS.format(2, 0, 0, 0),
         ])
 
@@ -509,13 +543,13 @@ class CollisionsTest(unittest.TestCase):
         self.issue(1, "`scripts/a.py:10-20`")
         self.issue(2, "`scripts/a.py:50`")
         _, out, _ = self.collisions()
-        self.assertIn("#1 and #2 nearby lines in `scripts/a.py` (10-20 and 50): do one after the other", out)
+        self.assertIn("#1 and #2 change nearby lines in `scripts/a.py` (10-20 and 50): do one after the other", out)
 
     def test_same_file(self):
         self.issue(1, "`scripts/a.py`")
         self.issue(2, "`scripts/a.py:5`")
         _, out, _ = self.collisions()
-        self.assertIn("#1 and #2 same file `scripts/a.py`: fine in parallel, "
+        self.assertIn("#1 and #2 change the same file `scripts/a.py`: fine in parallel, "
                       "expect merge conflicts", out)
 
     def test_lines_are_sorted_by_class_then_by_item_id(self):
@@ -526,7 +560,7 @@ class CollisionsTest(unittest.TestCase):
         self.issue(4, "`scripts/b.py:1`")
         self.issue(5, "`scripts/a.py:1`")
         _, out, _ = self.collisions()
-        starts = [line.split(" in ")[0].split(" same")[0] for line in out.splitlines()[:-1]]
+        starts = [line.split(" change ")[0] for line in out.splitlines()[:-1]]
         self.assertEqual(starts, ["#2 and #5", "#4 and #10", "#2 and #3", "#3 and #5", "#9 and #10"])
 
     def test_item_limits_to_pairs_with_that_item(self):
@@ -568,7 +602,7 @@ class CollisionsTest(unittest.TestCase):
         draft.write_text("will change `scripts/a.py:12`", encoding="utf-8")
         code, out, _ = self.collisions("--draft", str(draft), "--as", "77")
         self.assertEqual(code, 0)
-        self.assertIn("#77 and #1 same lines in `scripts/a.py` (12 and 10-20)", out)
+        self.assertIn("#1 and #77 change the same lines in `scripts/a.py` (10-20 and 12)", out)
         self.assertEqual(len(out.splitlines()), 2)
         self.assertNotIn("#2", out)
 
@@ -580,7 +614,7 @@ class CollisionsTest(unittest.TestCase):
         draft.write_text("now `scripts/b.py`", encoding="utf-8")
         for name in ("123", "#123"):
             _, out, _ = self.collisions("--draft", str(draft), "--as", name)
-            self.assertIn("#123 and #2 same file `scripts/b.py`", out)
+            self.assertIn("#2 and #123 change the same file `scripts/b.py`", out)
             self.assertNotIn("#1 and", out)
             self.assertNotIn("and #1 ", out)
 
@@ -590,7 +624,7 @@ class CollisionsTest(unittest.TestCase):
         draft.write_text("`scripts/a.py`", encoding="utf-8")
         self.issue(1, "`scripts/a.py`")
         _, out, _ = self.collisions("--draft", str(draft), "--as", FEATURE)
-        self.assertIn(f"{FEATURE} and #1 same file", out)
+        self.assertIn(f"#1 and {FEATURE} change the same file", out)
 
     def test_a_draft_that_is_not_utf8_or_not_a_file_exits_1(self):
         bad = self.root / "bad.md"

@@ -263,9 +263,9 @@ python3 scripts/blast_radius.py collisions [--item ID] [--draft FILE --as ID]
 Example output:
 
 ```text
-#12 and #15 same lines in `scripts/tool.py` (10-20 and 15-25): don't work on both at once
-#12 and #20 same file `docs/guide.md`: fine in parallel, expect merge conflicts
-Checked 9 issues and 2 features in progress (3 name no files; 0 from outside contributors skipped).
+#12 and #15 change the same lines in `scripts/tool.py` (10-20 and 15-25): don't work on both at once
+#12 and #20 change the same file `docs/guide.md`: fine in parallel, expect merge conflicts
+Compared 9 issues and 2 features in progress (3 name no files; skipped 0 from outside contributors).
 ```
 
 Same lines: don't work on both at once. Nearby lines (at most 60 lines apart): do one after the
