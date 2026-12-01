@@ -101,7 +101,14 @@ query($login: String!, $number: Int!) {
   }
 }
 """
-BOARD_WORKFLOWS = ("Pull request linked to issue", "Auto-add sub-issues to project")
+AUTO_ADD_WORKFLOW = "Auto-add to project"
+BOARD_WORKFLOWS = ("Pull request linked to issue", "Auto-add sub-issues to project",
+                   AUTO_ADD_WORKFLOW)
+# A successful read whose list lacks "Auto-add to project": distinct from None (a read error).
+# A truthy string: compare it by identity (`is WORKFLOW_NOT_LISTED`), never by truthiness, and
+# never let it reach JSON output.
+WORKFLOW_NOT_LISTED = "not listed"
+AUTO_ADD_TODO = " To do: "  # in the auto-add line only when it is a to-do (off or not listed)
 REPOSITORY_ID_QUERY = """
 query($owner: String!, $name: String!) { repository(owner: $owner, name: $name) { id } }
 """
@@ -254,15 +261,28 @@ def load_board(owner, number, name, run):
 
 
 def load_board_workflows(run, owner, number):
-    """{name: True|False|None} for the board workflows the toolkit needs; None means unknown."""
+    """{name: True|False|None|WORKFLOW_NOT_LISTED} for the board workflows the toolkit needs.
+
+    None means unknown. "Auto-add to project" alone can be WORKFLOW_NOT_LISTED: the read worked,
+    the board lacks it.
+    """
     result = dict.fromkeys(BOARD_WORKFLOWS)
     try:
         data = graphql(run, BOARD_WORKFLOWS_QUERY, {"login": owner, "number": number})
         project = ((data.get("data") or {}).get("repositoryOwner") or {}).get("projectV2")
-        nodes = (((project or {}).get("workflows") or {}).get("nodes")) or []
+        workflows = (project or {}).get("workflows")
+        if workflows is None:
+            raise ValueError("the board's workflows were not returned")
+        nodes = workflows.get("nodes")
+        if not isinstance(nodes, list):
+            raise ValueError("the board's workflow list was not returned")
+        listed = set()
         for node in nodes:
+            listed.add(node.get("name"))
             if node.get("name") in result and isinstance(node.get("enabled"), bool):
                 result[node["name"]] = node["enabled"]
+        if AUTO_ADD_WORKFLOW not in listed:
+            result[AUTO_ADD_WORKFLOW] = WORKFLOW_NOT_LISTED
     except (CommandError, ValueError, AttributeError, TypeError):
         # D6: any error, including a malformed node, makes the whole result None on purpose.
         return dict.fromkeys(BOARD_WORKFLOWS)
@@ -697,6 +717,26 @@ def plan_settings(repo, context, run, allow_weaken=False):
     return plan, board_url
 
 
+def auto_add_line(workflows, board_url):
+    """The one line about "Auto-add to project" (contracts/github-output.md); never drift."""
+    prefix = f'Board workflow "{AUTO_ADD_WORKFLOW}":'
+    state = workflows[AUTO_ADD_WORKFLOW]
+    if state is True:
+        return f"{prefix} on (its repository and filter are not checked)"
+    if state is None:
+        return f"{prefix} could not be read"
+    if state is WORKFLOW_NOT_LISTED:
+        return (f"{prefix} not found in the board's list.{AUTO_ADD_TODO}in {board_url} open "
+                f'Workflows, check it, and edit or enable the existing "{AUTO_ADD_WORKFLOW}" '
+                'workflow (do not create another) with this repository and the filter '
+                '"is:issue is:open" (not "label:bug", not pull requests); existing issues are '
+                "added only when they are next updated.")
+    return (f'{prefix} off.{AUTO_ADD_TODO}in {board_url} open Workflows, edit the existing '
+            f'"{AUTO_ADD_WORKFLOW}" workflow (do not create another), choose this repository and '
+            'set the filter "is:issue is:open" (not "label:bug", not pull requests); existing '
+            "issues are added only when they are next updated.")
+
+
 def run_github(args, root, run, remote_default, out=print, hint=True, plan_out=None):
     """Return the exit code: 0 clean or applied, 1 drift under --check (errors raise ValueError).
 
@@ -706,7 +746,10 @@ def run_github(args, root, run, remote_default, out=print, hint=True, plan_out=N
 
     Every line goes through `out` escaped (`display_text.printable`): the lines hold board option
     names, the board URL, ruleset values and `gh` error text, which GitHub controls. `out`
-    receives them escaped once, so a caller must not escape them again."""
+    receives them escaped once, so a caller must not escape them again.
+
+    It also reads the board's workflows once (one GraphQL call) for the "Auto-add to project"
+    line, which reports and never changes the exit code."""
     write = out
 
     def emit(text=""):
@@ -741,6 +784,8 @@ def run_github(args, root, run, remote_default, out=print, hint=True, plan_out=N
     emit("")
     if args.check or (not plan.lines and not args.apply):
         emit(manual)
+    board = context["github_project"]
+    emit(auto_add_line(load_board_workflows(run, board["owner"], board["number"]), board_url))
     for line in report_credentials(repo, run):
         emit(line)
 

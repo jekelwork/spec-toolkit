@@ -2520,8 +2520,10 @@ class GitHubSettingsActionTest(unittest.TestCase):
 
         _, env = self.preview()
 
-        # the plan without its apply hint and its credential line (shown after the apply)
-        wanted = plan.split("\nBoard credential:")[0].rstrip("\n")
+        # the plan without its apply hint, its board workflow and credential lines (both are
+        # left out of the preview: the workflow's to-do is shown after the apply)
+        wanted = plan.split("\nBoard workflow")[0].rstrip("\n")
+        self.assertNotIn("\nBoard credential:", wanted)
         self.assertIn(wanted, output(env))
         self.assertNotIn("Preview only", output(env))
         self.assertIn("Action: Preview the changes, then apply them.", output(env))
@@ -2612,6 +2614,73 @@ class GitHubSettingsActionTest(unittest.TestCase):
 
     def test_the_github_subcommand_still_prints_its_hint_by_default(self):
         self.assertIn("Preview only; run with --apply", self.github_output())
+
+    BOARD = "https://github.com/orgs/acme/projects/3"
+    WORKFLOW_PREFIX = 'Board workflow "Auto-add to project":'
+    WORKFLOW_LINES = {
+        "on": f"{WORKFLOW_PREFIX} on (its repository and filter are not checked)",
+        "off": (
+            f'{WORKFLOW_PREFIX} off. To do: in {BOARD} open Workflows, edit the existing '
+            '"Auto-add to project" workflow (do not create another), choose this repository '
+            'and set the filter "is:issue is:open" (not "label:bug", not pull requests); '
+            "existing issues are added only when they are next updated."),
+        "not listed": (
+            f"{WORKFLOW_PREFIX} not found in the board's list. To do: in {BOARD} open "
+            'Workflows, check it, and edit or enable the existing "Auto-add to project" '
+            "workflow (do not create another) with this repository and the filter "
+            '"is:issue is:open" (not "label:bug", not pull requests); existing issues are '
+            "added only when they are next updated."),
+    }
+
+    def set_workflow(self, state):
+        """Drive the board workflow's state through the fake board's workflows answer."""
+        name = "Auto-add to project"
+        self.github.workflows = [w for w in self.github.workflows if w["name"] != name]
+        if state != "not listed":
+            self.github.workflows.append({"name": name, "enabled": state == "on"})
+
+    def test_the_preview_and_the_digest_are_the_same_whatever_the_workflow_state(self):
+        digest, plain = self.preview()
+        for state in self.WORKFLOW_LINES:
+            with self.subTest(state=state):
+                self.set_workflow(state)
+                got, env = self.preview()
+
+                self.assertEqual(digest, got)
+                self.assertEqual(output(plain), output(env))
+                self.assertNotIn("Board workflow", output(env))
+
+    def test_an_off_or_unlisted_workflow_is_a_to_do_after_the_manual_line_and_before_the_note(
+            self):
+        reports = self.with_credential()
+        for state in ("off", "not listed"):
+            with self.subTest(state=state):
+                self.set_workflow(state)
+                digest, _ = self.preview(reports=reports)
+                code, env = self.confirm(digest, reports=reports)
+                lines = output(env).splitlines()
+
+                self.assertEqual(0, code, problems(env))
+                self.assertEqual(1, lines.count(self.WORKFLOW_LINES[state]), lines)
+                manual = next(i for i, line in enumerate(lines)
+                              if line.startswith("Manual step"))
+                todo = lines.index(self.WORKFLOW_LINES[state])
+                note = lines.index(self.CREDENTIAL_TITLE)
+                self.assertLess(manual, todo)
+                self.assertLess(todo, note)
+                self.assertEqual("", lines[todo - 1])
+                self.assertEqual("", lines[note - 1])
+                self.assertEqual(1, sum(line.startswith("Board workflow") for line in lines))
+
+    def test_a_workflow_that_is_on_prints_no_board_workflow_line_after_the_apply(self):
+        self.set_workflow("on")
+        digest, _ = self.preview()
+        code, env = self.confirm(digest)
+
+        self.assertEqual(0, code, problems(env))
+        lines = output(env).splitlines()
+        self.assertEqual([], [line for line in lines if line.startswith("Board workflow")])
+        self.assertTrue(any(line.startswith("Manual step") for line in lines))
 
     def test_a_real_digest_is_accepted_when_nothing_changed(self):
         digest, _ = self.preview()

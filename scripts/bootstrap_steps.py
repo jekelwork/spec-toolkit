@@ -711,19 +711,92 @@ def _board_context(root, ctx):
     return project_context.load_context(path)
 
 
+WORKFLOW_AUTO_ADD = bootstrap_github.AUTO_ADD_WORKFLOW
+NOT_LISTED = bootstrap_github.WORKFLOW_NOT_LISTED  # compare with `is`, never by truthiness
+STATUS_REMINDER = (f'Also check that "{WORKFLOW_PR_LINKED}" sets Status to In review '
+                   "(the API cannot read it).")
+EXISTING_ISSUES_NOTE = "Existing issues are added only when they are next updated."
+AUTO_ADD_FILTER = ('with this repository and the filter "is:issue is:open" (not "label:bug", '
+                   "not pull requests)")
+
+
+def board_workflows_details(workflows):
+    """`details` of the board_workflows step: the read as JSON shows it, never the marker.
+
+    A not-listed workflow is `null` in `workflows` and named in `not_listed` (check-json
+    contract); the internal marker must not leave this module.
+    """
+    return {"workflows": {name: None if state is NOT_LISTED else state
+                          for name, state in workflows.items()},
+            "not_listed": [name for name, state in workflows.items() if state is NOT_LISTED]}
+
+
+def _sentence(lead, rest):
+    """`rest` after `lead, `, or capitalised as a sentence of its own when there is no lead."""
+    return f"{lead}, {rest}" if lead else rest[0].upper() + rest[1:]
+
+
+def _auto_add_sentence(auto, page):
+    """The auto-add part of the action; `page` is the Workflows page sentence, or None."""
+    if auto is NOT_LISTED:
+        return (f'The board\'s list of workflows does not contain "{WORKFLOW_AUTO_ADD}". '
+                + _sentence(page, "check it, and edit or enable the existing workflow (do not "
+                                  f"create another) {AUTO_ADD_FILTER}. {EXISTING_ISSUES_NOTE}"))
+    return _sentence(page, f'edit the existing "{WORKFLOW_AUTO_ADD}" workflow (do not create '
+                           "another), choose this repository, set the filter to "
+                           '"is:issue is:open" (not "label:bug", not pull requests) and save. '
+                           f"{EXISTING_ISSUES_NOTE}")
+
+
+def _unreadable_workflows(linked, auto):
+    """The names of the two required workflows whose state is unknown (None)."""
+    return [name for name, state in ((WORKFLOW_PR_LINKED, linked), (WORKFLOW_AUTO_ADD, auto))
+            if state is None]
+
+
+def _board_title_and_action(owner, number, linked, auto):
+    """Title and action text of a `manual` board_workflows step (data-model.md decision table).
+
+    The linked sentence comes first and the auto-add one does not repeat the page; the Status
+    reminder follows when linked is on; each unreadable workflow is named last.
+    """
+    linked_off, auto_needs = linked is False, auto is False or auto is NOT_LISTED
+    auto_title = (f'"{WORKFLOW_AUTO_ADD}" was not found in the board\'s list'
+                  if auto is NOT_LISTED else f'"{WORKFLOW_AUTO_ADD}" is off')
+    if linked_off and auto is False:
+        title = f'Board workflows "{WORKFLOW_PR_LINKED}" and "{WORKFLOW_AUTO_ADD}" are off'
+    elif linked_off and auto_needs:
+        title = f'Board workflow "{WORKFLOW_PR_LINKED}" is off and {auto_title}'
+    elif linked_off:
+        title = f'Board workflow "{WORKFLOW_PR_LINKED}" is off'
+    else:
+        title = f"Board workflow {auto_title}"
+    page = f"Open the board's Workflows page (project #{number} of {owner})"
+    parts = []
+    if linked_off:
+        parts.append(f'{page}, enable "{WORKFLOW_PR_LINKED}" and set Status to In review.')
+    if auto_needs:
+        parts.append(_auto_add_sentence(auto, None if linked_off else page))
+        if linked is True:
+            parts.append(STATUS_REMINDER)
+    parts += [f'"{name}" could not be read.' for name in _unreadable_workflows(linked, auto)]
+    return title, " ".join(parts)
+
+
 def detect_board_workflows(root, run, ctx):
     """The board's built-in workflows (FR-009, research D6); never blocks.
 
-    "Pull request linked to issue" off is `manual`; the sub-issues workflow is reported in
-    `details.workflows` only. An unreadable board or a missing name is `not_checked`.
+    "Pull request linked to issue" off and "Auto-add to project" off or not listed are `manual`;
+    the sub-issues workflow is reported in `details.workflows` only. Unreadable workflows are
+    `not_checked` unless the other one already needs action.
     """
     def not_checked(reason, workflows=None):
         return make_step(
             "board_workflows", "not_checked", f"Board workflows could not be checked: {reason}",
             action=action("Fix the cause, then run the check again.",
                           "python3 scripts/bootstrap.py check", SETTINGS_DOC),
-            details={"workflows": workflows
-                     or dict.fromkeys(bootstrap_github.BOARD_WORKFLOWS)})
+            details=board_workflows_details(
+                workflows or dict.fromkeys(bootstrap_github.BOARD_WORKFLOWS)))
 
     try:
         board = _board_context(root, ctx)["github_project"]
@@ -731,20 +804,21 @@ def detect_board_workflows(root, run, ctx):
     except (ValueError, OSError, KeyError, TypeError) as error:
         return not_checked(bootstrap_check.first_line(error))
     workflows = bootstrap_github.load_board_workflows(run, owner, number)
-    linked = workflows.get(WORKFLOW_PR_LINKED)
-    if linked is None:
-        return not_checked(f'the "{WORKFLOW_PR_LINKED}" workflow could not be read', workflows)
-    if linked is False:
-        return make_step(
-            "board_workflows", "manual", f'Board workflow "{WORKFLOW_PR_LINKED}" is off',
-            action=action(
-                f"Open the board's Workflows page (project #{number} of {owner}), enable "
-                f'"{WORKFLOW_PR_LINKED}" and set Status to In review.', None, SETTINGS_DOC),
-            details={"workflows": workflows})
-    return make_step("board_workflows", "done",
-                     f'Board workflow "{WORKFLOW_PR_LINKED}" is on; check that it sets Status '
-                     "to In review (the API cannot read it)",
-                     details={"workflows": workflows})
+    linked, auto = workflows.get(WORKFLOW_PR_LINKED), workflows.get(WORKFLOW_AUTO_ADD)
+    details = board_workflows_details(workflows)
+    if linked is False or auto is False or auto is NOT_LISTED:
+        title, text = _board_title_and_action(owner, number, linked, auto)
+        return make_step("board_workflows", "manual", title,
+                         action=action(text, None, SETTINGS_DOC), details=details)
+    unreadable = [f'"{name}"' for name in _unreadable_workflows(linked, auto)]
+    if unreadable:
+        what = (f"the {unreadable[0]} workflow" if len(unreadable) == 1
+                else f"the {' and '.join(unreadable)} workflows")
+        return not_checked(f"{what} could not be read", workflows)
+    return make_step(
+        "board_workflows", "done",
+        f'Board workflows "{WORKFLOW_PR_LINKED}" and "{WORKFLOW_AUTO_ADD}" are on; check that '
+        "the first sets Status to In review (the API cannot read it)", details=details)
 
 
 PR_DOC = "docs/bootstrap.md#one-bootstrap-pull-request"
@@ -1201,8 +1275,12 @@ FORMAT_VERSION = 1
 
 
 def _unchecked_details(step_id):
-    """first_sync always reports `pending_changes` (contracts/check-json.md); null when unknown."""
-    return dict(NO_PENDING) if step_id == "first_sync" else None
+    """first_sync always reports `pending_changes`, board_workflows its three workflows as null."""
+    if step_id == "first_sync":
+        return dict(NO_PENDING)
+    if step_id == "board_workflows":
+        return board_workflows_details(dict.fromkeys(bootstrap_github.BOARD_WORKFLOWS))
+    return None
 
 
 def _guarded(step_id, detect, doc):
@@ -1413,7 +1491,8 @@ def build_report(root, run, remote_default, push_remote_default=None):
         "board_workflows": (
             _guarded("board_workflows", lambda: detect_board_workflows(root, run, ctx),
                      SETTINGS_DOC) if gh_usable
-            else _not_checked("board_workflows", reason, SETTINGS_DOC, fix)),
+            else _not_checked("board_workflows", reason, SETTINGS_DOC, fix,
+                              _unchecked_details("board_workflows"))),
         "pull_request": needing_repo(
             "pull_request", PR_DOC,
             lambda: detect_pull_request(root, run, repo, ctx, prs, origin=origin)),

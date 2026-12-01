@@ -1425,11 +1425,13 @@ class BoardCredentialTest(unittest.TestCase):
 
 WORKFLOW_PR = "Pull request linked to issue"
 WORKFLOW_SUB = "Auto-add sub-issues to project"
+WORKFLOW_AUTO_ADD = "Auto-add to project"
 
 
 def workflows_world(states=None, error=None):
     """The board GraphQL answer; `states` maps a workflow name to its enabled flag."""
-    states = {WORKFLOW_PR: True, WORKFLOW_SUB: True} if states is None else states
+    states = ({WORKFLOW_PR: True, WORKFLOW_SUB: True, WORKFLOW_AUTO_ADD: True}
+              if states is None else states)
     nodes = [{"name": name, "enabled": enabled} for name, enabled in states.items()]
     answer = error or json.dumps(
         {"data": {"repositoryOwner": {"projectV2": {"workflows": {"nodes": nodes}}}}})
@@ -1450,12 +1452,14 @@ class BoardWorkflowsTest(LocalFilesTestCase):
         self.assertEqual(("board_workflows", "done"), (step.id, step.state))
         self.assertIsNone(step.action)
         self.assertEqual(
-            'Board workflow "Pull request linked to issue" is on; check that it sets Status '
-            "to In review (the API cannot read it)", step.title)
-        self.assertEqual({WORKFLOW_PR: True, WORKFLOW_SUB: True}, step.details["workflows"])
+            'Board workflows "Pull request linked to issue" and "Auto-add to project" are on; '
+            "check that the first sets Status to In review (the API cannot read it)", step.title)
+        self.assertEqual({WORKFLOW_PR: True, WORKFLOW_SUB: True, WORKFLOW_AUTO_ADD: True},
+                         step.details["workflows"])
 
     def test_pull_request_linked_off_is_manual_naming_the_page_and_the_status(self):
-        step = self.detect(workflows_world({WORKFLOW_PR: False, WORKFLOW_SUB: True}))
+        step = self.detect(workflows_world(
+            {WORKFLOW_PR: False, WORKFLOW_SUB: True, WORKFLOW_AUTO_ADD: True}))
 
         self.assertEqual("manual", step.state)
         self.assertIn(WORKFLOW_PR, step.title)
@@ -1464,10 +1468,12 @@ class BoardWorkflowsTest(LocalFilesTestCase):
         self.assertIn(WORKFLOW_PR, step.action["text"])
         self.assertIsNone(step.action["command"])
         self.assertEqual("docs/bootstrap.md#github-settings", step.action["doc"])
-        self.assertEqual({WORKFLOW_PR: False, WORKFLOW_SUB: True}, step.details["workflows"])
+        self.assertEqual({WORKFLOW_PR: False, WORKFLOW_SUB: True, WORKFLOW_AUTO_ADD: True},
+                         step.details["workflows"])
 
     def test_the_sub_issues_workflow_is_reported_in_details_only(self):
-        step = self.detect(workflows_world({WORKFLOW_PR: True, WORKFLOW_SUB: False}))
+        step = self.detect(workflows_world(
+            {WORKFLOW_PR: True, WORKFLOW_SUB: False, WORKFLOW_AUTO_ADD: True}))
 
         self.assertEqual("done", step.state)
         self.assertIsNone(step.action)
@@ -1477,14 +1483,16 @@ class BoardWorkflowsTest(LocalFilesTestCase):
         step = self.detect(workflows_world(error=gh_error("HTTP 403: scope")))
 
         self.assertEqual("not_checked", step.state)
-        self.assertEqual({WORKFLOW_PR: None, WORKFLOW_SUB: None}, step.details["workflows"])
+        self.assertEqual({WORKFLOW_PR: None, WORKFLOW_SUB: None, WORKFLOW_AUTO_ADD: None},
+                         step.details["workflows"])
         self.assertIsNotNone(step.action)
 
     def test_a_missing_workflow_name_is_not_checked(self):
-        step = self.detect(workflows_world({WORKFLOW_SUB: True}))
+        step = self.detect(workflows_world({WORKFLOW_SUB: True, WORKFLOW_AUTO_ADD: True}))
 
         self.assertEqual("not_checked", step.state)
-        self.assertEqual({WORKFLOW_PR: None, WORKFLOW_SUB: True}, step.details["workflows"])
+        self.assertEqual({WORKFLOW_PR: None, WORKFLOW_SUB: True, WORKFLOW_AUTO_ADD: True},
+                         step.details["workflows"])
 
     def test_the_board_comes_from_the_default_branch_once_merged(self):
         self.write("project-context.toml", "not a context")
@@ -1509,6 +1517,212 @@ class BoardWorkflowsTest(LocalFilesTestCase):
         for states in ({WORKFLOW_PR: False, WORKFLOW_SUB: False}, {}):
             step = self.detect(workflows_world(states))
             self.assertFalse(step.blocking)
+
+
+NOT_LISTED = "absent"  # a board state in the tests below: the list does not contain the name
+MARKER_TEXT = "not listed"  # what the engine's internal marker looks like; never in the JSON
+PAGE = "Open the board's Workflows page (project #3 of acme)"
+LINKED_SENTENCE = f'{PAGE}, enable "{WORKFLOW_PR}" and set Status to In review.'
+AUTO_OFF_TAIL = (
+    'edit the existing "Auto-add to project" workflow (do not create another), choose this '
+    'repository, set the filter to "is:issue is:open" (not "label:bug", not pull requests) and '
+    "save. Existing issues are added only when they are next updated.")
+AUTO_OFF_SENTENCE = f"E{AUTO_OFF_TAIL[1:]}"  # the same text as a sentence of its own
+NOT_LISTED_HEAD = 'The board\'s list of workflows does not contain "Auto-add to project". '
+NOT_LISTED_TAIL = (
+    "it, and edit or enable the existing workflow (do not create another) with this repository "
+    'and the filter "is:issue is:open" (not "label:bug", not pull requests). Existing issues '
+    "are added only when they are next updated.")
+STATUS_REMINDER = (
+    f'Also check that "{WORKFLOW_PR}" sets Status to In review (the API cannot read it).')
+NOT_FOUND = f'"{WORKFLOW_AUTO_ADD}" was not found in the board\'s list'
+
+
+def board_step(root, linked, auto):
+    """detect_board_workflows for a board whose two workflows are `linked` and `auto`: True,
+    False, None (unreadable) or NOT_LISTED (the board's list does not contain it)."""
+    states = {WORKFLOW_SUB: True}
+    for name, state in ((WORKFLOW_PR, linked), (WORKFLOW_AUTO_ADD, auto)):
+        if state != NOT_LISTED:
+            states[name] = state
+    return bootstrap_steps.detect_board_workflows(root, workflows_world(states), context(False))
+
+
+class BoardWorkflowsDecisionTableTest(LocalFilesTestCase):
+    """One test per row of the board_workflows decision table (data-model.md)."""
+
+    def setUp(self):
+        super().setUp()
+        self.write("project-context.toml", CONTEXT.format(approvals=1))
+
+    def step(self, linked, auto):
+        step = board_step(self.root, linked, auto)
+        self.assertFalse(step.blocking)
+        self.assertEqual("user_web", step.actor)
+        return step
+
+    def check_manual(self, step, title, text):
+        self.assertEqual("manual", step.state)
+        self.assertEqual(title, step.title)
+        self.assertEqual(text, step.action["text"])
+        self.assertIsNone(step.action["command"])
+        self.assertEqual("docs/bootstrap.md#github-settings", step.action["doc"])
+        self.assertNotIn("Fix the cause", step.action["text"])
+
+    def check_not_checked(self, step, reason):
+        self.assertEqual("not_checked", step.state)
+        self.assertEqual(f"Board workflows could not be checked: {reason}", step.title)
+
+    def test_row_linked_on_auto_add_on_is_done(self):
+        step = self.step(True, True)
+        self.assertEqual("done", step.state)
+        self.assertIsNone(step.action)
+
+    def test_row_linked_off_auto_add_on(self):
+        self.check_manual(self.step(False, True), f'Board workflow "{WORKFLOW_PR}" is off',
+                          LINKED_SENTENCE)
+
+    def test_row_linked_on_auto_add_off(self):
+        self.check_manual(
+            self.step(True, False), f'Board workflow "{WORKFLOW_AUTO_ADD}" is off',
+            f"{PAGE}, {AUTO_OFF_TAIL} {STATUS_REMINDER}")
+
+    def test_row_linked_off_auto_add_off(self):
+        self.check_manual(
+            self.step(False, False),
+            f'Board workflows "{WORKFLOW_PR}" and "{WORKFLOW_AUTO_ADD}" are off',
+            f"{LINKED_SENTENCE} {AUTO_OFF_SENTENCE}")
+
+    def test_row_linked_on_auto_add_not_listed(self):
+        self.check_manual(
+            self.step(True, NOT_LISTED), f"Board workflow {NOT_FOUND}",
+            f"{NOT_LISTED_HEAD}{PAGE}, check {NOT_LISTED_TAIL} {STATUS_REMINDER}")
+
+    def test_row_linked_off_auto_add_not_listed(self):
+        self.check_manual(
+            self.step(False, NOT_LISTED),
+            f'Board workflow "{WORKFLOW_PR}" is off and {NOT_FOUND}',
+            f"{LINKED_SENTENCE} {NOT_LISTED_HEAD}Check {NOT_LISTED_TAIL}")
+
+    def test_row_linked_off_auto_add_unreadable(self):
+        self.check_manual(
+            self.step(False, None), f'Board workflow "{WORKFLOW_PR}" is off',
+            f'{LINKED_SENTENCE} "{WORKFLOW_AUTO_ADD}" could not be read.')
+
+    def test_row_linked_unreadable_auto_add_off(self):
+        self.check_manual(
+            self.step(None, False), f'Board workflow "{WORKFLOW_AUTO_ADD}" is off',
+            f'{PAGE}, {AUTO_OFF_TAIL} "{WORKFLOW_PR}" could not be read.')
+
+    def test_row_linked_unreadable_auto_add_not_listed(self):
+        self.check_manual(
+            self.step(None, NOT_LISTED), f"Board workflow {NOT_FOUND}",
+            f'{NOT_LISTED_HEAD}{PAGE}, check {NOT_LISTED_TAIL} "{WORKFLOW_PR}" could not be read.')
+
+    def test_row_linked_on_auto_add_unreadable_is_not_checked(self):
+        self.check_not_checked(
+            self.step(True, None), f'the "{WORKFLOW_AUTO_ADD}" workflow could not be read')
+
+    def test_row_linked_unreadable_auto_add_on_is_not_checked(self):
+        self.check_not_checked(
+            self.step(None, True), f'the "{WORKFLOW_PR}" workflow could not be read')
+
+    def test_row_both_unreadable_is_not_checked(self):
+        self.check_not_checked(
+            self.step(None, None),
+            f'the "{WORKFLOW_PR}" and "{WORKFLOW_AUTO_ADD}" workflows could not be read')
+
+    def test_every_auto_add_action_says_existing_issues_are_added_when_next_updated(self):
+        for linked in (True, False, None):
+            for auto in (False, NOT_LISTED):
+                with self.subTest(linked=linked, auto=auto):
+                    self.assertIn("Existing issues are added only when they are next updated.",
+                                  self.step(linked, auto).action["text"])
+
+    def test_the_status_reminder_only_follows_linked_on_with_auto_add_needing_action(self):
+        for linked, auto, expected in (
+                (True, False, True), (True, NOT_LISTED, True), (False, False, False),
+                (False, NOT_LISTED, False), (None, False, False), (False, True, False),
+                (True, None, False)):
+            with self.subTest(linked=linked, auto=auto):
+                step = self.step(linked, auto)
+                self.assertEqual(expected, STATUS_REMINDER in (step.action or {}).get("text", ""))
+
+    def test_an_unreadable_board_context_keeps_its_title(self):
+        (self.root / "project-context.toml").unlink()
+        step = bootstrap_steps.detect_board_workflows(
+            self.root, workflows_world(), context(False))
+        self.check_not_checked(step, "project-context.toml is missing")
+
+
+class BoardWorkflowsJsonShapeTest(LocalFilesTestCase):
+    """The `check --json` shape of the board_workflows step (contracts/check-json-changes.md)."""
+
+    def setUp(self):
+        super().setUp()
+        self.write("project-context.toml", CONTEXT.format(approvals=1))
+
+    def shown(self, step):
+        return json.loads(json.dumps(dataclasses.asdict(step)))
+
+    def test_all_three_names_are_listed_and_not_listed_is_empty_when_all_were_listed(self):
+        details = self.shown(board_step(self.root, True, False))["details"]
+        self.assertEqual({WORKFLOW_PR: True, WORKFLOW_SUB: True, WORKFLOW_AUTO_ADD: False},
+                         details["workflows"])
+        self.assertEqual([], details["not_listed"])
+
+    def test_a_not_listed_workflow_is_null_and_named_in_not_listed(self):
+        details = self.shown(board_step(self.root, True, NOT_LISTED))["details"]
+        self.assertEqual({WORKFLOW_PR: True, WORKFLOW_SUB: True, WORKFLOW_AUTO_ADD: None},
+                         details["workflows"])
+        self.assertEqual([WORKFLOW_AUTO_ADD], details["not_listed"])
+
+    def test_the_marker_never_reaches_the_json_in_any_row_with_auto_add_not_listed(self):
+        for linked in (True, False, None):
+            with self.subTest(linked=linked):
+                shown = self.shown(board_step(self.root, linked, NOT_LISTED))
+                self.assertIsNone(shown["details"]["workflows"][WORKFLOW_AUTO_ADD])
+                self.assertEqual([WORKFLOW_AUTO_ADD], shown["details"]["not_listed"])
+                self.assertNotIn(MARKER_TEXT, json.dumps(shown))
+
+    def test_the_marker_is_normalised_on_the_not_checked_path_too(self):
+        # The table never sends a marker there (linked unreadable + auto-add not listed is
+        # manual), but the not-checked step takes a raw read and must still not pass it through.
+        read = {WORKFLOW_PR: None, WORKFLOW_SUB: True,
+                WORKFLOW_AUTO_ADD: bootstrap_github.WORKFLOW_NOT_LISTED}
+        details = bootstrap_steps.board_workflows_details(read)
+        self.assertNotIn(MARKER_TEXT, json.dumps(details))
+        self.assertEqual({WORKFLOW_PR: None, WORKFLOW_SUB: True, WORKFLOW_AUTO_ADD: None},
+                         details["workflows"])
+        self.assertEqual([WORKFLOW_AUTO_ADD], details["not_listed"])
+
+    def test_a_whole_read_error_lists_all_names_as_null_and_nothing_as_not_listed(self):
+        step = bootstrap_steps.detect_board_workflows(
+            self.root, workflows_world(error=gh_error("HTTP 403: scope")), context(False))
+        details = self.shown(step)["details"]
+        self.assertEqual({WORKFLOW_PR: None, WORKFLOW_SUB: None, WORKFLOW_AUTO_ADD: None},
+                         details["workflows"])
+        self.assertEqual([], details["not_listed"])
+
+    def test_the_other_step_fields_keep_their_values(self):
+        shown = self.shown(board_step(self.root, True, False))
+        self.assertEqual(
+            ("board_workflows", "manual", False, "user_web", False, False, False),
+            (shown["id"], shown["state"], shown["blocking"], shown["actor"],
+             shown["needs_decision"], shown["needs_confirmation"], shown["bypasses_review"]))
+
+    def test_the_report_format_version_stays_1(self):
+        self.assertEqual(1, bootstrap_steps.FORMAT_VERSION)
+
+    def test_result_is_complete_with_manual_settings_when_auto_add_is_off_or_not_listed(self):
+        for auto in (False, NOT_LISTED):
+            with self.subTest(auto=auto):
+                self.assertEqual("complete_with_manual_settings",
+                                 bootstrap_steps._result([board_step(self.root, True, auto)]))
+
+    def test_result_stays_complete_when_linked_is_on_and_auto_add_is_unreadable(self):
+        self.assertEqual("complete",
+                         bootstrap_steps._result([board_step(self.root, True, None)]))
 
 
 BRANCH = "7-chore-bootstrap"
@@ -3204,6 +3418,32 @@ class ReportTest(unittest.TestCase):
         for step_id in self.GITHUB_STEPS:
             self.assertEqual("Install gh and log in.", steps[step_id]["action"]["text"], step_id)
             self.assertEqual("gh auth login", steps[step_id]["action"]["command"], step_id)
+
+    def assert_board_workflows_unread(self, step):
+        self.assertEqual("not_checked", step["state"])
+        self.assertEqual(dict.fromkeys(bootstrap_github.BOARD_WORKFLOWS),
+                         step["details"]["workflows"])
+        self.assertEqual([], step["details"]["not_listed"])
+
+    def test_unusable_gh_still_lists_the_three_board_workflows_as_unread(self):
+        self.fake_world()
+        self.patch("detect_prerequisites", return_value=bootstrap_steps.make_step(
+            "prerequisites", "todo", "gh is not installed or not logged in: x",
+            action=bootstrap_steps.action("Install gh and log in.", "gh auth login",
+                                          "docs/bootstrap.md#prerequisites")))
+
+        steps = {s["id"]: s for s in self.build()["steps"]}
+
+        self.assert_board_workflows_unread(steps["board_workflows"])
+
+    def test_a_board_workflows_detector_error_still_lists_the_three_workflows_as_unread(self):
+        self.fake_world()
+        self.patch("detect_board_workflows",
+                   side_effect=bootstrap_github.CommandError("gh: boom"))
+
+        steps = {s["id"]: s for s in self.build()["steps"]}
+
+        self.assert_board_workflows_unread(steps["board_workflows"])
 
     def test_an_unresolvable_repository_keeps_the_generic_rerun_action(self):
         self.fake_world()

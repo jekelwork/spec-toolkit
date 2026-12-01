@@ -145,7 +145,7 @@ stdout = '''{"data":{"repositoryOwner":{"__typename":"User","projectV2":{
 [[call]]
 argv = ["api", "graphql", "--input", "*"]
 query = 'workflows\(first: 20\)'
-stdout = '{"data":{"repositoryOwner":{"projectV2":{"workflows":{"nodes":[{"name":"Pull request linked to issue","enabled":true},{"name":"Auto-add sub-issues to project","enabled":true}]}}}}}'
+stdout = '{"data":{"repositoryOwner":{"projectV2":{"workflows":{"nodes":[{"name":"Pull request linked to issue","enabled":true},{"name":"Auto-add sub-issues to project","enabled":true},{"name":"Auto-add to project","enabled":true}]}}}}}'
 
 [[call]]
 argv = ["api", "repos/o/r", "--jq", ".private"]

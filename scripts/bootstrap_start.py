@@ -1219,7 +1219,9 @@ def _same_context(local, remote):
 
 MANUAL_STEP = "Manual step"  # the prefix of the `github` line for the board workflow
 CREDENTIAL_LINE = "Board credential:"  # the `github` line `start` leaves out of the preview
+WORKFLOW_LINE = "Board workflow"  # likewise: its state may change between preview and confirm
 MANUAL_LINES = "manual_lines"  # `Env.session` key: those lines, kept for `after_done`
+WORKFLOW_TODO = "board_workflow_todo"  # `Env.session` key: the workflow line, if a to-do
 CREDENTIAL_NOTE = "board_credential_note"  # `Env.session` key: the credential step, if not done
 
 
@@ -1268,9 +1270,11 @@ class GitHubSettingsAction(StepAction):
         # the number of planned changes, which `perform` announces: from the plan that produced
         # these lines, because a warning or note line can look like a change line
         env.session[GITHUB_SETTINGS] = len(plan.lines)
-        # the manual step follows the apply, never the preview (research D18), and the board
-        # credential is told once, after `Done: github_settings` (research D19)
-        shown = [line for line in lines if not line.startswith((MANUAL_STEP, CREDENTIAL_LINE))]
+        # the manual step follows the apply, never the preview (research D18), the board
+        # credential is told once, after `Done: github_settings` (research D19), and the auto-add
+        # line is left out so the preview and the confirm digest match even if its state changes
+        shown = [line for line in lines
+                 if not line.startswith((MANUAL_STEP, CREDENTIAL_LINE, WORKFLOW_LINE))]
         while shown and shown[-1] == "":
             shown.pop()
         return shown
@@ -1287,14 +1291,20 @@ class GitHubSettingsAction(StepAction):
             raise StepFailed(f"{GITHUB_SETTINGS} failed: {error}", EXIT_ERROR) from error
         applied = [line.rstrip(".") for line in lines if line.startswith("Applied ")]
         env.session[MANUAL_LINES] = [line for line in lines if line.startswith(MANUAL_STEP)]
+        # only an off or unlisted workflow is a to-do; "on" and "could not be read" are not
+        env.session[WORKFLOW_TODO] = [line for line in lines if line.startswith(WORKFLOW_LINE)
+                                      and bootstrap_github.AUTO_ADD_TODO in line]
         return "; ".join(applied) if applied else "Nothing to change"
 
     def after_done(self, env, step):
-        """The manual board line, then the credential note, each after a blank line: `start`
-        prints the optional credential here, once, and not as its own step (research D19)."""
+        """The manual board line, the auto-add to-do, then the credential note, each after a blank
+        line: `start` prints the optional credential here, once, and not as its own step (research
+        D19)."""
         lines = []
         for manual in env.session.pop(MANUAL_LINES, []):
             lines.extend(["", manual])
+        for todo in env.session.pop(WORKFLOW_TODO, []):
+            lines.extend(["", todo])
         credential = env.session.pop(CREDENTIAL_NOTE, None)
         if credential:
             lines.extend(["", _printable(credential["title"])])
