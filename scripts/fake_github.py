@@ -6,6 +6,7 @@ provides a fixture ROADMAP.md with a made-up roadmap ID, so the tests never depe
 repository data.
 """
 
+import base64
 import json
 from pathlib import Path
 import re
@@ -13,6 +14,7 @@ import shutil
 import subprocess
 import sys
 from types import SimpleNamespace
+from urllib.parse import unquote
 
 OWNER, REPO = "o", "r"
 API = f"repos/{OWNER}/{REPO}"
@@ -50,6 +52,8 @@ def is_mutating(args):
         return query[len("query="):].lstrip().startswith("mutation")
     if args[:1] == ["issue"]:
         return args[1] in {"create", "edit", "close", "reopen", "develop", "delete", "comment"}
+    if args[:1] == ["repo"]:
+        return args[1] != "view"
     if args[:1] == ["project"]:
         return args[1] not in {"view", "field-list", "list", "item-list"}
     return True
@@ -74,6 +78,14 @@ class FakeGitHub:
         self.branches = []
         self.calls = []
         self.fail_on = None
+        # When set, every call fails like a `gh` that is not logged in.
+        self.unauthenticated = False
+        # Branches linked to an issue (GraphQL `linkedBranches`): issue number -> branch names.
+        self.linked_branches = {}
+        # Files the contents API serves: (branch, path) -> text. Anything else answers 404.
+        self.files = {}
+        # Raw contents API answers by (branch, path), for responses that are not a plain file.
+        self.contents_payloads = {}
         # Forces the items per page of every listing when set (tests lower it to span pages).
         # Left None, the size follows the request's `per_page` like GitHub: 30 by default, max 100.
         self.page_size = None
@@ -176,6 +188,9 @@ class FakeGitHub:
     # -- gh entry point ------------------------------------------------------------
     def __call__(self, *args, check=True):
         self.calls.append(tuple(args))
+        if self.unauthenticated:
+            return self._result(1, stderr="gh: To get started with GitHub CLI, please run: "
+                                          "gh auth login", check=check, args=args)
         if self.fail_on and self.fail_on(args):
             return self._result(1, stderr="simulated failure", check=check, args=args)
         self._check = check
@@ -263,6 +278,8 @@ class FakeGitHub:
     def _dispatch(self, args):
         if args[0] == "api":
             return self._api(args)
+        if args[:2] == ["repo", "view"]:
+            return self._result(stdout=f"{OWNER}/{REPO}\n")
         if args[:2] == ["issue", "create"]:
             number = max(self.issues, default=0) + 1
             body = Path(self._option(args, "--body-file")).read_text(encoding="utf-8")
@@ -355,6 +372,12 @@ class FakeGitHub:
                     {"data": {"deleteProjectV2Item": {"deletedItemId": item_id}}}))
             if "projectV2(number" in query:
                 return self._project_lookup(query, fields)
+            if "linkedBranches" in query:
+                names = self.linked_branches.get(int(fields["number"]), [])
+                # A branch that was deleted shows up as a node with no `ref` (name None).
+                nodes = [{"ref": {"name": name} if name else None} for name in names]
+                issue = {"linkedBranches": {"nodes": nodes}}
+                return self._result(stdout=json.dumps({"data": {"repository": {"issue": issue}}}))
             if "issue(number: $number) { id }" in query:
                 number = int(fields["number"])
                 if number not in self.issues:
@@ -417,9 +440,22 @@ class FakeGitHub:
                                                "author_association", "user")}
                      for pr in self.pull_requests.values()]
             return self._emit(args, pulls, listing=True)
-        if path.startswith(f"{API}/issues?state=all"):
+        contents = re.match(rf"{API}/contents/(.+)\?ref=(.+)$", path)
+        if contents:
+            key = (unquote(contents.group(2)), unquote(contents.group(1)))
+            if key in self.contents_payloads:
+                return self._emit(args, self.contents_payloads[key])
+            text = self.files.get(key)
+            if text is None:
+                return self._result(1, stderr="gh: Not Found (HTTP 404)", args=args,
+                                    check=self._check)
+            encoded = base64.b64encode(text.encode("utf-8")).decode("ascii")
+            return self._emit(args, {"type": "file", "encoding": "base64", "content": encoded})
+        if path.startswith((f"{API}/issues?state=all", f"{API}/issues?state=open")):
             # The real endpoint lists pull requests too, marked by a `pull_request` key.
-            listing = [self.raw_issue(issue) for issue in self.issues.values()]
+            only_open = path.startswith(f"{API}/issues?state=open")
+            listing = [self.raw_issue(issue) for issue in self.issues.values()
+                       if issue["state"] == "open" or not only_open]
             listing += [self.raw_pull_request(pr) for pr in self.pull_requests.values()]
             listing.sort(key=lambda item: item["number"])
             return self._emit(args, listing, listing=True)

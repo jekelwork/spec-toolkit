@@ -184,6 +184,10 @@ python3 -m unittest scripts.test_project_context
 The description is one line of at most 350 characters (GitHub's repository description
 limit), because the bootstrap guide passes it unchanged to skills.
 
+The optional `[blast_radius]` section is shown in the example file. Leaving it out is valid.
+`python3 scripts/project_context.py` also checks that each route's profile exists in
+`agent-definitions/agents.toml`.
+
 Update the project name and description when reusing the agent instructions, and
 set the GitHub Projects owner and number to the intended board. The
 [`project-context.example.toml`](../project-context.example.toml) file provides
@@ -236,6 +240,44 @@ Project-specific scope, technology and quality requirements live in the
 `project-context.toml`. Reusable agent instructions refer to that source when
 applying those requirements; changing the context file does not weaken the
 constitution or existing review and workflow gates.
+
+## blast_radius.py
+
+Shows which open work touches the same files, so you can decide whether to start in parallel.
+It reads open issues with `gh` and tracked files with `git`, and changes nothing. It looks at open
+`CHORE:`, `CI:`, `DOCS:`, `FIX:`, `REFACTOR:` and `TEST:` issues and at features with an open
+Phase. A file counts when a text names it, for example `scripts/tool.py`, `scripts/tool.py:10` or
+`scripts/tool.py:10-20`. A name without a folder, such as `tool.py`, counts only when one file in
+the repository has that name; write `./README.md` to name the file in the root when that name is not
+unique. Issues from outside contributors are skipped. Overlaps never block
+anything.
+
+```bash
+python3 scripts/blast_radius.py collisions [--item ID] [--draft FILE --as ID]
+```
+
+- `--item ID`: only overlaps with that item (`123` or `#123` for an issue, `specs/<dir>` for a feature).
+- `--draft FILE --as ID`: check a text you have not posted yet, such as a planned issue body, against
+  the open work. It replaces the open item with the same ID and shows only the draft's own overlaps.
+
+Example output:
+
+```text
+#12 and #15 change the same lines in `scripts/tool.py` (10-20 and 15-25): don't work on both at once
+#12 and #20 change the same file `docs/guide.md`: fine in parallel, expect merge conflicts
+Compared 9 issues and 2 features in progress (3 name no files; skipped 0 from outside contributors).
+```
+
+Same lines: don't work on both at once. Nearby lines (at most 60 lines apart): do one after the
+other. Same file: fine in parallel, expect merge conflicts. `No overlap.` means items were checked
+and none shares a file. `Nothing compared: ...` means there was nothing to check, for example no
+open item names a file in the repository, or the draft or `--item` names none; that is not the same
+as no overlap.
+
+Exit codes: `0` report printed (with or without overlaps), `1` bad option, missing draft file or bad
+`[blast_radius]` section in `project-context.toml` or a missing or broken
+`agent-definitions/agents.toml` when routes are set, `2` the open items could not be read (is `gh`
+logged in?). On `2` the script never says `No overlap.`
 
 ## Repositories created from the template
 

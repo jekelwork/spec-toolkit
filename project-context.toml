@@ -8,3 +8,18 @@ number = 2
 
 [review]
 required_approvals = 0
+
+[blast_radius.routes]
+docs = "default"
+code = "implementation"
+github-write = "critical-review"
+
+[[blast_radius.irreversible_failures]]
+name = "protection-weakened"
+outcome = "a real repository's rulesets, required checks, approvals or board are weakened without notice, so changes merge unreviewed"
+paths = ["scripts/bootstrap_github.py", "scripts/project_board.py", "scripts/project_context.py"]
+
+[[blast_radius.irreversible_failures]]
+name = "leak-to-template"
+outcome = "a published file names this repository, its maintainers or its issues, or carries a secret, and every new project copies it"
+paths = ["scripts/export_toolkit.py", "scripts/toolkit-export.toml", "project-context.example.toml"]
