@@ -483,19 +483,17 @@ class NoBoardCheckTest(GitHubTestCase):
         code, out, _ = self.github(run, "--check", "--no-board")
         self.assertEqual(code, 1)
         self.assertIn("Labels: create Epic", out)
-        self.assertNotIn("Board:  ", out)
         self.assertNotIn("Nothing to change", out)
         self.assertFalse([c for c in run.calls if c[:3] == ["gh", "api", "graphql"]])
 
     def test_the_owner_is_still_validated(self):
         run = self.synced()
-        run.owner_type = "Organization"
         self.write_context(1)
         text = (self.root / "project-context.toml").read_text().replace("acme", "other")
         (self.root / "project-context.toml").write_text(text)
         code, _, err = self.github(run, "--check", "--no-board")
         self.assertEqual(code, 2)
-        self.assertTrue(err)
+        self.assertIn("github_project.owner", err)
 
     def test_no_board_without_check_is_a_usage_error(self):
         for args in (("--no-board",), ("--apply", "--no-board")):

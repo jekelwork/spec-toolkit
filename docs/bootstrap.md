@@ -201,6 +201,7 @@ an open planning issue and Phase 1; a `needs-info` entry gets only an Epic label
 python3 scripts/bootstrap.py github            # preview: one line per planned change
 python3 scripts/bootstrap.py github --apply    # make the changes
 python3 scripts/bootstrap.py github --check    # change nothing; exit 1 if anything differs
+python3 scripts/bootstrap.py github --check --no-board  # same, without the board and credential report (CI)
 ```
 
 It reads `project-context.toml` (run `init` first). Exit codes: 0 done or nothing to do, 1 drift under
@@ -310,25 +311,27 @@ or Variables access. The workflow's own token lacks Administration read. The sup
 fine-grained PAT limited to this repository, whose owner is a repository admin (the fork pull request
 approval call needs Administration read). It is read-only and needs, per call:
 
-| Call                                                                                             | Fine-grained PAT (this repository) | Classic PAT    |
-| ------------------------------------------------------------------------------------------------ | ---------------------------------- | -------------- |
-| Rulesets: `GET repos/<repo>/rulesets`                                                            | Metadata read                      | `repo`         |
-| Fork pull request approval: `GET repos/<repo>/actions/permissions/fork-pr-contributor-approval` | Administration read                | `repo`         |
-| Labels: `gh label list`                                                                          | Issues read                        | `repo`         |
+| Call                                                                                             | Fine-grained PAT (this repository) |
+| ------------------------------------------------------------------------------------------------ | ---------------------------------- |
+| Rulesets: `GET repos/<repo>/rulesets`                                                            | Metadata read                      |
+| Fork pull request approval: `GET repos/<repo>/actions/permissions/fork-pr-contributor-approval` | Administration read                |
+| Labels: `gh label list`                                                                          | Issues read                        |
 
 Run without `--no-board`, `--check` also reads the Project board (organization Projects read, or
 `read:project` for a classic PAT) and the secret and variable names (Secrets read, Variables read;
 without them it prints `Warning: cannot read secret names` and `Warning: cannot read variable
 names`, which do not change the exit code). The workflow does neither. A classic PAT has no read-only
-repository scope (`repo` is write-capable), so use a fine-grained one; roadmap entry 005 (GitHub App
-as the preferred board credential) may replace this token later.
+repository scope (`repo` is write-capable on every repository its owner can reach), so do not use one
+here. Give the fine-grained token an expiry; when it expires the check fails with exit 2 until you
+replace it. Roadmap entry 005 (GitHub App as the preferred board credential) may replace this token
+later.
 
 The check runs only for pushes and for pull requests from this repository that Dependabot did not
 open; fork and Dependabot pull requests are skipped by an explicit condition, with a notice. It also
 skips with a notice when the secret is unset. On a pull request from the same repository, the pull
 request's own scripts run with the secret in the environment, which is why the supported token is
 read-only and limited to this repository. Metadata read, Administration read and Issues read are
-all the workflow needs; the scopes come from the code and the GitHub API documentation. To confirm
+all the workflow needs (confirmed in a live `--check` run against this repository). To confirm
 them for your setup, run `GH_TOKEN=<token> python3 scripts/bootstrap.py github --check --no-board`
 once. Set the secret like the others (separate terminal window).
 
@@ -357,6 +360,8 @@ What each credential can do if it leaks:
   token can also act as you elsewhere, including submitting reviews; a machine
   account without write access to the repository cannot push, and its reviews do not count for the
   ruleset.
+- **`RULESET_CHECK_TOKEN`** (fine-grained, this repository only, read-only): reads this
+  repository's settings, rulesets and issues; it cannot push, approve or change anything.
 - **`GITHUB_TOKEN`:** the permissions each workflow declares, for the length of the run.
 
 ### Organization board (GitHub App)

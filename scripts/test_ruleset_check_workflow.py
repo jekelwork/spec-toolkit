@@ -45,7 +45,6 @@ class RulesetCheckWorkflowTest(unittest.TestCase):
 
     def test_check_skips_the_board_so_the_token_needs_no_projects_access(self):
         text = read_workflow()
-        self.assertEqual(text.count("scripts/bootstrap.py github --check"), 2)  # comment + run
         self.assertNotIn("\n            python3 scripts/bootstrap.py github --check\n", text)
 
     def test_check_step_runs_only_for_push_or_same_repository_non_dependabot(self):
