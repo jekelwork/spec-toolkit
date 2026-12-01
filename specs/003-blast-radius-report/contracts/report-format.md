@@ -8,8 +8,8 @@
 - Irreversible failures: none in reach.
 - Files: `scripts/sync-roadmap-issues.py:380-388`, `scripts/test_sync_roadmap_issues.py`
 - Route: code · profile: implementation
-- Overlaps: #71 same area in `scripts/sync-roadmap-issues.py` (380-388 and 420-431)
-- Compared: 9 typed issues and 2 features with open Phases (3 cited no files; 0 skipped)
+- Overlaps: #71 same area in `scripts/sync-roadmap-issues.py` (380-388 and 420-431): sequence them
+- Compared: 9 typed issues and 2 features with open Phases (3 cited no files; 0 skipped as untrusted)
 
 <!-- blast-radius: route=code profile=implementation compared=11 -->
 ```
@@ -33,7 +33,8 @@ provenance comment is the last line of the section.
 
 ## Overlap lines
 
-One line per item pair, tightest class first, then by item ID:
+One line per item pair, tightest class first, then by item ID. The block's and section's
+`Overlaps:` bullet uses the same lines, joined with `; `, or `none`:
 
 ```text
 #71 same lines in `scripts/sync-roadmap-issues.py` (380-388 and 385-390): do not branch both

@@ -1,6 +1,7 @@
 # Contract: `[blast_radius]` in `project-context.toml`
 
-Optional section, validated by `scripts/project_context.py` (rules in
+Optional section. `parse_context` checks its structure; `blast_radius.py` and the
+`project_context.py` command also check the profile names against `agents.toml` (rules in
 [data-model.md](../data-model.md#configuration-blast_radius-in-project-contexttoml)).
 
 ## Example (`project-context.example.toml`, neutral values)

@@ -18,14 +18,19 @@ best user experience.
 
 ## R2. Where the configuration lives
 
-- **Decision**: An optional `[blast_radius]` section in `project-context.toml`, with
-  `routes` (route name → profile name) and `irreversible_failures` (an array of tables with `name`,
-  `outcome` and `paths`). `scripts/project_context.py` accepts the section as optional and validates
-  it; profiles are checked against `[profiles.*]` in `agent-definitions/agents.toml`.
+- **Decision**: An optional `[blast_radius]` section in `project-context.toml`, with two keys,
+  each optional: `routes` (route name → profile name) and `irreversible_failures` (an array of
+  tables with `name`, `outcome` and `paths`). `parse_context` in `scripts/project_context.py`
+  checks only the section's structure, and handles it outside the required-sections check (every
+  `SCHEMA` key is a required section today). Profile names are checked against `[profiles.*]` in
+  `agent-definitions/agents.toml` by `blast_radius.py` and by the `project_context.py` command-line
+  entry point, never inside `parse_context`. A missing key, or an empty table or list, means "not
+  set".
 - **Rationale**: The roadmap entry puts both settings in `project-context.toml`. Making the section
-  optional keeps every existing adopter valid (FR-002), and the shared `parse_context` keeps one
-  validation path. Checking profiles against `agents.toml` stops a route that names a profile
-  nobody defined.
+  optional keeps every existing adopter valid (FR-002). `parse_context` is shared with the
+  bootstrap and the syncs, so it must not start depending on `agents.toml`: a missing or broken
+  `agents.toml` would otherwise stop them. Checking profiles where they are used still stops a
+  route that names a profile nobody defined.
 - **Alternatives considered**: a separate `blast-radius.toml` (another file to find and validate);
   route rows with escalation conditions as data (the clarified escalation rule is the same for every
   route, so a per-row condition would be unused configuration).
@@ -45,12 +50,14 @@ best user experience.
 
 ## R4. Which items are compared
 
-- **Decision**: One `gh issue list --state open --json number,title,body,author,authorAssociation`
-  call. Typed issues are open issues whose title starts with `CHORE:`, `CI:`, `DOCS:`, `FIX:`,
-  `REFACTOR:` or `TEST:` (`SPEC:` issues are planning, not work in flight). Features with open
-  Phases come from open issues that carry the existing `speckit-phase` marker (feature path from
-  `roadmap_issues.phase_marker`). Only issues whose author is trusted
-  (`roadmap_issues.TRUSTED_ASSOCIATIONS`) are compared; others are counted as skipped.
+- **Decision**: List open issues the way `sync-task-issues.py` does:
+  `gh api --paginate {api}/issues?state=open&per_page=100`, dropping pull requests
+  (`select(.pull_request == null)`), so no page limit cuts the list short. Typed issues are open
+  issues whose title starts with `CHORE:`, `CI:`, `DOCS:`, `FIX:`, `REFACTOR:` or `TEST:` (`SPEC:`
+  issues are planning, not work in flight). Features with open Phases come from open issues that
+  carry the existing `speckit-phase` marker (feature path from `roadmap_issues.phase_marker`). Only
+  issues that pass `roadmap_issues.is_trusted_author` are compared (bots, repository insiders and
+  maintainer labels count as in the sync); others are counted as skipped.
 - **Rationale**: Reuses the sync's markers and trust rule; an outsider cannot plant collisions in a
   public repository.
 - **Alternatives considered**: labels (adopters would have to keep them); search API (rate limits,
@@ -58,10 +65,10 @@ best user experience.
 
 ## R5. Where a feature's `tasks.md` and `plan.md` are read
 
-- **Decision**: For each feature with an open Phase, read the files from the branch linked to the
-  open Phase issue (GraphQL `linkedBranches`) through the contents API; fall back to
-  `origin/main` (`git show`), and count the feature as compared with no citations when neither has
-  the files.
+- **Decision**: For each feature with open Phase issues, read `tasks.md` and `plan.md` from every
+  branch linked to one of its open Phase issues (GraphQL `linkedBranches`) through the contents API,
+  and from `origin/main` (`git show`), and take the union of their citations. A feature where none
+  of these has the files is compared with no citations.
 - **Rationale**: `tasks.md` is generated on the Phase 1 branch and reaches `main` only when the
   Phase merges, so `main` alone would miss the work that is actually in flight. The contents API
   needs no local fetch of other branches.
@@ -73,8 +80,10 @@ best user experience.
 - **Decision**: Scan text for path-like tokens (inside backticks, links or plain text) and accept
   `path`, `path:N` and `path:N-M`. A token counts only when it is a file that `git ls-files` lists,
   or a bare basename that matches exactly one listed file. Any extension or none counts. In issue
-  bodies and `plan.md`, the existing Blast radius block or section is read like any other text, so
-  its `Files:` line counts.
+  bodies, the whole body is read, so the block's `Files:` line counts. In a `plan.md` that has a
+  Blast radius section, only that section's `Files:` line is read; without one, the whole text is
+  read. A plan mentions many files it will not change (Technical Context, Constitution Check), and
+  reading them all would invent collisions.
 - **Rationale**: Closes the kit's blind spot for unlisted extensions and extensionless files without
   a file-type setting; the tracked-file check stops typos and URLs from inventing collisions.
 - **Alternatives considered**: a list of file types in `project-context.toml` (one more setting to
@@ -93,12 +102,16 @@ best user experience.
 
 ## R8. Writing the block and the section
 
-- **Decision**: The block starts at the line `## Blast radius` and ends at the provenance comment
-  `<!-- blast-radius: route=<route> profile=<profile> compared=<n> -->`. Writing replaces an
-  existing block found this way, or appends one at the end of the issue body; `plan.md` gets the
-  section before `## Complexity Tracking` when that heading exists, otherwise at the end. The issue
-  body is updated with `gh issue edit --body-file`; `--apply` is needed to write, and without it the
-  block is printed (the same dry-run convention as `bootstrap.py github`).
+- **Decision**: A block is a `## Blast radius` heading line outside code fences, followed later by
+  a provenance comment line `<!-- blast-radius: route=<route> profile=<profile> compared=<n> -->`;
+  the block runs from the heading to that line. Writing replaces the last such pair. A heading with
+  no provenance line after it, or one inside a code fence, is left as it is and the new block is
+  appended at the end, so no hand-typed or outsider-typed text can make `--apply` delete the rest
+  of the body. `plan.md` gets the section before `## Complexity Tracking` when that heading exists,
+  otherwise at the end. The issue body is updated with `gh issue edit --body-file`; `--apply` is
+  needed to write, and without it the block is printed (the same dry-run convention as
+  `bootstrap.py github`). Writing is read-modify-write: an edit made to the body at the same
+  moment is lost, which is acceptable for a command an agent runs once; the documentation says so.
 - **Rationale**: Code writes the heading, so a hand-typed heading cannot hide a report (closes the
   kit's third blind spot); the provenance line doubles as the end marker, so no extra marker is
   needed.

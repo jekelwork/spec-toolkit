@@ -31,6 +31,8 @@ python3 scripts/blast_radius.py issue-block NUMBER --route ROUTE --files PATH[:N
     [--in-reach NAME ...] [--contract-change] [--apply]
 ```
 
+- `--route` is required when a route table is set, and must name one of its routes; without a table
+  it is not needed (`route=none profile=default`). The same holds for `plan-section`.
 - Builds the report for issue `NUMBER`, with the given files as its citations (a draft of the issue,
   so the comparison includes it).
 - Prints the block; with `--apply`, writes it into the issue body (replacing an existing block) with
@@ -45,7 +47,8 @@ python3 scripts/blast_radius.py plan-section FEATURE_DIR --route ROUTE [--files 
 ```
 
 - Item ID is `FEATURE_DIR`. Without `--files`, the citations are read from `FEATURE_DIR/plan.md`
-  outside any existing Blast radius section.
+  outside any existing Blast radius section (the hook's skill passes `--files`, so the section lists
+  only the files the plan expects to change).
 - Prints the section; with `--apply`, writes it into `FEATURE_DIR/plan.md` before
   `## Complexity Tracking`, or at the end, replacing an existing section.
 
@@ -55,7 +58,8 @@ python3 scripts/blast_radius.py plan-section FEATURE_DIR --route ROUTE [--files 
 python3 scripts/blast_radius.py recheck (--feature FEATURE_DIR | --issue NUMBER)
 ```
 
-- Feature: citations from the feature's `tasks.md` and `plan.md` in the working tree.
+- Feature: citations from the feature's `tasks.md` and, from `plan.md`, its Blast radius section's
+  `Files:` line (the whole text when it has none), in the working tree.
 - Issue: citations from the issue's current body.
 - Prints `Warning: ...` overlap lines and the counts line, or the "could not run" line on exit 2.
   It never blocks: callers report exit 2 as a warning and continue.

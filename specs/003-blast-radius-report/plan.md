@@ -27,7 +27,8 @@ authors) and `project_context`
 
 **Storage**: None; configuration in `project-context.toml`, output in issue bodies and `plan.md`
 
-**Testing**: `unittest`, with `scripts/fake_github.py` for GitHub calls and temporary Git
+**Testing**: `unittest`, with `scripts/fake_github.py` (extended for open-issue listing,
+`issue edit --body-file`, `linkedBranches` and the contents API) for GitHub calls and temporary Git
 repositories for `git ls-files`; no network in tests (FR-021)
 
 **Target Platform**: Maintainer and agent machines (macOS, Linux) and the Toolkit workflow's
@@ -35,8 +36,9 @@ Repository tools job
 
 **Project Type**: CLI script plus skill and governance text in a toolkit repository
 
-**Performance Goals**: A report over 50 open items within 30 seconds (SC-005): one issue-list call,
-plus at most two file reads per feature with an open Phase
+**Performance Goals**: A report over 50 open items within 30 seconds (SC-005): one paginated
+issue-list call, one `linkedBranches` query per open Phase issue, and at most two file reads per
+linked branch plus `origin/main` for each feature
 
 **Constraints**: Collisions never block (FR-010); exit 2, never "No overlap", when items cannot be
 read (FR-009); published files stay neutral (constitution VI); no Spec Kit-generated file edited
@@ -54,37 +56,12 @@ read (FR-009); published files stay neutral (constitution VI); no Spec Kit-gener
 | II. Spec-Driven Development | Entry 003 is `planned`; this spec-and-plan PR merges before tasks. | Pass |
 | III. Traceable Work Tracking | Reads Phase issues by the sync's markers; creates no issues; `T###` tasks unaffected. | Pass |
 | IV. Quality Gate | Tests first for the script and the `project_context.py` validation; reference tests for the new skill, the `AGENTS.md` rule and the `roadmap-dependency-check` step; a guard test shows the escalation failing without its rule. | Pass |
-| V. Security | No workflow, token or permission change. Untrusted issue authors are skipped (R4); the script writes only with `--apply`, and only the issue body or `plan.md` it was given. `security-auditor` is not required. | Pass |
+| V. Security | No workflow, token or permission change. Untrusted issue authors are skipped (R4); the script writes only with `--apply`, only the issue body or `plan.md` it was given, and replaces only a well-formed block (R8). Because it parses untrusted issue text, writes issue bodies and touches `project_context.py`, a `security-auditor` pass runs before the implementation pull request. | Pass |
 | VI. Neutrality | The example section uses neutral values; skill and docs text name no adopter or issue; `toolkit-export.toml` already includes `scripts/**` and `.agents/**`. | Pass |
-| VII. Git Workflow | Issue-backed branches; no commits without approval (granted for this thread). | Pass |
+| VII. Git Workflow | Issue-backed branches; every commit approved by the maintainer. | Pass |
 | Technology Baseline | Standard library, `gh`, `git`; no new dependency. | Pass |
 
 Post-design re-check: unchanged, all pass.
-
-## Blast radius
-
-Irreversible failure in reach: leak-to-template — the new script, skill, example configuration
-and documentation are published, so a name of this repository, its maintainers or its issues in
-them would be copied into every new project; and protection-weakened — `project_context.py` is
-shared with `bootstrap_github.py`, so a schema change that misreads `[review]` could set the wrong
-approval count on a real repository.
-
-- Escalated: needs a full plan and a `critical-review` review before the branch starts (the
-  spec-and-plan review by `code-reviewer`); shared contracts change (a CLI, the
-  `project-context.toml` format, a Spec Kit hook).
-- Files: `scripts/blast_radius.py`, `scripts/test_blast_radius.py`, `scripts/project_context.py`,
-  `scripts/test_project_context.py`, `project-context.example.toml`, `project-context.toml`,
-  `.specify/extensions.yml`, `.agents/skills/blast-radius-plan/SKILL.md`,
-  `.agents/skills/roadmap-dependency-check/SKILL.md`, `AGENTS.md`, `docs/spec-workflow.md`,
-  `scripts/README.md`
-- Route: code · profile: critical-review
-- Overlaps: #45 same file `AGENTS.md` and `scripts/README.md`: parallel work is possible, with
-  mechanical conflicts; specs/011-board-auto-add-workflow-in-bootstrap same file
-  `scripts/README.md`: parallel work is possible, with mechanical conflicts
-- Compared: 7 typed issues and 7 features with open Phases, by hand before the script exists
-  (6 of the features have no `tasks.md` or `plan.md` yet)
-
-<!-- blast-radius: route=code profile=critical-review compared=14 -->
 
 ## Project Structure
 
@@ -109,6 +86,7 @@ specs/003-blast-radius-report/
 scripts/
 ├── blast_radius.py            # new: collisions, issue-block, plan-section, recheck
 ├── test_blast_radius.py       # new
+├── fake_github.py             # open-issue listing, body edits, linkedBranches, contents API
 ├── project_context.py         # optional [blast_radius] section and its validation
 ├── test_project_context.py    # new cases
 └── README.md                  # new blast_radius.py section; project_context.py section
@@ -135,6 +113,32 @@ in `.specify/extensions.yml`.
 3. `issue-block` and the `AGENTS.md` rules (FR-011–FR-016).
 4. `recheck`, the `roadmap-dependency-check` step and the typed-issue rule (FR-018–FR-019).
 5. `plan-section`, the skill and the `after_plan` hook (FR-017), then documentation (FR-020).
+
+## Blast radius
+
+Irreversible failure in reach: leak-to-template — `project-context.example.toml` is one of its
+paths, and every published file this feature adds (the script, the skill, the example section, the
+documentation) would carry a name of this repository, its maintainers or its issues into every new
+project; and protection-weakened — `scripts/project_context.py` is one of its paths, and it is
+shared with `bootstrap_github.py`, so a schema change that misreads `[review]` could set the wrong
+approval count on a real repository.
+
+- Escalated: needs a full plan and a `critical-review` review before the branch starts (the
+  spec-and-plan review by `code-reviewer`); shared contracts change (a CLI, the
+  `project-context.toml` format, a Spec Kit hook).
+- Files: `scripts/blast_radius.py`, `scripts/test_blast_radius.py`, `scripts/fake_github.py`,
+  `scripts/project_context.py`, `scripts/test_project_context.py`, `project-context.example.toml`,
+  `project-context.toml`, `.specify/extensions.yml`, `.agents/skills/blast-radius-plan/SKILL.md`,
+  `.agents/skills/roadmap-dependency-check/SKILL.md`, `AGENTS.md`, `docs/spec-workflow.md`,
+  `scripts/README.md`
+- Route: code · profile: critical-review
+- Overlaps: #45 same file `AGENTS.md`: parallel work is possible, with mechanical conflicts;
+  specs/011-board-auto-add-workflow-in-bootstrap same file `scripts/README.md`: parallel work is
+  possible, with mechanical conflicts
+- Compared: 7 typed issues and 7 features with open Phases, by hand before the script exists
+  (6 of the features have no `tasks.md` or `plan.md` yet)
+
+<!-- blast-radius: route=code profile=critical-review compared=14 -->
 
 ## Complexity Tracking
 
