@@ -1,16 +1,22 @@
 import base64
+import contextlib
+import io
 import json
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
+import time
 import unittest
 from unittest.mock import patch
 
-import blast_radius
-from blast_radius import Citation
-import fake_github
-from fake_github import API, FakeGitHub
-import roadmap_issues
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+import blast_radius  # noqa: E402
+from blast_radius import Citation  # noqa: E402
+import fake_github  # noqa: E402,F401
+from fake_github import API, FakeGitHub  # noqa: E402
+import roadmap_issues  # noqa: E402
 
 
 def make_repo(files):
@@ -356,6 +362,198 @@ class ReadItemsTest(unittest.TestCase):
         self.fake.fail_on = lambda args: any("/contents/" in arg for arg in args)
         with self.assertRaises(blast_radius.ReadError):
             blast_radius.read_items(API, self.root)
+
+
+CONTEXT = """\
+[project]
+name = "Example"
+description = "An example project"
+
+[github_project]
+owner = "example-org"
+number = 123
+
+[review]
+required_approvals = 1
+"""
+AGENTS = "[profiles.default.claude]\nmodel = \"m\"\n"
+COUNTS = ("Compared {} typed issues and {} features with open Phases "
+          "({} cited no files; {} skipped as untrusted).")
+
+
+class CollisionsTest(unittest.TestCase):
+    def setUp(self):
+        self.root, directory = make_repo({
+            "scripts/a.py": "", "scripts/b.py": "", "docs/d.md": "",
+            "project-context.toml": CONTEXT,
+            "agent-definitions/agents.toml": AGENTS,
+        })
+        self.addCleanup(directory.cleanup)
+        self.fake = FakeGitHub()
+        patcher = patch.object(blast_radius, "gh", self.fake)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def issue(self, number, body, title="FIX: thing"):
+        self.fake.add_issue(number, body, title=title)
+
+    def collisions(self, *args):
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = blast_radius.main(["collisions", *args], root=self.root)
+        return code, out.getvalue(), err.getvalue()
+
+    def test_same_lines(self):
+        self.issue(1, "`scripts/a.py:10-20`")
+        self.issue(2, "`scripts/a.py:15-25`")
+        code, out, _ = self.collisions()
+        self.assertEqual(code, 0)
+        self.assertEqual(out.splitlines(), [
+            "#1 and #2 same lines in `scripts/a.py` (10-20 and 15-25): do not branch both",
+            COUNTS.format(2, 0, 0, 0),
+        ])
+
+    def test_same_area(self):
+        self.issue(1, "`scripts/a.py:10-20`")
+        self.issue(2, "`scripts/a.py:50`")
+        _, out, _ = self.collisions()
+        self.assertIn("#1 and #2 same area in `scripts/a.py` (10-20 and 50): sequence them", out)
+
+    def test_same_file(self):
+        self.issue(1, "`scripts/a.py`")
+        self.issue(2, "`scripts/a.py:5`")
+        _, out, _ = self.collisions()
+        self.assertIn("#1 and #2 same file `scripts/a.py`: parallel work is possible, "
+                      "with mechanical conflicts", out)
+
+    def test_lines_are_sorted_by_class_then_by_item_id(self):
+        self.issue(9, "`docs/d.md`")
+        self.issue(10, "`docs/d.md` `scripts/b.py:1`")
+        self.issue(2, "`scripts/a.py:1`")
+        self.issue(3, "`scripts/a.py:300`")
+        self.issue(4, "`scripts/b.py:1`")
+        self.issue(5, "`scripts/a.py:1`")
+        _, out, _ = self.collisions()
+        starts = [line.split(" in ")[0].split(" same")[0] for line in out.splitlines()[:-1]]
+        self.assertEqual(starts, ["#2 and #5", "#4 and #10", "#2 and #3", "#3 and #5", "#9 and #10"])
+
+    def test_item_limits_to_pairs_with_that_item(self):
+        self.issue(1, "`scripts/a.py`")
+        self.issue(2, "`scripts/a.py`")
+        self.issue(3, "`scripts/a.py`")
+        _, out, _ = self.collisions("--item", "#2")
+        self.assertEqual(len(out.splitlines()), 3)
+        self.assertNotIn("#1 and #3", out)
+
+    def test_no_overlap_when_items_were_compared(self):
+        self.issue(1, "`scripts/a.py`")
+        self.issue(2, "`scripts/b.py`")
+        code, out, _ = self.collisions()
+        self.assertEqual(code, 0)
+        self.assertEqual(out.splitlines(), ["No overlap.", COUNTS.format(2, 0, 0, 0)])
+
+    def test_nothing_compared_is_not_no_overlap(self):
+        self.issue(1, "no files")
+        code, out, _ = self.collisions()
+        self.assertEqual(code, 0)
+        self.assertEqual(out.splitlines(), [
+            "Nothing compared: no open typed issue or feature with an open Phase cites a tracked file.",
+            COUNTS.format(1, 0, 1, 0),
+        ])
+        self.assertNotIn("No overlap", out)
+
+    def test_counts_name_features_and_skipped_issues(self):
+        self.issue(1, "`scripts/a.py`")
+        self.fake.add_issue(2, phase_body(), title="Phase 1: x")
+        self.fake.add_issue(3, "`scripts/a.py`", title="FIX: x", author="s", author_association="NONE")
+        _, out, _ = self.collisions()
+        self.assertIn(COUNTS.format(1, 1, 1, 1), out)
+
+    def test_draft_is_compared_with_open_items(self):
+        self.issue(1, "`scripts/a.py:10-20`")
+        self.issue(2, "`scripts/b.py`")
+        draft = self.root / "draft.md"
+        draft.write_text("will change `scripts/a.py:12`", encoding="utf-8")
+        code, out, _ = self.collisions("--draft", str(draft), "--as", "77")
+        self.assertEqual(code, 0)
+        self.assertIn("#77 and #1 same lines in `scripts/a.py` (12 and 10-20)", out)
+        self.assertEqual(len(out.splitlines()), 2)
+        self.assertNotIn("#2", out)
+
+    def test_draft_replaces_the_open_item_with_the_same_id(self):
+        self.issue(123, "`scripts/a.py`")
+        self.issue(1, "`scripts/a.py`")
+        self.issue(2, "`scripts/b.py`")
+        draft = self.root / "draft.md"
+        draft.write_text("now `scripts/b.py`", encoding="utf-8")
+        for name in ("123", "#123"):
+            _, out, _ = self.collisions("--draft", str(draft), "--as", name)
+            self.assertIn("#123 and #2 same file `scripts/b.py`", out)
+            self.assertNotIn("#1 and", out)
+            self.assertNotIn("and #1 ", out)
+
+    def test_draft_can_name_a_feature(self):
+        self.fake.add_issue(10, phase_body(), title="Phase 1: x")
+        draft = self.root / "draft.md"
+        draft.write_text("`scripts/a.py`", encoding="utf-8")
+        self.issue(1, "`scripts/a.py`")
+        _, out, _ = self.collisions("--draft", str(draft), "--as", FEATURE)
+        self.assertIn(f"{FEATURE} and #1 same file", out)
+
+    def test_missing_draft_file_exits_1(self):
+        code, out, err = self.collisions("--draft", str(self.root / "nope.md"), "--as", "1")
+        self.assertEqual(code, 1)
+        self.assertIn("nope.md", err)
+        self.assertEqual(out, "")
+
+    def test_draft_needs_as_and_as_needs_draft(self):
+        self.assertEqual(self.collisions("--draft", "x.md")[0], 1)
+        self.assertEqual(self.collisions("--as", "1")[0], 1)
+        self.assertEqual(self.collisions("--item", "abc")[0], 1)
+
+    def test_bad_blast_radius_section_exits_1(self):
+        (self.root / "project-context.toml").write_text(
+            CONTEXT + "\n[blast_radius.routes]\nDocs = \"default\"\n", encoding="utf-8")
+        code, out, err = self.collisions()
+        self.assertEqual(code, 1)
+        self.assertIn("blast_radius.routes", err)
+        self.assertEqual(out, "")
+
+    def test_route_with_an_unknown_profile_exits_1(self):
+        (self.root / "project-context.toml").write_text(
+            CONTEXT + "\n[blast_radius.routes]\ncode = \"missing\"\n", encoding="utf-8")
+        code, _, err = self.collisions()
+        self.assertEqual(code, 1)
+        self.assertIn('profile "missing" is not defined in agent-definitions/agents.toml', err)
+
+    def test_a_valid_route_table_is_accepted(self):
+        (self.root / "project-context.toml").write_text(
+            CONTEXT + "\n[blast_radius.routes]\ncode = \"default\"\n", encoding="utf-8")
+        self.issue(1, "`scripts/a.py`")
+        self.assertEqual(self.collisions()[0], 0)
+
+    def test_unreadable_items_exit_2_and_never_say_no_overlap(self):
+        self.issue(1, "`scripts/a.py`")
+        for switch in ("unauthenticated", "fail_on"):
+            if switch == "unauthenticated":
+                self.fake.unauthenticated = True
+            else:
+                self.fake.unauthenticated = False
+                self.fake.fail_on = lambda args: "issues?state=open" in " ".join(args)
+            code, out, err = self.collisions()
+            self.assertEqual(code, 2)
+            self.assertIn("could not read", err)
+            self.assertNotIn("No overlap", out + err)
+            self.assertEqual(out, "")
+
+    def test_fifty_open_items_are_fast(self):
+        for number in range(1, 51):
+            self.issue(number, f"`scripts/a.py:{number * 100}` `docs/d.md`")
+        started = time.monotonic()
+        code, out, _ = self.collisions()
+        self.assertEqual(code, 0)
+        self.assertLess(time.monotonic() - started, 30)
+        self.assertEqual(len(out.splitlines()), 50 * 49 // 2 + 1)
 
 
 if __name__ == "__main__":

@@ -244,6 +244,39 @@ Project-specific scope, technology and quality requirements live in the
 applying those requirements; changing the context file does not weaken the
 constitution or existing review and workflow gates.
 
+## blast_radius.py
+
+Shows which open work touches the same files, so you can decide whether to start in parallel.
+It reads open issues with `gh` and tracked files with `git`, and changes nothing. It looks at open
+`CHORE:`, `CI:`, `DOCS:`, `FIX:`, `REFACTOR:` and `TEST:` issues and at features with an open
+Phase. A file counts when a text names it, for example `scripts/tool.py`, `scripts/tool.py:10` or
+`scripts/tool.py:10-20`. Issues from outsiders are skipped. Overlaps never block anything.
+
+```bash
+python3 scripts/blast_radius.py collisions [--item ID] [--draft FILE --as ID]
+```
+
+- `--item ID`: only overlaps with that item (`123` or `#123` for an issue, `specs/<dir>` for a feature).
+- `--draft FILE --as ID`: compare a text you have not posted yet, such as a planned issue body, with
+  the open work. It replaces the open item with the same ID.
+
+Example output:
+
+```text
+#12 and #15 same lines in `scripts/tool.py` (10-20 and 15-25): do not branch both
+#12 and #20 same file `README.md`: parallel work is possible, with mechanical conflicts
+Compared 9 typed issues and 2 features with open Phases (3 cited no files; 0 skipped as untrusted).
+```
+
+Same lines: do not branch both. Same area (at most 60 lines apart): do them one after the other.
+Same file: parallel work is possible, with mechanical conflicts. `No overlap.` means items were
+compared and none shares a file. `Nothing compared: ...` means no open item names a tracked file,
+which is not the same as no overlap.
+
+Exit codes: `0` report printed (with or without overlaps), `1` bad option, missing draft file or bad
+`[blast_radius]` section in `project-context.toml`, `2` the open items could not be read (is `gh`
+logged in?). On `2` the script never says `No overlap.`
+
 ## Repositories created from the template
 
 A new project is created from the

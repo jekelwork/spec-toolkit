@@ -52,6 +52,8 @@ def is_mutating(args):
         return query[len("query="):].lstrip().startswith("mutation")
     if args[:1] == ["issue"]:
         return args[1] in {"create", "edit", "close", "reopen", "develop", "delete", "comment"}
+    if args[:1] == ["repo"]:
+        return args[1] != "view"
     if args[:1] == ["project"]:
         return args[1] not in {"view", "field-list", "list", "item-list"}
     return True
@@ -274,6 +276,8 @@ class FakeGitHub:
     def _dispatch(self, args):
         if args[0] == "api":
             return self._api(args)
+        if args[:2] == ["repo", "view"]:
+            return self._result(stdout=f"{OWNER}/{REPO}\n")
         if args[:2] == ["issue", "create"]:
             number = max(self.issues, default=0) + 1
             body = Path(self._option(args, "--body-file")).read_text(encoding="utf-8")

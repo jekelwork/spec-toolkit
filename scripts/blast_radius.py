@@ -4,14 +4,17 @@ The functions here are the collision core. The `collisions`, `issue-block`, `pla
 `recheck` subcommands are built on top of them. Standard library only.
 """
 
+import argparse
 import base64
 import json
 from pathlib import Path
 import re
 import subprocess
+import sys
 from typing import NamedTuple
 from urllib.parse import quote
 
+import project_context
 import roadmap_issues
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -292,5 +295,157 @@ def read_items(api, root=ROOT):
                  f"{' and '.join(FEATURE_FILES)} on linked branches and {MAIN_REF}")
         for feature, numbers in features.items()
     ]
-    counts = Counts(len(typed), len(features), sum(1 for i in items if not i.citations), skipped)
-    return items, counts
+    items.sort(key=lambda item: item_sort_key(item.id))
+    return items, count_items(items, skipped)
+
+
+def count_items(items, skipped):
+    return Counts(
+        sum(1 for item in items if item.kind == "typed-issue"),
+        sum(1 for item in items if item.kind == "feature"),
+        sum(1 for item in items if not item.citations),
+        skipped,
+    )
+
+
+# -- the report lines ---------------------------------------------------------------------------
+
+ADVICE = {
+    SAME_LINES: "do not branch both",
+    SAME_AREA: "sequence them",
+    SAME_FILE: "parallel work is possible, with mechanical conflicts",
+}
+NOTHING_COMPARED = (
+    "Nothing compared: no open typed issue or feature with an open Phase cites a tracked file."
+)
+
+
+def item_sort_key(item_id):
+    """Issues by number, then features by name."""
+    return (0, int(item_id[1:]), "") if item_id.startswith("#") else (1, 0, item_id)
+
+
+def span(citation):
+    if citation.start == citation.end:
+        return str(citation.start)
+    return f"{citation.start}-{citation.end}"
+
+
+def overlap_line(overlap, me=None):
+    """One overlap as a line. With `me`, only the other item is named."""
+    first, second = overlap.items
+    names = (second if first == me else first) if me else f"{first} and {second}"
+    if overlap.cls == SAME_FILE:
+        place = f"same file `{overlap.path}`"
+    else:
+        a, b = overlap.evidence
+        place = f"{overlap.cls.replace('-', ' ')} in `{overlap.path}` ({span(a)} and {span(b)})"
+    return f"{names} {place}: {ADVICE[overlap.cls]}"
+
+
+def sorted_overlaps(overlaps):
+    return sorted(overlaps, key=lambda o: (CLASSES.index(o.cls), *map(item_sort_key, o.items)))
+
+
+def counts_line(counts):
+    return (f"Compared {counts.typed_issues} typed issues and {counts.features} features with "
+            f"open Phases ({counts.without_citations} cited no files; "
+            f"{counts.skipped_untrusted} skipped as untrusted).")
+
+
+# -- the collisions command ---------------------------------------------------------------------
+
+
+class UsageError(Exception):
+    """A usage or configuration problem: exit 1."""
+
+
+class Parser(argparse.ArgumentParser):
+    def error(self, message):
+        raise UsageError(message)
+
+
+def normalize_id(value):
+    """`123` and `#123` name issue 123; `specs/<dir>` names a feature."""
+    value = value.strip()
+    if re.fullmatch(r"#?\d+", value):
+        return f"#{value.lstrip('#')}"
+    if value.startswith("specs/") and len(value.rstrip("/")) > len("specs/"):
+        return value.rstrip("/")
+    raise UsageError(f"{value!r} is not an issue number or a feature directory such as specs/001-name")
+
+
+def check_configuration(root):
+    """Stop on a bad `[blast_radius]` section. A repository without the file has nothing to check."""
+    try:
+        context = project_context.load_context(Path(root) / "project-context.toml")
+        project_context.check_route_profiles(context, root)
+    except FileNotFoundError:
+        return
+    except ValueError as error:
+        raise UsageError(f"project-context.toml: {error}") from None
+
+
+def repository_api():
+    name = gh_read("the repository name", "repo", "view", "--json", "nameWithOwner",
+                   "--jq", ".nameWithOwner")
+    return f"repos/{name.strip()}"
+
+
+def with_draft(items, draft):
+    """The open items with the draft in front; it replaces an open item with the same id."""
+    return [draft] + [item for item in items if item.id != draft.id]
+
+
+def collisions(args, root, api):
+    draft_id = normalize_id(args.as_id) if args.as_id else None
+    item_id = normalize_id(args.item) if args.item else draft_id
+    draft = None
+    if draft_id:
+        path = Path(args.draft)
+        if not path.is_file():
+            raise UsageError(f"draft file not found: {args.draft}")
+        text = path.read_text(encoding="utf-8")
+        draft = WorkItem(draft_id, "draft", plan_citations(text, tracked_files(root)), "draft file")
+    check_configuration(root)
+    items, counts = read_items(api or repository_api(), root)
+    if draft:
+        items = with_draft(items, draft)
+        counts = count_items([i for i in items if i.kind != "draft"], counts.skipped_untrusted)
+    overlaps = sorted_overlaps(find_overlaps(items))
+    if item_id:
+        overlaps = [o for o in overlaps if item_id in o.items]
+    lines = [overlap_line(o) for o in overlaps]
+    if not lines:
+        lines = [NOTHING_COMPARED if counts.nothing_compared else "No overlap."]
+    print("\n".join(lines + [counts_line(counts)]))
+
+
+def build_parser():
+    parser = Parser(description="Blast radius report.")
+    commands = parser.add_subparsers(dest="command", required=True, parser_class=Parser)
+    sub = commands.add_parser("collisions", help="show open work that touches the same files")
+    sub.add_argument("--draft", metavar="FILE", help="a text that names the files you plan to change")
+    sub.add_argument("--as", dest="as_id", metavar="ID",
+                     help="what the draft is: an issue number or a feature directory")
+    sub.add_argument("--item", metavar="ID", help="show only overlaps that involve this item")
+    return parser
+
+
+def main(argv=None, root=ROOT, api=None):
+    try:
+        args = build_parser().parse_args(argv)
+        if bool(args.draft) != bool(args.as_id):
+            raise UsageError("--draft and --as go together")
+        collisions(args, root, api)
+    except UsageError as error:
+        print(f"Error: {error}", file=sys.stderr)
+        return 1
+    except ReadError as error:
+        print(f"Error: {error}", file=sys.stderr)
+        return 2
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
