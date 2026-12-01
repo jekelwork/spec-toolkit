@@ -4,7 +4,7 @@
 Subcommands (no subcommand runs check):
   check   report where you are and what to do next (read-only)
   init    write project-context.toml
-  github  preview (default), --apply or --check the GitHub settings (labels, board, ruleset)
+  github  preview (default), --apply or --check the GitHub settings (labels, board, ruleset, fork PR approval)
   start   work through the bootstrap steps, previewing and confirming each one
           (`start --help` lists its options)
 """
@@ -386,13 +386,19 @@ def build_parser():
         "--yes", action="store_true", help="never prompt; use defaults for missing values"
     )
     github_parser = commands.add_parser(
-        "github", help="preview, apply or check labels, board and branch ruleset",
+        "github", help="preview, apply or check labels, board, branch ruleset and fork PR approval",
         allow_abbrev=False,
     )
     mode = github_parser.add_mutually_exclusive_group()
     mode.add_argument("--apply", action="store_true", help="make the changes")
     mode.add_argument(
         "--check", action="store_true", help="change nothing; exit 1 if anything differs"
+    )
+    github_parser.add_argument(
+        "--no-board",
+        action="store_true",
+        help="with --check: skip the Project board and the credential report "
+        "(for CI tokens without Projects access)",
     )
     github_parser.add_argument("--report-exit", action="store_true", help=REPORT_EXIT_HELP)
     github_parser.add_argument(
@@ -421,7 +427,10 @@ def main(argv=None, *, root=ROOT, run=run_command, is_tty=None, prompt=input,
     if given[:1] == ["start"]:
         args = argparse.Namespace(command="start", start_arguments=given[1:])
     else:
-        args = build_parser().parse_args(given)
+        parser = build_parser()
+        args = parser.parse_args(given)
+        if getattr(args, "no_board", False) and not args.check:
+            parser.error("github: --no-board is valid only together with --check")
     if is_tty is None:
         is_tty = sys.stdin.isatty()
     code = _execute(args, root, run, is_tty, prompt, run_captured)

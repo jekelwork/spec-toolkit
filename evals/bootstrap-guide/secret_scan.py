@@ -79,12 +79,12 @@ PATTERNS = (
     (r"sk-ant-[A-Za-z0-9_-]{20,}", "Anthropic API key"),
     (r"sk-(?:(?:proj|svcacct)-)?[A-Za-z0-9_-]{32,}", "OpenAI-style API key"),
     (
-        r"(?<![A-Za-z0-9_-])[A-Za-z0-9_-]{0,16}?eyJ[A-Za-z0-9_-]{20,}"
+        r"(?<![A-Za-z0-9_-])(?=[A-Za-z0-9_-]*?eyJ[A-Za-z0-9_-]{10})[A-Za-z0-9_-]+"
         r"\.eyJ[A-Za-z0-9_-]{20,}\.[A-Za-z0-9_-]{20,}",
         "JWT",
     ),
     (
-        r"""(client_secret|CLIENT_SECRET)\s*[=:]\s*['"]?[A-Za-z0-9~._-]{20,}""",
+        r"""(?:[Cc]lient[_-]?[Ss]ecret|CLIENT[_-]?SECRET)['"]?\s*[=:]\s*['"]?[A-Za-z0-9~._-]{20,}""",
         "client secret assignment",
     ),
     (r"AccountKey=[A-Za-z0-9+/=]{60,}", "Azure storage account key"),

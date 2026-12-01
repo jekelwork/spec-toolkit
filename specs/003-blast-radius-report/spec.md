@@ -1,0 +1,304 @@
+# Feature Specification: Blast radius report
+
+**Feature Branch**: `107-spec-003-create-and-approve-spec-and-plan`
+
+**Created**: 2026-12-01
+
+**Status**: Draft
+
+**Input**: `ROADMAP.md` entry 003; user description: "SPECIFY_FEATURE_DIRECTORY=specs/003-blast-radius-report. Roadmap entry 003 \"Blast radius report\" (ROADMAP.md entry 003, including its Notes and open questions; first design in closed issue #87)."
+
+## Clarifications
+
+### Session 2026-12-01
+
+- Q: Which outcomes go on this repository's own irreversible-failure list? → A: Two entries:
+  (1) a repository's protection is silently weakened, when `bootstrap_github.py` changes a real
+  repository's rulesets, required checks, approvals or board so that changes can get through
+  unreviewed; (2) a leak to the public template, when `export_toolkit.py` publishes a file that
+  names this repository, its maintainers or its issues, or that contains a secret.
+- Q: What triggers the collision recheck when a typed-issue branch starts? → A: An agent rule in
+  `AGENTS.md`, next to the existing branch-creation rule: right after creating the branch, run the
+  collision report for the issue and show its overlaps as a warning. No new branch-creating script
+  and no Git hook (a checkout hook would run a branch's code just by checking it out).
+- Q: How is the Blast radius section added to a feature's `plan.md`? → A: A new mandatory
+  (`optional: false`) `after_plan` hook in `.specify/extensions.yml`, backed by a small skill that
+  runs the collision report and writes or replaces the section; `speckit-plan` runs it
+  automatically.
+- Q: Who decides the route and whether an irreversible failure is in reach? → A: The agent that
+  writes the block or section, from the project's route table and irreversible-failure list (not
+  from the issue's type prefix), escalating to `critical-review` when unsure. No separate
+  first-stage classifier agent.
+- Q: Which routes does this repository's route table have? → A: Three: `docs` → `default`
+  (documentation, skill and agent text); `code` → `implementation` (scripts and their tests);
+  `github-write` → `critical-review` (workflows and scripts that write to real repositories, issues,
+  boards or the public template). Any route escalates to `critical-review` when a shared contract
+  changes (a CLI, a machine-readable format, a hook).
+
+## User Scenarios & Testing *(mandatory)*
+
+### User Story 1 - See which work in flight cites the same files (Priority: P1)
+
+A maintainer or coding agent is about to start work: a new typed issue (`FIX:`, `CHORE:`, `CI:`,
+`DOCS:`, `REFACTOR:`, `TEST:`) or a roadmap feature's Phase. They run one collision command,
+optionally with a draft of the work they are about to file, and see which other open items cite the
+same files, how close the cited lines are, and how many items were compared. Today typed issues are
+worked in parallel and keep landing in the same few files, and nothing warns about it.
+
+**Why this priority**: The collision report is the core of the feature. The issue-body block, the
+branch-start rechecks and the `plan.md` section all reuse it.
+
+**Independent Test**: With a fixture of open typed issues and features with open Phases whose
+citations are known, run the command with and without a draft. Each pair is reported in the
+expected class, the counts match the fixture, and "no overlap" and "nothing compared" read
+differently.
+
+**Acceptance Scenarios**:
+
+1. **Given** two open typed issues whose bodies cite intersecting line ranges of the same file,
+   **When** the command runs, **Then** the pair is reported as "same lines" with advice not to
+   branch both.
+2. **Given** two items whose cited ranges in one file are apart but within 60 lines, **When** the
+   command runs, **Then** the pair is reported as "same area" with advice to sequence them.
+3. **Given** two items that cite the same file without line numbers, or with a range wider than 40
+   lines, **When** the command runs, **Then** the pair is reported as "same file" (parallel work is
+   possible, with mechanical conflicts).
+4. **Given** a draft of work not yet filed, passed with an ID, **When** the command runs, **Then**
+   the draft is compared with every open item, and with an existing item of the same ID replaced
+   by the draft.
+5. **Given** open items exist but none cites a file the draft cites, **When** the command runs,
+   **Then** it says there is no overlap and states how many typed issues and features with open
+   Phases it compared, and how many of them cited no files.
+6. **Given** nothing could be compared (no open items, or none with citations), **When** the
+   command runs, **Then** the output says that nothing was compared, never "no overlap".
+
+---
+
+### User Story 2 - A typed issue is filed with its Blast radius block (Priority: P2)
+
+The agent that files a typed issue already knows the cause and the files. When it creates the
+issue, a Blast radius block is written into the issue body: the files it expects to change, the
+route and the agent profile for that route, any irreversible failure in reach, and its overlaps with
+other work in flight together with the counts compared. Work that has an irreversible failure in
+reach, or that changes a shared contract, is escalated: it gets a full plan and a review by an agent
+on the `critical-review` profile (such as `code-reviewer`) before its branch starts.
+
+**Why this priority**: Typed issues have nothing that orders them, so the issue body at creation is
+where the team first sees a collision or a dangerous change.
+
+**Independent Test**: File a typed issue on a scratch pilot repository through the documented
+command. The body ends with a Blast radius block in the documented format, with a heading the
+command wrote and a hidden provenance line. Running the command again replaces the block instead
+of adding a second one.
+
+**Acceptance Scenarios**:
+
+1. **Given** a typed issue's files, route and the project's configuration, **When** the block is
+   written, **Then** it lists the files, the route and its profile, the irreversible failures in
+   reach (or "none in reach"), and the overlaps with the counts compared.
+2. **Given** an irreversible failure is in reach, **When** the block is written, **Then** its first
+   line names that failure with its direction and magnitude, the profile is `critical-review`, and
+   it says the work needs a full plan and a `critical-review` review before the branch starts.
+3. **Given** a block already exists in the issue body, **When** the block is written again, **Then**
+   the old block is replaced and the rest of the body is unchanged.
+4. **Given** any block, **When** it is written, **Then** its heading comes from the command, not
+   from hand-typed text, and it ends with a hidden provenance line giving the route, the profile and
+   how much was compared.
+
+---
+
+### User Story 3 - Collisions are rechecked when a branch starts (Priority: P3)
+
+Collisions depend on what is in flight at the moment work starts, not when it was planned. When a
+roadmap feature's Phase starts implementing, and when a typed issue's branch starts, the collision
+report runs again for that work and its overlaps are shown as a warning.
+
+**Why this priority**: The first report can be days old by the time the branch starts; the recheck
+keeps the warning current without blocking anyone.
+
+**Independent Test**: With a fixture where another open item cites the same file as the Phase's
+`tasks.md`, run the `before_implement` dependency check: the collision appears as a warning, the
+result is not a blocker, and no acknowledgement is asked for. Start a typed-issue branch the
+documented way and see the same kind of warning.
+
+**Acceptance Scenarios**:
+
+1. **Given** a feature whose `tasks.md` cites a file that another open item cites, **When**
+   `roadmap-dependency.check` runs before implementing, **Then** the overlap is reported as a
+   warning, per file, and is never part of the blocker set.
+2. **Given** a typed issue with a Blast radius block, **When** an agent creates its branch and
+   follows the `AGENTS.md` rule, **Then** the collision report runs for that issue and its overlaps are shown as a warning.
+3. **Given** the collision report cannot read the open items (no access, network error), **When**
+   a recheck runs, **Then** it says the recheck could not run and why, and the branch is not
+   blocked.
+
+---
+
+### User Story 4 - A roadmap feature's plan has a Blast radius section (Priority: P4)
+
+A roadmap feature's `plan.md` gets a Blast radius section: the files the plan expects to change,
+the route and profile, any irreversible failure in reach, and the overlaps with the counts compared.
+It is reviewed in the spec-and-plan pull request, the last point where the answer can still change
+the design. The plan template and the `speckit-plan` skill are generated by Spec Kit and are not
+edited, so the section is added by a hook.
+
+**Why this priority**: It completes the coverage for roadmap features, and it depends on the
+collision report and the block format from the earlier stories.
+
+**Independent Test**: Run `speckit-plan` on a scratch feature: after it finishes, `plan.md` has a
+Blast radius section in the documented format, without any change to Spec Kit-generated files.
+
+**Acceptance Scenarios**:
+
+1. **Given** a plan that names the files it expects to change, **When** planning finishes, **Then**
+   `plan.md` has a Blast radius section whose first sentence names the irreversible failure in reach
+   (with direction and magnitude) or says in one sentence that none is in reach.
+2. **Given** the section already exists, **When** planning runs again, **Then** the section is
+   replaced, not duplicated.
+
+### Edge Cases
+
+- A bare filename that matches several tracked files (two `README.md`) is ignored rather than
+  guessed, because a guess invents collisions; a basename that matches exactly one tracked file
+  counts as that file.
+- A cited path that is not tracked by Git (a typo, a deleted file) is ignored and does not count as
+  a citation.
+- Files of any type count, including `json` files and files without an extension such as `LICENSE`.
+- Two items overlap in several places: the pair is reported once, with its tightest evidence (same
+  lines before same area before same file), never the union of their spans.
+- `tasks.md` paths carry no line numbers, so overlaps with a Phase are reported per file ("same
+  file").
+- A typed issue body that has no Blast radius block is still read for citations, and is counted as
+  compared.
+- The project's configuration has no irreversible-failure list: the report says no list is set,
+  never "none in reach".
+- A route that is not in the route table, or a profile that is not defined in `agents.toml`: the
+  configuration check fails with a message that names the route or profile.
+- An item compared with itself (the draft has the same ID as an open item) is never reported as its
+  own overlap.
+
+## Requirements *(mandatory)*
+
+### Functional Requirements
+
+**Configuration**
+
+- **FR-001**: `project-context.toml` MUST hold, per adopter, an irreversible-failure list (a short
+  list of concrete outcomes that nobody can undo and nobody notices by looking) and a
+  route-to-profile table whose profiles name profiles defined in
+  `agent-definitions/agents.toml`.
+- **FR-002**: The project-context validation MUST reject a route table entry that names an unknown
+  profile, an empty route name, or a malformed irreversible-failure entry, with a message naming the
+  entry. Both settings MUST be optional: a project without them still validates, and reports say the
+  setting is missing.
+- **FR-003**: `project-context.example.toml` MUST show both settings with neutral example values
+  (no names of adopters, maintainers or this repository).
+
+**Collision report**
+
+- **FR-004**: A collision command MUST read file citations from the bodies of open typed issues and
+  from the `tasks.md` and `plan.md` of features that have an open Phase issue.
+- **FR-005**: It MUST extract `path:line`, `path:from-to` and bare-path citations, and bare
+  filenames resolved against the files Git tracks only when the basename is unambiguous. Citations
+  of files Git does not track MUST be ignored.
+- **FR-006**: It MUST group citations by file and classify each pair of items as "same lines"
+  (ranges intersect), "same area" (ranges within 60 lines), or "same file" (no line numbers, or a
+  range wider than 40 lines), keeping only the tightest evidence for each pair.
+- **FR-007**: It MUST accept a draft of an item that is not filed or not updated yet, with an ID,
+  and compare it as if it were open, replacing an open item with the same ID.
+- **FR-008**: Every report MUST state how many typed issues and features with open Phases it
+  compared and how many of them cited no files, and MUST say "nothing compared" instead of "no
+  overlap" when nothing could be compared.
+- **FR-009**: When the open items cannot be read, the command MUST exit with a clear error that says
+  what could not be read; it MUST never report "no overlap" in that case.
+- **FR-010**: Overlaps MUST be warnings: no collision ever blocks a branch, a merge or a check.
+
+**Blast radius block and section**
+
+- **FR-011**: A command MUST write the Blast radius block into a typed issue's body: the heading
+  (written by the command), the files expected to change, the route and its profile, the
+  irreversible failures in reach or "none in reach", and the overlaps with the counts compared.
+  Writing it again MUST replace the block and leave the rest of the body unchanged.
+- **FR-012**: When an irreversible failure is in reach, the block and the `plan.md` section MUST name
+  it in their first sentence with its direction and magnitude, and MUST set the profile to
+  `critical-review`; when none is in reach, they MUST say so in one sentence.
+- **FR-013**: Work with an irreversible failure in reach, or that changes a shared contract, MUST be
+  escalated: a full plan and a review by an agent on the `critical-review` profile before its branch
+  starts.
+- **FR-014**: The agent writing the block or section MUST choose the route from the route table and
+  judge the irreversible failures in reach from the project's list, not from the issue's type
+  prefix; when unsure, it MUST escalate to `critical-review`. No separate classifier agent is used.
+- **FR-015**: Each block and section MUST end with a hidden provenance line giving the route, the
+  profile and how much was compared.
+- **FR-016**: `AGENTS.md` MUST have the rule that an agent filing a typed issue writes its Blast
+  radius block through the command, and the escalation rule in FR-013.
+- **FR-017**: A roadmap feature's `plan.md` MUST get a Blast radius section with the same content as
+  the block, added by a mandatory `after_plan` hook registered in `.specify/extensions.yml` and
+  backed by a skill in `.agents/skills/`, without editing Spec Kit-generated files.
+
+**Branch-start rechecks**
+
+- **FR-018**: `roadmap-dependency.check` (`before_implement`) MUST run the collision report for the
+  feature being implemented and show its overlaps as a warning, never as part of the blocker set and
+  never needing acknowledgement.
+- **FR-019**: When a typed-issue branch starts, the collision report MUST run for that issue and its
+  overlaps MUST be shown as a warning. The trigger is an `AGENTS.md` rule next to the
+  branch-creation rule (run the report right after creating the branch); no script creates the
+  branch and no Git hook runs it.
+
+**Documentation and tests**
+
+- **FR-020**: The commands, the configuration, the block format and the rechecks MUST be documented
+  (`scripts/README.md` and the relevant `docs/` page), and the published files MUST stay neutral.
+- **FR-021**: Each behaviour MUST have automated tests that run without network access, against
+  fixtures of open items.
+
+### Key Entities
+
+- **Irreversible failure**: a concrete outcome that nobody can undo and nobody notices by looking,
+  with the areas of the repository that put it in reach. Two or three per project.
+- **Route**: a kind of work (for example a fix, a docs change, a workflow change) mapped to an agent
+  profile from `agents.toml`; any route escalates to `critical-review` when an irreversible failure
+  is in reach or a shared contract (a CLI, a machine-readable format, a hook) changes.
+- **Work item**: an open typed issue, a feature with an open Phase, or a draft, with its ID and its
+  file citations.
+- **Citation**: a tracked file, optionally with a line or a line range.
+- **Overlap**: a pair of work items, the shared file, and its class (same lines, same area, same
+  file).
+- **Blast radius report**: files, route, profile, irreversible failures in reach, overlaps, counts
+  compared and the hidden provenance line; written as an issue-body block or a `plan.md` section.
+
+## Success Criteria *(mandatory)*
+
+### Measurable Outcomes
+
+- **SC-001**: On a fixture with known overlaps, every pair is reported in its expected class and no
+  pair is reported twice.
+- **SC-002**: In 100% of runs, a reader can tell "no overlap" from "nothing compared" from the
+  output alone, and sees how many items were compared.
+- **SC-003**: Every typed issue filed through the documented command after this feature ships has
+  exactly one Blast radius block with a provenance line, also after it is written again.
+- **SC-004**: No collision blocks a branch, merge or check; every recheck failure is reported as a
+  warning with its cause.
+- **SC-005**: The collision report for a repository with 50 open items finishes within 30 seconds.
+- **SC-006**: No Spec Kit-generated file is changed by hand to add the `plan.md` section.
+
+## Assumptions
+
+- GitHub is the only platform; open items are read with the `gh` CLI the toolkit already uses.
+- Citation overlap is a proxy for edit overlap; false positives are preferred to missed
+  collisions, so the 60-line and 40-line thresholds start at those values and may be tuned later.
+- Only the current issue body is read for a typed issue; the Blast radius block is replaced in place,
+  so the latest version is always the one compared.
+- A feature's `tasks.md` and `plan.md` are read from the branch linked to its open Phase issue when
+  that branch exists on the remote, otherwise from `main`.
+- All issues in one repository share its visibility, so this version has no handling for
+  confidential items.
+- This repository's own irreversible-failure list and route table live in its
+  `project-context.toml`, which is not published to the template. Its irreversible-failure list has
+  two entries: silently weakened repository protection (what `bootstrap_github.py` changes in a real
+  repository) and a leak to the public template (what `export_toolkit.py` publishes). Its route
+  table has three routes: `docs` → `default`, `code` → `implementation`, `github-write` →
+  `critical-review`.
+- No report is written per `T###` task, and none in a roadmap entry, because no files are known yet
+  at that point.
