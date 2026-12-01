@@ -703,14 +703,18 @@ def apply_plan(plan):
             applied.append(area)
 
 
-def plan_settings(repo, context, run, allow_weaken=False):
-    """Plan labels, board, ruleset and fork approval; return (plan, board url). Reads only."""
+def plan_settings(repo, context, run, allow_weaken=False, with_board=True):
+    """Plan labels, board, ruleset and fork approval; return (plan, board url). Reads only.
+
+    `with_board=False` (`--check --no-board`) makes no board call; the board url is then None."""
     project_context.validate_repository_owner(context, repo.split("/", 1)[0])
     board = context["github_project"]
     plan = plan_labels(repo, run)
-    board_plan, board_url = plan_board(
-        repo, board["owner"], board["number"], context["project"]["name"], run)
-    plan.extend(board_plan)
+    board_url = None
+    if with_board:
+        board_plan, board_url = plan_board(
+            repo, board["owner"], board["number"], context["project"]["name"], run)
+        plan.extend(board_plan)
     plan.extend(plan_ruleset(repo, project_context.required_approvals(context), run,
                              allow_weaken))
     plan.extend(plan_fork_approval(repo, run))
@@ -760,11 +764,13 @@ def run_github(args, root, run, remote_default, out=print, hint=True, plan_out=N
         raise ValueError(project_context.missing_context_message(path))
     context = project_context.load_context(path)
     repo = repository_name(run, root, remote_default)
-    plan, board_url = plan_settings(repo, context, run, getattr(args, "allow_weaken", False))
+    no_board = getattr(args, "no_board", False) and args.check
+    plan, board_url = plan_settings(repo, context, run, getattr(args, "allow_weaken", False),
+                                    with_board=not no_board)
     if plan_out is not None:
         plan_out(plan)
 
-    emit(f"Repository: {repo} · Board: {board_url}")
+    emit(f"Repository: {repo} · Board: {'not checked (--no-board)' if no_board else board_url}")
     for area in AREAS:
         for line_area, text in plan.lines:
             if line_area == area:
@@ -772,9 +778,12 @@ def run_github(args, root, run, remote_default, out=print, hint=True, plan_out=N
     for warning in plan.warnings:
         emit(warning)
     if not plan.lines and not plan.warnings:
-        emit("Nothing to change: labels, board, ruleset and fork PR approval match.")
+        emit("Nothing to change: labels, ruleset and fork PR approval match." if no_board
+             else "Nothing to change: labels, board, ruleset and fork PR approval match.")
     for note in plan.notes:
         emit(f"Note: {note}")
+    if no_board:
+        return 1 if plan.lines or plan.warnings else 0
     manual = (f"Manual step (the API cannot read or set it): in {board_url} open Workflows and "
               'check that "Pull request linked to issue" is enabled with Status = In review; '
               "set it if not.")

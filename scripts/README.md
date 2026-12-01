@@ -17,6 +17,7 @@ python3 scripts/bootstrap.py init --description "What it does" --create-board
 python3 scripts/bootstrap.py github            # preview
 python3 scripts/bootstrap.py github --apply    # make the changes
 python3 scripts/bootstrap.py github --check    # exit 1 if anything differs
+python3 scripts/bootstrap.py github --check --no-board  # same, without the board and credential report (CI token without Projects access)
 python3 scripts/bootstrap.py check --json --report-exit  # exit 0, `exit <n>` as the last line of stderr
 python3 scripts/bootstrap.py start --no-input --report-exit  # exit 0, `exit <n>` as the last line of stdout
 python3 -m unittest scripts.test_bootstrap scripts.test_bootstrap_github scripts.test_bootstrap_check scripts.test_bootstrap_steps scripts.test_bootstrap_start

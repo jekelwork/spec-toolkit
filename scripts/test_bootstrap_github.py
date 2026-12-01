@@ -452,6 +452,67 @@ class ModesTest(GitHubTestCase):
             self.github(FakeGitHub(), "--apply", "--check")
 
 
+class NoBoardCheckTest(GitHubTestCase):
+    def synced(self):
+        run = FakeGitHub()
+        self.github(run, "--apply")
+        run.calls.clear()
+        run.writes.clear()
+        return run
+
+    def test_clean_check_skips_the_board_and_the_credential_report(self):
+        run = self.synced()
+        code, out, _ = self.github(run, "--check", "--no-board")
+        self.assertEqual(code, 0)
+        self.assertEqual(out.splitlines()[0],
+                         "Repository: acme/widgets · Board: not checked (--no-board)")
+        self.assertIn("Nothing to change: labels, ruleset and fork PR approval match.", out)
+        for text in ("Manual step", "Board workflow", "credential", "secret", "variable"):
+            self.assertNotIn(text, out)
+        self.assertFalse([c for c in run.calls if c[:3] == ["gh", "api", "graphql"]])
+        self.assertFalse([c for c in run.calls if c[:3] == ["gh", "secret", "list"]
+                          or c[:3] == ["gh", "variable", "list"]
+                          or any("organization-secrets" in a or "organization-variables" in a
+                                 or "/actions/secrets" in a or "/actions/variables" in a
+                                 for a in c)])
+        self.assertEqual(run.writes, [])
+
+    def test_drift_exits_1_without_board_lines(self):
+        run = self.synced()
+        run.labels.clear()
+        code, out, _ = self.github(run, "--check", "--no-board")
+        self.assertEqual(code, 1)
+        self.assertIn("Labels: create Epic", out)
+        self.assertNotIn("Nothing to change", out)
+        self.assertFalse([c for c in run.calls if c[:3] == ["gh", "api", "graphql"]])
+
+    def test_the_owner_is_still_validated(self):
+        run = self.synced()
+        self.write_context(1)
+        text = (self.root / "project-context.toml").read_text().replace("acme", "other")
+        (self.root / "project-context.toml").write_text(text)
+        code, _, err = self.github(run, "--check", "--no-board")
+        self.assertEqual(code, 2)
+        self.assertIn("github_project.owner", err)
+
+    def test_no_board_without_check_is_a_usage_error(self):
+        for args in (("--no-board",), ("--apply", "--no-board")):
+            with self.subTest(args=args):
+                err = io.StringIO()
+                with self.assertRaises(SystemExit) as raised, contextlib.redirect_stderr(err):
+                    bootstrap.main(["github", *args], root=self.root, run=FakeGitHub(),
+                                   is_tty=False)
+                self.assertEqual(raised.exception.code, 2)
+                self.assertIn("--no-board", err.getvalue())
+
+    def test_a_caller_namespace_without_the_flag_still_works(self):
+        run = FakeGitHub()
+        args = bootstrap.argparse.Namespace(check=False, apply=False, allow_weaken=False)
+        out = []
+        bootstrap_github.run_github(args, self.root, run, lambda: "acme/widgets", out=out.append)
+        self.assertIn("Board: https://github.com/orgs/acme/projects/3", out[0])
+
+
 class PlanSettingsTest(GitHubTestCase):
     def context(self):
         return bootstrap_github.project_context.load_context(self.root / "project-context.toml")
