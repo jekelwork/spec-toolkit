@@ -393,7 +393,22 @@ SKILL_RULES = {
         "not again at the merge step or in the completion summary",
         # D18: the engine prints the manual line after `Done: github_settings`
         "The engine prints it after `Done: github_settings: …`", "not in the preview",
-        "only after the GitHub settings are applied", "no `In review` option before"),
+        "only after the GitHub settings are applied", "no `In review` option before",
+        # the step's `action.text` is the one instruction; each workflow is asked for
+        # only when it is the one that is off (`details.workflows`, `details.not_listed`)
+        "`action.text` once", "is asked for only when it is `false`", "`details.not_listed`",
+        # the auto-add additions (edit or enable the existing one, filter, reply, re-check)
+        "edit or enable the existing", "never create another", "`is:issue is:open`",
+        "next updated", "reply when done", "bootstrap.py check --json",
+        "if it is still off or not found", "leave it open and carry on",
+        # the engine cannot read the workflow's repository or filter
+        "never say they were checked",
+        # the guide asks for the Status check itself only on `done`; on `manual` with
+        # the linked workflow on, `action.text` already ends with the reminder
+        "Ask for the Status check yourself only on `done`", "already ends with this reminder",
+        "do not repeat it", "check that the first sets Status to In review",
+        # the `board_workflows` instruction waits for the applied settings (no `In review` yet)
+        "once, after the GitHub settings are applied"),
     "board-token": (
         r"^board token$",
         # FR-021: the classic token's scopes, the offer to skip, the user sets every secret
