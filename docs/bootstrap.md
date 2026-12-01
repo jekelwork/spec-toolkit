@@ -1075,7 +1075,7 @@ stderr. The command is read-only: it changes nothing locally or on GitHub and do
 only local sync run is the first-sync dry run (`first_sync` `details.pending_changes`). A failing `gh` call never ends the
 report early: the steps that need GitHub become `not_checked`.
 
-The current `format_version` is `1`. It is an integer, raised when, and only when, a field is
+The current `format_version` is `2`. It is an integer, raised when, and only when, a field is
 removed or its meaning changes, or when a value is added to `state`, `actor` or `result`, or a step
 is added. Adding fields, `details` keys or values inside `details` does not raise it. Callers must
 ignore fields they do not know, and must stop when `format_version` is higher than the one they
@@ -1091,7 +1091,7 @@ characters are escaped in the text that `check`, `start`, `github` and `init` pr
 escaped, because an escaped command would not run as shown: when a value in it contains such a
 character, `action.command` is `null` and `action.text` says that the command was left out; the
 user works it out by hand after checking the names. This does not change the meaning of any
-field, so `format_version` stays `1`.
+field, so `format_version` stays `2`.
 
 ### Example
 
@@ -1099,7 +1099,7 @@ A shortened report: a real one always lists all 11 steps.
 
 ```json
 {
-  "format_version": 1,
+  "format_version": 2,
   "result": "incomplete",
   "next_step": "constitution",
   "bootstrap_merged": false,
@@ -1237,6 +1237,7 @@ The steps are in report order. A `details` key is present only when it applies: 
 | `prerequisites`    | `project_scope`: a string, one of `listed`, `missing` or `not_readable` (for example `not_readable` with `GH_TOKEN`); it does not block. `agent_tools`: the saved coding-agent choice, the known names `claude`, `copilot` and `codex` in that order, then any saved names the toolkit does not know, in saved order, without duplicates; or `null` when none is saved; it never changes the step's state. |
 | `bootstrap_issue`  | `candidates`: a list of `{number, title, branch}`; `branch` is `null` when the issue has no branch.  |
 | `project_context`  | `ruleset_warning`: a note when the ruleset could not be read as expected.                            |
+| `project_brief`    | none                                                                                                 |
 | `constitution`     | `required_approvals`: the approval count to give the constitution skill, or `null` when `project-context.toml` cannot be read. |
 | `roadmap`          | none                                                                                                 |
 | `github_settings`  | `ruleset_warning`: a note when the ruleset could not be read as expected.                            |
@@ -1249,7 +1250,7 @@ The steps are in report order. A `details` key is present only when it applies: 
 A `board_workflows` step that is `done` (both "Pull request linked to issue" and "Auto-add to
 project" are on) still carries a reminder in its title: `Board workflows "Pull request linked to
 issue" and "Auto-add to project" are on; check that the first sets Status to In review (the API
-cannot read it)`. Its `action` is `null`, and the format version stays `1`.
+cannot read it)`. Its `action` is `null`, and the format version stays `2`.
 
 ### Exit codes
 

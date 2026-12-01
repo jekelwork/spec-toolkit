@@ -674,8 +674,8 @@ class GuardTest(unittest.TestCase):
         self.assertTrue(check_preview_exit_rule("no rule here"))
 
     def test_format_version_is_case_insensitive(self):
-        self.assertEqual([], check_format_version("This skill knows Format Version 1."))
-        self.assertTrue(check_format_version("This skill knows Format Version 2."))
+        self.assertEqual([], check_format_version("This skill knows Format Version 2."))
+        self.assertTrue(check_format_version("This skill knows Format Version 1."))
 
     def test_missing_doc_subsection_is_a_readable_failure(self):
         doc = self.doc.replace("### Steps and details keys", "### Renamed")

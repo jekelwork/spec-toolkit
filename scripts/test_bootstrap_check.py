@@ -121,6 +121,41 @@ class StateTest(CheckTestCase):
         self.assertIn("roadmap-write", self.out)
         self.assertNotIn("Start your first feature", self.out)
 
+    def test_the_brief_line_follows_the_context_line_and_precedes_the_constitution_line(self):
+        self.write(constitution=False)
+        self.check(self.configured_github())
+        lines = self.out.splitlines()
+        positions = [next(i for i, line in enumerate(lines) if text in line)
+                     for text in ("project-context.toml is", "Project brief", "Constitution is")]
+
+        self.assertEqual(sorted(positions), positions)
+        self.assertEqual(positions[0] + 1, positions[1])
+
+    def test_a_missing_brief_is_a_failure_that_names_the_skill(self):
+        self.write(constitution=False)
+        self.assertEqual(self.check(self.configured_github()), 1)
+
+        self.assertIn("✗", self.line("Project brief"))
+        self.assertIn("Project brief is missing (project-brief.md)", self.out)
+        self.assertIn("project-brief` skill", self.out[self.out.index("Project brief"):]
+                      .splitlines()[1])
+
+    def test_a_brief_or_a_constitution_makes_the_brief_line_ok(self):
+        for name, constitution, brief in (("brief", False, True), ("constitution", True, False)):
+            with self.subTest(name):
+                self.setUp()
+                self.write(constitution=constitution)
+                if brief:
+                    (self.root / "project-brief.md").write_text("# Brief\n")
+
+                self.check(self.configured_github())
+
+                self.assertIn("✓", self.line("Project brief"))
+
+    def test_the_brief_is_not_required_when_the_constitution_exists(self):
+        self.write()
+        self.assertEqual(self.check(self.configured_github()), 0, self.out)
+
     def test_missing_constitution_asks_for_the_approval_count(self):
         self.write(approvals=3, constitution=False)
         self.check(self.configured_github())
