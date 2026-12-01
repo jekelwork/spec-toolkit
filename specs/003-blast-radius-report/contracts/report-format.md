@@ -8,8 +8,8 @@
 - Irreversible failures: none in reach.
 - Files: `scripts/sync-roadmap-issues.py:380-388`, `scripts/test_sync_roadmap_issues.py`
 - Route: code · profile: implementation
-- Overlaps: #71 same area in `scripts/sync-roadmap-issues.py` (380-388 and 420-431): sequence them
-- Compared: 9 typed issues and 2 features with open Phases (3 cited no files; 0 skipped as untrusted)
+- Overlaps: #71 nearby lines in `scripts/sync-roadmap-issues.py` (380-388 and 420-431): do one after the other
+- Checked: 9 issues and 2 features in progress (3 name no files; 0 from outside contributors skipped)
 
 <!-- blast-radius: route=code profile=implementation compared=11 -->
 ```
@@ -34,22 +34,22 @@ provenance comment is the last line of the section.
 ## Overlap lines
 
 One line per item pair, tightest class first, then by item ID. The block's and section's
-`Overlaps:` bullet uses the same lines, joined with `; `, or `none`:
+`Overlaps:` bullet uses the same lines, naming only the other item, joined with `; `, or `none`:
 
 ```text
-#71 same lines in `scripts/sync-roadmap-issues.py` (380-388 and 385-390): do not branch both
-#63 same area in `scripts/sync-roadmap-issues.py` (380-388 and 420-431): sequence them
-specs/011-board-auto-add-workflow-in-bootstrap same file `scripts/README.md`: parallel work is possible, with mechanical conflicts
+#71 and #63 same lines in `scripts/sync-roadmap-issues.py` (380-388 and 385-390): don't work on both at once
+#63 and #90 nearby lines in `scripts/sync-roadmap-issues.py` (380-388 and 420-431): do one after the other
+#63 and specs/011-board-auto-add-workflow-in-bootstrap same file `scripts/README.md`: fine in parallel, expect merge conflicts
 ```
 
 Counts line, always printed:
 
 ```text
-Compared 9 typed issues and 2 features with open Phases (3 cited no files; 0 skipped as untrusted).
+Checked 9 issues and 2 features in progress (3 name no files; 0 from outside contributors skipped).
 ```
 
-When nothing could be compared: `Nothing compared: no open typed issue or feature with an open
-Phase cites a tracked file.` When items were compared and none overlaps: `No overlap.` followed by
+When nothing could be compared: `Nothing compared: no open issue or feature in progress names a
+file in this repository.` When items were compared and none overlaps: `No overlap.` followed by
 the counts line.
 
 ## Provenance line

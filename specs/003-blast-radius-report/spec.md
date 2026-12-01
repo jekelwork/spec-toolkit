@@ -34,6 +34,16 @@
   `github-write` → `critical-review` (workflows and scripts that write to real repositories, issues,
   boards or the public template). Any route escalates to `critical-review` when a shared contract
   changes (a CLI, a machine-readable format, a hook).
+- Q: When a feature has open Phase issues, where does the collision report read its `tasks.md`
+  and `plan.md`? → A: From every branch linked to one of its open Phase issues and from
+  `origin/main`, taking the union of their citations; a feature where none of them has the files is
+  compared with no citations.
+- Q: How should the report word its advice and counts for the people who read it? → A: In plain
+  words, without jargon (decided by the agent under the maintainer's delegation, for a better user
+  experience): same lines → "don't work on both at once"; same area → "nearby lines ... do one
+  after the other"; same file → "fine in parallel, expect merge conflicts"; the counts line reads
+  "Checked <n> issues and <m> features in progress (<k> name no files; <s> from outside
+  contributors skipped)."; when nothing could be compared it starts with "Nothing compared:".
 
 ## User Scenarios & Testing *(mandatory)*
 
@@ -56,13 +66,14 @@ differently.
 **Acceptance Scenarios**:
 
 1. **Given** two open typed issues whose bodies cite intersecting line ranges of the same file,
-   **When** the command runs, **Then** the pair is reported as "same lines" with advice not to
-   branch both.
+   **When** the command runs, **Then** the pair is reported as "same lines" with the advice "don't
+   work on both at once".
 2. **Given** two items whose cited ranges in one file are apart but within 60 lines, **When** the
-   command runs, **Then** the pair is reported as "same area" with advice to sequence them.
+   command runs, **Then** the pair is reported as "same area" (nearby lines) with the advice "do
+   one after the other".
 3. **Given** two items that cite the same file without line numbers, or with a range wider than 40
-   lines, **When** the command runs, **Then** the pair is reported as "same file" (parallel work is
-   possible, with mechanical conflicts).
+   lines, **When** the command runs, **Then** the pair is reported as "same file" with the advice "fine in
+   parallel, expect merge conflicts".
 4. **Given** a draft of work not yet filed, passed with an ID, **When** the command runs, **Then**
    the draft is compared with every open item, and with an existing item of the same ID replaced
    by the draft.
@@ -290,8 +301,10 @@ Blast radius section in the documented format, without any change to Spec Kit-ge
   collisions, so the 60-line and 40-line thresholds start at those values and may be tuned later.
 - Only the current issue body is read for a typed issue; the Blast radius block is replaced in place,
   so the latest version is always the one compared.
-- A feature's `tasks.md` and `plan.md` are read from the branch linked to its open Phase issue when
-  that branch exists on the remote, otherwise from `main`.
+- A feature's `tasks.md` and `plan.md` are read from every branch linked to one of its open Phase
+  issues and from `origin/main`, and their citations are united, because `tasks.md` reaches `main`
+  only when a Phase merges; a feature where none of them has the files is compared with no
+  citations.
 - All issues in one repository share its visibility, so this version has no handling for
   confidential items.
 - This repository's own irreversible-failure list and route table live in its
