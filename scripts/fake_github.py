@@ -84,6 +84,8 @@ class FakeGitHub:
         self.linked_branches = {}
         # Files the contents API serves: (branch, path) -> text. Anything else answers 404.
         self.files = {}
+        # Raw contents API answers by (branch, path), for responses that are not a plain file.
+        self.contents_payloads = {}
         # Forces the items per page of every listing when set (tests lower it to span pages).
         # Left None, the size follows the request's `per_page` like GitHub: 30 by default, max 100.
         self.page_size = None
@@ -372,7 +374,8 @@ class FakeGitHub:
                 return self._project_lookup(query, fields)
             if "linkedBranches" in query:
                 names = self.linked_branches.get(int(fields["number"]), [])
-                nodes = [{"ref": {"name": name}} for name in names]
+                # A branch that was deleted shows up as a node with no `ref` (name None).
+                nodes = [{"ref": {"name": name} if name else None} for name in names]
                 issue = {"linkedBranches": {"nodes": nodes}}
                 return self._result(stdout=json.dumps({"data": {"repository": {"issue": issue}}}))
             if "issue(number: $number) { id }" in query:
@@ -439,12 +442,15 @@ class FakeGitHub:
             return self._emit(args, pulls, listing=True)
         contents = re.match(rf"{API}/contents/(.+)\?ref=(.+)$", path)
         if contents:
-            text = self.files.get((unquote(contents.group(2)), contents.group(1)))
+            key = (unquote(contents.group(2)), unquote(contents.group(1)))
+            if key in self.contents_payloads:
+                return self._emit(args, self.contents_payloads[key])
+            text = self.files.get(key)
             if text is None:
                 return self._result(1, stderr="gh: Not Found (HTTP 404)", args=args,
                                     check=self._check)
             encoded = base64.b64encode(text.encode("utf-8")).decode("ascii")
-            return self._emit(args, {"encoding": "base64", "content": encoded})
+            return self._emit(args, {"type": "file", "encoding": "base64", "content": encoded})
         if path.startswith((f"{API}/issues?state=all", f"{API}/issues?state=open")):
             # The real endpoint lists pull requests too, marked by a `pull_request` key.
             only_open = path.startswith(f"{API}/issues?state=open")

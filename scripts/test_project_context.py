@@ -671,6 +671,20 @@ class BlastRadiusSectionTest(unittest.TestCase):
                 )
         self.rejected(FAILURE.replace('paths = ["migrations/**"]\n', ""), "blast_radius.irreversible_failures[0].paths is missing")
 
+    def test_route_profiles_and_paths_reject_control_characters(self):
+        self.rejected('\n[blast_radius.routes]\ndocs = "a\\u0001b"\n',
+                      "blast_radius.routes.docs must be a non-empty profile name")
+        self.rejected(FAILURE.replace('["migrations/**"]', '["a\\u0007b"]'),
+                      "blast_radius.irreversible_failures[0].paths must be relative")
+
+    def test_paths_must_be_relative_without_dot_dot(self):
+        for value in ('"/etc/**"', '"../x"', '"a/../b"', '"C:/x"', '"\\\\share"'):
+            with self.subTest(value=value):
+                self.rejected(FAILURE.replace('["migrations/**"]', f"[{value}]"),
+                              "blast_radius.irreversible_failures[0].paths must be relative")
+        self.assertIn("blast_radius", self.module.parse_context(
+            VALID + FAILURE.replace('["migrations/**"]', '["a..b/**", "./x"]')))
+
     def test_parsing_never_reads_a_file(self):
         # A profile that agents.toml does not define must not matter, and no file is opened.
         from unittest import mock
@@ -714,6 +728,34 @@ class RouteProfilesCommandTest(unittest.TestCase):
             result.stderr,
         )
         self.assertEqual(result.stdout, "")
+
+    def test_a_missing_agents_toml_is_named_and_not_blamed_on_the_context(self):
+        result = self.run_command(VALID + ROUTES, None)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("agent-definitions/agents.toml not found: it is needed to check the "
+                      "[blast_radius] routes.", result.stderr)
+        self.assertNotIn("Invalid project context", result.stderr)
+        self.assertNotIn("Traceback", result.stderr)
+
+    def test_a_broken_agents_toml_is_named_and_not_blamed_on_the_context(self):
+        result = self.run_command(VALID + ROUTES, "not = [valid")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("agent-definitions/agents.toml is not valid", result.stderr)
+        self.assertNotIn("Invalid project context", result.stderr)
+
+    def test_an_unreadable_agents_toml_gives_one_line(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            config = root / "context.toml"
+            config.write_text(VALID + ROUTES, encoding="utf-8")
+            (root / "ROADMAP.md").write_text("# Roadmap\n", encoding="utf-8")
+            (root / "agent-definitions" / "agents.toml").mkdir(parents=True)  # a folder, not a file
+            result = subprocess.run(
+                [sys.executable, str(SCRIPT), "--config", str(config), "--root", str(root)],
+                capture_output=True, text=True, check=False)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("cannot read agent-definitions/agents.toml", result.stderr)
+        self.assertNotIn("Traceback", result.stderr)
 
     def test_defined_profiles_pass(self):
         result = self.run_command(VALID + ROUTES, AGENTS)

@@ -1,7 +1,7 @@
 """Blast radius report: finds work in flight that touches the same files as a piece of work.
 
-The functions here are the collision core. The `collisions`, `issue-block`, `plan-section` and
-`recheck` subcommands are built on top of them. Standard library only.
+The functions here are the collision core behind the `collisions` command. The `issue-block`,
+`plan-section` and `recheck` commands will be added on top of them. Standard library only.
 """
 
 import argparse
@@ -19,7 +19,7 @@ import roadmap_issues
 
 ROOT = Path(__file__).resolve().parent.parent
 
-# Pair classification (research R7): lines between two citations, and the widest range that still
+# Pair classification: lines between two citations, and the widest range that still
 # counts as lines. A wider range is a whole-file citation.
 SAME_AREA_GAP = 60
 WHOLE_FILE_RANGE = 40
@@ -52,7 +52,8 @@ class Citation(NamedTuple):
     end: int | None = None
 
 
-TOKEN = re.compile(r"[\w./-]+(?::(\d+)(?:-(\d+))?)?")
+# A line suffix has at most 9 digits; a longer number is not read as a line number.
+TOKEN = re.compile(r"[\w./-]+(?::(\d{1,9})(?:-(\d{1,9}))?(?!\d|-\d))?")
 
 
 def tracked_files(root=ROOT):
@@ -63,11 +64,11 @@ def tracked_files(root=ROOT):
 
 
 def resolve_path(token, tracked, basenames):
-    """The tracked file a token names: a full path, or a basename only one file has."""
+    """The tracked file a token names: a path with a `/`, or a name only one tracked file has."""
     token = token.removeprefix("./")
-    if token in tracked:
-        return token
-    if "/" not in token and len(basenames.get(token, ())) == 1:
+    if "/" in token:
+        return token if token in tracked else None
+    if len(basenames.get(token, ())) == 1:
         return basenames[token][0]
     return None
 
@@ -78,7 +79,7 @@ def extract_citations(text, tracked):
     basenames = {}
     for path in tracked:
         basenames.setdefault(path.rsplit("/", 1)[-1], []).append(path)
-    found = []
+    found = {}  # a dict keeps the order and makes the duplicate check fast
     for match in TOKEN.finditer(text):
         first, last = match.group(1), match.group(2)
         token = match.group(0)
@@ -92,9 +93,8 @@ def extract_citations(text, tracked):
             start, end = sorted((int(first), int(last or first)))
             if end - start + 1 <= WHOLE_FILE_RANGE:
                 citation = Citation(path, start, end)
-        if citation not in found:
-            found.append(citation)
-    return found
+        found[citation] = None
+    return list(found)
 
 
 def blast_radius_files_line(text):
@@ -197,6 +197,8 @@ PHASE_MARKER = re.compile(
     re.escape(roadmap_issues.phase_marker("FEATURE", "KEY"))
     .replace("FEATURE", r"(?P<feature>[^#\s]+)").replace("KEY", r"phase-\d+")
 )
+# A feature directory as a Phase marker names it: one plain folder under specs/, never `..`.
+FEATURE_PATH = re.compile(r"specs/[A-Za-z0-9][A-Za-z0-9._-]*")
 FEATURE_FILES = ("tasks.md", "plan.md")
 MAIN_REF = "origin/main"
 
@@ -237,17 +239,37 @@ def linked_branches(api, number):
                      f"query={LINKED_BRANCHES_QUERY}", "-f", f"owner={owner}", "-f", f"name={name}",
                      "-F", f"number={number}")
     nodes = json.loads(output)["data"]["repository"]["issue"]["linkedBranches"]["nodes"]
-    return [node["ref"]["name"] for node in nodes]
+    return [node["ref"]["name"] for node in nodes if node.get("ref")]  # a deleted branch has no ref
+
+
+NOT_FOUND = re.compile(r"\(HTTP 404\)|\bNot Found\b")
+
+
+def decode_file(answer, where):
+    """The text of a contents API answer; anything but a small base64 file is a read error."""
+    if not (isinstance(answer, dict) and answer.get("type") == "file"
+            and answer.get("encoding") == "base64" and isinstance(answer.get("content"), str)):
+        raise ReadError(f"could not read {where}: GitHub did not return the file's text")
+    try:
+        return base64.b64decode(answer["content"]).decode("utf-8", "replace")
+    except ValueError:
+        raise ReadError(f"could not read {where}: the file's text is not valid") from None
 
 
 def read_branch_file(api, branch, path):
     """A file of a branch through the contents API; None when the branch has no such file."""
-    result = gh("api", f"{api}/contents/{path}?ref={quote(branch, safe='/')}", check=False)
+    url = f"{api}/contents/{quote(path)}?ref={quote(branch, safe='/')}"
+    result = gh("api", url, check=False)
+    where = f"{path} on {branch}"
     if result.returncode != 0:
-        if "404" in result.stderr:
+        if NOT_FOUND.search(result.stderr):
             return None
-        raise ReadError(f"could not read {path} on {branch}: {result.stderr.strip()}")
-    return base64.b64decode(json.loads(result.stdout)["content"]).decode("utf-8", "replace")
+        raise ReadError(f"could not read {where}: {result.stderr.strip()}")
+    try:
+        answer = json.loads(result.stdout)
+    except ValueError:
+        raise ReadError(f"could not read {where}: GitHub's answer was not understood") from None
+    return decode_file(answer, where)
 
 
 def read_main_file(root, path):
@@ -263,26 +285,28 @@ def feature_citations(api, root, feature, numbers, tracked):
         branches += [b for b in linked_branches(api, number) if b not in branches]
     readers = [lambda path, b=b: read_branch_file(api, b, path) for b in branches]
     readers.append(lambda path: read_main_file(root, path))
-    citations = []
+    citations = {}
     for read in readers:
         for name in FEATURE_FILES:
             text = read(f"{feature}/{name}")
             if text is None:
                 continue
             found = plan_citations(text, tracked) if name == "plan.md" else extract_citations(text, tracked)
-            citations += [c for c in found if c not in citations]
-    return citations
+            citations.update(dict.fromkeys(found))
+    return list(citations)
 
 
-def read_items(api, root=ROOT):
-    """The open typed issues and features with open Phases, with the counts of the comparison."""
-    tracked = tracked_files(root)
+def read_items(api, root=ROOT, tracked=None):
+    """The open typed issues and features in progress, with the counts of the comparison."""
+    tracked = tracked_files(root) if tracked is None else tracked
     typed, features, skipped = [], {}, 0
     for issue in list_open_issues(api):
         body = issue.get("body") or ""
         marker = PHASE_MARKER.search(body)
         if not (marker or issue["title"].startswith(TYPED_PREFIXES)):
             continue
+        if marker and not FEATURE_PATH.fullmatch(marker.group("feature")):
+            continue  # not a feature folder: not compared and not counted
         if not roadmap_issues.is_trusted_author(issue):
             skipped += 1
         elif marker:
@@ -311,12 +335,13 @@ def count_items(items, skipped):
 # -- the report lines ---------------------------------------------------------------------------
 
 ADVICE = {
-    SAME_LINES: "do not branch both",
-    SAME_AREA: "sequence them",
-    SAME_FILE: "parallel work is possible, with mechanical conflicts",
+    SAME_LINES: "don't work on both at once",
+    SAME_AREA: "do one after the other",
+    SAME_FILE: "fine in parallel, expect merge conflicts",
 }
+LABELS = {SAME_LINES: "same lines", SAME_AREA: "nearby lines"}
 NOTHING_COMPARED = (
-    "Nothing compared: no open typed issue or feature with an open Phase cites a tracked file."
+    "Nothing compared: no open issue or feature in progress names a file in this repository."
 )
 
 
@@ -339,7 +364,7 @@ def overlap_line(overlap, me=None):
         place = f"same file `{overlap.path}`"
     else:
         a, b = overlap.evidence
-        place = f"{overlap.cls.replace('-', ' ')} in `{overlap.path}` ({span(a)} and {span(b)})"
+        place = f"{LABELS[overlap.cls]} in `{overlap.path}` ({span(a)} and {span(b)})"
     return f"{names} {place}: {ADVICE[overlap.cls]}"
 
 
@@ -348,9 +373,9 @@ def sorted_overlaps(overlaps):
 
 
 def counts_line(counts):
-    return (f"Compared {counts.typed_issues} typed issues and {counts.features} features with "
-            f"open Phases ({counts.without_citations} cited no files; "
-            f"{counts.skipped_untrusted} skipped as untrusted).")
+    return (f"Checked {counts.typed_issues} issues and {counts.features} features in progress "
+            f"({counts.without_citations} name no files; "
+            f"{counts.skipped_untrusted} from outside contributors skipped).")
 
 
 # -- the collisions command ---------------------------------------------------------------------
@@ -379,9 +404,15 @@ def check_configuration(root):
     """Stop on a bad `[blast_radius]` section. A repository without the file has nothing to check."""
     try:
         context = project_context.load_context(Path(root) / "project-context.toml")
-        project_context.check_route_profiles(context, root)
     except FileNotFoundError:
         return
+    except (OSError, ValueError) as error:  # ValueError includes TOML errors
+        reason = error.strerror if isinstance(error, OSError) and error.strerror else error
+        raise UsageError(f"project-context.toml: {reason}") from None
+    try:
+        project_context.check_route_profiles(context, root)
+    except project_context.AgentsFileError as error:
+        raise UsageError(str(error)) from None
     except ValueError as error:
         raise UsageError(f"project-context.toml: {error}") from None
 
@@ -401,29 +432,40 @@ def collisions(args, root, api):
     draft_id = normalize_id(args.as_id) if args.as_id else None
     item_id = normalize_id(args.item) if args.item else draft_id
     draft = None
+    tracked = tracked_files(root)
     if draft_id:
         path = Path(args.draft)
         if not path.is_file():
             raise UsageError(f"draft file not found: {args.draft}")
         text = path.read_text(encoding="utf-8")
-        draft = WorkItem(draft_id, "draft", plan_citations(text, tracked_files(root)), "draft file")
+        draft = WorkItem(draft_id, "draft", plan_citations(text, tracked), "draft file")
     check_configuration(root)
-    items, counts = read_items(api or repository_api(), root)
+    items, counts = read_items(api or repository_api(), root, tracked)
     if draft:
         items = with_draft(items, draft)
         counts = count_items([i for i in items if i.kind != "draft"], counts.skipped_untrusted)
+    print("\n".join(report_lines(items, counts, item_id) + [counts_line(counts)]))
+
+
+def report_lines(items, counts, item_id):
+    """The overlap lines, or one line saying why there is nothing to report."""
+    if item_id:
+        wanted = next((item for item in items if item.id == item_id), None)
+        if wanted is None:
+            return [f"{item_id} is not an open issue or feature in progress."]
+        if not wanted.citations:
+            return [f"Nothing compared: {item_id} names no file in this repository."]
     overlaps = sorted_overlaps(find_overlaps(items))
     if item_id:
         overlaps = [o for o in overlaps if item_id in o.items]
-    lines = [overlap_line(o) for o in overlaps]
-    if not lines:
-        lines = [NOTHING_COMPARED if counts.nothing_compared else "No overlap."]
-    print("\n".join(lines + [counts_line(counts)]))
+    if overlaps:
+        return [overlap_line(o) for o in overlaps]
+    return [NOTHING_COMPARED if counts.nothing_compared else "No overlap."]
 
 
 def build_parser():
     parser = Parser(description="Blast radius report.")
-    commands = parser.add_subparsers(dest="command", required=True, parser_class=Parser)
+    commands = parser.add_subparsers(dest="command", parser_class=Parser)
     sub = commands.add_parser("collisions", help="show open work that touches the same files")
     sub.add_argument("--draft", metavar="FILE", help="a text that names the files you plan to change")
     sub.add_argument("--as", dest="as_id", metavar="ID",
@@ -433,16 +475,24 @@ def build_parser():
 
 
 def main(argv=None, root=ROOT, api=None):
+    parser = build_parser()
     try:
-        args = build_parser().parse_args(argv)
+        args = parser.parse_args(argv)
+        if args.command is None:
+            print("Error: name a command, for example: collisions", file=sys.stderr)
+            print(parser.format_usage(), file=sys.stderr, end="")
+            return 1
         if bool(args.draft) != bool(args.as_id):
-            raise UsageError("--draft and --as go together")
+            raise UsageError("--draft and --as must be used together")
         collisions(args, root, api)
     except UsageError as error:
         print(f"Error: {error}", file=sys.stderr)
         return 1
     except ReadError as error:
         print(f"Error: {error}", file=sys.stderr)
+        return 2
+    except Exception as error:  # never show a traceback to the user
+        print(f"Error: something went wrong: {error}", file=sys.stderr)
         return 2
     return 0
 

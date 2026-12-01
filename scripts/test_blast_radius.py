@@ -7,6 +7,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
@@ -145,6 +146,24 @@ class CitationTest(unittest.TestCase):
     def test_bare_basename_counts_only_when_one_tracked_file_has_it(self):
         self.assertEqual(self.cite("fix tool.py"), [Citation("scripts/tool.py", None, None)])
         self.assertEqual(self.cite("update README.md"), [])
+
+    def test_a_token_without_a_slash_is_a_basename_even_when_a_root_file_has_the_name(self):
+        root, directory = make_repo({"README.md": "", "docs/README.md": "", "scripts/tool.py": ""})
+        self.addCleanup(directory.cleanup)
+        tracked = blast_radius.tracked_files(root)
+        self.assertEqual(blast_radius.extract_citations("update README.md", tracked), [])
+        self.assertEqual(blast_radius.extract_citations("update docs/README.md", tracked),
+                         [Citation("docs/README.md")])
+        self.assertEqual(blast_radius.extract_citations("`README.md`", ["README.md"]),
+                         [Citation("README.md")])
+
+    def test_a_leading_dot_slash_is_removed(self):
+        self.assertEqual(self.cite("./scripts/tool.py:3"), [Citation("scripts/tool.py", 3, 3)])
+
+    def test_huge_line_numbers_do_not_crash(self):
+        self.assertEqual(self.cite("scripts/tool.py:" + "9" * 5000), [Citation("scripts/tool.py")])
+        self.assertEqual(self.cite("scripts/tool.py:1-" + "9" * 5000),
+                         [Citation("scripts/tool.py")])
 
     def test_untracked_path_typo_and_url_are_ignored(self):
         self.assertEqual(self.cite("scripts/other.py scripts/tol.py"), [])
@@ -363,6 +382,69 @@ class ReadItemsTest(unittest.TestCase):
         with self.assertRaises(blast_radius.ReadError):
             blast_radius.read_items(API, self.root)
 
+    def test_a_contents_answer_that_is_not_a_base64_file_is_a_read_error(self):
+        self.fake.add_issue(10, phase_body(), title="Phase 1: x")
+        self.fake.linked_branches[10] = ["10-phase-1"]
+        path = f"{FEATURE}/tasks.md"
+        for payload in (
+            {"type": "file", "encoding": "none", "content": ""},  # a file that is too large
+            [{"type": "file", "name": "tasks.md"}],  # a directory
+            {"type": "symlink", "target": "x"},
+            {"type": "file", "encoding": "base64"},
+            "text",
+        ):
+            with self.subTest(payload=payload):
+                self.fake.contents_payloads[("10-phase-1", path)] = payload
+                with self.assertRaises(blast_radius.ReadError):
+                    blast_radius.read_items(API, self.root)
+
+    def test_only_a_real_404_means_no_file(self):
+        self.fake.add_issue(10, phase_body(), title="Phase 1: x")
+        self.fake.linked_branches[10] = ["10-phase-1"]
+        real = self.fake.__call__
+
+        def fail(*args, check=True):
+            if any("/contents/" in arg for arg in args):
+                return SimpleNamespace(returncode=1, stdout="", stderr="gh: error 4040 (HTTP 502)")
+            return real(*args, check=check)
+
+        with patch.object(blast_radius, "gh", fail):
+            with self.assertRaises(blast_radius.ReadError):
+                blast_radius.read_items(API, self.root)
+
+    def test_a_feature_path_that_is_not_a_plain_spec_folder_is_ignored(self):
+        self.fake.add_issue(10, phase_body(feature="specs/../etc"), title="Phase 1: x")
+        self.fake.add_issue(11, phase_body(feature="other/x"), title="Phase 1: y")
+        self.fake.add_issue(12, phase_body(feature="specs/a$b"), title="Phase 1: z")
+        items, counts = self.read()
+        self.assertEqual(items, {})
+        self.assertEqual(counts.skipped_untrusted, 0)
+        self.assertEqual((counts.features, counts.compared), (0, 0))
+
+    def test_feature_paths_are_quoted_in_contents_requests(self):
+        self.fake.add_issue(10, phase_body(feature="specs/900-a.b_c"), title="Phase 1: x")
+        self.fake.linked_branches[10] = ["10-phase-1"]
+        self.read()
+        calls = [call for call in self.fake.calls if any("/contents/" in a for a in call)]
+        self.assertTrue(calls)
+        self.assertTrue(all("specs/900-a.b_c/" in " ".join(call) for call in calls))
+
+    def test_a_linked_branch_without_a_ref_is_skipped(self):
+        self.fake.add_issue(10, phase_body(), title="Phase 1: x")
+        self.fake.linked_branches[10] = [None, "10-phase-1"]
+        self.fake.files[("10-phase-1", f"{FEATURE}/tasks.md")] = "`scripts/a.py`\n"
+        items, _ = self.read()
+        # The second citation comes from the plan on origin/main.
+        self.assertEqual(items[FEATURE].citations, [Citation("scripts/a.py"), Citation("docs/d.md")])
+
+    def test_git_ls_files_runs_once_per_read(self):
+        self.fake.add_issue(1, "`scripts/a.py`", title="FIX: x")
+        real_run = blast_radius.run
+        with patch.object(blast_radius, "run", side_effect=real_run) as spy:
+            blast_radius.read_items(API, self.root)
+        listings = [c for c in spy.call_args_list if c.args[:2] == ("git", "ls-files")]
+        self.assertEqual(len(listings), 1)
+
 
 CONTEXT = """\
 [project]
@@ -377,8 +459,8 @@ number = 123
 required_approvals = 1
 """
 AGENTS = "[profiles.default.claude]\nmodel = \"m\"\n"
-COUNTS = ("Compared {} typed issues and {} features with open Phases "
-          "({} cited no files; {} skipped as untrusted).")
+COUNTS = ("Checked {} issues and {} features in progress "
+          "({} name no files; {} from outside contributors skipped).")
 
 
 class CollisionsTest(unittest.TestCase):
@@ -409,7 +491,7 @@ class CollisionsTest(unittest.TestCase):
         code, out, _ = self.collisions()
         self.assertEqual(code, 0)
         self.assertEqual(out.splitlines(), [
-            "#1 and #2 same lines in `scripts/a.py` (10-20 and 15-25): do not branch both",
+            "#1 and #2 same lines in `scripts/a.py` (10-20 and 15-25): don't work on both at once",
             COUNTS.format(2, 0, 0, 0),
         ])
 
@@ -417,14 +499,14 @@ class CollisionsTest(unittest.TestCase):
         self.issue(1, "`scripts/a.py:10-20`")
         self.issue(2, "`scripts/a.py:50`")
         _, out, _ = self.collisions()
-        self.assertIn("#1 and #2 same area in `scripts/a.py` (10-20 and 50): sequence them", out)
+        self.assertIn("#1 and #2 nearby lines in `scripts/a.py` (10-20 and 50): do one after the other", out)
 
     def test_same_file(self):
         self.issue(1, "`scripts/a.py`")
         self.issue(2, "`scripts/a.py:5`")
         _, out, _ = self.collisions()
-        self.assertIn("#1 and #2 same file `scripts/a.py`: parallel work is possible, "
-                      "with mechanical conflicts", out)
+        self.assertIn("#1 and #2 same file `scripts/a.py`: fine in parallel, "
+                      "expect merge conflicts", out)
 
     def test_lines_are_sorted_by_class_then_by_item_id(self):
         self.issue(9, "`docs/d.md`")
@@ -457,7 +539,7 @@ class CollisionsTest(unittest.TestCase):
         code, out, _ = self.collisions()
         self.assertEqual(code, 0)
         self.assertEqual(out.splitlines(), [
-            "Nothing compared: no open typed issue or feature with an open Phase cites a tracked file.",
+            "Nothing compared: no open issue or feature in progress names a file in this repository.",
             COUNTS.format(1, 0, 1, 0),
         ])
         self.assertNotIn("No overlap", out)
@@ -545,6 +627,113 @@ class CollisionsTest(unittest.TestCase):
             self.assertIn("could not read", err)
             self.assertNotIn("No overlap", out + err)
             self.assertEqual(out, "")
+
+    def write_draft(self, text):
+        draft = self.root / "draft.md"
+        draft.write_text(text, encoding="utf-8")
+        return str(draft)
+
+    def test_a_draft_that_names_no_file_is_not_no_overlap(self):
+        self.issue(1, "`scripts/a.py`")
+        self.issue(2, "`scripts/a.py`")
+        code, out, _ = self.collisions("--draft", self.write_draft("edit scripts/typo.py"), "--as", "77")
+        self.assertEqual(code, 0)
+        self.assertEqual(out.splitlines(), [
+            "Nothing compared: #77 names no file in this repository.", COUNTS.format(2, 0, 0, 0)])
+
+    def test_an_item_that_names_no_file_is_not_no_overlap(self):
+        self.issue(1, "no files here")
+        self.issue(2, "`scripts/a.py`")
+        code, out, _ = self.collisions("--item", "1")
+        self.assertEqual(code, 0)
+        self.assertEqual(out.splitlines()[0], "Nothing compared: #1 names no file in this repository.")
+        self.assertNotIn("No overlap", out)
+
+    def test_an_item_that_is_not_open_is_said_so(self):
+        self.issue(1, "`scripts/a.py`")
+        self.issue(2, "`scripts/a.py`")
+        for name, shown in (("#99", "#99"), ("99", "#99"), ("specs/999-none", "specs/999-none")):
+            code, out, _ = self.collisions("--item", name)
+            self.assertEqual(code, 0)
+            self.assertEqual(out.splitlines()[0], f"{shown} is not an open issue or feature in progress.")
+            self.assertNotIn("No overlap", out)
+
+    def test_an_open_feature_can_be_the_item(self):
+        self.fake.add_issue(10, phase_body(), title="Phase 1: x")
+        self.issue(1, "`scripts/a.py`")
+        _, out, _ = self.collisions("--item", FEATURE)
+        self.assertEqual(out.splitlines()[0], f"Nothing compared: {FEATURE} names no file in this repository.")
+
+    def test_a_draft_and_the_item_it_replaces_are_left_out_of_the_counts(self):
+        self.issue(123, "no files")
+        self.issue(1, "`scripts/a.py`")
+        self.issue(2, "`scripts/a.py`")
+        _, out, _ = self.collisions("--draft", self.write_draft("`scripts/a.py`"), "--as", "123")
+        self.assertEqual(out.splitlines()[-1], COUNTS.format(2, 0, 0, 0))
+        _, out, _ = self.collisions("--draft", self.write_draft("`scripts/a.py`"), "--as", "55")
+        self.assertEqual(out.splitlines()[-1], COUNTS.format(3, 0, 1, 0))
+
+    def test_git_ls_files_runs_once_with_a_draft(self):
+        self.issue(1, "`scripts/a.py`")
+        with patch.object(blast_radius, "run", side_effect=blast_radius.run) as spy:
+            self.collisions("--draft", self.write_draft("`scripts/a.py`"), "--as", "55")
+        self.assertEqual(sum(c.args[:2] == ("git", "ls-files") for c in spy.call_args_list), 1)
+
+    def test_no_command_and_half_a_draft_give_plain_usage_messages(self):
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = blast_radius.main([], root=self.root)
+        self.assertEqual(code, 1)
+        self.assertTrue(err.getvalue().startswith("Error: name a command, for example: collisions"))
+        self.assertIn("usage:", err.getvalue())
+        _, _, err = self.collisions("--draft", "x.md")
+        self.assertIn("Error: --draft and --as must be used together", err)
+
+    def test_an_unexpected_problem_exits_2_with_one_line(self):
+        with patch.object(blast_radius, "read_items", side_effect=RuntimeError("boom")):
+            code, out, err = self.collisions()
+        self.assertEqual(code, 2)
+        self.assertEqual(err.splitlines(), ["Error: something went wrong: boom"])
+        self.assertEqual(out, "")
+
+    def test_a_missing_project_context_file_is_fine(self):
+        (self.root / "project-context.toml").unlink()
+        self.issue(1, "`scripts/a.py`")
+        self.assertEqual(self.collisions()[0], 0)
+
+    def route_context(self):
+        (self.root / "project-context.toml").write_text(
+            CONTEXT + "\n[blast_radius.routes]\ncode = \"default\"\n", encoding="utf-8")
+
+    def test_a_missing_agents_toml_is_named(self):
+        self.route_context()
+        (self.root / "agent-definitions" / "agents.toml").unlink()
+        code, out, err = self.collisions()
+        self.assertEqual(code, 1)
+        self.assertEqual(err.strip(), "Error: agent-definitions/agents.toml not found: "
+                                      "it is needed to check the [blast_radius] routes.")
+        self.assertEqual(out, "")
+
+    def test_a_broken_agents_toml_is_named_and_not_blamed_on_the_context(self):
+        self.route_context()
+        (self.root / "agent-definitions" / "agents.toml").write_text("not = [valid", encoding="utf-8")
+        code, _, err = self.collisions()
+        self.assertEqual(code, 1)
+        self.assertIn("agent-definitions/agents.toml is not valid", err)
+        self.assertNotIn("project-context.toml", err)
+
+    def test_an_unreadable_context_gives_one_line(self):
+        (self.root / "project-context.toml").unlink()
+        (self.root / "project-context.toml").mkdir()  # a folder, not a file
+        code, _, err = self.collisions()
+        self.assertEqual(code, 1)
+        self.assertEqual(len(err.splitlines()), 1)
+
+    def test_a_broken_context_names_the_context(self):
+        (self.root / "project-context.toml").write_text("not = [valid", encoding="utf-8")
+        code, _, err = self.collisions()
+        self.assertEqual(code, 1)
+        self.assertIn("project-context.toml", err)
 
     def test_fifty_open_items_are_fast(self):
         for number in range(1, 51):

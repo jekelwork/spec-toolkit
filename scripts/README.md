@@ -184,12 +184,9 @@ python3 -m unittest scripts.test_project_context
 The description is one line of at most 350 characters (GitHub's repository description
 limit), because the bootstrap guide passes it unchanged to skills.
 
-An optional `[blast_radius]` section sets `routes` (a route name such as `docs` or `code`, each
-mapped to a profile of `agent-definitions/agents.toml`) and up to five `irreversible_failures`
-(each with a `name`, a one-line `outcome` and a list of `paths`); the example file shows both.
-Leaving it out is valid. Plain `python3 scripts/project_context.py` also checks that every route's
-profile exists in `agents.toml` (`--root` picks the repository); the `--board-owner-or-skip`,
-`--required-approvals` and `--bootstrap-state` modes never read `agents.toml`.
+The optional `[blast_radius]` section is shown in the example file. Leaving it out is valid.
+`python3 scripts/project_context.py` also checks that each route's profile exists in
+`agent-definitions/agents.toml`.
 
 Update the project name and description when reusing the agent instructions, and
 set the GitHub Projects owner and number to the intended board. The
@@ -250,31 +247,35 @@ Shows which open work touches the same files, so you can decide whether to start
 It reads open issues with `gh` and tracked files with `git`, and changes nothing. It looks at open
 `CHORE:`, `CI:`, `DOCS:`, `FIX:`, `REFACTOR:` and `TEST:` issues and at features with an open
 Phase. A file counts when a text names it, for example `scripts/tool.py`, `scripts/tool.py:10` or
-`scripts/tool.py:10-20`. Issues from outsiders are skipped. Overlaps never block anything.
+`scripts/tool.py:10-20`. A name without a folder, such as `tool.py`, counts only when one file in
+the repository has that name. Issues from outside contributors are skipped. Overlaps never block
+anything.
 
 ```bash
 python3 scripts/blast_radius.py collisions [--item ID] [--draft FILE --as ID]
 ```
 
 - `--item ID`: only overlaps with that item (`123` or `#123` for an issue, `specs/<dir>` for a feature).
-- `--draft FILE --as ID`: compare a text you have not posted yet, such as a planned issue body, with
-  the open work. It replaces the open item with the same ID.
+- `--draft FILE --as ID`: check a text you have not posted yet, such as a planned issue body, against
+  the open work. It replaces the open item with the same ID and shows only the draft's own overlaps.
 
 Example output:
 
 ```text
-#12 and #15 same lines in `scripts/tool.py` (10-20 and 15-25): do not branch both
-#12 and #20 same file `README.md`: parallel work is possible, with mechanical conflicts
-Compared 9 typed issues and 2 features with open Phases (3 cited no files; 0 skipped as untrusted).
+#12 and #15 same lines in `scripts/tool.py` (10-20 and 15-25): don't work on both at once
+#12 and #20 same file `docs/guide.md`: fine in parallel, expect merge conflicts
+Checked 9 issues and 2 features in progress (3 name no files; 0 from outside contributors skipped).
 ```
 
-Same lines: do not branch both. Same area (at most 60 lines apart): do them one after the other.
-Same file: parallel work is possible, with mechanical conflicts. `No overlap.` means items were
-compared and none shares a file. `Nothing compared: ...` means no open item names a tracked file,
-which is not the same as no overlap.
+Same lines: don't work on both at once. Nearby lines (at most 60 lines apart): do one after the
+other. Same file: fine in parallel, expect merge conflicts. `No overlap.` means items were checked
+and none shares a file. `Nothing compared: ...` means there was nothing to check, for example no
+open item names a file in the repository, or the draft or `--item` names none; that is not the same
+as no overlap.
 
 Exit codes: `0` report printed (with or without overlaps), `1` bad option, missing draft file or bad
-`[blast_radius]` section in `project-context.toml`, `2` the open items could not be read (is `gh`
+`[blast_radius]` section in `project-context.toml` or a missing or broken
+`agent-definitions/agents.toml` when routes are set, `2` the open items could not be read (is `gh`
 logged in?). On `2` the script never says `No overlap.`
 
 ## Repositories created from the template

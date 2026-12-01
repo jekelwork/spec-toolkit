@@ -212,7 +212,8 @@ def validate_blast_radius(section):
             raise ValueError(
                 "blast_radius.routes: route names must be lowercase words joined by hyphens"
             )
-        if not isinstance(profile, str) or not profile.strip():
+        if (not isinstance(profile, str) or not profile.strip()
+                or any(display_text.is_input_forbidden(char) for char in profile)):
             raise ValueError(f"blast_radius.routes.{route} must be a non-empty profile name")
     failures = section.get("irreversible_failures", [])
     if not isinstance(failures, list):
@@ -247,12 +248,43 @@ def validate_blast_radius(section):
         if (not isinstance(paths, list) or not paths
                 or not all(isinstance(path, str) and path.strip() for path in paths)):
             raise ValueError(f"{where}.paths must be a non-empty list of path patterns")
+        if not all(is_relative_pattern(path) for path in paths):
+            raise ValueError(
+                f'{where}.paths must be relative patterns without ".." or control characters'
+            )
+
+
+def is_relative_pattern(path):
+    """A path pattern inside the repository: not absolute, no `..` part, no control characters."""
+    parts = path.replace("\\", "/").split("/")
+    return not (
+        any(display_text.is_input_forbidden(char) for char in path)
+        or path.startswith(("/", "\\"))
+        or re.match(r"[A-Za-z]:", path)
+        or ".." in parts
+    )
+
+
+AGENTS_FILE = "agent-definitions/agents.toml"
+
+
+class AgentsFileError(ValueError):
+    """agents.toml is missing or unreadable; this is not a mistake in project-context.toml."""
 
 
 def profile_names(root=ROOT):
     """The profile names defined as [profiles.<name>] in agent-definitions/agents.toml."""
-    path = Path(root) / "agent-definitions" / "agents.toml"
-    return set(tomllib.loads(path.read_bytes().decode("utf-8")).get("profiles", {}))
+    path = Path(root) / AGENTS_FILE
+    try:
+        return set(tomllib.loads(path.read_bytes().decode("utf-8")).get("profiles", {}))
+    except FileNotFoundError:
+        raise AgentsFileError(
+            f"{AGENTS_FILE} not found: it is needed to check the [blast_radius] routes."
+        ) from None
+    except (tomllib.TOMLDecodeError, UnicodeDecodeError) as error:
+        raise AgentsFileError(f"{AGENTS_FILE} is not valid: {error}") from None
+    except OSError as error:
+        raise AgentsFileError(f"cannot read {AGENTS_FILE}: {error.strerror or error}") from None
 
 
 def check_route_profiles(context, root=ROOT):
@@ -299,8 +331,10 @@ def main():
         help="print uninitialized or initialized (see bootstrap_state)",
     )
     parser.add_argument(
-        "--root", type=Path, default=ROOT, help="repository root for --bootstrap-state and for agent-definitions/agents.toml "
-        "(checked against [blast_radius] routes)"
+        "--root",
+        type=Path,
+        default=ROOT,
+        help="repository root (for --bootstrap-state and the agents.toml route check)",
     )
     modes.add_argument(
         "--required-approvals",
@@ -355,7 +389,10 @@ def main():
         return 0
     try:
         check_route_profiles(context, args.root)
-    except (OSError, tomllib.TOMLDecodeError, ValueError) as error:
+    except AgentsFileError as error:
+        print(f"Error: {error}", file=sys.stderr)
+        return 1
+    except ValueError as error:
         print(f"Invalid project context TOML {args.config}: {error}", file=sys.stderr)
         return 1
     print(json.dumps(context))
