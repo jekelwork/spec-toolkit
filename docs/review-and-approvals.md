@@ -9,7 +9,7 @@ Reference detail for the pull request rules in [`AGENTS.md`](../AGENTS.md). The 
 
 ## Bootstrap review exception
 
-`AGENTS.md` says that every review finding is relayed to the user. There is one exception, for the
+`AGENTS.md` says that every review finding is relayed to the user. There is an exception for the
 bootstrap pull request only (the one the `pull_request` step of `bootstrap.py start` opens, see
 [One bootstrap pull request](bootstrap.md#one-bootstrap-pull-request)), so that the user is not
 handed a list of findings to decide on a first constitution and roadmap:
@@ -31,6 +31,31 @@ handed a list of findings to decide on a first constitution and roadmap:
   fixed and the others relayed as usual.
 - The rule that every finding is relayed to the user applies again after the bootstrap, for every
   other pull request.
+
+## Delegated review fixes
+
+When the user explicitly tells the agent to fix review findings without asking (for a change or for
+the session), the agent fixes `code-reviewer` findings, within these limits
+(fixing work still goes to `tdd-implementer` whenever possible):
+
+- **Critical and Required:** always fixed; re-review until none remain.
+- **Optional:** fixed in review rounds 1–3; from round 4 on, left to the user.
+- **Nit:** fixed only when clearly useful, and only in rounds 1–2; from round 3 on, left to the
+  user.
+- An Optional or Nit finding the agent does not fix goes to the issue's
+  ["Open decisions" comment](#keeping-the-open-decisions-comment) with a one-line reason, and to
+  the pull request body when it opens; nothing is dismissed silently. An unfixed security finding
+  goes only to the user (see "Keeping Track Across Sessions" in `AGENTS.md`). FYI findings are
+  relayed as usual.
+- A finding the agent believes is wrong is shown to the user with its reasoning; a Critical or
+  Required one blocks the pull request until the user decides.
+- A round is one review of the diff: the first review, then each scoped re-review ("Re-reviewing
+  a revised diff" in the `code-review-and-quality` skill), which opens no new Optional or Nit items
+  on code it already approved.
+- Delegating fixes does not approve commits, pushes or pull requests; they still need the user's
+  approval.
+- `security-auditor` findings and the bootstrap pull request
+  ([Bootstrap review exception](#bootstrap-review-exception)) are not covered.
 
 ## Linking the issue in a pull request
 
