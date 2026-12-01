@@ -124,8 +124,8 @@ and the export.
 ### Phase 2 wrap-up
 
 - [x] T022 Run the full `scripts/` suite, the offline evaluation tests, `python3 scripts/agent_setup.py check` and the size check `report.skill_words` on `.agents/skills/bootstrap-guide` (the `core` count is unchanged, since only `references/board.md` grows); record the results for the Phase pull request (depends on T021).
-- [ ] T023 Run the pilot walkthrough W1–W9 of quickstart.md on a scratch repository and board through the guide, including the `start` preview and digest comparison with the workflow on and off, and record each scenario's starting state, input and result in the Phase pull request (FR-014, SC-002, SC-004) (depends on T022).
-- [ ] T024 Run the Repository tools checks locally and the neutrality check of T018 on the Phase 2 diff, including `references/board.md`; record the result for the pull request (depends on T023).
+- [x] T023 Run the pilot walkthrough W1–W9 of quickstart.md on a scratch repository and board through the guide, including the `start` preview and digest comparison with the workflow on and off, and record each scenario's starting state, input and result in the Phase pull request (FR-014, SC-002, SC-004) (depends on T022).
+- [x] T024 Run the Repository tools checks locally and the neutrality check of T018 on the Phase 2 diff, including `references/board.md`; record the result for the pull request (depends on T023).
 
 ---
 
