@@ -34,6 +34,22 @@
   `github-write` → `critical-review` (workflows and scripts that write to real repositories, issues,
   boards or the public template). Any route escalates to `critical-review` when a shared contract
   changes (a CLI, a machine-readable format, a hook).
+- Q: When a feature has open Phase issues, where does the collision report read its `tasks.md`
+  and `plan.md`? → A: From every branch linked to one of its open Phase issues and from
+  `origin/main`, combining their citations; a feature where none of them has the files is compared
+  with no citations.
+- Q: How should the report word its advice and counts for the people who read it? → A: In plain
+  words, without jargon (decided by the agent under the maintainer's delegation, for a better user
+  experience): each line says what the two items change and what to do: "#1 and #2 change the
+  same lines in <file> (...): don't work on both at once", "... change nearby lines in <file>
+  (...): do one after the other" (the "same area" class), "... change the same file <file>: fine
+  in parallel, expect merge conflicts"; the counts line reads "Compared <n> issues and <m>
+  features in progress (<k> name no files; skipped <s> from outside contributors)."; when nothing
+  could be compared it starts with "Nothing compared:".
+- Q: How does someone name a file whose name is not unique, such as the root `README.md` when
+  several `README.md` files exist? → A: With a leading `./` (`./README.md`): a name with a `/` is
+  read as a path from the repository root, while a bare name with no `/` counts only when exactly
+  one tracked file has it (decided by the agent under the maintainer's delegation).
 
 ## User Scenarios & Testing *(mandatory)*
 
@@ -56,13 +72,14 @@ differently.
 **Acceptance Scenarios**:
 
 1. **Given** two open typed issues whose bodies cite intersecting line ranges of the same file,
-   **When** the command runs, **Then** the pair is reported as "same lines" with advice not to
-   branch both.
+   **When** the command runs, **Then** the pair is reported as "same lines" with the advice "don't
+   work on both at once".
 2. **Given** two items whose cited ranges in one file are apart but within 60 lines, **When** the
-   command runs, **Then** the pair is reported as "same area" with advice to sequence them.
+   command runs, **Then** the pair is reported as "same area" (nearby lines) with the advice "do
+   one after the other".
 3. **Given** two items that cite the same file without line numbers, or with a range wider than 40
-   lines, **When** the command runs, **Then** the pair is reported as "same file" (parallel work is
-   possible, with mechanical conflicts).
+   lines, **When** the command runs, **Then** the pair is reported as "same file" with the advice
+   "fine in parallel, expect merge conflicts".
 4. **Given** a draft of work not yet filed, passed with an ID, **When** the command runs, **Then**
    the draft is compared with every open item, and with an existing item of the same ID replaced
    by the draft.
@@ -160,7 +177,7 @@ Blast radius section in the documented format, without any change to Spec Kit-ge
 
 - A bare filename that matches several tracked files (two `README.md`) is ignored rather than
   guessed, because a guess invents collisions; a basename that matches exactly one tracked file
-  counts as that file.
+  counts as that file. Writing `./README.md` names the root file.
 - A cited path that is not tracked by Git (a typo, a deleted file) is ignored and does not count as
   a citation.
 - Files of any type count, including `json` files and files without an extension such as `LICENSE`.
@@ -199,8 +216,9 @@ Blast radius section in the documented format, without any change to Spec Kit-ge
 - **FR-004**: A collision command MUST read file citations from the bodies of open typed issues and
   from the `tasks.md` and `plan.md` of features that have an open Phase issue.
 - **FR-005**: It MUST extract `path:line`, `path:from-to` and bare-path citations, and bare
-  filenames resolved against the files Git tracks only when the basename is unambiguous. Citations
-  of files Git does not track MUST be ignored.
+  filenames resolved against the files Git tracks only when the basename is unambiguous; a leading
+  `./` names a path from the repository root. Citations of files Git does not track MUST be
+  ignored.
 - **FR-006**: It MUST group citations by file and classify each pair of items as "same lines"
   (ranges intersect), "same area" (ranges within 60 lines), or "same file" (no line numbers, or a
   range wider than 40 lines), keeping only the tightest evidence for each pair.
@@ -290,8 +308,10 @@ Blast radius section in the documented format, without any change to Spec Kit-ge
   collisions, so the 60-line and 40-line thresholds start at those values and may be tuned later.
 - Only the current issue body is read for a typed issue; the Blast radius block is replaced in place,
   so the latest version is always the one compared.
-- A feature's `tasks.md` and `plan.md` are read from the branch linked to its open Phase issue when
-  that branch exists on the remote, otherwise from `main`.
+- A feature's `tasks.md` and `plan.md` are read from every branch linked to one of its open Phase
+  issues and from `origin/main`, and their citations are combined, because `tasks.md` reaches `main`
+  only when a Phase merges; a feature where none of them has the files is compared with no
+  citations.
 - All issues in one repository share its visibility, so this version has no handling for
   confidential items.
 - This repository's own irreversible-failure list and route table live in its

@@ -132,11 +132,11 @@ approval count on a real repository.
   `.agents/skills/roadmap-dependency-check/SKILL.md`, `AGENTS.md`, `docs/spec-workflow.md`,
   `scripts/README.md`
 - Route: code · profile: critical-review
-- Overlaps: #45 same file `AGENTS.md`: parallel work is possible, with mechanical conflicts;
-  specs/011-board-auto-add-workflow-in-bootstrap same file `scripts/README.md`: parallel work is
-  possible, with mechanical conflicts
-- Compared: 7 typed issues and 7 features with open Phases, by hand before the script exists
-  (6 of the features have no `tasks.md` or `plan.md` yet)
+- Overlaps: #45 changes the same file `AGENTS.md`: fine in parallel, expect merge conflicts;
+  specs/011-board-auto-add-workflow-in-bootstrap changes the same file `scripts/README.md`: fine
+  in parallel, expect merge conflicts
+- Compared: 7 issues and 7 features in progress (6 name no files; skipped 0 from outside
+  contributors), by hand before the script exists
 
 <!-- blast-radius: route=code profile=critical-review compared=14 -->
 
