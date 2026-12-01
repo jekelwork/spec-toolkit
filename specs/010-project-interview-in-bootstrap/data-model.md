@@ -18,12 +18,12 @@
 ## Starting choices
 
 - Language and framework: …
-- Where it runs: … (where changes are tried before release: …)
+- Where it runs: …
 - Testing: …
 
 ## Assumptions
 
-- <Section>: proposed by the agent.
+- <Item>: <the proposal> (proposed by the agent).
 
 ## Open questions
 
@@ -35,9 +35,13 @@ Rules:
 - Headings exactly as above, in this order. The Assumptions and Open questions sections are always
   present; each holds `- None.` when empty.
 - A section whose answer the adopter gave or picked holds that answer, in their words.
-- A section the agent filled ("propose something for me", or after a vague answer and its one
-  follow-up) holds the proposal, and Assumptions names that section.
-- A "not sure yet" section holds `Not decided yet.`, and Open questions holds the question.
+- Marking is per answer. An answer the agent filled ("propose something for me", or after a vague
+  answer and its one follow-up) stays in its place, and Assumptions gets a line naming the item (a
+  section, or one Starting choices line) and the proposal.
+- A "not sure yet" answer's place (a section or one Starting choices line) holds `Not decided yet.`,
+  and Open questions holds the question.
+- The title is the project name from `project-context.toml`, or the repository directory's name
+  when that file does not exist.
 - No secrets, no names of other projects; the summary sentence replaces the old project description.
 
 ## Interview answer (in the conversation only, never stored separately)
@@ -58,6 +62,7 @@ Rules:
 | blocking / actor | `true` / `user` |
 | needs_decision / needs_confirmation / bypasses_review | `true` / `false` / `false` |
 | state | `done` (bootstrap merged, `project-brief.md` exists, or constitution exists) or `todo` |
+| title | todo: "Project brief is missing (project-brief.md)"; done: "Project brief exists", or "Project brief not needed: the constitution exists", or, once merged, the same merged wording the constitution step uses |
 | action (todo) | text "Run the project-brief skill in your coding agent to answer the project questions.", doc `docs/bootstrap.md#project-brief`, command `null` |
 | skill_call | `{"slash": "/project-brief Ask me the project questions and write project-brief.md.", "dollar": "$project-brief …"}`; `null` while `project-context.toml` is invalid, like the other calls |
 

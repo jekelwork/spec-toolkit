@@ -79,12 +79,15 @@ specs/010-project-interview-in-bootstrap/
 .agents/skills/bootstrap-guide/SKILL.md        # format version 2, project_brief step
 .agents/skills/bootstrap-guide/references/     # decisions.md, completion.md, bootstrap-review.md
 scripts/bootstrap_steps.py                     # step, detection, skill calls, file sets, version
+scripts/toolkit-export.toml                    # excludes a root project-brief.md
 scripts/bootstrap_start.py                     # no description prompt/flag; brief committed
 scripts/bootstrap.py                           # init without --description
 scripts/bootstrap_check.py                     # plain check lists the brief
-scripts/project_context.py                     # description accepted and ignored
+scripts/project_context.py                     # description accepted, ignored, dropped from the result
+scripts/display_text.py                        # stale description comment
 scripts/test_*.py                              # tests per change (+ test_project_brief_skill.py)
-project-context.example.toml, scripts/README.md, docs/bootstrap.md, README.md, AGENTS.md
+project-context.example.toml, scripts/README.md, docs/bootstrap.md, docs/review-and-approvals.md,
+README.md, AGENTS.md
 evals/bootstrap-guide/                         # profiles, rules, fixtures, new scenarios
 ```
 
@@ -97,14 +100,16 @@ rule test file.
 1. **Interview step and brief** (US1, US2, US3): the `project-brief` skill; the `project_brief`
    step with detection, skill call and stop text; the constitution and roadmap calls read the brief;
    the brief committed by the `pull_request` step but not a merge marker; format version 2 and the
-   guide's references; the docs for these.
+   guide's references (the review and completion texts name the skill); the export exclusion; the
+   docs for these.
 2. **Description removed** (US4): `project_context.py`, `init`, `start`, the example file, the guide's
-   decision rules and the docs.
+   decision rules, the evaluation's flag allowlists and init-flags scenario, and the docs.
 3. **Evaluation scenarios** (FR-020): profiles, rules, fixtures and two scenarios, checked with
    `run.py --check`.
 
 Each Phase leaves the bootstrap working end to end: Phase 1 still accepts a description, Phase 2
-removes it, and Phase 3 adds only evaluation files.
+removes it, and Phase 3 adds only evaluation files. The template is not published between Phase 1
+and Phase 2 (research D14).
 
 ## Complexity Tracking
 

@@ -12,7 +12,8 @@ python3 scripts/agent_setup.py check
 
 ## QS-1: the step and the stop (Phase 1)
 
-1. In a scratch clone with a valid `project-context.toml` and no constitution, run
+1. In a scratch clone with `gh` logged in, the bootstrap branch checked out, a valid
+   `project-context.toml` and no constitution, run
    `python3 scripts/bootstrap.py check --json --report-exit`: `format_version` is 2 and `next_step`
    is `project_brief` with the `/project-brief …` call.
 2. Run `python3 scripts/bootstrap.py start --no-input --report-exit`: it stops at `project_brief`

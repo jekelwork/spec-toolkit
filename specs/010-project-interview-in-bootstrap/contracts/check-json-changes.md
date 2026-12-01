@@ -12,7 +12,7 @@
     from its Starting choices. In your summary, list anything you add that is not in the brief as
     your assumption. Draft a first version.`
   - `roadmap`: `/roadmap-write Read the project name from `project-context.toml`. Draft a first
-    version with one entry from `project-brief.md` and the constitution.`
+    version with one entry from the constitution and `project-brief.md` when it exists.`
   - `dollar` forms are the same with `$`.
 - `next_step` is `project_brief` after `project_context` while neither the brief nor the
   constitution exists.

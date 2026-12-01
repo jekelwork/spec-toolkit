@@ -21,6 +21,16 @@ experience).
 - Q: Does adding the interview step change the machine-readable status's format version? → A: Yes, to 2, because the documented rule raises it when a step is added. The bootstrap guide is updated in the same change to read version 2.
 - Q: What happens when a command still passes `--description`? → A: It stops with one plain line saying the description is no longer used and the project questions replace it; nothing is written. A `description` key already in `project-context.toml` stays valid and is ignored.
 
+### Session 2026-12-01 (review)
+
+Decisions on code-review findings, made by the agent with the maintainer's delegation.
+
+- Q: How is a review finding on the brief fixed, since the brief is part of the bootstrap pull request? → A: The `project-brief` skill also revises an existing brief when asked: it shows the changed brief and writes it only after a yes, like the constitution and roadmap skills. The bootstrap review and the completion summary name it as the way to change the brief.
+- Q: How are assumptions and open questions marked when three answers share the "Starting choices" section? → A: Per answer, not per section. Each Assumptions line names the item and the proposal (for example "Testing: tests for the core logic (proposed by the agent)"), and "Not decided yet." can stand on a single Starting choices line.
+- Q: How many suggested answers does each question offer, given that some coding agents' question tools show at most four choices? → A: Exactly two suggestions, plus "propose something for me" and "not sure yet": four choices, with the adopter's own words always possible.
+- Q: Does question 6 ask one thing or two? → A: One: "Where will it run?" Its suggestions may include where changes are tried first; the constitution skill proposes the try-out place from the answer and marks it as its assumption when the answer does not say.
+- Q: Does the bootstrap pull request preview also show the one-line purpose of each file? → A: No. The line appears once, above the brief, before the adopter's yes; the pull request preview only lists `project-brief.md` with the other files.
+
 ## User Scenarios & Testing *(mandatory)*
 
 ### User Story 1 - Answer a few questions instead of writing a description (Priority: P1)
@@ -70,8 +80,8 @@ the constitution.
 govern the project.
 
 **Independent Test**: After the interview, send the constitution and roadmap skill calls the
-bootstrap shows, unchanged. The drafted constitution names the language, runtime place and testing
-level from the brief; the roadmap's first entries come from the brief's first usable version and
+bootstrap shows, unchanged. The drafted constitution names the language, where it runs and the
+testing level from the brief; the roadmap's first entries come from the brief's first usable version and
 scope.
 
 **Acceptance Scenarios**:
@@ -89,16 +99,15 @@ scope.
 
 ### User Story 3 - The adopter knows what each file is for (Priority: P2)
 
-Before the adopter approves the brief, and again when the bootstrap pull request is reviewed, the
-adopter sees in one line what each file answers: the brief says what is built and why, the
+Before the adopter approves the brief, they see in one line what each file answers: the brief says what is built and why, the
 constitution says how the team works, the roadmap says in what order things are built. The adopter
 never has to decide which file a fact belongs in: the agent sorts it.
 
 **Why this priority**: Clear purpose for each file makes the review faster and keeps later edits
 in the right place, but the bootstrap works without it.
 
-**Independent Test**: Read the brief preview and the bootstrap pull request preview: each shows the
-one-line purpose of the brief, the constitution and the roadmap.
+**Independent Test**: Read the brief preview: it shows the one-line purpose of the brief, the
+constitution and the roadmap. Read the bootstrap pull request preview: it lists the brief.
 
 **Acceptance Scenarios**:
 
@@ -140,7 +149,9 @@ Run the `project_context` step with no description; it does not ask for one.
 - The adopter answers "not sure yet" to every question: the brief is still written, with every
   question listed under Open questions, and the bootstrap continues.
 - `project-brief.md` already exists when the step is reached (written by hand or in an earlier
-  session): the step is done and the interview is not run again.
+  session): the step is done and the interview is not run again. Asked to change an existing
+  brief (for example after a review finding), the `project-brief` skill shows the changed brief and
+  writes it only after a yes.
 - The constitution already exists when this step is first reached (a bootstrap started before this
   feature): the interview is not required and the bootstrap goes on to the next step.
 - A repository bootstrapped before this feature has no brief: it still counts as bootstrapped.
@@ -159,10 +170,10 @@ Run the `project_context` step with no description; it does not ask for one.
   call that runs the new `project-brief` skill, which conducts the interview.
 - **FR-002**: The interview MUST ask seven questions, one at a time, in this order: (1) the problem
   and who has it, (2) what the first usable version does, (3) what is out of scope for now, (4) how
-  success is measured, (5) the language and framework, (6) where it runs and where changes are
-  tried before release, (7) how strict testing is. Together with the unchanged approval-count
-  question this makes eight.
-- **FR-003**: Every question MUST offer two or three suggested answers that fit what the adopter
+  success is measured, (5) the language and framework, (6) where it will run, (7) how strict
+  testing is. Together with the unchanged approval-count
+  question asked earlier, in the `project_context` step, this makes eight.
+- **FR-003**: Every question MUST offer exactly two suggested answers that fit what the adopter
   has said so far, plus "propose something for me" and "not sure yet"; the adopter can also type
   their own answer.
 - **FR-004**: The agent MUST ask at most one follow-up per question, and only when the answer is
@@ -171,8 +182,10 @@ Run the `project_context` step with no description; it does not ask for one.
   summary of the product first, then a section per product question, a "Starting choices" section
   with the team's answers (questions 5–7), an Assumptions section and an Open questions section.
 - **FR-006**: Every answer the agent proposed (chosen through "propose something for me", or filled
-  in after a vague answer) MUST appear under Assumptions; every "not sure yet" answer MUST appear
-  under Open questions. Answers the adopter gave or picked from the suggestions MUST NOT be marked.
+  in after a vague answer) MUST appear under Assumptions as its own line naming the item and the
+  proposal; every "not sure yet" answer MUST appear under Open questions, and its place in the
+  brief says "Not decided yet.". Marking is per answer, including the three Starting choices
+  lines. Answers the adopter gave or picked from the suggestions MUST NOT be marked.
 - **FR-007**: The agent MUST show the full brief and write it only after the adopter's explicit
   yes to that text.
 - **FR-008**: The brief preview MUST start with one line saying what each file answers: the brief,
@@ -187,7 +200,8 @@ Run the `project_context` step with no description; it does not ask for one.
 - **FR-011**: The skill calls MUST NOT read the project description any more; the project name
   still comes from `project-context.toml`.
 - **FR-012**: The bootstrap pull request MUST commit `project-brief.md` together with the other
-  bootstrap files, and its preview MUST list it.
+  bootstrap files, and its preview MUST list it. The bootstrap review and the completion summary
+  MUST name the `project-brief` skill as the way to change the brief.
 - **FR-013**: A repository whose bootstrap pull request merged without a brief MUST still count as
   bootstrapped.
 - **FR-014**: The bootstrap MUST NOT ask for a project description, and `project-context.toml`
@@ -223,8 +237,9 @@ Run the `project_context` step with no description; it does not ask for one.
 
 ### Measurable Outcomes
 
-- **SC-001**: An adopter answers the interview in eight questions or fewer (seven plus the approval
-  count), with at most one follow-up per question.
+- **SC-001**: An adopter answers seven interview questions, with at most one follow-up per
+  question; with the approval count asked earlier, the bootstrap asks eight project questions in
+  all.
 - **SC-002**: With "todo app" as the first answer and suggestions picked for the rest, the drafted
   constitution names a language, a place it runs and a testing level, all taken from the brief.
 - **SC-003**: Every item the agent invented appears under Assumptions or Open questions in the brief,
