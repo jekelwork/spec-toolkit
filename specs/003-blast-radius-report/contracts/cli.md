@@ -34,7 +34,9 @@ python3 scripts/blast_radius.py issue-block NUMBER --route ROUTE --files PATH[:N
 - `--route` is required when a route table is set, and must name one of its routes; without a table
   it is not needed (`route=none profile=default`). The same holds for `plan-section`.
 - Builds the report for issue `NUMBER`, with the given files as its citations (a draft of the issue,
-  so the comparison includes it).
+  so the comparison includes it). A `--files` entry that is not exactly one tracked file exits 1
+  and names it, so the block never lists a file the report would ignore. The same holds for
+  `plan-section`.
 - Prints the block; with `--apply`, writes it into the issue body (replacing an existing block) with
   `gh issue edit NUMBER --body-file`.
 - `--in-reach` adds irreversible failures by `name`; path-matched failures are always included.
