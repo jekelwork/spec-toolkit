@@ -412,7 +412,7 @@ class SkillReferenceTest(unittest.TestCase):
             self.assertEqual([], check_no_doc_sentences(path.read_text(), doc_text), path.name)
 
     def test_board_settings_names_only_what_exists(self):
-        # 011 T020: the section names the step, both details keys, the check command and the
+        # the section names the step, both details keys, the check command and the
         # docs anchor; names, commands and anchors are checked by `check_all` above on the
         # whole skill, so here the section must contain them (an extraction that finds nothing
         # would pass) and a made-up one must fail
@@ -427,6 +427,8 @@ class SkillReferenceTest(unittest.TestCase):
         self.assertEqual([], check_anchors(board, doc_anchors(self.doc)))
         self.assertTrue(check_names(board + "`details.made_up`", known_names(self.doc)))
         self.assertTrue(check_anchors(board + "docs/bootstrap.md#made-up", doc_anchors(self.doc)))
+        self.assertTrue(check_commands(board + "`python3 scripts/bootstrap.py made-up`",
+                                       self.options))
 
     def test_skill_uses_each_kind_of_reference(self):
         # an extraction that finds nothing would pass every check above
