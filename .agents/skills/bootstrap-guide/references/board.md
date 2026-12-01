@@ -2,14 +2,25 @@
 
 ## Board settings
 
-When `board_workflows` is `manual`, guide the user through enabling the board's built-in "Pull
-request linked to issue" workflow in the board's Workflows and setting its Status to `In review`
-([why](../../../../docs/bootstrap.md#github-settings)). This is a web setting, so the user does it.
-Never ask the user to change "Auto-add sub-issues to project".
+When `board_workflows` is `manual`, give the user the step's `action.text` once, after the
+GitHub settings are applied, as the only instruction: it names each workflow that is off, and the
+user sets it on the web ([why](../../../../docs/bootstrap.md#github-settings)). `details.workflows`
+and `details.not_listed` show which. "Pull request linked to issue" is asked for only when it is
+`false`; "Auto-add to project" only when it is `false` or named in `details.not_listed`. Never ask
+the user to change "Auto-add sub-issues to project".
 
-When `board_workflows` is `done`, the check has only seen that the workflow is on (the step's title
-says "check that it sets Status to In review (the API cannot read it)"). A new board turns it on with
-Status `In progress`, so `done` does not mean nothing is left to do there: once, in your first
+For auto-add, the text says to edit or enable the existing "Auto-add to project" workflow (never
+create another) with the filter `is:issue is:open`; existing issues are added only when they are
+next updated. Add only this: ask the user to reply when done, then run
+`python3 scripts/bootstrap.py check --json --report-exit` and say so if it is still off or not
+found. If the user skips it, leave it open and carry on. The engine cannot read the workflow's
+repository or filter, so never say they were checked.
+
+Ask for the Status check yourself only on `done`. On `manual` with "Pull request linked to issue"
+on, `action.text` already ends with this reminder; do not repeat it. When `board_workflows` is
+`done`, the check has only seen that the workflows are on (the step's title says "check that the
+first sets Status to In review (the API cannot read it)"). A new board turns the linked workflow on
+with Status `In progress`, so `done` does not mean nothing is left to do there: once, in your first
 message after the GitHub settings are applied, ask the user to open the board's Workflows and check
 that "Pull request linked to issue" sets Status to `In review`. The engine prints it after
 `Done: github_settings: …`, not in the preview: a new board has no `In review` option before the
