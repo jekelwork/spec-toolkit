@@ -30,6 +30,7 @@ Decisions on code-review findings, made by the agent with the maintainer's deleg
 - Q: How many suggested answers does each question offer, given that some coding agents' question tools show at most four choices? → A: Exactly two suggestions, plus "propose something for me" and "not sure yet": four choices, with the adopter's own words always possible.
 - Q: Does question 6 ask one thing or two? → A: One: "Where will it run?" Its suggestions may include where changes are tried first; the constitution skill proposes the try-out place from the answer and marks it as its assumption when the answer does not say.
 - Q: Does the bootstrap pull request preview also show the one-line purpose of each file? → A: No. The line appears once, above the brief, before the adopter's yes; the pull request preview only lists `project-brief.md` with the other files.
+- Q: Does the rule that the brief is written only after the adopter's yes also hold for fixes during the bootstrap review? → A: No. Those fixes follow the review's rules: a fix that does not change what the brief decides is made without asking; a fix that changes an answer is the adopter's choice in the review's one question, and that choice is the yes.
 
 ## User Scenarios & Testing *(mandatory)*
 
@@ -187,7 +188,8 @@ Run the `project_context` step with no description; it does not ask for one.
   brief says "Not decided yet.". Marking is per answer, including the three Starting choices
   lines. Answers the adopter gave or picked from the suggestions MUST NOT be marked.
 - **FR-007**: The agent MUST show the full brief and write it only after the adopter's explicit
-  yes to that text.
+  yes to that text, except for fixes during the bootstrap review, which follow the review's rules
+  (FR-012).
 - **FR-008**: The brief preview MUST start with one line saying what each file answers: the brief,
   what is built and why; the constitution, how the team works; the roadmap, in what order. It
   gives no further sorting rule.
