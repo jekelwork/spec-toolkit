@@ -1,0 +1,120 @@
+# Research: Project interview in bootstrap
+
+Decisions taken under the maintainer's delegation: the simplest option with the best user
+experience.
+
+## D1. A dedicated `project-brief` skill runs the interview
+
+- **Decision**: a new skill, `.agents/skills/project-brief/SKILL.md`. The new step's `skill_call` is
+  `/project-brief Ask me the project questions and write project-brief.md.` (`$project-brief …` in
+  Codex). The bootstrap guide shows it like the constitution and roadmap calls.
+- **Rationale**: the same path works from the guide, from the terminal-only `start` and on its own;
+  the guide stays short (entry 004 just shortened it); the skill can be tested on its own.
+- **Alternatives**: the guide asks the questions itself (one send less, but the terminal path would
+  need its own interview and the guide grows); `start` asks in the terminal (no agent to suggest or
+  propose answers, and a terminal-only adopter needs a coding agent for the constitution anyway).
+
+## D2. The step: `project_brief`
+
+- **Decision**: `Definition("project_brief", True, "user", True, False, False)` between
+  `project_context` and `constitution`. `done` when the bootstrap is merged, when `project-brief.md`
+  exists, or when the constitution exists (a bootstrap that passed that point before this feature);
+  otherwise `todo` with the action text "Run the project-brief skill in your coding agent to answer
+  the project questions." and the doc anchor `docs/bootstrap.md#project-brief`.
+- **Rationale**: same shape as the constitution step, so `start`'s default stop and the guide's
+  user-step handling need no new code path. `needs_decision` is true: the answers are the adopter's.
+
+## D3. The brief is committed but is not a merge marker
+
+- **Decision**: split the file sets in `bootstrap_steps.py`: `MERGE_MARKERS` keeps today's three files
+  (used only to decide whether the bootstrap merged); `BOOTSTRAP_FILES = MERGE_MARKERS +
+  ("project-brief.md",)` is the set the `pull_request` step commits and the working-tree checks use.
+  `CONSTITUTION_FILE` becomes a named constant instead of `BOOTSTRAP_FILES[1]`.
+- **Rationale**: a repository bootstrapped before this feature has no brief on its default branch and
+  must still count as merged (FR-013); the merged eval fixtures stay valid.
+- **Notes**: the `pull_request` step commits only bootstrap files that `git status` shows as
+  changed, so a missing brief is simply not committed (the older flow keeps working); the "deleted
+  bootstrap file" stop fires only for a tracked file git reports as deleted.
+
+## D4. Skill call texts
+
+- **Decision**:
+  - constitution: `Required approvals: {approvals}. Cover each of these principles or sections by
+    name: {sections}. Read the project name from project-context.toml and the project brief from
+    project-brief.md: take the Technology baseline, Dev environment and Quality gate from its
+    Starting choices. In your summary, list anything you add that is not in the brief as your
+    assumption. Draft a first version.`
+  - roadmap: `Read the project name from project-context.toml. Draft a first version with one entry
+    from project-brief.md and the constitution.`
+  - (file names in backticks, as today).
+- **Rationale**: `speckit-constitution` is generated and not edited, so the call carries the
+  instruction; `roadmap-write` already reads the brief and marks what it inferred.
+
+## D5. The brief's format
+
+- **Decision**: see [data-model.md](data-model.md). The adopter's words are kept; a proposed answer
+  stays in its section and its section is named under Assumptions; a "not sure yet" section says
+  "Not decided yet." and the question goes under Open questions.
+- **Rationale**: one place to look for what was invented, no duplicated text.
+
+## D6. The preview line and no sorting rule
+
+- **Decision**: the skill shows, above the brief, exactly one line: "The brief says what you build
+  and why; the constitution, how you work; the roadmap, in what order." No rule of thumb.
+- **Rationale**: the agent sorts the facts; a rule would be homework for the adopter.
+
+## D7. Terminal-only `start`
+
+- **Decision**: no interview in the terminal. `start` stops at `project_brief` with its action text,
+  as it does at `constitution` (`_stop`, exit 1).
+- **Rationale**: zero new code; the terminal path already needs a coding agent for the next step.
+
+## D8. `project.description` removal
+
+- **Decision**: `project_context.py` requires only `project.name`; `project.description` is in an
+  accepted-and-ignored set (not validated, not used). `init` and `start` keep a hidden
+  `--description` argument only to stop with exit 2 and the line `--description is no longer used:
+  the project questions (the project-brief skill) replace it.` Nothing is written. `init` no longer
+  writes the key; the `project_context` preview drops its line and the prompt.
+- **Rationale**: old files keep validating; a stale script gets a clear message instead of
+  argparse's "unrecognized arguments".
+- **Alternatives**: accept and ignore the flag (silently hides a mistake); plain argparse error
+  (unclear).
+
+## D9. Format version 2
+
+- **Decision**: `FORMAT_VERSION = 2`; the bootstrap guide says it knows format version 2; the docs'
+  "stays `1`" sentences become "stays `2`"; the evaluation's higher-version fixture reports 3 and its
+  rule compares with the engine's version instead of a literal.
+- **Rationale**: the documented rule raises the version when a step is added; guide and engine ship
+  together in the template.
+
+## D10. Plain `check`
+
+- **Decision**: `bootstrap_check.run_check` gets a "Project brief" row after the context row: OK when
+  `project-brief.md` exists or the constitution exists, otherwise a to-do naming the skill.
+- **Rationale**: the plain check and `check --json` agree.
+
+## D11. Evaluation
+
+- **Decision**: add `project-brief` to `EVAL_SKILLS` and `project-brief.md` to the write permissions
+  in `profiles.py`; extend the skill-call regex in `rules.py`; add `files/project-brief.md` to the
+  `context-written-constitution-missing` fixture so the constitution scenario keeps its meaning; add
+  a fixture `context-written-brief-missing` and two scenarios: `project-brief-step` (the guide shows
+  the call) and `project-brief-vague-answer` ("todo app" gets one follow-up with suggestions, then
+  the brief marks the proposals). Checked with `run.py --check`; no paid run (entry 012).
+
+## D12. Docs
+
+- **Decision**: a new `## Project brief` section in `docs/bootstrap.md` before `## Constitution`;
+  every description mention removed; the step tables, example, file lists and version sentences
+  updated; `scripts/README.md`, `README.md`, `AGENTS.md` (project name from `project-context.toml`,
+  what is built from `project-brief.md` when it exists) and `project-context.example.toml` updated.
+
+## D13. The template stays uninitialized
+
+- **Decision**: `project_context.py --bootstrap-state` also reports `initialized` when
+  `project-brief.md` exists, and its CI error message names the brief; `scripts/toolkit-export.toml`
+  excludes a root `project-brief.md` next to `ROADMAP.md`.
+- **Rationale**: the brief is a bootstrap-created file like the constitution; the published template
+  must not carry one (constitution VI).
