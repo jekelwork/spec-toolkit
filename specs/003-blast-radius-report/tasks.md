@@ -94,8 +94,8 @@ new section; `parse_context` still does not read `agents.toml`.
 
 ### Phase 1 wrap-up
 
-- [ ] T016 Run every check of the Toolkit workflow's Repository tools job locally (constitution IV) and `python3 scripts/project_context.py`; run quickstart scenarios 1 and 2 against this repository and record the output for the Phase pull request (depends on T005, T015).
-- [ ] T017 Run `security-auditor` on the Phase 1 diff (untrusted issue text parsing, `project_context.py`); fix Critical and High findings and relay the rest to the user (depends on T016).
+- [x] T016 Run every check of the Toolkit workflow's Repository tools job locally (constitution IV) and `python3 scripts/project_context.py`; run quickstart scenarios 1 and 2 against this repository and record the output for the Phase pull request (depends on T005, T015).
+- [x] T017 Run `security-auditor` on the Phase 1 diff (untrusted issue text parsing, `project_context.py`); fix Critical and High findings and relay the rest to the user (depends on T016).
 
 **Checkpoint**: User Story 1 works on its own: `collisions` is usable from the command line.
 
