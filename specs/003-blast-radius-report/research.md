@@ -23,8 +23,10 @@ best user experience.
   tables with `name`, `outcome` and `paths`). `parse_context` in `scripts/project_context.py`
   checks only the section's structure, and handles it outside the required-sections check (every
   `SCHEMA` key is a required section today). Profile names are checked against `[profiles.*]` in
-  `agent-definitions/agents.toml` by `blast_radius.py` and by the `project_context.py` command-line
-  entry point, never inside `parse_context`. A missing key, or an empty table or list, means "not
+  `agent-definitions/agents.toml` by `blast_radius.py` and by the `project_context.py` command's
+  plain validation mode (the one the Toolkit workflow runs), never inside `parse_context` and never
+  in its `--board-owner-or-skip`, `--required-approvals` or `--bootstrap-state` modes, which the
+  board sync and the ruleset step use. A missing key, or an empty table or list, means "not
   set".
 - **Rationale**: The roadmap entry puts both settings in `project-context.toml`. Making the section
   optional keeps every existing adopter valid (FR-002). `parse_context` is shared with the
@@ -102,10 +104,12 @@ best user experience.
 
 ## R8. Writing the block and the section
 
-- **Decision**: A block is a `## Blast radius` heading line outside code fences, followed later by
-  a provenance comment line `<!-- blast-radius: route=<route> profile=<profile> compared=<n> -->`;
-  the block runs from the heading to that line. Writing replaces the last such pair. A heading with
-  no provenance line after it, or one inside a code fence, is left as it is and the new block is
+- **Decision**: The block is found from its end: take the last provenance comment line
+  `<!-- blast-radius: route=<route> profile=<profile> compared=<n> -->` outside code fences, then
+  the nearest `## Blast radius` heading outside code fences before it; only those two lines bound
+  the block, and writing replaces it. A stray heading earlier in the body, a heading with no
+  provenance line after it, or one inside a code fence is left as it is; when no such pair exists,
+  the new block is
   appended at the end, so no hand-typed or outsider-typed text can make `--apply` delete the rest
   of the body. `plan.md` gets the section before `## Complexity Tracking` when that heading exists,
   otherwise at the end. The issue body is updated with `gh issue edit --body-file`; `--apply` is

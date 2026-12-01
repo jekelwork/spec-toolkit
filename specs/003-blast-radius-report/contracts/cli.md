@@ -42,13 +42,13 @@ python3 scripts/blast_radius.py issue-block NUMBER --route ROUTE --files PATH[:N
 ## `plan-section`
 
 ```text
-python3 scripts/blast_radius.py plan-section FEATURE_DIR --route ROUTE [--files ...]
+python3 scripts/blast_radius.py plan-section FEATURE_DIR --route ROUTE --files PATH[:N[-M]] ...
     [--in-reach NAME ...] [--contract-change] [--apply]
 ```
 
-- Item ID is `FEATURE_DIR`. Without `--files`, the citations are read from `FEATURE_DIR/plan.md`
-  outside any existing Blast radius section (the hook's skill passes `--files`, so the section lists
-  only the files the plan expects to change).
+- Item ID is `FEATURE_DIR`. `--files` is required: the section lists only the files the plan
+  expects to change, which the hook's skill passes (reading the whole plan would invent
+  collisions, R6).
 - Prints the section; with `--apply`, writes it into `FEATURE_DIR/plan.md` before
   `## Complexity Tracking`, or at the end, replacing an existing section.
 

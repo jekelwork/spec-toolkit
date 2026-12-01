@@ -24,7 +24,7 @@ not needed and the report gives `route=none profile=default`.
 | `id` | `#<issue>` for a typed issue; `<feature dir>` (for example `specs/011-board-auto-add-workflow-in-bootstrap`) for a feature with an open Phase; the `--as` value for a draft. |
 | `kind` | `typed-issue`, `feature` or `draft`. |
 | `citations` | list of Citation; may be empty. |
-| `source` | where it was read: issue body, or `tasks.md` / `plan.md` and the ref (branch or `origin/main`). |
+| `source` | where it was read: issue body, or `tasks.md` / `plan.md` and the refs read (every linked branch of an open Phase issue, and `origin/main`). |
 
 A draft with the same `id` as an open item replaces it. Untrusted issue authors are skipped and
 counted.
