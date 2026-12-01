@@ -69,7 +69,7 @@ best user experience.
 
 - **Decision**: For each feature with open Phase issues, read `tasks.md` and `plan.md` from every
   branch linked to one of its open Phase issues (GraphQL `linkedBranches`) through the contents API,
-  and from `origin/main` (`git show`), and take the union of their citations. A feature where none
+  and from `origin/main` (`git show`), and combine their citations. A feature where none
   of these has the files is compared with no citations.
 - **Rationale**: `tasks.md` is generated on the Phase 1 branch and reaches `main` only when the
   Phase merges, so `main` alone would miss the work that is actually in flight. The contents API
@@ -80,11 +80,11 @@ best user experience.
 ## R6. Citation extraction
 
 - **Decision**: Scan text for path-like tokens (inside backticks, links or plain text) and accept
-  `path`, `path:N` and `path:N-M`. A leading `./` is removed first. A token counts only when it is a
-  file that `git ls-files` lists,
-  or a bare basename that matches exactly one listed file. A token without a `/` is always a bare
-  basename, so `README.md` counts only when the repository tracks a single `README.md` (the spec's
-  edge case); `./README.md` names the root file. Any extension or none counts. In issue bodies,
+  `path`, `path:N` and `path:N-M`. A token written with a `/` is a path from the repository root:
+  a leading `./` is removed, and it counts only when `git ls-files` lists it. A token without a `/`
+  is a bare basename and counts only when exactly one listed file has it, so `README.md` is ignored
+  when several exist (the spec's edge case) and `./README.md` names the root file. Any extension or
+  none counts. In issue bodies,
   the whole body is read, so the block's `Files:` line counts. In a `plan.md` that has a
   Blast radius section, only that section's `Files:` line is read; without one, the whole text is
   read. A plan mentions many files it will not change (Technical Context, Constitution Check), and
