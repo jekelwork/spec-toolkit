@@ -8,8 +8,8 @@
 - Irreversible failures: none in reach.
 - Files: `scripts/sync-roadmap-issues.py:380-388`, `scripts/test_sync_roadmap_issues.py`
 - Route: code · profile: implementation
-- Overlaps: #71 nearby lines in `scripts/sync-roadmap-issues.py` (380-388 and 420-431): do one after the other
-- Checked: 9 issues and 2 features in progress (3 name no files; 0 from outside contributors skipped)
+- Overlaps: #71 changes nearby lines in `scripts/sync-roadmap-issues.py` (420-431): do one after the other
+- Compared: 9 issues and 2 features in progress (3 name no files; skipped 0 from outside contributors)
 
 <!-- blast-radius: route=code profile=implementation compared=11 -->
 ```
@@ -33,19 +33,22 @@ provenance comment is the last line of the section.
 
 ## Overlap lines
 
-One line per item pair, tightest class first, then by item ID. The block's and section's
-`Overlaps:` bullet uses the same lines, naming only the other item, joined with `; `, or `none`:
+One line per item pair, tightest class first, then by item ID; the two items are in ID order and
+the ranges follow the same order. The classes print as "change the same lines" (`same-lines`),
+"change nearby lines" (`same-area`) and "change the same file" (`same-file`). The block's and
+section's `Overlaps:` bullet names only the other item and its range (`#71 changes nearby lines
+in ... (420-431)`), joined with `; `, or `none`:
 
 ```text
-#71 and #63 same lines in `scripts/sync-roadmap-issues.py` (380-388 and 385-390): don't work on both at once
-#63 and #90 nearby lines in `scripts/sync-roadmap-issues.py` (380-388 and 420-431): do one after the other
-#63 and specs/011-board-auto-add-workflow-in-bootstrap same file `scripts/README.md`: fine in parallel, expect merge conflicts
+#63 and #71 change the same lines in `scripts/sync-roadmap-issues.py` (380-388 and 385-390): don't work on both at once
+#63 and #90 change nearby lines in `scripts/sync-roadmap-issues.py` (380-388 and 420-431): do one after the other
+#63 and specs/011-board-auto-add-workflow-in-bootstrap change the same file `scripts/README.md`: fine in parallel, expect merge conflicts
 ```
 
 Counts line, always printed:
 
 ```text
-Checked 9 issues and 2 features in progress (3 name no files; 0 from outside contributors skipped).
+Compared 9 issues and 2 features in progress (3 name no files; skipped 0 from outside contributors).
 ```
 
 When nothing could be compared: `Nothing compared: no open issue or feature in progress names a

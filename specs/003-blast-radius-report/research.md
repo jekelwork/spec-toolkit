@@ -80,7 +80,8 @@ best user experience.
 ## R6. Citation extraction
 
 - **Decision**: Scan text for path-like tokens (inside backticks, links or plain text) and accept
-  `path`, `path:N` and `path:N-M`. A token counts only when it is a file that `git ls-files` lists,
+  `path`, `path:N` and `path:N-M`. A leading `./` is removed first. A token counts only when it is a
+  file that `git ls-files` lists,
   or a bare basename that matches exactly one listed file. A token without a `/` is always a bare
   basename, so `README.md` counts only when the repository tracks a single `README.md` (the spec's
   edge case); `./README.md` names the root file. Any extension or none counts. In issue bodies,
