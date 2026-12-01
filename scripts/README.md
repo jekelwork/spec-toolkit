@@ -470,8 +470,14 @@ passes staged files, including `.env.example` files. OpenAI-style detection cove
 legacy, project (`sk-proj-`), and service-account (`sk-svcacct-`) keys, including
 underscores and hyphens in key material. Detects GitHub tokens with the
 prefixes `ghp_`, `gho_`, `ghs_`, `ghu_`, `ghr_` and `github_pat_`. Use
-placeholders in examples or mark deliberate fixtures with `secret-scan:ignore`
-on the same line.
+placeholders in examples or mark deliberate fixtures by adding `secret-scan:ignore`
+after the value, on the same line (a marker before the value does not hide it).
+Client secret assignments are detected in the `client_secret`, `clientSecret`,
+`client-secret` and `CLIENT_SECRET` spellings, with a quoted key as in JSON. A
+reference such as `process.env.CLIENT_SECRET` assigned to such a key is reported
+too; mark it with `secret-scan:ignore` after the value. A JWT is detected even
+when glued to a prefix. A file with a token-like run too long to scan
+is reported without a line number and must be checked by hand.
 
 Run the regression tests (also run by the Repository tools CI job):
 

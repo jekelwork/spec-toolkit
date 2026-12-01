@@ -14,6 +14,7 @@ const openaiKeys = [
   ['service account', `sk-svcacct-${'aB1_-'.repeat(10)}`],
 ]
 let directory
+const RUN_LENGTH = 8_000_000 // two runs this long overflow the regex stack (about 6 million each here)
 
 beforeEach(() => {
   directory = mkdtempSync(join(tmpdir(), 'check-secrets-test-'))
@@ -159,9 +160,24 @@ for (const [name, content] of [
   })
 }
 
-test('documented limit: a JWT glued to 17 or more base64url characters is not reported', () => {
-  const result = scan('jwt-limit.txt', `${'a'.repeat(17)}${jwt}\n`)
-  assert.equal(result.status, 0)
+for (const [name, count] of [
+  ['17', 17],
+  ['200', 200],
+]) {
+  test(`detects a JWT glued to ${name} base64url characters`, () => {
+    const result = scan('jwt-glued.txt', `${'a'.repeat(count)}${jwt}\n`)
+    assert.equal(result.status, 1)
+    assert.ok(result.stderr.includes('jwt-glued.txt:1: looks like a JWT'))
+  })
+}
+
+test('scans a long glued prefix before a real JWT quickly', () => {
+  const start = Date.now()
+  const result = scan('jwt-glued-long.txt', `${'a'.repeat(200000)}${jwt}\n`)
+  const elapsed = Date.now() - start
+  assert.equal(result.status, 1)
+  assert.ok(result.stderr.includes('jwt-glued-long.txt:1: looks like a JWT'))
+  assert.ok(elapsed < 5000, `scan took ${elapsed} ms, expected under 5000 ms`)
 })
 
 test('scans two long JWT-like runs split by a dot quickly and still reports a later token', () => {
@@ -174,4 +190,84 @@ test('scans two long JWT-like runs split by a dot quickly and still reports a la
   assert.equal(result.status, 1)
   assert.ok(result.stderr.includes('jwt-dot-run.txt:2: looks like a GitHub personal token'))
   assert.ok(elapsed < 5000, `scan took ${elapsed} ms, expected under 5000 ms`)
+})
+
+test('an ignore marker before the value on the same line does not hide it', () => {
+  const result = scan(
+    'credentials.txt',
+    `# secret-scan:ignore\nx secret-scan:ignore TOKEN=${githubToken}\n`,
+  )
+  assert.equal(result.status, 1)
+  assert.ok(result.stderr.includes('credentials.txt:2: looks like a GitHub personal token'))
+})
+
+test('a marker after the value hides only the matches before it on the line', () => {
+  const result = scan(
+    'credentials.txt',
+    `A=${githubToken} # secret-scan:ignore B=${githubToken.replace('ghp_', 'gho_')}\n`,
+  )
+  assert.equal(result.status, 1)
+  assert.ok(result.stderr.includes('credentials.txt:1: looks like a GitHub OAuth token'))
+  assert.ok(!result.stderr.includes('GitHub personal token'))
+})
+
+const secretValue = 'a'.repeat(24)
+for (const [name, content] of [
+  ['camelCase', `clientSecret: "${secretValue}"`],
+  ['PascalCase', `ClientSecret = ${secretValue}`],
+  ['kebab-case', `client-secret: ${secretValue}`],
+  ['mixed Client_Secret', `Client_Secret=${secretValue}`],
+  ['upper kebab', `CLIENT-SECRET=${secretValue}`],
+  ['snake_case', `client_secret=${secretValue}`],
+  ['UPPER_SNAKE', `CLIENT_SECRET=${secretValue}`],
+  ['JSON snake_case key', `{"client_secret": "${secretValue}"}`],
+  ['JSON PascalCase key', `{"ClientSecret": "${secretValue}"}`],
+  ['single-quoted key', `{'clientSecret': '${secretValue}'}`],
+]) {
+  test(`rejects a client secret assignment: ${name}`, () => {
+    const result = scan('config.txt', `${content}\n`)
+    assert.equal(result.status, 1)
+    assert.ok(result.stderr.includes('config.txt:1: looks like a client secret assignment'))
+  })
+}
+
+test('rejects a hard-coded fallback after a process.env reference', () => {
+  const fallback = ['clientSecret: process.env', 'CLIENT_SECRET'].join('.')
+  const result = scan('config.js', `${fallback} || '${secretValue}',\n`)
+  assert.equal(result.status, 1)
+  assert.ok(result.stderr.includes('config.js:1: looks like a client secret assignment'))
+})
+
+test('allows a process.env reference marked with the ignore marker', () => {
+  const result = scan(
+    'config.js',
+    'clientSecret: process.env.OAUTH_CLIENT_SECRET # secret-scan:ignore\n',
+  )
+  assert.equal(result.status, 0)
+  assert.equal(result.stderr, '')
+})
+
+test('detects a JWT whose header is {"alg":"HS256"}', () => {
+  const result = scan(
+    'jwt-hs256.txt',
+    `eyJhbGciOiJIUzI1NiJ9.eyJ${'b'.repeat(20)}.${'c'.repeat(20)}\n`,
+  )
+  assert.equal(result.status, 1)
+  assert.ok(result.stderr.includes('jwt-hs256.txt:1: looks like a JWT'))
+})
+
+test('reports a file with a too-long token-like run and still scans the next file', () => {
+  const long = join(directory, 'long.txt')
+  const other = join(directory, 'other.txt')
+  writeFileSync(long, `eyJ${'a'.repeat(RUN_LENGTH)}.eyJ${'b'.repeat(RUN_LENGTH)}.c\n`)
+  writeFileSync(other, `TOKEN=${githubToken}\n`)
+  const result = spawnSync(process.execPath, [scanner, long, other], { encoding: 'utf8' })
+  assert.ifError(result.error)
+  assert.equal(result.status, 1)
+  assert.ok(
+    result.stderr.includes(`✖ ${long}: has a token-like run too long to scan; check it by hand`),
+  )
+  assert.ok(result.stderr.includes('other.txt:1: looks like a GitHub personal token'))
+  assert.ok(result.stderr.includes('Refusing to commit'))
+  assert.ok(!result.stderr.includes('RangeError'))
 })
