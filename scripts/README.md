@@ -184,6 +184,13 @@ python3 -m unittest scripts.test_project_context
 The description is one line of at most 350 characters (GitHub's repository description
 limit), because the bootstrap guide passes it unchanged to skills.
 
+An optional `[blast_radius]` section sets `routes` (a route name such as `docs` or `code`, each
+mapped to a profile of `agent-definitions/agents.toml`) and up to five `irreversible_failures`
+(each with a `name`, a one-line `outcome` and a list of `paths`); the example file shows both.
+Leaving it out is valid. Plain `python3 scripts/project_context.py` also checks that every route's
+profile exists in `agents.toml` (`--root` picks the repository); the `--board-owner-or-skip`,
+`--required-approvals` and `--bootstrap-state` modes never read `agents.toml`.
+
 Update the project name and description when reusing the agent instructions, and
 set the GitHub Projects owner and number to the intended board. The
 [`project-context.example.toml`](../project-context.example.toml) file provides

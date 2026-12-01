@@ -1,0 +1,362 @@
+import base64
+import json
+from pathlib import Path
+import subprocess
+import tempfile
+import unittest
+from unittest.mock import patch
+
+import blast_radius
+from blast_radius import Citation
+import fake_github
+from fake_github import API, FakeGitHub
+import roadmap_issues
+
+
+def make_repo(files):
+    """A temporary Git repository tracking `files` (path -> text); returns its Path."""
+    directory = tempfile.TemporaryDirectory()
+    root = Path(directory.name)
+    git(root, "init", "-q", "-b", "main")
+    for name, text in files.items():
+        path = root / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+    git(root, "add", "-A")
+    return root, directory
+
+
+def git(root, *args):
+    subprocess.run(["git", "-C", str(root), "-c", "user.name=t", "-c", "user.email=t@example.com",
+                    "-c", "commit.gpgsign=false", *args], check=True, capture_output=True)
+
+
+def gh_json(fake, *args):
+    return json.loads(fake(*args, check=False).stdout)
+
+
+class FakeGitHubReadsTest(unittest.TestCase):
+    """The reads blast_radius.py makes, as the fake answers them."""
+
+    def test_open_listing_includes_pull_requests_and_skips_closed_issues(self):
+        fake = FakeGitHub()
+        fake.add_issue(1, "open issue")
+        fake.add_issue(2, "closed issue", state="closed")
+        fake.add_pull_request(3, "a pull request")
+        result = fake("api", "--paginate", f"{API}/issues?state=open&per_page=100")
+        numbers = [item["number"] for item in json.loads(result.stdout)]
+        self.assertEqual(numbers, [1, 3])
+
+    def test_open_listing_is_paginated(self):
+        fake = FakeGitHub()
+        fake.page_size = 2
+        for number in range(1, 6):
+            fake.add_issue(number, "body")
+        result = fake("api", "--paginate", "--jq", ".[].number",
+                      f"{API}/issues?state=open&per_page=100")
+        self.assertEqual(result.stdout.split(), ["1", "2", "3", "4", "5"])
+
+    def test_linked_branches_of_an_issue(self):
+        fake = FakeGitHub()
+        fake.add_issue(7, "phase")
+        fake.linked_branches[7] = ["7-phase-1-x", "7-phase-1-y"]
+        query = "query($owner: String!, $name: String!, $number: Int!) { linkedBranches }"
+        data = gh_json(fake, "api", "graphql", "-f", f"query={query}", "-f", "owner=o",
+                       "-f", "name=r", "-F", "number=7")
+        nodes = data["data"]["repository"]["issue"]["linkedBranches"]["nodes"]
+        self.assertEqual([node["ref"]["name"] for node in nodes], ["7-phase-1-x", "7-phase-1-y"])
+
+    def test_linked_branches_default_to_none(self):
+        fake = FakeGitHub()
+        fake.add_issue(7, "phase")
+        query = "query($owner: String!, $name: String!, $number: Int!) { linkedBranches }"
+        data = gh_json(fake, "api", "graphql", "-f", f"query={query}", "-f", "owner=o",
+                       "-f", "name=r", "-F", "number=7")
+        self.assertEqual(data["data"]["repository"]["issue"]["linkedBranches"]["nodes"], [])
+
+    def test_contents_api_returns_base64_content(self):
+        fake = FakeGitHub()
+        fake.files[("topic", "specs/x/tasks.md")] = "- [ ] T001 `a.py`\n"
+        data = gh_json(fake, "api", f"{API}/contents/specs/x/tasks.md?ref=topic")
+        self.assertEqual(data["encoding"], "base64")
+        self.assertEqual(base64.b64decode(data["content"]).decode(), "- [ ] T001 `a.py`\n")
+
+    def test_contents_api_answers_404_for_a_missing_file(self):
+        fake = FakeGitHub()
+        result = fake("api", f"{API}/contents/specs/x/tasks.md?ref=topic", check=False)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("404", result.stderr)
+
+    def test_unauthenticated_switch_fails_every_read(self):
+        fake = FakeGitHub()
+        fake.add_issue(1, "body")
+        fake.unauthenticated = True
+        for args in (
+            ("api", "--paginate", f"{API}/issues?state=open&per_page=100"),
+            ("api", f"{API}/contents/a.md?ref=topic"),
+            ("api", "graphql", "-f", "query=query { linkedBranches }", "-F", "number=1"),
+        ):
+            result = fake(*args, check=False)
+            self.assertNotEqual(result.returncode, 0, args)
+            self.assertIn("gh auth login", result.stderr)
+
+
+class CitationTest(unittest.TestCase):
+    def setUp(self):
+        root, self.directory = make_repo({
+            "scripts/tool.py": "",
+            "docs/README.md": "",
+            "scripts/README.md": "",
+            "config/settings.json": "",
+            "LICENSE": "",
+            "Makefile": "",
+        })
+        self.addCleanup(self.directory.cleanup)
+        self.tracked = blast_radius.tracked_files(root)
+
+    def cite(self, text):
+        return blast_radius.extract_citations(text, self.tracked)
+
+    def test_tracked_files_come_from_git(self):
+        self.assertIn("scripts/tool.py", self.tracked)
+        self.assertNotIn("scripts/other.py", self.tracked)
+
+    def test_path_forms_in_backticks_links_and_plain_text(self):
+        self.assertEqual(self.cite("Change `scripts/tool.py`."), [Citation("scripts/tool.py", None, None)])
+        self.assertEqual(self.cite("See [the tool](scripts/tool.py:10)"),
+                         [Citation("scripts/tool.py", 10, 10)])
+        self.assertEqual(self.cite("edit scripts/tool.py:10-20, then"),
+                         [Citation("scripts/tool.py", 10, 20)])
+
+    def test_a_single_line_has_equal_start_and_end(self):
+        [citation] = self.cite("scripts/tool.py:7")
+        self.assertEqual((citation.start, citation.end), (7, 7))
+
+    def test_a_range_wider_than_forty_lines_is_a_whole_file_citation(self):
+        self.assertEqual(self.cite("scripts/tool.py:1-40"), [Citation("scripts/tool.py", 1, 40)])
+        self.assertEqual(self.cite("scripts/tool.py:1-41"), [Citation("scripts/tool.py", None, None)])
+
+    def test_bare_basename_counts_only_when_one_tracked_file_has_it(self):
+        self.assertEqual(self.cite("fix tool.py"), [Citation("scripts/tool.py", None, None)])
+        self.assertEqual(self.cite("update README.md"), [])
+
+    def test_untracked_path_typo_and_url_are_ignored(self):
+        self.assertEqual(self.cite("scripts/other.py scripts/tol.py"), [])
+        self.assertEqual(self.cite("https://example.com/scripts/tool.py"), [])
+
+    def test_any_extension_or_none_counts(self):
+        paths = [citation.path for citation in self.cite("`config/settings.json` and LICENSE, Makefile")]
+        self.assertEqual(sorted(paths), ["LICENSE", "Makefile", "config/settings.json"])
+
+    def test_the_same_citation_is_listed_once(self):
+        self.assertEqual(len(self.cite("scripts/tool.py:3 and again scripts/tool.py:3")), 1)
+
+    def test_plan_with_a_blast_radius_section_reads_only_its_files_line(self):
+        plan = (
+            "## Technical Context\n\nUses `scripts/tool.py:1-5`.\n\n"
+            "## Blast radius\n\n- Route: code\n"
+            "- Files: `config/settings.json`,\n  `LICENSE`\n- Overlaps: none `Makefile`\n\n"
+            "## Complexity Tracking\n\n`docs/README.md`\n"
+        )
+        paths = [c.path for c in blast_radius.plan_citations(plan, self.tracked)]
+        self.assertEqual(sorted(paths), ["LICENSE", "config/settings.json"])
+
+    def test_plan_without_a_blast_radius_section_is_read_whole(self):
+        plan = "## Technical Context\n\nUses `scripts/tool.py:1-5` and LICENSE.\n"
+        paths = [c.path for c in blast_radius.plan_citations(plan, self.tracked)]
+        self.assertEqual(sorted(paths), ["LICENSE", "scripts/tool.py"])
+
+
+def item(item_id, *citations, kind="typed-issue"):
+    return blast_radius.WorkItem(item_id, kind, list(citations), "test")
+
+
+def lines(path, start, end=None):
+    return Citation(path, start, start if end is None else end)
+
+
+WHOLE = "scripts/a.py"
+
+
+class ClassificationTest(unittest.TestCase):
+    def overlap(self, a, b):
+        return blast_radius.find_overlaps([item("#1", *a), item("#2", *b)])
+
+    def only(self, a, b):
+        [overlap] = self.overlap(a, b)
+        return overlap
+
+    def test_thresholds_are_module_constants(self):
+        self.assertEqual(blast_radius.SAME_AREA_GAP, 60)
+        self.assertEqual(blast_radius.WHOLE_FILE_RANGE, 40)
+
+    def test_intersecting_ranges_are_same_lines(self):
+        self.assertEqual(self.only([lines(WHOLE, 10, 20)], [lines(WHOLE, 20, 30)]).cls, "same-lines")
+        self.assertEqual(self.only([lines(WHOLE, 5)], [lines(WHOLE, 5)]).cls, "same-lines")
+
+    def test_a_gap_of_at_most_60_lines_is_same_area(self):
+        # Lines 11..70 lie between line 10 and line 71: a gap of 60.
+        self.assertEqual(self.only([lines(WHOLE, 10)], [lines(WHOLE, 71)]).cls, "same-area")
+        self.assertEqual(self.only([lines(WHOLE, 71)], [lines(WHOLE, 10)]).cls, "same-area")
+        self.assertEqual(self.only([lines(WHOLE, 10)], [lines(WHOLE, 72)]).cls, "same-file")
+
+    def test_a_whole_file_citation_gives_same_file(self):
+        self.assertEqual(self.only([Citation(WHOLE)], [lines(WHOLE, 5)]).cls, "same-file")
+        self.assertEqual(self.only([Citation(WHOLE)], [Citation(WHOLE)]).cls, "same-file")
+
+    def test_different_files_do_not_overlap(self):
+        self.assertEqual(self.overlap([Citation("a.py")], [Citation("b.py")]), [])
+
+    def test_a_pair_is_reported_once_with_its_tightest_class_and_evidence(self):
+        a = [Citation("x.py"), lines("y.py", 10, 20), lines("z.py", 1, 2)]
+        b = [Citation("x.py"), lines("y.py", 15, 25), lines("z.py", 90, 95)]
+        [overlap] = self.overlap(a, b)
+        self.assertEqual(overlap.items, ("#1", "#2"))
+        self.assertEqual(overlap.cls, "same-lines")
+        self.assertEqual(overlap.path, "y.py")
+        self.assertEqual(overlap.evidence, (lines("y.py", 10, 20), lines("y.py", 15, 25)))
+
+    def test_the_closest_pair_of_citations_in_a_file_decides(self):
+        a = [lines(WHOLE, 10), lines(WHOLE, 500)]
+        b = [lines(WHOLE, 505)]
+        overlap = self.only(a, b)
+        self.assertEqual(overlap.cls, "same-area")
+        self.assertEqual(overlap.evidence, (lines(WHOLE, 500), lines(WHOLE, 505)))
+
+    def test_an_item_is_never_paired_with_itself(self):
+        one = item("#1", Citation("a.py"))
+        self.assertEqual(blast_radius.find_overlaps([one, one]), [])
+        self.assertEqual(blast_radius.find_overlaps([one]), [])
+
+    def test_every_pair_of_three_items_is_considered(self):
+        items = [item(f"#{n}", Citation("a.py")) for n in (1, 2, 3)]
+        pairs = [overlap.items for overlap in blast_radius.find_overlaps(items)]
+        self.assertEqual(pairs, [("#1", "#2"), ("#1", "#3"), ("#2", "#3")])
+
+
+FEATURE = "specs/900-example"
+
+
+def phase_body(feature=FEATURE, key="phase-1"):
+    return f"Phase\n\n{roadmap_issues.phase_marker(feature, key)}\n"
+
+
+class ReadItemsTest(unittest.TestCase):
+    def setUp(self):
+        self.root, directory = make_repo({
+            "scripts/a.py": "", "scripts/b.py": "", "scripts/c.py": "", "docs/d.md": "",
+            f"{FEATURE}/plan.md": "main plan: `docs/d.md`\n",
+        })
+        self.addCleanup(directory.cleanup)
+        git(self.root, "commit", "-q", "-m", "init")
+        git(self.root, "update-ref", "refs/remotes/origin/main", "HEAD")
+        self.fake = FakeGitHub()
+        patcher = patch.object(blast_radius, "gh", self.fake)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def read(self):
+        items, counts = blast_radius.read_items(API, self.root)
+        return {item.id: item for item in items}, counts
+
+    def test_typed_issues_are_read_whole_and_spec_issues_are_not(self):
+        for number, title in enumerate(("CHORE:", "CI:", "DOCS:", "FIX:", "REFACTOR:", "TEST:", "SPEC:"), 1):
+            self.fake.add_issue(number, f"touches `scripts/a.py:{number}`", title=f"{title} thing")
+        self.fake.add_issue(8, "not typed `scripts/a.py`", title="Question")
+        items, counts = self.read()
+        self.assertEqual(sorted(items), ["#1", "#2", "#3", "#4", "#5", "#6"])
+        self.assertEqual(items["#4"].kind, "typed-issue")
+        self.assertEqual(items["#4"].citations, [Citation("scripts/a.py", 4, 4)])
+        self.assertEqual((counts.typed_issues, counts.features), (6, 0))
+
+    def test_pull_requests_and_closed_issues_are_dropped(self):
+        self.fake.add_pull_request(1, "FIX: from a pull request", body="`scripts/a.py`")
+        self.fake.add_issue(2, "`scripts/a.py`", title="FIX: closed", state="closed")
+        items, counts = self.read()
+        self.assertEqual(items, {})
+        self.assertEqual(counts.compared, 0)
+
+    def test_a_listing_longer_than_one_page_is_read_in_full(self):
+        self.fake.page_size = 2
+        for number in range(1, 6):
+            self.fake.add_issue(number, "`scripts/a.py`", title="FIX: thing")
+        items, _ = self.read()
+        self.assertEqual(len(items), 5)
+
+    def test_a_feature_comes_from_its_open_phase_issues_and_is_one_item(self):
+        self.fake.add_issue(10, phase_body(key="phase-1"), title="Phase 1: x")
+        self.fake.add_issue(11, phase_body(key="phase-2"), title="Phase 2: y")
+        self.fake.add_issue(12, phase_body(key="phase-3"), title="Phase 3: z", state="closed")
+        self.fake.add_issue(13, phase_body(feature="specs/901-other"), title="Phase 1: o")
+        items, counts = self.read()
+        self.assertEqual(sorted(items), [FEATURE, "specs/901-other"])
+        self.assertEqual(items[FEATURE].kind, "feature")
+        self.assertEqual((counts.typed_issues, counts.features), (0, 2))
+
+    def test_files_are_united_from_every_linked_branch_and_origin_main(self):
+        self.fake.add_issue(10, phase_body(key="phase-1"), title="Phase 1: x")
+        self.fake.add_issue(11, phase_body(key="phase-2"), title="Phase 2: y")
+        self.fake.linked_branches[10] = ["10-phase-1"]
+        self.fake.linked_branches[11] = ["11-phase-2", "11-phase-2-retry"]
+        self.fake.files[("10-phase-1", f"{FEATURE}/tasks.md")] = "- [ ] T001 `scripts/a.py:5-9`\n"
+        self.fake.files[("11-phase-2", f"{FEATURE}/plan.md")] = (
+            "## Blast radius\n\n- Files: `scripts/b.py`\n\n## Other\n`scripts/c.py`\n")
+        self.fake.files[("11-phase-2-retry", f"{FEATURE}/tasks.md")] = "`scripts/a.py:5-9` again\n"
+        items, _ = self.read()
+        self.assertEqual(items[FEATURE].citations, [
+            Citation("scripts/a.py", 5, 9), Citation("scripts/b.py"), Citation("docs/d.md"),
+        ])
+
+    def test_a_branch_name_with_a_slash_is_read(self):
+        self.fake.add_issue(10, phase_body(), title="Phase 1: x")
+        self.fake.linked_branches[10] = ["feature/10-phase-1"]
+        self.fake.files[("feature/10-phase-1", f"{FEATURE}/tasks.md")] = "`scripts/c.py`\n"
+        items, _ = self.read()
+        self.assertIn(Citation("scripts/c.py"), items[FEATURE].citations)
+
+    def test_a_feature_with_no_files_anywhere_has_no_citations(self):
+        self.fake.add_issue(10, phase_body(feature="specs/901-other"), title="Phase 1: o")
+        self.fake.add_issue(11, "no files here", title="FIX: thing")
+        self.fake.add_issue(12, "`scripts/a.py`", title="FIX: other")
+        items, counts = self.read()
+        self.assertEqual(items["specs/901-other"].citations, [])
+        self.assertEqual((counts.compared, counts.without_citations), (3, 2))
+
+    def test_untrusted_authors_are_skipped_and_counted(self):
+        self.fake.add_issue(1, "`scripts/a.py`", title="FIX: outsider",
+                            author="stranger", author_association="NONE")
+        self.fake.add_issue(2, phase_body(), title="Phase 1: planted",
+                            author="stranger", author_association="NONE")
+        self.fake.add_issue(3, "`scripts/a.py`", title="Question",
+                            author="stranger", author_association="NONE")
+        self.fake.add_issue(4, "`scripts/a.py`", title="FIX: bot",
+                            author="helper[bot]", author_association="NONE")
+        items, counts = self.read()
+        self.assertEqual(list(items), ["#4"])
+        self.assertEqual(counts.skipped_untrusted, 2)
+        self.assertEqual(counts.compared, 1)
+
+    def test_nothing_compared_when_no_item_cites_a_file(self):
+        self.fake.add_issue(1, "no files", title="FIX: thing")
+        _, counts = self.read()
+        self.assertTrue(counts.nothing_compared)
+        self.fake.add_issue(2, "`scripts/a.py`", title="FIX: other")
+        _, counts = self.read()
+        self.assertFalse(counts.nothing_compared)
+
+    def test_a_failing_read_raises_instead_of_returning_nothing(self):
+        self.fake.unauthenticated = True
+        with self.assertRaises(blast_radius.ReadError) as raised:
+            blast_radius.read_items(API, self.root)
+        self.assertIn("issues", str(raised.exception))
+
+    def test_a_failing_branch_read_raises(self):
+        self.fake.add_issue(10, phase_body(), title="Phase 1: x")
+        self.fake.linked_branches[10] = ["10-phase-1"]
+        self.fake.fail_on = lambda args: any("/contents/" in arg for arg in args)
+        with self.assertRaises(blast_radius.ReadError):
+            blast_radius.read_items(API, self.root)
+
+
+if __name__ == "__main__":
+    unittest.main()
