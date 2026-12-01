@@ -13,6 +13,12 @@ experience.
   (`.agents/skills/bootstrap-guide/references/bootstrap-review.md`, `docs/bootstrap.md` "One
   bootstrap pull request", `docs/review-and-approvals.md`) add it to the skills that fix findings and
   to the bold sentence; `references/completion.md` names it as the way to change the brief later.
+- **In the bootstrap review**: the brief follows the same rule as the constitution and the roadmap.
+  A fix that does not change what the brief decides (wording, format, marking) is made without
+  asking, as the review exception already allows for those skills. A fix that would change an
+  adopter's answer joins the review's one multi-select question, and the adopter's choice there is
+  the skill's yes. The three review texts change "what the constitution or roadmap decides" to
+  "what the brief, the constitution or the roadmap decides".
 - **Without `project-context.toml`**: the brief's title falls back to the repository directory's
   name.
 - **Rationale**: the same path works from the guide, from the terminal-only `start` and on its own;

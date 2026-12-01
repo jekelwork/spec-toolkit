@@ -62,7 +62,7 @@ Rules:
 | blocking / actor | `true` / `user` |
 | needs_decision / needs_confirmation / bypasses_review | `true` / `false` / `false` |
 | state | `done` (bootstrap merged, `project-brief.md` exists, or constitution exists) or `todo` |
-| title | todo: "Project brief is missing (project-brief.md)"; done: "Project brief exists", or "Project brief not needed: the constitution exists", or, once merged, the same merged wording the constitution step uses |
+| title | todo: "Project brief is missing (project-brief.md)"; done: "Project brief exists", or "Project brief not needed: the constitution exists", or, once merged, "Project brief exists or is not needed (bootstrap is merged)" |
 | action (todo) | text "Run the project-brief skill in your coding agent to answer the project questions.", doc `docs/bootstrap.md#project-brief`, command `null` |
 | skill_call | `{"slash": "/project-brief Ask me the project questions and write project-brief.md.", "dollar": "$project-brief …"}`; `null` while `project-context.toml` is invalid, like the other calls |
 
@@ -75,5 +75,5 @@ Rules:
 
 ## `project-context.toml`
 
-- `[project] name` required; `[project] description` accepted and ignored (not validated, not
-  written by `init`). All other keys unchanged.
+- `[project] name` required; `[project] description` accepted and ignored (not validated, dropped
+  from `parse_context`'s result, not written by `init`). All other keys unchanged.

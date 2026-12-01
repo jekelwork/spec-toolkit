@@ -40,7 +40,10 @@ and accepts the user's own words. In a coding agent with a structured-question t
    [data-model.md](../data-model.md), then **Do you approve this brief? Answer yes to write it.**
 2. Writes `project-brief.md` only after an explicit yes to the text shown. A change request is not a
    yes: revise and show again.
-3. Writes no other file. After writing, says the next step is the constitution.
+3. Writes no other file. After writing a new brief, says the next step is the constitution.
+4. In the bootstrap review, the review's rules stand in for the yes: a fix that does not change
+   what the brief decides is made without asking; a fix that changes an answer is the adopter's
+   choice in the review's one question (research D1).
 
 ## Safety and neutrality
 
