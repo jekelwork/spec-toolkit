@@ -160,6 +160,16 @@ class CitationTest(unittest.TestCase):
     def test_a_leading_dot_slash_is_removed(self):
         self.assertEqual(self.cite("./scripts/tool.py:3"), [Citation("scripts/tool.py", 3, 3)])
 
+    def test_dot_slash_names_a_file_from_the_repository_root(self):
+        root, directory = make_repo({"README.md": "", "docs/README.md": "", "docs/guide.md": ""})
+        self.addCleanup(directory.cleanup)
+        tracked = blast_radius.tracked_files(root)
+        self.assertEqual(blast_radius.extract_citations("see ./README.md", tracked),
+                         [Citation("README.md")])
+        self.assertEqual(blast_radius.extract_citations("see ./guide.md", tracked), [])
+        self.assertEqual(blast_radius.extract_citations("see guide.md", tracked),
+                         [Citation("docs/guide.md")])  # a bare name is unique, so it counts
+
     def test_huge_line_numbers_do_not_crash(self):
         self.assertEqual(self.cite("scripts/tool.py:" + "9" * 5000), [Citation("scripts/tool.py")])
         self.assertEqual(self.cite("scripts/tool.py:1-" + "9" * 5000),
@@ -581,6 +591,27 @@ class CollisionsTest(unittest.TestCase):
         self.issue(1, "`scripts/a.py`")
         _, out, _ = self.collisions("--draft", str(draft), "--as", FEATURE)
         self.assertIn(f"{FEATURE} and #1 same file", out)
+
+    def test_a_draft_that_is_not_utf8_or_not_a_file_exits_1(self):
+        bad = self.root / "bad.md"
+        bad.write_bytes(b"\xff\xfe\x00bad")
+        code, out, err = self.collisions("--draft", str(bad), "--as", "1")
+        self.assertEqual(code, 1)
+        self.assertEqual(err.splitlines(), [f"Error: cannot read draft file {bad}: not UTF-8 text"])
+        self.assertEqual(out, "")
+        folder = self.root / "folder.md"
+        folder.mkdir()
+        code, _, err = self.collisions("--draft", str(folder), "--as", "1")
+        self.assertEqual(code, 1)
+        self.assertEqual(len(err.splitlines()), 1)
+
+    def test_a_draft_that_cannot_be_opened_gives_the_reason(self):
+        draft = self.root / "draft.md"
+        draft.write_text("x", encoding="utf-8")
+        with patch.object(Path, "read_text", side_effect=PermissionError(13, "Permission denied")):
+            code, _, err = self.collisions("--draft", str(draft), "--as", "1")
+        self.assertEqual(code, 1)
+        self.assertEqual(err.splitlines(), [f"Error: cannot read draft file {draft}: Permission denied"])
 
     def test_missing_draft_file_exits_1(self):
         code, out, err = self.collisions("--draft", str(self.root / "nope.md"), "--as", "1")

@@ -64,8 +64,11 @@ def tracked_files(root=ROOT):
 
 
 def resolve_path(token, tracked, basenames):
-    """The tracked file a token names: a path with a `/`, or a name only one tracked file has."""
-    token = token.removeprefix("./")
+    """The tracked file a token names: a path from the root (with a `/` or a leading `./`), or a
+    bare name only one tracked file has."""
+    if token.startswith("./"):
+        token = token[2:]
+        return token if token in tracked else None
     if "/" in token:
         return token if token in tracked else None
     if len(basenames.get(token, ())) == 1:
@@ -437,7 +440,12 @@ def collisions(args, root, api):
         path = Path(args.draft)
         if not path.is_file():
             raise UsageError(f"draft file not found: {args.draft}")
-        text = path.read_text(encoding="utf-8")
+        try:
+            text = path.read_text(encoding="utf-8")
+        except UnicodeDecodeError:
+            raise UsageError(f"cannot read draft file {path}: not UTF-8 text") from None
+        except OSError as error:
+            raise UsageError(f"cannot read draft file {path}: {error.strerror or error}") from None
         draft = WorkItem(draft_id, "draft", plan_citations(text, tracked), "draft file")
     check_configuration(root)
     items, counts = read_items(api or repository_api(), root, tracked)

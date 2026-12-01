@@ -82,9 +82,8 @@ best user experience.
 - **Decision**: Scan text for path-like tokens (inside backticks, links or plain text) and accept
   `path`, `path:N` and `path:N-M`. A token counts only when it is a file that `git ls-files` lists,
   or a bare basename that matches exactly one listed file. A token without a `/` is always a bare
-basename, so `README.md` counts only when the repository tracks a single `README.md` (the spec's
-edge case). Any extension or none counts. In issue
-  bodies, the whole body is read, so the block's `Files:` line counts. In a `plan.md` that has a
+  basename, so `README.md` counts only when the repository tracks a single `README.md` (the spec's
+  edge case); `./README.md` names the root file. Any extension or none counts. In issue bodies, the whole body is read, so the block's `Files:` line counts. In a `plan.md` that has a
   Blast radius section, only that section's `Files:` line is read; without one, the whole text is
   read. A plan mentions many files it will not change (Technical Context, Constitution Check), and
   reading them all would invent collisions.

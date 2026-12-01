@@ -248,7 +248,8 @@ It reads open issues with `gh` and tracked files with `git`, and changes nothing
 `CHORE:`, `CI:`, `DOCS:`, `FIX:`, `REFACTOR:` and `TEST:` issues and at features with an open
 Phase. A file counts when a text names it, for example `scripts/tool.py`, `scripts/tool.py:10` or
 `scripts/tool.py:10-20`. A name without a folder, such as `tool.py`, counts only when one file in
-the repository has that name. Issues from outside contributors are skipped. Overlaps never block
+the repository has that name; write `./README.md` to name the file in the root when that name is not
+unique. Issues from outside contributors are skipped. Overlaps never block
 anything.
 
 ```bash
