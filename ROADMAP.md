@@ -501,3 +501,214 @@ progress; see [docs/roadmap-format.md](docs/roadmap-format.md) for the format.
   worse. The runs are on demand and paid; check which account is billed before starting. Open
   questions for clarify: whether the baseline is re-recorded after each model or agent update; how
   much of the manual pilot walkthrough the evaluation replaces once the baseline exists.
+
+### 013 — Enforced gates [status: deferred]
+
+- **Description:** Turn the hard rules that today live only as text in `AGENTS.md` and the skills
+  into checks that run: one gate command for tests and checks, a review result tied to the exact
+  commit it reviewed, and coding-agent hooks that block the edits and commands the rules forbid.
+- **Outcome:** "Tests pass", "the review ran on the final diff" and "the user approved this commit"
+  become facts that a script or CI checks, not claims in an agent's report. A pull request whose
+  head moved after its review fails a required check. An agent that tries a forbidden edit or
+  command is stopped by its tool with a message naming the rule. Every hard rule in `AGENTS.md` is
+  mapped to its enforcer, or listed as enforced by text only.
+- **Scope (in):** Phase 1 gate command: a `[gates]` section in `project-context.toml` listing the
+  adopter's check commands, and `scripts/gate.py`, which runs them, prints one verdict line that
+  agents quote unchanged, and fails with its own exit status when a required gate is not configured,
+  so a missing check never reads as a pass; CI, `tdd-implementer`, `code-reviewer` and the
+  `after_implement` hooks call it. Phase 2 review tied to the commit: after a review with no open
+  Critical or Required findings, the main session posts a `code-review` commit status on the
+  reviewed head with `gh`; bootstrap adds it as a required check in the ruleset, and a new push
+  leaves the new head without it, so the re-review rule is enforced. Phase 3 agent hooks:
+  `agent_setup.py sync` generates Claude Code and Codex hooks (PreToolUse and Stop where the tool
+  supports them) that block hand edits to Spec Kit artifacts other than `tasks.md`, edits to paths
+  on the irreversible-failure list without a confirmation, `git commit` and `git push` without the
+  user's approval in the session, adding the human-only labels, and ending an implementation turn
+  without a fresh gate verdict; each block names the rule and how to proceed. Phase 4 rule map: a
+  table from each `AGENTS.md` hard rule to its enforcer (a hook, a CI check, a script, or "text
+  only"), and a test that fails when a hard rule is missing from the table or names an enforcer that
+  does not exist.
+- **Scope (out):** running a coding agent in CI; auto-merge; blocking work on blast-radius
+  collisions (003 keeps them warnings); hooks for agents with no hook mechanism (they keep the text
+  rules, and the map says so); platforms other than GitHub.
+- **Depends on:** 003
+- **Notes:** From the awesome-software-factories review (2026-12-02, #207): addyosmani/factory's
+  `gates.sh` (a verdict quoted word for word, a fail when a gate is not configured),
+  loopgate_harness and Stripe Minions (one gate shared by the agent and CI), Turbo Flow and YYLO
+  (the review verdict as a commit status on the exact commit, failing closed), statewright and
+  Harmonist (hooks that block tool calls outside the current step, with a logged escape hatch), and
+  nicolasmelo1/software-factory (each rule written as prose and as a check, with a test that the
+  check fires). Depends on 003 for the irreversible-failure list that the Phase 3 hooks read. A
+  commit status set from the user's machine is a record, not proof that a review happened, because
+  anyone with write access can set it; it closes the "forgot to re-review" gap, not a deliberate
+  bypass. With 006, the status comes from the bot. Under principle IV, each hook needs a guard test
+  shown failing with the rule removed. Open questions for clarify: the escape hatch for a blocked
+  hook (a logged reason, or the user runs the command themselves); how the commit-approval hook
+  knows the user approved (a word the user types, the tool's own permission prompt, or a Stop-hook
+  check only); whether the `code-review` status is required on every pull request or only on those
+  that change code; which Codex hook events exist in the pinned version; whether the gate's verdict
+  line also goes into the PR body (overlaps with 014's Verification section). Analysis
+  (2026-12-02): The repository's history gives little support for most of this entry. No agent was
+  found claiming tests passed that CI then failed, and every final diff left without a re-review
+  (#33, #42, #44, #144, #145) was skipped on purpose by the maintainer, so a required review status
+  would block deliberate waivers rather than mistakes; bootstrap already turns on last-push
+  approval when an adopter needs approvals. Hand edits to Spec Kit artifacts did happen (#70, #33),
+  but agent hooks would add setup, blocked prompts and different behaviour across Claude Code,
+  Codex and Copilot, while a CI check covers every tool the same way. Deferred; a short table
+  mapping each hard rule to its enforcer, with a reference test, and a CI check on Spec
+  Kit-generated files can be done as typed issues, and the review status can be revisited once 006
+  gives it a bot identity.
+
+### 014 — Independent verification of agent work [status: deferred]
+
+- **Description:** Check an implementer's work with something other than its own report: a verifier
+  that proves each new test fails without the change, a check that every requirement has a test,
+  acceptance scenarios the implementer cannot edit, and an optional reviewer from a different model
+  family.
+- **Outcome:** A Phase PR shows evidence the reviewer does not have to take on trust: for each
+  behaviour change, a test that fails without the change and passes with it; every functional
+  requirement in the Phase's scope cited by at least one test, or listed as uncovered with a reason;
+  the results of the spec's acceptance scenarios; and, where enabled, a second review by another
+  model family. Gaps are reported before the pull request is created.
+- **Scope (in):** Phase 1 traceability: a convention for tagging a test with its requirement (for
+  example an `FR-###` reference in the test name or a comment next to it, chosen in clarify), and
+  `scripts/check_traceability.py`, which reads the Phase's requirements from `spec.md` and
+  `tasks.md` and reports covered, uncovered and unknown IDs; it runs as an `after_implement` hook
+  and as a CI check on Phase branches, warning by default. Phase 2 verifier: a `verifier` sub-agent
+  in `agent-definitions/` that gets the diff and the tests but not the implementer's account,
+  reverts the non-test part of the change in a scratch worktree, confirms the new tests fail,
+  restores the change, confirms they pass through the 013 gate, and rejects when unsure; it runs
+  after `tdd-implementer` and before `code-reviewer`. Phase 3 holdout scenarios: `test-engineer`
+  writes acceptance scenarios from the spec's acceptance criteria into a protected path at the start
+  of the Phase; the 013 hooks and a CI path check keep `tdd-implementer` from writing there; an
+  `after_implement` step runs them and records a pass fraction in the PR. Phase 4 cross-family
+  review: an `agents.toml` setting that runs a second `code-reviewer` pass on a different tool
+  (Claude Code or Codex) than the one that implemented, on the user's machine and subscription,
+  required for routes 003 marks `critical-review` and optional elsewhere. A "Verification" section
+  in the PR body with the commit, the gate verdict, the traceability result, the verifier result and
+  the scenario results, which the PR conventions workflow checks for presence and for a commit that
+  matches the head.
+- **Scope (out):** blocking merges on traceability gaps in the first version; signed or attested
+  evidence; running agents or paid model calls in CI; paid evaluation runs (per the 012 decision);
+  platforms other than GitHub.
+- **Depends on:** 013
+- **Notes:** From the awesome-software-factories review (2026-12-02, #207): addyosmani/factory's
+  cold `factory-verifier` and Pullboard (verify the exact commit), fspec and Cage's `@covers`
+  (links from requirements to tests, and a review that goes stale when the tests change), StrongDM
+  and dark-factory (holdout scenarios the builder cannot see, scored as a satisfaction fraction),
+  and ralphex, Turbo Flow and metaswarm (cross-family review, because a model reviewing its own
+  family's work gives a weak signal). The CRBugBench paper found that the best agent reviewer flags
+  about 72% of bugs in its top five comments, and fewer in code that spans several files, which is
+  why the human review stays. Depends on 013 for the gate command and the path-blocking hooks. The
+  spec template already numbers requirements (`FR-###`, `SC-###`), so traceability needs no Spec
+  Kit change; making test tasks in `tasks.md` name their requirement may need one (see 016). The
+  holdout scenarios are hidden from the implementer only, not from the user. Open questions for
+  clarify: the tag format, and whether it works in every language adopters use; where the holdout
+  scenarios live, and how a hook tells the implementer from `test-engineer`; whether the verifier
+  is a separate agent or a mode of `test-engineer`; when traceability gaps start blocking; the
+  format of the Verification section, shared with 013. Analysis (2026-12-02): Tests that could not
+  fail and requirements shipped without tests did occur (#60, #189, #90, and the tasks
+  `speckit-converge` added in 004 Phase 4), but the red-first rule, `code-reviewer` or
+  `speckit-converge` caught each one, and nothing shows a same-model review missing something found
+  later. Tasks and many tests already cite FR IDs, so traceability needs only a warning-only script
+  that lists requirements no test cites. The verifier repeats the red evidence principle IV already
+  requires, holdout scenarios need 013's hooks, which Copilot lacks, and cross-family review asks
+  adopters for a second tool and subscription with no local evidence that it pays off. Deferred;
+  the traceability script and the tests that cannot fail still listed in #60 go in a typed issue.
+
+### 015 — Work-in-flight visibility [status: deferred]
+
+- **Description:** Show the person who approves the work what is waiting on them and what can start
+  next, with read-only scripts over GitHub and Git, and automate the one-worktree-per-issue setup.
+- **Outcome:** One command lists everything waiting on a human, oldest first, and what is ready to
+  start; stale work is flagged instead of found by accident; starting work on an issue in its own
+  worktree is one command that follows the branch rules, and cleaning up merged worktrees cannot
+  lose uncommitted work.
+- **Scope (in):** Phase 1 attention list: `scripts/attention.py`, or a mode of `roadmap_status.py`
+  (chosen in clarify), read-only, with `--json` output, listing oldest first: open "Open decisions"
+  items, pull requests waiting for review or approval, failing checks on Phase and typed-issue
+  branches, roadmap sync runs that failed or were never applied, Phases In Progress whose branch has
+  had no push for a configurable number of days, and Phases blocked by unfinished prerequisites.
+  Phase 2 ready queue: a mode that lists `planned` entries whose prerequisites are complete and
+  whose Epic has not started, and per feature the unchecked `T###` tasks whose dependencies are done
+  (using 016's dependency annotations when they exist, the Phase order otherwise). Phase 3 worktree
+  commands: `scripts/worktree.py start <issue>` (fetch and pull `main`, `gh issue develop` with the
+  conventional branch name, a sibling worktree, `npm ci` and lefthook install, print the path),
+  `list` (each worktree with its issue, pull request and check state) and `prune` (remove worktrees
+  whose branch is merged, skip those with uncommitted changes, point lefthook back at the main
+  checkout). Phase 4 collision recheck: `worktree.py start` runs the blast-radius collision recheck
+  of entry 003, and an optional "lands after #N" note is added when two open Phases collide.
+  Documentation in `docs/` and a pointer in the "Where to find what" table.
+- **Scope (out):** a UI, dashboard or notifications; changing issue state, assignments or labels
+  (the scripts only read, except that `worktree.py start` creates the branch the existing rules
+  already create); a lease or heartbeat system; each agent session's status on the board (needs
+  hooks and the 006 bot); platforms other than GitHub.
+- **Depends on:** 003
+- **Notes:** From the awesome-software-factories review (2026-12-02, #207): shipmill's `status`
+  (stuck, waits on you, working, idle) and Hub's "Now" tab, Beads' `bd ready` and Taskmaster's
+  next-task command, Sugar and Concord (stale claims), and gtr, Worktrunk and YYLO (worktree
+  creation hooks, cleanup that skips worktrees with uncommitted changes). The maintainer approves
+  every commit, so the human is the bottleneck; this entry shortens the time it takes to find what
+  needs them. The dependency on 003 covers only Phase 4's collision recheck, so Phases 1–3 could
+  start earlier. `worktree.py start` replaces part of the `AGENTS.md` branch rules with a script, so
+  those rules then point to it. Open questions for clarify: a new script or modes of
+  `roadmap_status.py`; how "Open decisions" items are parsed (the comment format in
+  `docs/review-and-approvals.md` is free text today); the default number of days before work counts
+  as stale; whether `worktree.py` belongs in the published template or is maintainer tooling
+  (principle VI); dev-server ports per worktree, which this repository does not need but adopters
+  may. Analysis (2026-12-02): In the repository's first 17 days and 82 merged pull requests nothing
+  on the attention list went wrong: no pull request waited more than 12 hours, no Phase sat stale In
+  Progress, the roadmap sync failed only in two early manual runs, and the one long-open Open
+  decisions comment (#45) was postponed on purpose. GitHub's review requests and board, with
+  `roadmap_status.py`, already show most of what Phases 1 and 2 would list, and parsing the Open
+  decisions comment would impose a fixed format on adopters. The real pain is worktrees: a commit on
+  the wrong branch when sessions shared a checkout, and the hook skip fixed in #131. Deferred; a
+  maintainer-only start and prune helper, left out of the export, goes in a typed issue, and the
+  collision recheck waits for 003's branch-start rechecks (#201).
+
+### 016 — Living system spec and task dependencies [status: deferred]
+
+- **Description:** Keep a current description of what the system does, built from merged features,
+  instead of only frozen per-feature specs, and give `tasks.md` machine-readable dependencies and
+  file lists, so ready tasks, parallel work and file collisions can be computed.
+- **Outcome:** A person or agent starting a new feature reads one current system spec instead of
+  every past `specs/NNN` folder; a merged feature updates it in a reviewed pull request; each
+  parallel task in `tasks.md` states its dependencies (an empty list means checked and independent,
+  a missing one fails analysis) and the files it writes, so "one writer per file" and the ready
+  queue are computed, not judged.
+- **Scope (in):** Phase 1 task annotations: `depends:` and `files:` annotations per task in
+  `tasks.md`, written by an `after_tasks` hook or a Spec Kit extension (the tasks template and the
+  `speckit-tasks` skill are generated by Spec Kit); a parser in `scripts/`; a check in the
+  `speckit-analyze` step or in CI that rejects parallel tasks without a dependency list and two
+  parallel tasks that write the same file; the blast-radius collision script (003) reads `files:`.
+  Phase 2 system spec: a `specs/system/` tree of current requirements grouped by capability, each
+  requirement linked to the feature that added or last changed it; after a feature's last Phase
+  merges, a step drafts its added, changed and removed requirements into the tree as a pull request
+  for review; `specify` and `clarify` read the tree for context. Phase 3 drift warning: a check that
+  warns when a pull request changes files a system-spec requirement cites, without updating or
+  acknowledging that requirement.
+- **Scope (out):** replacing Spec Kit or its per-feature folders; editing Spec Kit-generated files
+  by hand; moving tasks into issues (principle III); trackers that keep their data in Git; review
+  for contradictions between specs (a possible later entry); platforms other than GitHub.
+- **Depends on:** none
+- **Notes:** From the awesome-software-factories review (2026-12-02, #207): OpenSpec and Spectra
+  (living specs, with changes written as added, modified and removed requirement blocks and archived
+  into the main spec), cc-sdd (`_Boundary:_` and `_Depends:_` per task, parallel waves), Witek ten
+  Hove's report that a model inferred 1 of 115 real dependencies, so an empty list must mean
+  "checked", and Spexcode (links from specs to code, with an acknowledgement trailer). The two
+  halves can be done separately, and clarify may split them into two entries. Spec Kit may add
+  similar features upstream; check the pinned version and its extension catalog before specifying.
+  Related: #28 (a hook-maintained feature summary) covers per-feature summaries, not the system
+  spec. Open questions for clarify: an annotation syntax that survives Spec Kit regenerating the
+  tasks; whether the system spec is generated or curated, and who reviews it; how adopters with
+  existing `specs/` folders fill it in; whether the drift check reuses 003's citation extraction;
+  whether 015's ready queue waits for this entry's Phase 1. Analysis (2026-12-02): No collision
+  between parallel tasks has happened here; the two incidents of lost work came from a sub-agent's
+  script rewrite and from sessions sharing one checkout, which per-task file lists would not have
+  prevented. Some `[P]` tasks name the same file (001 T085 and T132), but the one-writer-per-file
+  rule covers that and the blast radius collision script already reads `tasks.md` paths, so a
+  warning there is the smallest useful step. A system spec would solve a real but small problem (004
+  recorded its changes to 001's contracts in its own folder) with only five features so far, and
+  Spec Kit is assessing an opt-in "Living" extension (github/spec-kit#4944) while its catalog
+  already lists `archive`, `openspec` and `schedule` extensions. Deferred until upstream settles or
+  the repository has about ten merged features.
