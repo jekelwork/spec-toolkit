@@ -27,7 +27,7 @@ python3 scripts/blast_radius.py collisions [--draft FILE --as ID] [--item ID]
 ## `issue-block`
 
 ```text
-python3 scripts/blast_radius.py issue-block NUMBER --route ROUTE --files PATH[:N[-M]] ...
+python3 scripts/blast_radius.py issue-block NUMBER [--route ROUTE] --files PATH[:N[-M]] ...
     [--in-reach NAME ...] [--contract-change] [--apply]
 ```
 
@@ -49,7 +49,7 @@ python3 scripts/blast_radius.py issue-block NUMBER --route ROUTE --files PATH[:N
 ## `plan-section`
 
 ```text
-python3 scripts/blast_radius.py plan-section FEATURE_DIR --route ROUTE --files PATH[:N[-M]] ...
+python3 scripts/blast_radius.py plan-section FEATURE_DIR [--route ROUTE] --files PATH[:N[-M]] ...
     [--in-reach NAME ...] [--contract-change] [--apply]
 ```
 

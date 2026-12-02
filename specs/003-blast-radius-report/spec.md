@@ -59,8 +59,8 @@
 - Q: For a typed issue that is escalated, what is the plan it needs before its branch
   starts? → A: A `## Plan` section in the issue body: the approach, the files to change, how the
   change is verified, and how a mistake would be noticed or undone; an agent on the
-  `critical-review` profile reviews it, with the result as a comment on the issue, before its
-  branch starts.
+  `critical-review` profile reviews it, with the result (without unfixed security findings) as a
+  comment on the issue, before its branch starts.
 
 ## User Scenarios & Testing *(mandatory)*
 
@@ -262,9 +262,10 @@ Blast radius section in the documented format, without any change to Spec Kit-ge
   escalated: a plan and a review by an agent on the `critical-review` profile before its branch
   starts. For a typed issue, the plan is a `## Plan` section in the issue body giving the approach,
   the files to change, how the change is verified, and how a mistake would be noticed or undone,
-  and the review's result is a comment on the issue; for a roadmap feature the plan is its
-  `plan.md`. For a shared-contract change, the agent first suggests a roadmap entry, as `AGENTS.md`
-  already asks; if the user keeps the typed issue, it gets the `## Plan` section.
+  and the review's result is a comment on the issue, leaving out unfixed security findings, which
+  go to the user; for a roadmap feature the plan is its `plan.md`. For a shared-contract change,
+  the agent first suggests a roadmap entry, as `AGENTS.md` already asks; if the user keeps the
+  typed issue, it gets the `## Plan` section.
 - **FR-014**: The agent writing the block or section MUST choose the route from the route table and
   judge the irreversible failures in reach from the project's list, not from the issue's type
   prefix; when unsure, it MUST escalate to `critical-review`. No separate classifier agent is used.
