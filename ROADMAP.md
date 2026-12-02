@@ -584,10 +584,10 @@ progress; see [docs/roadmap-format.md](docs/roadmap-format.md) for the format.
   `after_implement` step runs them and records a pass fraction in the PR. Phase 4 cross-family
   review: an `agents.toml` setting that runs a second `code-reviewer` pass on a different tool
   (Claude Code or Codex) than the one that implemented, on the user's machine and subscription,
-  required for routes 003 marks `critical-review` and optional elsewhere. A "Verification" section
-  in the PR body with the commit, the gate verdict, the traceability result, the verifier result and
-  the scenario results, which the PR conventions workflow checks for presence and for a commit that
-  matches the head.
+  required for routes 003 marks `critical-review` and optional elsewhere. Across Phases: a
+  "Verification" section in the PR body with the commit, the gate verdict, the traceability result,
+  the verifier result and the scenario results, which the PR conventions workflow checks for
+  presence and for a commit that matches the head.
 - **Scope (out):** blocking merges on traceability gaps in the first version; signed or attested
   evidence; running agents or paid model calls in CI; paid evaluation runs (per the 012 decision);
   platforms other than GitHub.
@@ -614,7 +614,8 @@ progress; see [docs/roadmap-format.md](docs/roadmap-format.md) for the format.
   that lists requirements no test cites. The verifier repeats the red evidence principle IV already
   requires, holdout scenarios need 013's hooks, which Copilot lacks, and cross-family review asks
   adopters for a second tool and subscription with no local evidence that it pays off. Deferred;
-  the traceability script and the tests that cannot fail still listed in #60 go in a typed issue.
+  the traceability script and the tests that cannot fail, listed under "Later" in the closed #60,
+  go in a typed issue.
 
 ### 015 — Work-in-flight visibility [status: deferred]
 
@@ -637,12 +638,12 @@ progress; see [docs/roadmap-format.md](docs/roadmap-format.md) for the format.
   `list` (each worktree with its issue, pull request and check state) and `prune` (remove worktrees
   whose branch is merged, skip those with uncommitted changes, point lefthook back at the main
   checkout). Phase 4 collision recheck: `worktree.py start` runs the blast-radius collision recheck
-  of entry 003, and an optional "lands after #N" note is added when two open Phases collide.
-  Documentation in `docs/` and a pointer in the "Where to find what" table.
+  of entry 003, and prints an optional "lands after #N" suggestion when two open Phases collide.
+  Across Phases: documentation in `docs/` and a pointer in the "Where to find what" table.
 - **Scope (out):** a UI, dashboard or notifications; changing issue state, assignments or labels
-  (the scripts only read, except that `worktree.py start` creates the branch the existing rules
-  already create); a lease or heartbeat system; each agent session's status on the board (needs
-  hooks and the 006 bot); platforms other than GitHub.
+  (the scripts do not change GitHub, except that `worktree.py start` creates the branch the existing
+  rules already create); a lease or heartbeat system; each agent session's status on the board
+  (needs hooks and the 006 bot); platforms other than GitHub.
 - **Depends on:** 003
 - **Notes:** From the awesome-software-factories review (2026-12-02, #207): shipmill's `status`
   (stuck, waits on you, working, idle) and Hub's "Now" tab, Beads' `bd ready` and Taskmaster's
@@ -657,9 +658,9 @@ progress; see [docs/roadmap-format.md](docs/roadmap-format.md) for the format.
   as stale; whether `worktree.py` belongs in the published template or is maintainer tooling
   (principle VI); dev-server ports per worktree, which this repository does not need but adopters
   may. Analysis (2026-12-02): In the repository's first 17 days and 82 merged pull requests nothing
-  on the attention list went wrong: no pull request waited more than 12 hours, no Phase sat stale In
-  Progress, the roadmap sync failed only in two early manual runs, and the one long-open Open
-  decisions comment (#45) was postponed on purpose. GitHub's review requests and board, with
+  on the attention list went wrong: no pull request waited more than about 13 hours, no Phase sat
+  stale In Progress, the roadmap sync failed only in two early manual runs, and the one long-open
+  Open decisions comment (#45) was postponed on purpose. GitHub's review requests and board, with
   `roadmap_status.py`, already show most of what Phases 1 and 2 would list, and parsing the Open
   decisions comment would impose a fixed format on adopters. The real pain is worktrees: a commit on
   the wrong branch when sessions shared a checkout, and the hook skip fixed in #131. Deferred; a
@@ -678,15 +679,14 @@ progress; see [docs/roadmap-format.md](docs/roadmap-format.md) for the format.
   queue are computed, not judged.
 - **Scope (in):** Phase 1 task annotations: `depends:` and `files:` annotations per task in
   `tasks.md`, written by an `after_tasks` hook or a Spec Kit extension (the tasks template and the
-  `speckit-tasks` skill are generated by Spec Kit); a parser in `scripts/`; a check in the
-  `speckit-analyze` step or in CI that rejects parallel tasks without a dependency list and two
-  parallel tasks that write the same file; the blast-radius collision script (003) reads `files:`.
-  Phase 2 system spec: a `specs/system/` tree of current requirements grouped by capability, each
-  requirement linked to the feature that added or last changed it; after a feature's last Phase
-  merges, a step drafts its added, changed and removed requirements into the tree as a pull request
-  for review; `specify` and `clarify` read the tree for context. Phase 3 drift warning: a check that
-  warns when a pull request changes files a system-spec requirement cites, without updating or
-  acknowledging that requirement.
+  `speckit-tasks` skill are generated by Spec Kit); a parser in `scripts/`; an `after_analyze` hook
+  or a CI check that rejects parallel tasks without a dependency list and two parallel tasks that
+  write the same file; the blast-radius collision script (003) reads `files:`. Phase 2 system spec:
+  a `specs/system/` tree of current requirements grouped by capability, each requirement linked to
+  the feature that added or last changed it; after a feature's last Phase merges, a step drafts its
+  added, changed and removed requirements into the tree as a pull request for review; `specify` and
+  `clarify` read the tree for context. Phase 3 drift warning: a check that warns when a pull request
+  changes files a system-spec requirement cites, without updating or acknowledging that requirement.
 - **Scope (out):** replacing Spec Kit or its per-feature folders; editing Spec Kit-generated files
   by hand; moving tasks into issues (principle III); trackers that keep their data in Git; review
   for contradictions between specs (a possible later entry); platforms other than GitHub.
