@@ -302,34 +302,34 @@ class ClassificationTest(unittest.TestCase):
             item("specs/011-x", lines("a.py", 420, 431)), item("#90", lines("a.py", 380, 388))])
         self.assertEqual(
             blast_radius.overlap_line(overlap),
-            "#90 and specs/011-x change nearby lines in `a.py` (380-388 and 420-431): "
+            "#90 and specs/011-x change nearby lines in `./a.py` (380-388 and 420-431): "
             "do one after the other")
         [overlap] = blast_radius.find_overlaps([
             item("#71", lines("a.py", 385, 390)), item("#63", lines("a.py", 380, 388))])
         self.assertEqual(
             blast_radius.overlap_line(overlap),
-            "#63 and #71 change the same lines in `a.py` (380-388 and 385-390): "
+            "#63 and #71 change the same lines in `./a.py` (380-388 and 385-390): "
             "don't work on both at once")
         [overlap] = blast_radius.find_overlaps([item("#9", Citation("a.py")), item("#10", Citation("a.py"))])
         self.assertEqual(
             blast_radius.overlap_line(overlap),
-            "#9 and #10 change the same file `a.py`: fine in parallel, expect merge conflicts")
+            "#9 and #10 change the same file `./a.py`: fine in parallel, expect merge conflicts")
 
     def test_the_single_item_form_names_only_the_other_item(self):
         [overlap] = blast_radius.find_overlaps([
             item("#63", lines("a.py", 380, 388)), item("#71", lines("a.py", 420, 431))])
         self.assertEqual(
             blast_radius.overlap_line(overlap, me="#63"),
-            "#71 changes nearby lines in `a.py` (420-431): do one after the other")
+            "#71 changes nearby lines in `./a.py` (420-431): do one after the other")
         self.assertEqual(
             blast_radius.overlap_line(overlap, me="#71"),
-            "#63 changes nearby lines in `a.py` (380-388): do one after the other")
+            "#63 changes nearby lines in `./a.py` (380-388): do one after the other")
         [overlap] = blast_radius.find_overlaps([item("#1", lines("a.py", 5)), item("#2", lines("a.py", 5))])
         self.assertEqual(blast_radius.overlap_line(overlap, me="#1"),
-                         "#2 changes the same lines in `a.py` (5): don't work on both at once")
+                         "#2 changes the same lines in `./a.py` (5): don't work on both at once")
         [overlap] = blast_radius.find_overlaps([item("#1", Citation("a.py")), item("#2", Citation("a.py"))])
         self.assertEqual(blast_radius.overlap_line(overlap, me="#2"),
-                         "#1 changes the same file `a.py`: fine in parallel, expect merge conflicts")
+                         "#1 changes the same file `./a.py`: fine in parallel, expect merge conflicts")
 
     def test_the_closest_pair_of_citations_in_a_file_decides(self):
         a = [lines(WHOLE, 10), lines(WHOLE, 500)]
@@ -1140,10 +1140,33 @@ class RenderBlockTest(unittest.TestCase):
                                    "fine in parallel, expect merge conflicts")
         self.assertIn("- Overlaps: none", block())
 
+    def test_a_root_file_is_cited_with_a_leading_dot_slash(self):
+        for citation, text in ((Citation("README.md"), "- Files: `./README.md`"),
+                               (Citation("README.md", 3, 9), "- Files: `./README.md:3-9`"),
+                               (Citation("README.md", 4, 4), "- Files: `./README.md:4`"),
+                               (Citation("scripts/a.py", 4, 4), "- Files: `scripts/a.py:4`")):
+            with self.subTest(text=text):
+                report = blast_radius.build_report("#5", [citation], [], 0, config(), route="code")
+                self.assertIn(text, blast_radius.render_block(report))
+
+    def test_a_rendered_root_file_reads_back_as_the_root_file(self):
+        tracked = ["README.md", "scripts/README.md"]
+        for citation in (Citation("README.md"), Citation("README.md", 3, 9)):
+            with self.subTest(citation=citation):
+                report = blast_radius.build_report("#5", [citation], [], 0, config(), route="code")
+                files = next(line for line in blast_radius.render_block(report).splitlines()
+                             if line.startswith("- Files:"))
+                self.assertEqual(blast_radius.extract_citations(files, tracked), [citation])
+
+    def test_an_overlap_line_names_a_root_file_with_a_leading_dot_slash(self):
+        a = blast_radius.WorkItem("#7", "typed-issue", [Citation("README.md")], "")
+        b = blast_radius.WorkItem("#8", "typed-issue", [Citation("README.md")], "")
+        self.assertIn("#8 changes the same file `./README.md`", "\n".join(block(items=[a, b], files=["README.md"])))
+
     def test_a_single_line_file_is_cited_as_one_number(self):
         report = blast_radius.build_report("#5", [Citation("a.py", 7, 7)], [], 0, config(),
                                            route="code")
-        self.assertIn("- Files: `a.py:7`", blast_radius.render_block(report))
+        self.assertIn("- Files: `./a.py:7`", blast_radius.render_block(report))
 
     def test_the_provenance_line_is_the_last_line_and_counts_compared(self):
         items = [blast_radius.WorkItem(f"#{n}", "typed-issue", [], "") for n in range(10, 14)]

@@ -298,7 +298,8 @@ python3 scripts/blast_radius.py issue-block NUMBER [--route ROUTE] --files PATH[
   without one, leave it out.
 - `--files PATH[:N[-M]] ...`: the files the issue expects to change, each exactly one tracked file,
   optionally with lines. An entry that is not one tracked file exits `1` and names it. A range wider
-  than 40 lines is cited as the whole file, and a note on stderr says so.
+  than 40 lines is cited as the whole file, and a note on stderr says so. A file in the root is
+  written as `./NAME`, so the block reads back as the same file.
 - `--in-reach NAME ...`: add irreversible failures from the project's list by name. Failures whose
   paths match the files are always included.
 - `--contract-change`: the work changes a shared contract.

@@ -138,7 +138,7 @@ with each rule removed.
 
 ### Phase 2 wrap-up
 
-- [ ] T028 Run every check of the Toolkit workflow's Repository tools job locally (constitution IV); run quickstart scenarios 3 and 4 on a scratch pilot repository and record each run's input and result for the Phase pull request (depends on T025, T027).
+- [x] T028 Run every check of the Toolkit workflow's Repository tools job locally (constitution IV); run quickstart scenarios 3 and 4 on a scratch pilot repository and record each run's input and result for the Phase pull request (depends on T025, T027).
 - [ ] T029 Run `security-auditor` on the Phase 2 diff (issue-body writes, block bounds); fix Critical and High findings and relay the rest to the user (depends on T028).
 
 **Checkpoint**: User Stories 1 and 2 work independently.

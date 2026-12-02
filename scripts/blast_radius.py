@@ -382,6 +382,12 @@ def in_id_order(overlap):
     return overlap._replace(items=overlap.items[::-1], evidence=overlap.evidence[::-1])
 
 
+def shown(path):
+    """A path as written in a report. A root file gets `./`, because a bare name counts only when
+    exactly one tracked file has it (research R6), so it would not read back to the same file."""
+    return path if "/" in path else f"./{path}"
+
+
 def overlap_line(overlap, me=None):
     """One overlap as a line. With `me`, only the other item is named, with its own range."""
     overlap = in_id_order(overlap)
@@ -392,9 +398,9 @@ def overlap_line(overlap, me=None):
     else:
         who, verb = " and ".join(overlap.items), "change"
         ranges = list(overlap.evidence)
-    place = f"{LABELS[overlap.cls]} `{overlap.path}`"
+    place = f"{LABELS[overlap.cls]} `{shown(overlap.path)}`"
     if overlap.cls != SAME_FILE:
-        place = f"{LABELS[overlap.cls]} in `{overlap.path}` ({' and '.join(map(span, ranges))})"
+        place = f"{LABELS[overlap.cls]} in `{shown(overlap.path)}` ({' and '.join(map(span, ranges))})"
     return f"{who} {verb} {place}: {ADVICE[overlap.cls]}"
 
 
@@ -529,8 +535,8 @@ ESCALATION = ("needs a `## Plan` section in this issue and a `critical-review` r
 
 def cited(citation):
     if citation.start is None:
-        return f"`{citation.path}`"
-    return f"`{citation.path}:{span(citation)}`"
+        return f"`{shown(citation.path)}`"
+    return f"`{shown(citation.path)}:{span(citation)}`"
 
 
 def provenance_line(report):
