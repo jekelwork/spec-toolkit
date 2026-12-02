@@ -709,6 +709,7 @@ DOC_RULES = {
         "work when you send them unchanged",
         "the agent summarizes what the draft decides"),
     ("Guided path with start", "Terminal, `--no-input` and exit codes"): (
+        "(`prerequisites`, the project brief, the constitution, the roadmap, the merge",
         "Reading the repository and GitHub state", "Done: <step>: <result>.",
         "Next step (not done yet)", "To do it, run:", "Next step project_context needs your decisions",
         "To give them, run:", "`--guided`", "Go back to your coding agent",

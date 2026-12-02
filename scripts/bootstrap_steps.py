@@ -177,8 +177,8 @@ def escape_report(report):
     each step's `title`, its action's `text`, every string in its `details` and in its
     `skill_call`, and `default_branch`. Commands (an action's `command`, and the top-level
     `commands`, which `_listed` already keeps to safe entries), documentation links, ids and states
-    are left alone; the format stays version 1 (only unsafe characters, and backslashes, are shown
-    differently). The report `start` reads is not escaped: it escapes where it prints."""
+    are left alone; the format version does not change (only unsafe characters, and backslashes, are
+    shown differently). The report `start` reads is not escaped: it escapes where it prints."""
     escaped = dict(report)
     if isinstance(escaped.get("default_branch"), str):
         escaped["default_branch"] = display_text.printable(escaped["default_branch"])

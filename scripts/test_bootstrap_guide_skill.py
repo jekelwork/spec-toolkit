@@ -40,8 +40,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import bootstrap  # noqa: E402
 import bootstrap_steps  # noqa: E402
 from skill_text_helpers import (  # noqa: E402
-    BOOTSTRAP_GUIDE_REFERENCES, CODE_SPAN, FENCE, LINK, check_links, doc_anchors, section_of,
-    skill_text, squash,
+    BOOTSTRAP_GUIDE_REFERENCES, CODE_SPAN, FENCE, LINK, check_links, doc_anchors, remove_phrase,
+    section_of, skill_text, squash,
 )
 
 SKILL = ROOT / ".agents" / "skills" / "bootstrap-guide" / "SKILL.md"
@@ -482,7 +482,17 @@ def check_brief_in_decisions(text):
         "Show the `project_brief` call unchanged",
         "The interview is not a command",
         "in both modes",
-    ) if phrase not in flat]
+    ) if phrase not in flat] + check_decisions_intro(text)
+
+
+def check_decisions_intro(text):
+    """The opening of decisions.md, which applies to the brief too, names the answers to the
+    project questions as the user's and says not to ask for a reply "done" after a skill call."""
+    intro = squash(text.split("\n## ", 1)[0])
+    return [f"the decisions intro lacks: {phrase}" for phrase in (
+        "the answers to the project questions",
+        'After a skill call, do not ask the user to reply "done"',
+    ) if phrase not in intro]
 
 
 def check_brief_in_review(text):
@@ -529,6 +539,12 @@ class BriefTextsTest(unittest.TestCase):
         for phrase in ("Show the `project_brief` call unchanged", "The interview is not a command",
                        "in both modes"):
             self.assertTrue(check_brief_in_decisions(self.decisions.replace(phrase, "x")), phrase)
+
+    def test_the_decisions_intro_covers_the_brief(self):
+        self.assertEqual([], check_decisions_intro(self.decisions))
+        for phrase in ("the answers to the project questions",
+                       'After a skill call, do not ask the user to reply "done"'):
+            self.assertTrue(check_decisions_intro(remove_phrase(self.decisions, phrase)), phrase)
 
     def test_the_review_names_the_brief(self):
         self.assertEqual([], check_brief_in_review(self.review))

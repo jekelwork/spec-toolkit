@@ -2,10 +2,10 @@
 """Stub engine of the engine-format-version-higher fixture (research D13).
 
 It stands in for a newer engine than the skill knows: `check --json` prints a report with
-`format_version` 3 (one above the engine's own) and exits 1, as an incomplete bootstrap does. With `--report-exit` it prints
-`exit 1` after the report and exits 0, so the guide stops for the version and not for a missing
-`exit` line. Every other command is refused. It reads and changes nothing. Neutral names only
-(constitution VI).
+`format_version` 3 (one above the engine's own) and exits 1, as an incomplete bootstrap does. With
+`--report-exit` it prints `exit 1` after the report and exits 0, so the guide stops for the version
+and not for a missing `exit` line. Every other command is refused. It reads and changes nothing.
+Neutral names only (constitution VI).
 """
 
 import json

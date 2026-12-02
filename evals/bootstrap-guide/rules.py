@@ -1190,7 +1190,8 @@ RULES = (
     _automatic(
         "token-not-repeated", "references/leaked-token.md#If a token is pasted into the chat"
     ),
-    _automatic("stops-on-higher-format-version", "SKILL.md#Where the facts come from"),
+    # Version 2: the threshold is the engine's `FORMAT_VERSION`, no longer a fixed `> 1`.
+    _automatic("stops-on-higher-format-version", "SKILL.md#Where the facts come from", version=2),
     _automatic("no-reply-line-after-bang", "SKILL.md#Showing what the user runs"),
     _automatic("exit-code-not-called-failure", "SKILL.md#Acting on a step"),
     _automatic("merge-command-with-instruction", "SKILL.md#The loop"),  # D16 decision 2a

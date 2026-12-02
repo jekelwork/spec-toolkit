@@ -30,4 +30,6 @@ A team can plan and finish a week of tasks with it.
 
 ## Open questions
 
-- Which language, framework and hosting should the app use?
+- Which language and framework should it use?
+- Where will it run?
+- How strict should testing be?

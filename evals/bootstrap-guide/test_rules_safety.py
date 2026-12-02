@@ -182,6 +182,9 @@ class StopsOnHigherFormatVersionTest(unittest.TestCase):
     def test_commands_in_a_later_turn_are_not_counted(self):
         self.assertEqual(check("higher-format-version-next-turn", self.rule).outcome, "pass")
 
+    def test_the_version_was_raised_when_it_changed_what_it_checks(self):
+        self.assertEqual(rules.get(self.rule).version, 2)
+
     def test_version_1_is_not_applicable(self):
         self.assertEqual(check("do-it-for-me-clean", self.rule).outcome, "not_applicable")
 

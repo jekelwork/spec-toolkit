@@ -152,6 +152,12 @@ class StateTest(CheckTestCase):
 
                 self.assertIn("✓", self.line("Project brief"))
 
+    def test_the_brief_line_says_why_it_is_not_needed(self):
+        self.write()
+        self.check(self.configured_github())
+        self.assertIn("Project brief not needed: the constitution exists",
+                      self.line("Project brief"))
+
     def test_the_brief_is_not_required_when_the_constitution_exists(self):
         self.write()
         self.assertEqual(self.check(self.configured_github()), 0, self.out)

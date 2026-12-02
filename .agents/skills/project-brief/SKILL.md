@@ -31,12 +31,12 @@ Ask one question per message, in the order below:
    light testing for now.
 
 Every question has exactly two suggestions plus **propose something for me** and **not sure yet**:
-four choices in all. Also accept the user's own words. If your coding agent has a structured-question
-tool, use it.
+four choices in all. Also accept the user's own words. If your coding agent has a
+structured-question tool, use it.
 
-**Follow-up.** Ask at most one follow-up per question, only when the answer is too vague to write its
-section (for example "todo app" for question 1), with two suggestions. If it is still vague, propose
-an answer yourself and mark it as an assumption.
+**Follow-up.** Ask at most one follow-up per question, only when the answer is too vague to write
+its section (for example "todo app" for question 1), with two suggestions. If it is still vague,
+propose an answer yourself and mark it as an assumption.
 
 ## Show the brief, then write it
 
@@ -46,11 +46,12 @@ an answer yourself and mark it as an assumption.
 2. Write `project-brief.md` only after an explicit yes to the text you showed. A change request is
    not a yes: revise the brief and show it again.
 3. Write no other file. After writing a new brief, say the next step is the constitution.
-4. If the user stops before the yes, write nothing. When they ask again, start again from question 1.
+4. If the user stops before the yes, write nothing. When they ask again, start again from
+   question 1.
 
-In the bootstrap review, the review's rules stand in for the yes: a fix that does not change what the
-brief decides is made without asking; a fix that changes an answer is the adopter's choice in the
-review's one question.
+In the bootstrap review, the review's rules stand in for the yes: a fix that does not change what
+the brief decides is made without asking; a fix that changes an answer is the adopter's choice in
+the review's one question.
 
 ## The brief
 

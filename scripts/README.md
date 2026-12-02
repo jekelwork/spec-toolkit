@@ -94,8 +94,9 @@ and a rerun syncs again.
 
 The digest binds the confirmation to the preview and the repository state
 it was made from; a change since gives exit 4 and nothing is done. It stops with exit 1 at the
-steps only a person can do (prerequisites, project brief, constitution, roadmap, merge) and prints the action. The `pull_request` step commits `project-context.toml`,
-`project-brief.md`, the constitution and `ROADMAP.md` by name. The
+steps only a person can do (prerequisites, project brief, constitution, roadmap, merge) and prints
+the action. The `pull_request` step commits `project-context.toml`, `project-brief.md`, the
+constitution and `ROADMAP.md` by name. The
 `bootstrap_issue`, `pull_request` and `first_sync` steps also stop when `origin` names another
 repository than the one `gh` uses or is not a GitHub repository; `pull_request` also checks every
 push URL (`git remote get-url --push --all origin`), and `check --json` reports both steps as not

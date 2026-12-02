@@ -60,8 +60,8 @@ You have two ways to stay in control of every command:
   it and reads the result, and you run it in your terminal. (It still runs the read-only checks
   itself.)
 - **Without the agent driving:** run `python3 scripts/bootstrap.py start`. It previews each step and
-  asks for confirmation. The project brief, constitution and roadmap steps still run as skills in your coding agent;
-  `start` stops there and names the skill to run.
+  asks for confirmation. The project brief, constitution and roadmap steps still run as skills in
+  your coding agent; `start` stops there and names the skill to run.
 
 At any time, `python3 scripts/bootstrap.py` prints what is done and what comes next. It changes nothing.
 
@@ -69,8 +69,8 @@ At any time, `python3 scripts/bootstrap.py` prints what is done and what comes n
 
 When bootstrap is complete, your repository has:
 
-- **A project brief, a constitution and a roadmap** that describe what you build, how you work and in
-  what order, written with your agent.
+- **A project brief, a constitution and a roadmap** that describe what you build, how you work and
+  in what order, written with your agent.
 - **A fixed path for every feature:** specify → clarify → plan → tasks → analyze → implement, with
   hooks that agents must run, and a CI check that the spec-and-plan pull request merges before any
   tasks exist.

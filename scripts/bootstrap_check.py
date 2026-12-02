@@ -61,7 +61,7 @@ def check_project_brief(root):
     if (root / PROJECT_BRIEF).is_file():
         return Step(OK, f"Project brief exists ({PROJECT_BRIEF})")
     if (root / CONSTITUTION).is_file():
-        return Step(OK, "Project brief is not needed")
+        return Step(OK, "Project brief not needed: the constitution exists")
     return Step(FAIL, f"Project brief is missing ({PROJECT_BRIEF})",
                 "run the `project-brief` skill to answer the project questions")
 
