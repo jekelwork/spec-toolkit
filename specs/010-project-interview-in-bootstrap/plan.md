@@ -15,6 +15,13 @@ the `--description` flags stop with one plain line). Adding a step raises the `c
 version to 2. The design adds one skill and one step and removes one question; everything else
 reuses the existing step, skill-call and pull-request machinery ([research.md](research.md)).
 
+**Update 2026-12-02 (#203)**: the skill can start from a brief the adopter already has (a path or
+pasted text): it writes the standard brief from it and asks only what the document leaves open
+(research D15–D17). Follow-ups offer the same four choices as the questions, the summary sentence is
+never marked (D18, D19), and the constitution call says how "Where it runs" maps onto the Technology
+baseline and the Dev environment (D20). These changes form a new Phase 4, after the Phases already in
+`tasks.md` (Phase 1 is in PR #206), so the existing Phase numbers and issues stay as they are.
+
 ## Technical Context
 
 **Language/Version**: Python 3.11+, standard library only (constitution, Technology Baseline)
@@ -66,7 +73,7 @@ specs/010-project-interview-in-bootstrap/
 ├── data-model.md
 ├── quickstart.md
 ├── contracts/
-│   ├── project-brief-skill.md     # questions, options, brief format, approval
+│   ├── project-brief-skill.md     # existing document, questions, options, brief format, approval
 │   ├── check-json-changes.md      # new step, skill calls, format version 2
 │   └── cli-changes.md             # init/start without --description, start stop text
 └── tasks.md                       # created on the Phase 1 branch by speckit-tasks
@@ -106,9 +113,24 @@ rule test file.
    decision rules, the evaluation's flag allowlists and init-flags scenario, and the docs.
 3. **Evaluation scenarios** (FR-020): profiles, rules, fixtures and two scenarios, checked with
    `run.py --check`.
+4. **Existing document and wording fixes** (US1 scenarios 4 and 6, FR-004, FR-006, FR-010,
+   FR-023): the `project-brief` skill's start question, document handling, unreadable path, secret
+   rule, follow-up choices and summary rule, with rule and guard tests in
+   `scripts/test_project_brief_skill.py`; the new constitution call text in
+   `scripts/bootstrap_steps.py` with its tests; `docs/bootstrap.md` "Project brief" (an existing
+   document; a root `project-brief.md` is used as it is, and renaming it and giving its path gets
+   the standard format) and the call example. The T008 guard phrases "with two suggestions" and "A
+   token, key or 40-character hexadecimal string in an answer" change to the four choices and the
+   new secret rule, and the Phase 3 `project-brief-vague-answer` scenario (T028) expects the
+   follow-up's four choices. A new evaluation fixture `context-written-brief-from-document` (the
+   Phase 3 `context-written-brief-missing` fixture plus `files/docs/idea.md`) and scenario
+   `project-brief-from-document` (the skill asks the document question, reads the path, asks only
+   the questions the document leaves open and shows the brief in the standard format), checked with
+   `run.py --check` (no paid run). Walk QS-6.
 
 Each Phase leaves the bootstrap working end to end: Phase 1 still accepts a description, Phase 2
-removes it, and Phase 3 adds only evaluation files. The template is not published between Phase 1
+removes it, Phase 3 adds only evaluation files, and Phase 4 changes only the skill, one call text,
+docs and evaluation files. The template is not published between Phase 1
 and Phase 2 (research D14).
 
 ## Complexity Tracking

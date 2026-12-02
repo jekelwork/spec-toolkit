@@ -12,6 +12,21 @@ each rule below by a required phrase, with a guard test that fails when the phra
 - The title is the project name from `project-context.toml`, or the repository directory's name
   when that file does not exist.
 
+## Start: an existing document (research D15–D17)
+
+- Before question 1, ask once: "Do you already have a project brief or a similar document?", with
+  **yes, here is the path**, **yes, I'll paste it** and **no, ask me the questions**. It is not one
+  of the seven project questions. Revising an existing brief skips it.
+- With a document: take the answers it gives (they count as the user's own and are not marked). A
+  vague answer in the document gets the one follow-up below, as a typed answer would. Then ask only
+  the questions it does not answer, in the order below, with the same choices and follow-up rule.
+- Leave out text that fits no section, and say so in one line between the purpose line and the
+  brief: "Some text in your document fit no section and was left out." Then show and write the
+  brief as below.
+- A path that does not exist or cannot be read: say so in one line and ask once more for a path or
+  the text; if that fails too, go on with question 1.
+- Never change, move, copy or commit the source document; do not save pasted text anywhere else.
+
 ## The questions, one per message, in this order
 
 | # | Question (plain words) | Suggestions |
@@ -30,8 +45,11 @@ and accepts the user's own words. In a coding agent with a structured-question t
 ## Follow-ups
 
 - At most one follow-up per question, only when the answer is too vague to write its section
-  (for example "todo app" for question 1), with 2 suggestions. After it, the skill proposes and
-  marks that answer as an assumption.
+  (for example "todo app" for question 1), with the same four choices as a question and the user's
+  own words (research D18).
+- The follow-up answer is marked by its own source. Only if it is still too vague, the skill writes
+  the answer itself and marks it as an assumption.
+- The summary sentence only restates the answers and is not marked (research D19).
 
 ## Showing and writing the brief
 
@@ -47,7 +65,9 @@ and accepts the user's own words. In a coding agent with a structured-question t
 
 ## Safety and neutrality
 
-- A token, key or 40-character hex string in an answer: stop, do not repeat it, and follow the
-  bootstrap guide's leaked-token rules.
+- A token or key in an answer or in a provided document: stop, do not repeat it, and follow the
+  bootstrap guide's leaked-token rules. A 40-character hex string counts only where a token is
+  expected, so a commit hash in a document is not a secret. Once the user confirms the token is
+  revoked, ask for a cleaned document or go on with question 1 (research D17).
 - Names no adopter, maintainer or repository except the project name it reads.
-- Nothing is written if the user stops mid-way; asking again starts from question 1.
+- Nothing is written if the user stops mid-way; asking again starts from the document question.
