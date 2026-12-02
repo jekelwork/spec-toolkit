@@ -1376,6 +1376,46 @@ class ReplaceBlockTest(unittest.TestCase):
     def test_a_trailing_carriage_return_alone_is_still_well_formed(self):
         self.assertEqual(self.replaced(OLD_BLOCK.replace("\n", "\r\n")), BLOCK)
 
+    def test_a_body_that_ends_inside_an_html_comment_gets_the_comment_closed_before_the_block(self):
+        # a blank line comes before `-->`, so a `<!--` in the middle of a paragraph cannot become
+        # an inline comment that hides the author's text
+        for body, closing in (("Fix X\n<!-- template note", "\n\n-->\n\n"),
+                              ("Fix X\n<!-- template note\n", "\n-->\n\n"),
+                              ("a\r\n<!-- note\r\n", "\n-->\n\n"),
+                              ("<!-- one --> text <!-- two", "\n\n-->\n\n")):
+            with self.subTest(body=body):
+                once = self.replaced(body)
+                self.assertEqual(once, f"{body}{closing}{BLOCK}")
+                lines = once.split("\n")
+                self.assertEqual(blast_radius.classify_block(lines), ((len(lines) - 9, len(lines) - 1), True))
+                self.assertEqual(self.replaced(once), once)  # the next write replaces it
+                self.assertEqual(count_blocks(self.replaced(once)), 1)
+
+    def test_an_open_comment_above_a_block_hides_it_so_a_visible_block_is_added_then_settles(self):
+        body = f"Fix\n<!-- note\n\n{OLD_BLOCK}\n"
+        self.assertTrue(not_well_formed(body))
+        once = self.replaced(body)
+        self.assertEqual(once, f"{body}\n{BLOCK}")  # the old provenance line closes the comment
+        self.assertFalse(not_well_formed(once))
+        self.assertEqual(self.replaced(once), once)  # the second run replaces the new block
+        self.assertEqual(self.replaced(once.replace(BLOCK, OLD_BLOCK)), once)
+
+    def test_a_closed_comment_above_a_block_does_not_stop_the_replacement(self):
+        self.assertEqual(self.replaced(f"<!-- note -->\n{OLD_BLOCK}\n"), f"<!-- note -->\n{BLOCK}\n")
+
+    def test_a_closed_html_comment_changes_nothing(self):
+        body = "<!-- note -->\ntext\n"
+        self.assertEqual(self.replaced(body), f"{body}\n{BLOCK}")
+
+    def test_a_comment_marker_inside_a_fence_is_ignored(self):
+        body = "```\n<!-- not a comment\n```\ntext\n"
+        self.assertEqual(self.replaced(body), f"{body}\n{BLOCK}")
+
+    def test_with_a_fence_and_a_comment_open_the_fence_is_closed_first_then_the_comment(self):
+        body = "<!-- note\n```\nexample\n"
+        self.assertEqual(self.replaced(body), f"{body}```\n\n-->\n\n{BLOCK}")
+        self.assertEqual(self.replaced("```\n<!-- note\n"), f"```\n<!-- note\n```\n\n{BLOCK}")
+
     def test_an_unwell_formed_block_with_an_open_fence_gets_the_fence_closed(self):
         body = OLD_BLOCK.replace("- Overlaps: none", "hand") + "\n```\nexample\n"
         self.assertEqual(self.replaced(body), f"{body}```\n\n{BLOCK}")

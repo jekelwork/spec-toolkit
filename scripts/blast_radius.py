@@ -650,9 +650,22 @@ def well_formed(lines, bounds, openings=ISSUE_BLOCK_OPENINGS):
 def classify_block(lines):
     """`(bounds, well_formed)`: the heading and provenance line that bound the block (None when
     there is no such pair) and whether the region between them is one the script may replace.
+    A block under an HTML comment that is still open at its heading is hidden on GitHub, so it is
+    not replaceable either: a visible new block is added, and the next run replaces that one.
     Both `replace_block` and the note of `issue_block` read this, so they cannot disagree."""
     bounds = block_bounds(lines)
-    return bounds, bool(bounds) and well_formed(lines, bounds)
+    replaceable = (bool(bounds) and well_formed(lines, bounds)
+                   and not comment_is_open(lines[:bounds[0]]))
+    return bounds, replaceable
+
+
+def comment_is_open(lines):
+    """Whether the lines end inside an HTML comment: the last `<!--` outside code fences comes
+    after the last `-->` outside code fences. A `<!--` in indented code or a code span counts as
+    open too, which only adds one harmless visible `-->`."""
+    fenced = fenced_lines(lines)
+    text = "\n".join(line for line, inside in zip(lines, fenced) if not inside)
+    return text.rfind("<!--") > text.rfind("-->")
 
 
 def replace_block(body, block):
@@ -675,6 +688,9 @@ def replace_block(body, block):
     marker = fence_state(lines)[1]
     if marker:  # the body ends inside a code fence: close it, so the block is not part of it
         body += ("" if body.endswith("\n") else "\n") + marker + "\n"
+    if comment_is_open(body.split("\n")):  # likewise an open HTML comment, which would hide it
+        # a blank line first, so a `<!--` in the middle of a paragraph is not an inline comment
+        body += ("" if body.endswith("\n") else "\n") + "\n-->\n"
     blank_line = re.search(r"\n\r?\n\Z", body)
     separator = "" if blank_line else "\n" if body.endswith("\n") else "\n\n"
     return f"{body}{separator}{block}"
