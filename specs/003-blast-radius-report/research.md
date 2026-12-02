@@ -59,11 +59,19 @@ best user experience.
   issues are planning, not work in flight). Features with open Phases come from open issues that
   carry the existing `speckit-phase` marker (feature path from `roadmap_issues.phase_marker`). Only
   issues that pass `roadmap_issues.is_trusted_author` are compared (bots, repository insiders and
-  maintainer labels count as in the sync); others are counted as skipped.
-- **Rationale**: Reuses the sync's markers and trust rule; an outsider cannot plant collisions in a
-  public repository.
+  maintainer labels count as in the sync); others are counted as skipped. `issue-block --apply`
+  writes only into an issue whose author is a bot or a repository insider (owner, member or
+  collaborator), whatever labels the issue carries: a maintainer label does not count here,
+  because it does not stop the author from editing the body. Any other issue is not written
+  (exit 1), and the agent files a typed issue owned by the project that links to it, so the block
+  and the `## Plan` section live only in a body that a trusted author controls.
+- **Rationale**: Reuses the sync's markers and trust rule (writes use the stricter author-only
+  rule); an outsider cannot plant collisions in a public repository, and cannot later change the
+  block or the plan of work the project reviewed.
 - **Alternatives considered**: labels (adopters would have to keep them); search API (rate limits,
-  eventual consistency).
+  eventual consistency); writing into an outsider's issue and checking the block again before the
+  branch starts (rejected: the reviewed plan would still sit in a body its author can rewrite); a
+  flag to write anyway (rejected: one more option for a case a linked issue already covers).
 
 ## R5. Where a feature's `tasks.md` and `plan.md` are read
 
@@ -124,9 +132,10 @@ best user experience.
   end of an issue body; in `plan.md` a new section goes before `## Complexity Tracking` when that
   heading exists, otherwise at the end. The issue body is updated with
   `gh issue edit --body-file`; `--apply` is needed to write, and without it the block is printed
-  (the same dry-run convention as `bootstrap.py github`). Writing is read-modify-write: an edit
-  made to the body at the same moment is lost, which is acceptable for a command an agent runs
-  once; the documentation says so.
+  (the same dry-run convention as `bootstrap.py github`). Writing is read-modify-write: the body is
+  read again just before writing, and when it changed nothing is written and the command exits 2,
+  so an edit made in the meantime is not lost. A small window between that read and the write
+  remains; the documentation says so.
 - **Rationale**: Code writes the heading, so a hand-typed heading cannot hide a report (closes the
   kit's third blind spot); the provenance line doubles as the end marker, so no extra marker is
   needed. The well-formed check stops a stray provenance line from stretching the region over the
@@ -137,7 +146,8 @@ best user experience.
   body so the latest version is the only one); accepting any blank or `- ` line in the region
   (rejected: an author's own list between a block and a stray provenance line would be deleted);
   refusing `--apply` when the region is not well formed (rejected: appending loses nothing and
-  needs no manual fix).
+  needs no manual fix); accepting a concurrent edit as lost (rejected: a second read costs one
+  call, and running again is a simple fix).
 
 ## R9. The `after_plan` hook
 
