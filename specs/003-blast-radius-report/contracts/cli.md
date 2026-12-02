@@ -27,7 +27,7 @@ python3 scripts/blast_radius.py collisions [--draft FILE --as ID] [--item ID]
 ## `issue-block`
 
 ```text
-python3 scripts/blast_radius.py issue-block NUMBER --route ROUTE --files PATH[:N[-M]] ...
+python3 scripts/blast_radius.py issue-block NUMBER [--route ROUTE] --files PATH[:N[-M]] ...
     [--in-reach NAME ...] [--contract-change] [--apply]
 ```
 
@@ -39,12 +39,17 @@ python3 scripts/blast_radius.py issue-block NUMBER --route ROUTE --files PATH[:N
   `plan-section`.
 - Prints the block; with `--apply`, writes it into the issue body (replacing an existing block) with
   `gh issue edit NUMBER --body-file`.
+- An existing block that is not well formed (research R8, report-format.md "Line openings") is not
+  replaced: the new block is added at the end and stderr says `The existing Blast radius block in
+  #NUMBER has lines the command did not write, so it was left in place and a new block was added.`
+  (without `--apply`: `... so a new block would be added.`). The exit code stays 0. The same holds
+  for `plan-section`, with "section" for "block" and `FEATURE_DIR/plan.md` for `#NUMBER`.
 - `--in-reach` adds irreversible failures by `name`; path-matched failures are always included.
 
 ## `plan-section`
 
 ```text
-python3 scripts/blast_radius.py plan-section FEATURE_DIR --route ROUTE --files PATH[:N[-M]] ...
+python3 scripts/blast_radius.py plan-section FEATURE_DIR [--route ROUTE] --files PATH[:N[-M]] ...
     [--in-reach NAME ...] [--contract-change] [--apply]
 ```
 

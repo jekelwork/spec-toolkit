@@ -51,6 +51,17 @@
   read as a path from the repository root, while a bare name with no `/` counts only when exactly
   one tracked file has it (decided by the agent under the maintainer's delegation).
 
+### Session 2026-12-02
+
+- Q: When an issue's Blast radius block holds a line the command does not write (a hand edit, or a
+  hidden provenance line pasted lower in the body), what should writing the block again do? → A:
+  Leave that text in place, add a new block and say so; "exactly one block" holds otherwise (#204).
+- Q: For a typed issue that is escalated, what is the plan it needs before its branch
+  starts? → A: A `## Plan` section in the issue body: the approach, the files to change, how the
+  change is verified, and how a mistake would be noticed or undone; an agent on the
+  `critical-review` profile reviews it, with the result (without unfixed security findings) as a
+  comment on the issue, before its branch starts.
+
 ## User Scenarios & Testing *(mandatory)*
 
 ### User Story 1 - See which work in flight cites the same files (Priority: P1)
@@ -97,8 +108,8 @@ The agent that files a typed issue already knows the cause and the files. When i
 issue, a Blast radius block is written into the issue body: the files it expects to change, the
 route and the agent profile for that route, any irreversible failure in reach, and its overlaps with
 other work in flight together with the counts compared. Work that has an irreversible failure in
-reach, or that changes a shared contract, is escalated: it gets a full plan and a review by an agent
-on the `critical-review` profile (such as `code-reviewer`) before its branch starts.
+reach, or that changes a shared contract, is escalated: it gets a plan and a review by an agent on
+the `critical-review` profile (such as `code-reviewer`) before its branch starts.
 
 **Why this priority**: Typed issues have nothing that orders them, so the issue body at creation is
 where the team first sees a collision or a dangerous change.
@@ -115,9 +126,11 @@ of adding a second one.
    reach (or "none in reach"), and the overlaps with the counts compared.
 2. **Given** an irreversible failure is in reach, **When** the block is written, **Then** its first
    line names that failure with its direction and magnitude, the profile is `critical-review`, and
-   it says the work needs a full plan and a `critical-review` review before the branch starts.
+   it says the work needs a `## Plan` section in the issue and a `critical-review` review before
+   the branch starts.
 3. **Given** a block already exists in the issue body, **When** the block is written again, **Then**
-   the old block is replaced and the rest of the body is unchanged.
+   the old block is replaced and the rest of the body is unchanged. If the old block holds a line
+   the command does not write, it is left in place, a new block is added and the command says so.
 4. **Given** any block, **When** it is written, **Then** its heading comes from the command, not
    from hand-typed text, and it ends with a hidden provenance line giving the route, the profile and
    how much was compared.
@@ -193,6 +206,9 @@ Blast radius section in the documented format, without any change to Spec Kit-ge
   configuration check fails with a message that names the route or profile.
 - An item compared with itself (the draft has the same ID as an open item) is never reported as its
   own overlap.
+- A Blast radius block that holds a line the command does not write (a hand edit, or a hidden
+  provenance line pasted lower in the body): writing again leaves that text in place, adds a new
+  block and says so.
 
 ## Requirements *(mandatory)*
 
@@ -236,13 +252,20 @@ Blast radius section in the documented format, without any change to Spec Kit-ge
 - **FR-011**: A command MUST write the Blast radius block into a typed issue's body: the heading
   (written by the command), the files expected to change, the route and its profile, the
   irreversible failures in reach or "none in reach", and the overlaps with the counts compared.
-  Writing it again MUST replace the block and leave the rest of the body unchanged.
+  Writing it again MUST replace the block and leave the rest of the body unchanged; a block that
+  holds a line the command does not write (research R8) MUST be left in place, with a new block
+  added and a note saying so.
 - **FR-012**: When an irreversible failure is in reach, the block and the `plan.md` section MUST name
   it in their first sentence with its direction and magnitude, and MUST set the profile to
   `critical-review`; when none is in reach, they MUST say so in one sentence.
 - **FR-013**: Work with an irreversible failure in reach, or that changes a shared contract, MUST be
-  escalated: a full plan and a review by an agent on the `critical-review` profile before its branch
-  starts.
+  escalated: a plan and a review by an agent on the `critical-review` profile before its branch
+  starts. For a typed issue, the plan is a `## Plan` section in the issue body giving the approach,
+  the files to change, how the change is verified, and how a mistake would be noticed or undone,
+  and the review's result is a comment on the issue, leaving out unfixed security findings, which
+  go to the user; for a roadmap feature the plan is its `plan.md`. For a shared-contract change,
+  the agent first suggests a roadmap entry, as `AGENTS.md` already asks; if the user keeps the
+  typed issue, it gets the `## Plan` section.
 - **FR-014**: The agent writing the block or section MUST choose the route from the route table and
   judge the irreversible failures in reach from the project's list, not from the issue's type
   prefix; when unsure, it MUST escalate to `critical-review`. No separate classifier agent is used.
@@ -295,7 +318,9 @@ Blast radius section in the documented format, without any change to Spec Kit-ge
 - **SC-002**: In 100% of runs, a reader can tell "no overlap" from "nothing compared" from the
   output alone, and sees how many items were compared.
 - **SC-003**: Every typed issue filed through the documented command after this feature ships has
-  exactly one Blast radius block with a provenance line, also after it is written again.
+  exactly one Blast radius block with a provenance line, also after it is written again, unless
+  the block holds a line the command does not write or a provenance line was pasted lower in the
+  body.
 - **SC-004**: No collision blocks a branch, merge or check; every recheck failure is reported as a
   warning with its cause.
 - **SC-005**: The collision report for a repository with 50 open items finishes within 30 seconds.

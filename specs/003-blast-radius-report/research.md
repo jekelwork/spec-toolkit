@@ -86,7 +86,8 @@ best user experience.
   when several exist (the spec's edge case) and `./README.md` names the root file. Any extension or
   none counts. In issue bodies,
   the whole body is read, so the block's `Files:` line counts. In a `plan.md` that has a
-  Blast radius section, only that section's `Files:` line is read; without one, the whole text is
+  Blast radius section, only that section's `Files:` line is read, from the section bounded as in
+  R8 (the last one, when an older section was left in place); without one, the whole text is
   read. A plan mentions many files it will not change (Technical Context, Constitution Check), and
   reading them all would invent collisions.
 - **Rationale**: Closes the kit's blind spot for unlisted extensions and extensionless files without
@@ -110,20 +111,33 @@ best user experience.
 - **Decision**: The block is found from its end: take the last provenance comment line
   `<!-- blast-radius: route=<route> profile=<profile> compared=<n> -->` outside code fences, then
   the nearest `## Blast radius` heading outside code fences before it; only those two lines bound
-  the block, and writing replaces it. A stray heading earlier in the body, a heading with no
-  provenance line after it, or one inside a code fence is left as it is; when no such pair exists,
-  the new block is
-  appended at the end, so no hand-typed or outsider-typed text can make `--apply` delete the rest
-  of the body. `plan.md` gets the section before `## Complexity Tracking` when that heading exists,
-  otherwise at the end. The issue body is updated with `gh issue edit --body-file`; `--apply` is
-  needed to write, and without it the block is printed (the same dry-run convention as
-  `bootstrap.py github`). Writing is read-modify-write: an edit made to the body at the same
-  moment is lost, which is acceptable for a command an agent runs once; the documentation says so.
+  the block. The bounded region counts as the block only when it is well formed: every line
+  between the heading and the provenance line is blank or starts with one of the line openings
+  the script writes (contracts/report-format.md "Line openings"). Writing replaces a well-formed
+  block. A stray heading earlier in the body, a heading with no provenance line after it, or one
+  inside a code fence is left as it is. When no such pair exists, the new block is added where a
+  new block goes. When a pair exists but the region is not well formed (for example a provenance
+  line pasted lower in the body, which a rendered issue hides, or a line added to the block by hand),
+  nothing is replaced: the new block is added where a new block goes and the command says that an existing
+  block was left in place (contracts/cli.md). So no hand-typed or outsider-typed text can make
+  `--apply` delete a line that lacks the shape of the script's own lines. A new block goes at the
+  end of an issue body; in `plan.md` a new section goes before `## Complexity Tracking` when that
+  heading exists, otherwise at the end. The issue body is updated with
+  `gh issue edit --body-file`; `--apply` is needed to write, and without it the block is printed
+  (the same dry-run convention as `bootstrap.py github`). Writing is read-modify-write: an edit
+  made to the body at the same moment is lost, which is acceptable for a command an agent runs
+  once; the documentation says so.
 - **Rationale**: Code writes the heading, so a hand-typed heading cannot hide a report (closes the
   kit's third blind spot); the provenance line doubles as the end marker, so no extra marker is
-  needed.
+  needed. The well-formed check stops a stray provenance line from stretching the region over the
+  author's text; checking the script's own line openings, not just "a `- ` bullet", keeps an
+  author's bullet list safe too. A block with a line the script does not write is then left in
+  place and a fresh one is added, which is noisier but loses nothing.
 - **Alternatives considered**: an issue comment (the kit's approach; the spec puts the block in the
-  body so the latest version is the only one).
+  body so the latest version is the only one); accepting any blank or `- ` line in the region
+  (rejected: an author's own list between a block and a stray provenance line would be deleted);
+  refusing `--apply` when the region is not well formed (rejected: appending loses nothing and
+  needs no manual fix).
 
 ## R9. The `after_plan` hook
 

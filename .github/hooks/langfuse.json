@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "hooks": {
+    "agentStop": [
+      {
+        "type": "command",
+        "bash": "python3 \"$(git rev-parse --show-toplevel)/scripts/langfuse_tracing.py\" copilot-hook",
+        "timeoutSec": 30
+      }
+    ]
+  }
+}
