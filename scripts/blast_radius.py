@@ -14,6 +14,7 @@ import sys
 from typing import NamedTuple
 from urllib.parse import quote
 
+import path_globs
 import project_context
 import roadmap_issues
 
@@ -391,6 +392,143 @@ def counts_line(counts):
     return (f"Compared {counts.typed_issues} issues and {counts.features} features in progress "
             f"({counts.without_citations} name no files; "
             f"skipped {counts.skipped_untrusted} from outside contributors).")
+
+
+# -- the report ---------------------------------------------------------------------------------
+
+DEFAULT_PROFILE = "default"
+ESCALATED_PROFILE = "critical-review"
+
+
+class Failure(NamedTuple):
+    name: str
+    outcome: str
+    paths: list
+
+
+class BlastConfig(NamedTuple):
+    routes: dict  # route name -> profile name; empty: no route table set
+    failures: list  # of Failure; empty: no list set
+
+
+class Report(NamedTuple):
+    item: str
+    files: list  # Citations
+    route: str  # "none" when no route table is set
+    profile: str  # the route's, or `critical-review` when escalated
+    in_reach: list | None  # Failures in reach; None when no list is set
+    contract_change: bool
+    overlaps: list  # overlaps that involve `item`
+    counts: Counts
+
+    @property
+    def escalated(self):
+        return bool(self.in_reach) or self.contract_change
+
+
+def blast_config(context):
+    """The routes and irreversible failures of a parsed `project-context.toml` (both optional)."""
+    section = context.get("blast_radius", {})
+    failures = [Failure(f["name"], f["outcome"], list(f["paths"]))
+                for f in section.get("irreversible_failures", [])]
+    return BlastConfig(dict(section.get("routes", {})), failures)
+
+
+def load_blast_config(root):
+    """The configuration of the repository at `root`; empty when it has no project context."""
+    try:
+        context = project_context.load_context(Path(root) / "project-context.toml")
+    except FileNotFoundError:
+        return BlastConfig({}, [])
+    return blast_config(context)
+
+
+def failures_in_reach(config, files, names):
+    """Failures a cited file matches, plus those named by `names`, in configuration order."""
+    known = {failure.name for failure in config.failures}
+    for name in names:
+        if name not in known:
+            raise UsageError(f"--in-reach {name}: not an irreversible failure in project-context.toml"
+                             if known else
+                             f"--in-reach {name}: project-context.toml sets no irreversible failures")
+    return [failure for failure in config.failures
+            if failure.name in names
+            or any(path_globs.matches(pattern, citation.path)
+                   for pattern in failure.paths for citation in files)]
+
+
+def choose_route(config, route):
+    """The route and its profile; no table means `none` and `default`."""
+    if not config.routes:
+        if route:
+            raise UsageError(f"--route {route}: project-context.toml sets no route table")
+        return "none", DEFAULT_PROFILE
+    if not route:
+        raise UsageError(f"--route is required; choose one of: {', '.join(config.routes)}")
+    if route not in config.routes:
+        raise UsageError(f"--route {route}: not a configured route; choose one of: "
+                         f"{', '.join(config.routes)}")
+    return route, config.routes[route]
+
+
+def build_report(item_id, files, items, counts, config, route=None, in_reach=(),
+                 contract_change=False):
+    """The report for `item_id` with `files` as a draft of it, compared with the open `items`."""
+    route, profile = choose_route(config, route)
+    reach = failures_in_reach(config, files, set(in_reach))
+    if not config.failures:
+        reach = None  # no list set: not the same as none in reach
+    draft = WorkItem(item_id, "draft", list(files), "draft")
+    items = with_draft(items, draft)
+    counts = count_items([item for item in items if item.kind != "draft"], counts.skipped_untrusted)
+    report = Report(item_id, list(files), route, profile, reach, contract_change,
+                    sorted_overlaps(o for o in find_overlaps(items) if item_id in o.items),
+                    counts)
+    if report.escalated:
+        report = report._replace(profile=ESCALATED_PROFILE)
+    return report
+
+
+ESCALATION = "needs a full plan and a `critical-review` review before the branch starts."
+
+
+def cited(citation):
+    if citation.start is None:
+        return f"`{citation.path}`"
+    return f"`{citation.path}:{span(citation)}`"
+
+
+def provenance_line(report):
+    return (f"<!-- blast-radius: route={report.route} profile={report.profile} "
+            f"compared={report.counts.compared} -->")
+
+
+def render_block(report):
+    """The `## Blast radius` block of a typed issue's body, ending with the provenance line."""
+    if report.in_reach is None:
+        reach = ["- Irreversible failures: no list set."]
+    elif report.in_reach:
+        reach = [f"- Irreversible failure in reach: {failure.name} — {failure.outcome.rstrip('.')}."
+                 for failure in report.in_reach]
+    else:
+        reach = ["- Irreversible failures: none in reach."]
+    if report.escalated:
+        reason = "shared contract changes; " if report.contract_change else ""
+        reach.append(f"- Escalated: {reason}{ESCALATION}")
+    counts = counts_line(report.counts).removeprefix("Compared ").removesuffix(".")
+    overlaps = "; ".join(overlap_line(o, report.item) for o in report.overlaps) or "none"
+    files = ", ".join(map(cited, report.files)) or "none"
+    return "\n".join([
+        "## Blast radius",
+        "",
+        *reach,
+        f"- Files: {files}",
+        f"- Route: {report.route} · profile: {report.profile}",
+        f"- Overlaps: {overlaps}",
+        f"- Compared: {counts}",
+        "",
+        provenance_line(report),
+    ])
 
 
 # -- the collisions command ---------------------------------------------------------------------

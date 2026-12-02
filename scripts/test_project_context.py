@@ -173,9 +173,10 @@ class ProjectContextTest(unittest.TestCase):
             scripts.mkdir()
             script = scripts / SCRIPT.name
             script.write_text(SCRIPT.read_text(encoding="utf-8"), encoding="utf-8")
-            # The leaf module the script imports from its own directory.
-            sibling = SCRIPT.with_name("display_text.py")
-            (scripts / sibling.name).write_text(sibling.read_text(encoding="utf-8"), encoding="utf-8")
+            # The leaf modules the script imports from its own directory.
+            for name in ("display_text.py", "path_globs.py"):
+                sibling = SCRIPT.with_name(name)
+                (scripts / name).write_text(sibling.read_text(encoding="utf-8"), encoding="utf-8")
             (Path(repository) / "project-context.toml").write_text(VALID, encoding="utf-8")
             result = subprocess.run(
                 [sys.executable, str(script)],
@@ -684,6 +685,16 @@ class BlastRadiusSectionTest(unittest.TestCase):
                               "blast_radius.irreversible_failures[0].paths must be relative")
         self.assertIn("blast_radius", self.module.parse_context(
             VALID + FAILURE.replace('["migrations/**"]', '["a..b/**", "./x"]')))
+
+    def test_paths_must_be_valid_globs(self):
+        for value, reason in (('"migrations/"', "empty path segment"), ('"a//b"', "empty path segment"),
+                              ('"a[b"', "unterminated"), ('"a[z-a]"', "invalid range")):
+            with self.subTest(value=value):
+                pattern = value.strip('"')
+                self.rejected(
+                    FAILURE.replace('["migrations/**"]', f"[{value}]"),
+                    f"blast_radius.irreversible_failures[0].paths: invalid pattern '{pattern}': {reason}",
+                )
 
     def test_parsing_never_reads_a_file(self):
         # A profile that agents.toml does not define must not matter, and no file is opened.

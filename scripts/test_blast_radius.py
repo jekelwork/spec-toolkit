@@ -810,5 +810,214 @@ class CollisionsTest(unittest.TestCase):
         self.assertEqual(len(out.splitlines()), 50 * 49 // 2 + 1)
 
 
+LEAK = blast_radius.Failure("leak-to-template", "a published file names this repository",
+                            ["scripts/export_toolkit.py", "templates/**"])
+LOSS = blast_radius.Failure("data-loss", "a migration deletes records", ["migrations/**"])
+ROUTES = {"docs": "default", "code": "implementation"}
+NO_COUNTS = blast_radius.Counts(0, 0, 0, 0)
+
+
+def config(routes=ROUTES, failures=(LEAK, LOSS)):
+    return blast_radius.BlastConfig(dict(routes), list(failures))
+
+
+def build(files, items=(), counts=NO_COUNTS, cfg=None, **options):
+    cfg = config() if cfg is None else cfg
+    options.setdefault("route", "code")
+    return blast_radius.build_report("#5", [Citation(f) for f in files], list(items), counts, cfg,
+                                     **options)
+
+
+class BuildReportTest(unittest.TestCase):
+    def test_a_cited_file_that_matches_a_failures_paths_puts_it_in_reach(self):
+        report = build(["templates/deep/x.md", "docs/d.md"])
+        self.assertEqual([f.name for f in report.in_reach], ["leak-to-template"])
+
+    def test_a_path_match_is_exact_with_the_export_glob_rules(self):
+        self.assertEqual(build(["migrations/x.sql"]).in_reach, [LOSS])
+        self.assertEqual(build(["migrationsx/x.sql"]).in_reach, [])
+
+    def test_a_failure_is_listed_once_even_if_several_files_match(self):
+        report = build(["templates/a.md", "templates/b.md", "scripts/export_toolkit.py"])
+        self.assertEqual(report.in_reach, [LEAK])
+
+    def test_in_reach_adds_a_failure_by_name(self):
+        report = build(["docs/d.md"], in_reach=["data-loss"])
+        self.assertEqual(report.in_reach, [LOSS])
+
+    def test_in_reach_cannot_remove_a_path_match_and_does_not_duplicate_it(self):
+        report = build(["migrations/x.sql"], in_reach=["data-loss", "leak-to-template"])
+        self.assertEqual(report.in_reach, [LEAK, LOSS])  # configuration order
+
+    def test_an_unknown_in_reach_name_is_a_usage_error_naming_it(self):
+        with self.assertRaisesRegex(blast_radius.UsageError, "no-such-failure"):
+            build(["docs/d.md"], in_reach=["no-such-failure"])
+
+    def test_in_reach_with_no_list_set_is_a_usage_error_naming_it(self):
+        with self.assertRaisesRegex(blast_radius.UsageError, "data-loss"):
+            build(["docs/d.md"], cfg=config(failures=()), in_reach=["data-loss"])
+
+    def test_a_failure_in_reach_sets_critical_review(self):
+        report = build(["templates/a.md"])
+        self.assertEqual((report.route, report.profile), ("code", "critical-review"))
+        self.assertTrue(report.escalated)
+
+    def test_contract_change_sets_critical_review(self):
+        report = build(["docs/d.md"], contract_change=True)
+        self.assertEqual(report.profile, "critical-review")
+        self.assertTrue(report.contract_change)
+        self.assertEqual(report.in_reach, [])
+
+    def test_without_either_the_profile_is_the_routes(self):
+        report = build(["docs/d.md"], route="docs")
+        self.assertEqual((report.route, report.profile), ("docs", "default"))
+        self.assertFalse(report.escalated)
+
+    def test_an_unknown_route_is_a_usage_error_naming_it(self):
+        with self.assertRaisesRegex(blast_radius.UsageError, "ops"):
+            build(["docs/d.md"], route="ops")
+
+    def test_a_route_is_required_when_a_table_is_set(self):
+        with self.assertRaisesRegex(blast_radius.UsageError, "--route"):
+            build(["docs/d.md"], route=None)
+
+    def test_without_a_route_table_no_route_is_needed(self):
+        report = build(["docs/d.md"], route=None, cfg=config(routes={}))
+        self.assertEqual((report.route, report.profile), ("none", "default"))
+
+    def test_without_a_route_table_a_given_route_is_still_unknown(self):
+        with self.assertRaisesRegex(blast_radius.UsageError, "code"):
+            build(["docs/d.md"], route="code", cfg=config(routes={}))
+
+    def test_no_failure_list_is_not_none_in_reach(self):
+        report = build(["templates/a.md"], cfg=config(failures=()))
+        self.assertIsNone(report.in_reach)
+        self.assertFalse(report.escalated)
+
+    def test_none_in_reach_is_an_empty_list(self):
+        self.assertEqual(build(["docs/d.md"]).in_reach, [])
+
+    def test_overlaps_are_those_that_involve_the_item_and_the_draft_replaces_the_open_one(self):
+        other = blast_radius.WorkItem("#7", "typed-issue", [Citation("scripts/a.py", 10, 20)], "")
+        stale = blast_radius.WorkItem("#5", "typed-issue", [Citation("docs/d.md")], "")
+        third = blast_radius.WorkItem("#8", "typed-issue", [Citation("scripts/a.py", 12, 14)], "")
+        counts = blast_radius.Counts(3, 0, 0, 0)
+        draft_files = [Citation("scripts/a.py", 15, 25)]
+        report = blast_radius.build_report("#5", draft_files, [other, stale, third], counts,
+                                           config(), route="code")
+        self.assertEqual([o.items for o in report.overlaps],
+                         [("#5", "#7"), ("#5", "#8")])
+        self.assertEqual(report.counts, blast_radius.Counts(2, 0, 0, 0))
+        self.assertEqual(report.files, draft_files)
+
+    def test_the_item_with_the_same_id_is_not_compared_with_itself(self):
+        stale = blast_radius.WorkItem("#5", "typed-issue", [Citation("scripts/a.py")], "")
+        report = build(["scripts/a.py"], items=[stale], counts=blast_radius.Counts(1, 0, 0, 0))
+        self.assertEqual(report.overlaps, [])
+
+
+class LoadConfigTest(unittest.TestCase):
+    def test_routes_and_failures_are_read_from_the_context(self):
+        context = ('[blast_radius.routes]\ndocs = "default"\n\n'
+                   '[[blast_radius.irreversible_failures]]\nname = "data-loss"\n'
+                   'outcome = "records are lost"\npaths = ["migrations/**"]\n')
+        cfg = blast_radius.blast_config(__import__("tomllib").loads(context))
+        self.assertEqual(cfg.routes, {"docs": "default"})
+        self.assertEqual(cfg.failures, [blast_radius.Failure("data-loss", "records are lost",
+                                                             ["migrations/**"])])
+
+    def test_a_context_without_the_section_has_nothing_set(self):
+        cfg = blast_radius.blast_config({})
+        self.assertEqual((cfg.routes, cfg.failures), ({}, []))
+
+
+def block(files=("scripts/a.py",), items=(), counts=NO_COUNTS, cfg=None, **options):
+    return blast_radius.render_block(build(files, items, counts, cfg, **options)).split("\n")
+
+
+class RenderBlockTest(unittest.TestCase):
+    def test_a_block_with_nothing_in_reach(self):
+        other = blast_radius.WorkItem("#7", "typed-issue", [Citation("scripts/a.py", 420, 431)], "")
+        draft_cite = [Citation("scripts/a.py", 380, 388), Citation("scripts/test_a.py")]
+        issues = [blast_radius.WorkItem(f"#{n}", "typed-issue", [] if n < 13 else [Citation("x")], "")
+                  for n in range(10, 18)]
+        features = [blast_radius.WorkItem(f"specs/00{n}-x", "feature", [Citation("x")], "")
+                    for n in (1, 2)]
+        report = blast_radius.build_report("#5", draft_cite, [other, *issues, *features],
+                                           NO_COUNTS, config(), route="code")
+        self.assertEqual(blast_radius.render_block(report).split("\n"), [
+            "## Blast radius",
+            "",
+            "- Irreversible failures: none in reach.",
+            "- Files: `scripts/a.py:380-388`, `scripts/test_a.py`",
+            "- Route: code · profile: implementation",
+            "- Overlaps: #7 changes nearby lines in `scripts/a.py` (420-431): "
+            "do one after the other",
+            "- Compared: 9 issues and 2 features in progress "
+            "(3 name no files; skipped 0 from outside contributors)",
+            "",
+            "<!-- blast-radius: route=code profile=implementation compared=11 -->",
+        ])
+
+    def test_a_failure_in_reach_is_first_and_the_escalation_line_follows_it(self):
+        lines = block(["templates/a.md"])
+        self.assertEqual(lines[2], "- Irreversible failure in reach: leak-to-template — "
+                                   "a published file names this repository.")
+        self.assertEqual(lines[3], "- Escalated: needs a full plan and a `critical-review` review "
+                                   "before the branch starts.")
+        self.assertEqual(lines[5], "- Route: code · profile: critical-review")
+        self.assertTrue(lines[-1].startswith("<!-- blast-radius: route=code profile=critical-review"))
+
+    def test_an_outcome_that_ends_in_a_full_stop_does_not_get_two(self):
+        loss = blast_radius.Failure("data-loss", "records are lost.", ["migrations/**"])
+        lines = block(["migrations/x.sql"], cfg=config(failures=[loss]))
+        self.assertEqual(lines[2], "- Irreversible failure in reach: data-loss — records are lost.")
+
+    def test_several_failures_get_one_bullet_each_before_the_escalation_line(self):
+        lines = block(["templates/a.md", "migrations/x.sql"])
+        self.assertTrue(lines[2].startswith("- Irreversible failure in reach: leak-to-template"))
+        self.assertTrue(lines[3].startswith("- Irreversible failure in reach: data-loss"))
+        self.assertTrue(lines[4].startswith("- Escalated:"))
+
+    def test_contract_change_says_so_in_the_escalation_line(self):
+        lines = block(["docs/d.md"], contract_change=True)
+        self.assertEqual(lines[2], "- Irreversible failures: none in reach.")
+        self.assertEqual(lines[3], "- Escalated: shared contract changes; needs a full plan and a "
+                                   "`critical-review` review before the branch starts.")
+
+    def test_no_list_set(self):
+        lines = block(["docs/d.md"], cfg=config(failures=()))
+        self.assertEqual(lines[2], "- Irreversible failures: no list set.")
+        self.assertNotIn("none in reach", "\n".join(lines))
+
+    def test_no_route_table_gives_route_none_and_profile_default(self):
+        lines = block(["docs/d.md"], route=None, cfg=config(routes={}))
+        self.assertIn("- Route: none · profile: default", lines)
+        self.assertEqual(lines[-1], "<!-- blast-radius: route=none profile=default compared=0 -->")
+
+    def test_overlaps_are_joined_with_a_semicolon_or_none(self):
+        a = blast_radius.WorkItem("#7", "typed-issue", [Citation("scripts/a.py", 1, 5)], "")
+        b = blast_radius.WorkItem("#8", "typed-issue", [Citation("scripts/a.py")], "")
+        lines = block(items=[a, b], counts=blast_radius.Counts(2, 0, 0, 0))
+        overlaps = next(line for line in lines if line.startswith("- Overlaps:"))
+        self.assertEqual(overlaps, "- Overlaps: #7 changes the same file `scripts/a.py`: "
+                                   "fine in parallel, expect merge conflicts; "
+                                   "#8 changes the same file `scripts/a.py`: "
+                                   "fine in parallel, expect merge conflicts")
+        self.assertIn("- Overlaps: none", block())
+
+    def test_a_single_line_file_is_cited_as_one_number(self):
+        report = blast_radius.build_report("#5", [Citation("a.py", 7, 7)], [], NO_COUNTS, config(),
+                                           route="code")
+        self.assertIn("- Files: `a.py:7`", blast_radius.render_block(report))
+
+    def test_the_provenance_line_is_the_last_line_and_counts_compared(self):
+        items = [blast_radius.WorkItem(f"#{n}", "typed-issue", [], "") for n in range(10, 14)]
+        items.append(blast_radius.WorkItem("specs/001-x", "feature", [], ""))
+        lines = block(items=items, counts=blast_radius.Counts(0, 0, 0, 2))
+        self.assertEqual(lines[-1],
+                         "<!-- blast-radius: route=code profile=implementation compared=5 -->")
+
+
 if __name__ == "__main__":
     unittest.main()

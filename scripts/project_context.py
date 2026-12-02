@@ -10,6 +10,7 @@ import sys
 import tomllib
 
 import display_text
+import path_globs
 
 
 def mask_url_credentials(url):
@@ -252,6 +253,11 @@ def validate_blast_radius(section):
             raise ValueError(
                 f'{where}.paths must be relative patterns without ".." or control characters'
             )
+        for path in paths:
+            try:
+                path_globs.compile_pattern(path)
+            except path_globs.GlobError as error:
+                raise ValueError(f"{where}.paths: invalid pattern {path!r}: {error}") from None
 
 
 def is_relative_pattern(path):
