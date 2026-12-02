@@ -879,9 +879,9 @@ class ReadingRun(test_bootstrap_check.CheckGitHub):
 
 
 def report(result="incomplete", state="todo"):
-    """A minimal report in the shape of contracts/check-json.md (format version 1)."""
+    """A minimal report in the shape of contracts/check-json.md (format version 2)."""
     return {
-        "format_version": 1, "result": result, "next_step": None, "bootstrap_merged": False,
+        "format_version": 2, "result": result, "next_step": None, "bootstrap_merged": False,
         "default_branch": "main",
         "steps": [{"id": "prerequisites", "title": "t", "state": state, "blocking": True,
                    "actor": "user", "needs_decision": False, "needs_confirmation": False,
@@ -968,10 +968,10 @@ class CheckJsonTest(unittest.TestCase):
         code = self.check_json(run=test_bootstrap_check.CheckGitHub(gh="missing"))
         self.assertEqual(code, 1)
         document = json.loads(self.out)
-        self.assertEqual(document["format_version"], 1)
+        self.assertEqual(document["format_version"], 2)
         self.assertEqual(document["result"], "incomplete")
         steps = {step["id"]: step for step in document["steps"]}
-        self.assertEqual(len(document["steps"]), 11)
+        self.assertEqual(len(document["steps"]), 12)
         for step_id in ("github_settings", "first_sync"):
             self.assertEqual(steps[step_id]["state"], "not_checked", step_id)
             self.assertTrue(steps[step_id]["title"])
@@ -1016,7 +1016,7 @@ class CheckJsonTest(unittest.TestCase):
         run = ReadingRun()
         self.assertIn(self.check_json(run=run), (0, 1))
         steps = {step["id"]: step for step in json.loads(self.out)["steps"]}
-        self.assertEqual(len(steps), 11)
+        self.assertEqual(len(steps), 12)
         # every detector reached a real answer; a step stuck at not_checked proves nothing
         self.assertEqual([], [(i, s["title"]) for i, s in steps.items()
                               if s["state"] == "not_checked"])
@@ -1193,14 +1193,14 @@ class ReportExitDocumentedTest(unittest.TestCase):
 class HumanCommandsUnchangedTest(test_bootstrap_check.CheckTestCase):
     """FR-014, research D1: check, init and github keep their output and exit codes."""
 
-    def test_human_check_prints_the_six_step_report_and_exits_1_on_an_error(self):
+    def test_human_check_prints_the_seven_step_report_and_exits_1_on_an_error(self):
         code = self.check()
         self.assertEqual(code, 1)
         lines = self.out.splitlines()
         self.assertEqual(lines[0], f"Bootstrap status for {self.root}")
         self.assertEqual(lines[1], "  \u2717 1. project-context.toml is missing")
         self.assertEqual(lines[2], "       Next: run `python3 scripts/bootstrap.py init`")
-        self.assertEqual(sum(1 for line in lines if line.startswith(("  \u2717", "  \u2013", "  \u2713"))), 6)
+        self.assertEqual(sum(1 for line in lines if line.startswith(("  \u2717", "  \u2013", "  \u2713"))), 7)
         self.assertIn("Next: run `python3 scripts/bootstrap.py init`. See docs/bootstrap.md.", lines)
         with self.assertRaises(ValueError):
             json.loads(self.out)

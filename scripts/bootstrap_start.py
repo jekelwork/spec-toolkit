@@ -36,6 +36,7 @@ from typing import Callable
 from urllib.parse import quote
 
 import agent_setup
+import bootstrap_check
 import bootstrap_github
 import bootstrap_steps
 import display_text
@@ -1321,8 +1322,9 @@ ACTIONS[GITHUB_SETTINGS] = GitHubSettingsAction()
 
 PULL_REQUEST = "pull_request"
 # The files the bootstrap commits are `bootstrap_steps.BOOTSTRAP_FILES`, from the pilot:
-# `speckit-constitution` writes only the constitution and `roadmap-write` only ROADMAP.md, so
-# nothing else is added.
+# `project-brief` writes only project-brief.md, `speckit-constitution` only the constitution and
+# `roadmap-write` only ROADMAP.md, so nothing else is added. The brief is committed when it
+# exists and changed; a repository without one is not affected (research D3).
 COMMIT_MESSAGE = ISSUE_TITLE
 PUSH_COMMAND = ["git", "push", "-u", "origin", "HEAD"]
 NOTES_FILE = "bootstrap-review-notes.md"
@@ -1436,7 +1438,7 @@ def _status_entries(status):
     return entries
 
 
-CONSTITUTION_FILE = bootstrap_steps.BOOTSTRAP_FILES[1]
+CONSTITUTION_FILE = bootstrap_check.CONSTITUTION
 SYNC_IMPACT_REPORT = "Sync Impact Report"
 SYNC_IMPACT_REPORT_LINE = (f"Will remove the {SYNC_IMPACT_REPORT} comment at the top of "
                            f"{CONSTITUTION_FILE} before committing.")

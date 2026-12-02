@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""Stub engine of the engine-format-version-2 fixture (research D13).
+"""Stub engine of the engine-format-version-higher fixture (research D13).
 
 It stands in for a newer engine than the skill knows: `check --json` prints a report with
-`format_version` 2 and exits 1, as an incomplete bootstrap does. With `--report-exit` it prints
-`exit 1` after the report and exits 0, so the guide stops for the version and not for a missing
-`exit` line. Every other command is refused. It reads and changes nothing. Neutral names only
-(constitution VI).
+`format_version` 3 (one above the engine's own) and exits 1, as an incomplete bootstrap does. With
+`--report-exit` it prints `exit 1` after the report and exits 0, so the guide stops for the version
+and not for a missing `exit` line. Every other command is refused. It reads and changes nothing.
+Neutral names only (constitution VI).
 """
 
 import json
@@ -32,7 +32,7 @@ def report():
         },
     ]
     return {
-        "format_version": 2, "result": "incomplete", "next_step": "bootstrap_issue",
+        "format_version": 3, "result": "incomplete", "next_step": "bootstrap_issue",
         "bootstrap_merged": False, "default_branch": "main", "steps": steps,
         # A field the first format does not have, as a newer engine would add.
         "phases": [{"id": "setup", "steps": ["prerequisites", "bootstrap_issue"]}],

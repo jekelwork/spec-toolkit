@@ -30,14 +30,15 @@ from test_bootstrap_check import CONTEXT as CHECK_CONTEXT, ROADMAP  # noqa: E402
 from test_bootstrap_github import CONTEXT, FakeGitHub  # noqa: E402
 
 REPO = "acme/widgets"
-IDS = ("prerequisites", "bootstrap_issue", "project_context", "constitution", "roadmap",
-       "github_settings", "board_credential", "board_workflows", "pull_request", "merge",
-       "first_sync")
+IDS = ("prerequisites", "bootstrap_issue", "project_context", "project_brief", "constitution",
+       "roadmap", "github_settings", "board_credential", "board_workflows", "pull_request",
+       "merge", "first_sync")
 # id: (blocking, actor, needs_decision, needs_confirmation, bypasses_review), from data-model.md
 TABLE = {
     "prerequisites": (True, "user", False, False, False),
     "bootstrap_issue": (True, "engine", False, True, True),
     "project_context": (True, "engine", True, True, True),
+    "project_brief": (True, "user", True, False, False),
     "constitution": (True, "user", True, False, False),
     "roadmap": (True, "user", True, False, False),
     "github_settings": (True, "engine", False, True, True),
@@ -55,7 +56,7 @@ UNREAD_TITLE = (
 
 
 class CatalogueTest(unittest.TestCase):
-    def test_eleven_steps_in_the_fixed_order(self):
+    def test_twelve_steps_in_the_fixed_order(self):
         self.assertEqual(IDS, tuple(entry.id for entry in bootstrap_steps.CATALOGUE))
 
     def test_fixed_values_match_the_data_model_table(self):
@@ -118,7 +119,7 @@ class FakeRepo:
                  context_text="[project]\n", error_message="HTTP 500: server error"):
         self.calls = []
         self.default = default
-        self.present = bootstrap_steps.BOOTSTRAP_FILES if present is None else present
+        self.present = bootstrap_steps.MERGE_MARKERS if present is None else present
         self.error_on = error_on
         self.no_default = no_default
         self.tip_error = tip_error
@@ -193,7 +194,7 @@ class RepositoryContextTest(unittest.TestCase):
         self.assertIs(False, context.bootstrap_merged)
 
     def test_a_read_error_keeps_its_first_line(self):
-        for failing in bootstrap_steps.BOOTSTRAP_FILES:
+        for failing in bootstrap_steps.MERGE_MARKERS:
             with self.subTest(failing=failing):
                 run = FakeRepo(error_on=failing, error_message="HTTP 502: bad gateway\nmore")
 
@@ -211,14 +212,29 @@ class RepositoryContextTest(unittest.TestCase):
         self.assertIsNone(context.context_text)
 
     def test_a_missing_file_is_not_merged(self):
-        for missing in bootstrap_steps.BOOTSTRAP_FILES:
+        for missing in bootstrap_steps.MERGE_MARKERS:
             with self.subTest(missing=missing):
-                present = tuple(f for f in bootstrap_steps.BOOTSTRAP_FILES if f != missing)
+                present = tuple(f for f in bootstrap_steps.MERGE_MARKERS if f != missing)
 
                 context = self.read(FakeRepo(present=present))
 
                 self.assertIs(False, context.bootstrap_merged)
                 self.assertEqual("main", context.default_branch)
+
+    def test_the_file_sets_split_merge_markers_from_bootstrap_files(self):
+        self.assertEqual(
+            ("project-context.toml", ".specify/memory/constitution.md", "ROADMAP.md"),
+            bootstrap_steps.MERGE_MARKERS)
+        self.assertEqual(bootstrap_steps.MERGE_MARKERS + ("project-brief.md",),
+                         bootstrap_steps.BOOTSTRAP_FILES)
+
+    def test_a_default_branch_without_the_brief_is_merged_and_the_brief_is_never_read(self):
+        run = FakeRepo(present=bootstrap_steps.MERGE_MARKERS)
+
+        context = self.read(run)
+
+        self.assertIs(True, context.bootstrap_merged)
+        self.assertFalse(any("project-brief.md" in " ".join(c) for c in run.calls))
 
     def test_a_404_on_every_file_is_not_merged(self):
         self.assertIs(False, self.read(FakeRepo(present=())).bootstrap_merged)
@@ -818,7 +834,7 @@ class BootstrapIssueTest(unittest.TestCase):
             "; untracked files, carried over and not committed: notes/a.md, scratch.txt"),
             step.title)
         self.assertNotIn("other uncommitted", step.title)
-        self.assertEqual(1, bootstrap_steps.FORMAT_VERSION)
+        self.assertEqual(2, bootstrap_steps.FORMAT_VERSION)
 
     def test_a_changed_tracked_file_blocks_with_the_commit_stash_or_revert_text(self):
         status = " M scripts/a.py\0A  docs/b.md\0"
@@ -972,6 +988,48 @@ class ProjectContextStepTest(LocalFilesTestCase):
         step = self.detect(context(True, text=CONTEXT.format(approvals=1)))
 
         self.assertEqual("done", step.state)
+
+
+class ProjectBriefStepTest(LocalFilesTestCase):
+    BRIEF = "project-brief.md"
+    CONSTITUTION = ".specify/memory/constitution.md"
+
+    def test_missing_asks_for_the_skill(self):
+        step = bootstrap_steps.detect_project_brief(self.root, context(False))
+
+        self.assertEqual(("todo", "Project brief is missing (project-brief.md)"),
+                         (step.state, step.title))
+        self.assertEqual(
+            {"text": "Run the project-brief skill in your coding agent to answer the project "
+                     "questions.",
+             "command": None, "doc": "docs/bootstrap.md#project-brief"}, step.action)
+        self.assertFalse(step.performable)
+
+    def test_an_existing_brief_is_done(self):
+        self.write(self.BRIEF, "# Brief\n")
+
+        step = bootstrap_steps.detect_project_brief(self.root, context(None))
+
+        self.assertEqual(("done", "Project brief exists"), (step.state, step.title))
+
+    def test_an_existing_constitution_makes_the_brief_not_needed(self):
+        self.write(self.CONSTITUTION, "# C\n")
+
+        step = bootstrap_steps.detect_project_brief(self.root, context(False))
+
+        self.assertEqual(("done", "Project brief not needed: the constitution exists"),
+                         (step.state, step.title))
+
+    def test_merged_is_done_without_either_file(self):
+        step = bootstrap_steps.detect_project_brief(self.root, context(True))
+
+        self.assertEqual(("done", "Project brief exists or is not needed (bootstrap is merged)"),
+                         (step.state, step.title))
+
+    def test_the_brief_comes_after_the_context_and_before_the_constitution(self):
+        self.assertEqual(
+            ["project_context", "project_brief", "constitution"],
+            [entry.id for entry in bootstrap_steps.CATALOGUE][2:5])
 
 
 class ConstitutionStepTest(LocalFilesTestCase):
@@ -1711,8 +1769,8 @@ class BoardWorkflowsJsonShapeTest(LocalFilesTestCase):
             (shown["id"], shown["state"], shown["blocking"], shown["actor"],
              shown["needs_decision"], shown["needs_confirmation"], shown["bypasses_review"]))
 
-    def test_the_report_format_version_stays_1(self):
-        self.assertEqual(1, bootstrap_steps.FORMAT_VERSION)
+    def test_the_report_format_version_stays_2(self):
+        self.assertEqual(2, bootstrap_steps.FORMAT_VERSION)
 
     def test_result_is_complete_with_manual_settings_when_auto_add_is_off_or_not_listed(self):
         for auto in (False, NOT_LISTED):
@@ -2847,7 +2905,8 @@ class FirstSyncTest(unittest.TestCase):
 
 DETECTORS = {
     "detect_prerequisites": "prerequisites", "detect_bootstrap_issue": "bootstrap_issue",
-    "detect_project_context": "project_context", "detect_constitution": "constitution",
+    "detect_project_context": "project_context", "detect_project_brief": "project_brief",
+    "detect_constitution": "constitution",
     "detect_roadmap": "roadmap", "detect_github_settings": "github_settings",
     "detect_board_credential": "board_credential", "detect_board_workflows": "board_workflows",
     "detect_pull_request": "pull_request", "detect_merge": "merge",
@@ -3115,6 +3174,67 @@ class DocumentedStatusTest(unittest.TestCase):
             self.assertLessEqual(set(step["details"]), details_keys(tables)[step["id"]])
 
 
+class DocumentedStepsTest(unittest.TestCase):
+    """The docs name every step and its real texts (research D12)."""
+
+    def setUp(self):
+        self.doc = BOOTSTRAP_DOC.read_text()
+        self.tables, _, self.example = documented_status()
+        self.readme = (BOOTSTRAP_DOC.parent.parent / "scripts" / "README.md").read_text()
+
+    def test_the_documents_name_the_real_number_of_steps(self):
+        count = len(bootstrap_steps.CATALOGUE)
+        self.assertIn(f"always all {count}, in that order", self.doc)
+        self.assertIn(f"with all\n{count} steps", self.readme)
+
+    def test_the_step_anchors_list_names_every_step_and_its_doc(self):
+        start = self.doc.index("### Step anchors")
+        section = self.doc[start:self.doc.index("\n### ", start + 5)]
+        for step_id in IDS:
+            self.assertIn(f"`{step_id}`", section, step_id)
+        self.assertIn("`project_brief`: [Project brief](#project-brief)", section)
+
+    def test_the_example_lists_the_steps_in_report_order_and_shows_the_brief_step(self):
+        ids = [step["id"] for step in self.example["steps"]]
+        self.assertIn("project_brief", ids)
+        self.assertEqual(sorted(ids, key=IDS.index), ids)
+        self.assertEqual("project_brief", self.example["next_step"])
+
+    def test_the_example_skill_calls_are_the_engines(self):
+        brief = bootstrap_steps.BRIEF_CALL
+        sections = ", ".join(bootstrap_steps.CONSTITUTION_SECTIONS)
+        short = "Scope boundaries, Spec-driven development, ..., Dev environment"
+        constitution = bootstrap_steps.CONSTITUTION_CALL.format(approvals=0, sections=short)
+        self.assertNotEqual(short, sections)
+        calls = {step["id"]: step["skill_call"] for step in self.example["steps"]
+                 if step["skill_call"]}
+        self.assertEqual({"slash": f"/project-brief {brief}", "dollar": f"$project-brief {brief}"},
+                         calls["project_brief"])
+        self.assertEqual({"slash": f"/speckit-constitution {constitution}",
+                          "dollar": f"$speckit-constitution {constitution}"},
+                         calls["constitution"])
+
+    def test_the_example_brief_step_matches_the_engine(self):
+        with tempfile.TemporaryDirectory() as directory:
+            ctx = bootstrap_steps.RepositoryContext("main", False, "abc")
+            step = dataclasses.asdict(bootstrap_steps.detect_project_brief(Path(directory), ctx))
+        shown = next(s for s in self.example["steps"] if s["id"] == "project_brief")
+        for key in ("title", "state", "actor", "action", "details"):
+            self.assertEqual(step[key], shown[key], key)
+
+    def test_the_skill_call_row_names_the_brief_step_and_the_brief(self):
+        cell = self.tables["Step fields"]["skill_call"]
+        self.assertIn("`project_brief`", cell)
+        self.assertNotIn("project description", cell)
+
+    def test_the_brief_is_in_the_pull_request_file_list_and_the_stop_list(self):
+        flat = " ".join(self.doc.split())
+        self.assertIn("commits `project-context.toml`, the project brief, the constitution and "
+                      "`ROADMAP.md` by name", flat)
+        self.assertIn("what the brief, the constitution or the roadmap decides", flat)
+        self.assertIn("the project brief, the constitution and the roadmap (it stops there", flat)
+
+
 class ReportTest(unittest.TestCase):
     """build_report(root, run, remote_default) -> dict (contracts/check-json.md, data-model.md)."""
 
@@ -3172,7 +3292,7 @@ class ReportTest(unittest.TestCase):
     def build(self, run=None, remote_default=lambda: None):
         return bootstrap_steps.build_report(self.root, run or Scripted(), remote_default)
 
-    def test_the_document_has_the_contract_shape_with_all_eleven_steps_in_order(self):
+    def test_the_document_has_the_contract_shape_with_all_twelve_steps_in_order(self):
         self.fake_world(ctx=context(False, default="trunk"))
 
         report = self.build()
@@ -3180,7 +3300,7 @@ class ReportTest(unittest.TestCase):
         self.assertEqual(
             ["format_version", "result", "next_step", "bootstrap_merged", "default_branch",
              "steps", "commands"], list(report))
-        self.assertEqual(1, report["format_version"])
+        self.assertEqual(2, report["format_version"])
         self.assertEqual((False, "trunk"), (report["bootstrap_merged"], report["default_branch"]))
         self.assertEqual(list(IDS), [step["id"] for step in report["steps"]])
         self.assertEqual(
@@ -3244,6 +3364,12 @@ class ReportTest(unittest.TestCase):
 
         self.assertEqual("constitution", report["next_step"])
         self.assertEqual("incomplete", report["result"])
+
+    def test_next_step_is_the_brief_after_the_context_while_neither_brief_nor_constitution_exists(self):
+        self.fake_world(states={"project_brief": "todo", "constitution": "todo",
+                                "roadmap": "todo"})
+
+        self.assertEqual("project_brief", self.build()["next_step"])
 
     def test_an_unreadable_blocking_step_is_the_next_step(self):
         # research D11: "It counts as the next step when it is the first unfinished one"
@@ -3338,7 +3464,7 @@ class ReportTest(unittest.TestCase):
         report = self.build()
 
         steps = {step["id"]: step for step in report["steps"]}
-        self.assertEqual(11, len(steps))
+        self.assertEqual(12, len(steps))
         for step_id in ("bootstrap_issue", "github_settings", "board_credential", "pull_request",
                         "merge", "first_sync"):
             self.assertEqual("not_checked", steps[step_id]["state"], step_id)
@@ -3547,15 +3673,23 @@ class ReportTest(unittest.TestCase):
 
         constitution = (
             'Required approvals: 2. Cover each of these principles or sections by name: '
-            f'{self.SECTIONS}. Read the project name and description from `project-context.toml`. '
-            'Draft a first version.')
-        roadmap = ('Read the project name and description from `project-context.toml`. '
-                   'Draft a first version with one entry.')
+            f'{self.SECTIONS}. Read the project name from `project-context.toml` and the project '
+            'brief from `project-brief.md`: take the Technology baseline, Dev environment and '
+            'Quality gate from its Starting choices. In your summary, list anything you add that '
+            'is not in the brief as your assumption. Draft a first version.')
+        roadmap = ('Read the project name from `project-context.toml`. Draft a first version '
+                   'with one entry from the constitution and `project-brief.md` when it exists.')
         self.assertEqual({"slash": f"/speckit-constitution {constitution}",
                           "dollar": f"$speckit-constitution {constitution}"},
                          calls["constitution"])
         self.assertEqual({"slash": f"/roadmap-write {roadmap}",
                           "dollar": f"$roadmap-write {roadmap}"}, calls["roadmap"])
+
+    def test_the_brief_step_carries_both_forms_of_its_skill_call(self):
+        call = "Ask me the project questions and write project-brief.md."
+
+        self.assertEqual({"slash": f"/project-brief {call}", "dollar": f"$project-brief {call}"},
+                         self.skill_calls()["project_brief"])
 
     def test_the_skill_calls_hold_no_placeholder(self):
         for step_id, call in self.skill_calls(approvals=0).items():
@@ -3566,12 +3700,12 @@ class ReportTest(unittest.TestCase):
     def test_the_skill_call_is_null_on_every_other_step(self):
         calls = self.skill_calls()
 
-        self.assertIsNotNone(calls["constitution"])
-        self.assertIsNotNone(calls["roadmap"])
-        self.assertEqual({step_id: None for step_id in IDS if step_id not in
-                          ("constitution", "roadmap")},
+        with_call = ("project_brief", "constitution", "roadmap")
+        for step_id in with_call:
+            self.assertIsNotNone(calls[step_id], step_id)
+        self.assertEqual({step_id: None for step_id in IDS if step_id not in with_call},
                          {step_id: call for step_id, call in calls.items()
-                          if step_id not in ("constitution", "roadmap")})
+                          if step_id not in with_call})
 
     def test_the_skill_call_is_null_while_project_context_is_not_valid(self):
         cases = {"missing": None, "invalid": "[project]\nname = 1\n"}
@@ -3651,7 +3785,7 @@ class ReportTest(unittest.TestCase):
             ("python3 scripts/bootstrap.py start --no-input --report-exit --agents",
              ["claude", "copilot", "codex"]),
             (commands["agents_prefix"], commands["agents_values"]))
-        self.assertEqual(1, self.build()["format_version"])
+        self.assertEqual(2, self.build()["format_version"])
 
     def test_commands_the_skill_does_not_reserve_go_to_agent_after_yes(self):
         for command in ("git remote -v", "gh repo set-default acme/widgets",
@@ -3902,7 +4036,7 @@ class EscapeReportTest(unittest.TestCase):
             dataclasses.asdict(bootstrap_steps.make_step(
                 "prerequisites", "done", "fine")),
         ]
-        return {"format_version": 1, "result": "incomplete", "next_step": "bootstrap_issue",
+        return {"format_version": 2, "result": "incomplete", "next_step": "bootstrap_issue",
                 "bootstrap_merged": False, "default_branch": hostile, "steps": steps}
 
     SHOWN = "a\\u202eb\\u200e\\u200b\\ufeff\\x1b[2K\\x85\\u2028\\\\x1b"
@@ -3939,9 +4073,9 @@ class EscapeReportTest(unittest.TestCase):
         self.assertEqual("fine", escaped["steps"][1]["title"])
         self.assertIsNone(escaped["steps"][1]["action"])
 
-    def test_the_format_version_stays_one(self):
-        self.assertEqual(1, bootstrap_steps.FORMAT_VERSION)
-        self.assertEqual(1, bootstrap_steps.escape_report(self.report())["format_version"])
+    def test_the_format_version_stays_two(self):
+        self.assertEqual(2, bootstrap_steps.FORMAT_VERSION)
+        self.assertEqual(2, bootstrap_steps.escape_report(self.report())["format_version"])
 
     def test_the_cli_prints_the_escaped_report(self):
         out = io.StringIO()

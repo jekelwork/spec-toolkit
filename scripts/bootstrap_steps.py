@@ -26,8 +26,11 @@ import roadmap_issues
 STATES = ("done", "todo", "manual", "optional", "waiting", "not_checked")
 NON_BLOCKING_ONLY = ("manual", "optional")
 CONTEXT_FILE = "project-context.toml"
-# The files the bootstrap commits; they are also the merge markers (research D2, D7).
-BOOTSTRAP_FILES = (CONTEXT_FILE, ".specify/memory/constitution.md", "ROADMAP.md")
+BRIEF_FILE = "project-brief.md"
+# The merge markers decide whether the bootstrap merged; the brief is not one (research D3).
+MERGE_MARKERS = (CONTEXT_FILE, ".specify/memory/constitution.md", "ROADMAP.md")
+# The files the bootstrap commits and the working-tree checks treat as its own.
+BOOTSTRAP_FILES = MERGE_MARKERS + (BRIEF_FILE,)
 RAW_ACCEPT = "Accept: application/vnd.github.raw"
 
 # The fixed, run-independent part of a step: the catalogue table of data-model.md.
@@ -39,6 +42,7 @@ CATALOGUE = (
     Definition("prerequisites", True, "user", False, False, False),
     Definition("bootstrap_issue", True, "engine", False, True, True),
     Definition("project_context", True, "engine", True, True, True),
+    Definition("project_brief", True, "user", True, False, False),
     Definition("constitution", True, "user", True, False, False),
     Definition("roadmap", True, "user", True, False, False),
     Definition("github_settings", True, "engine", False, True, True),
@@ -125,7 +129,7 @@ def read_repository_context(repo, run):
     if not branch:
         return RepositoryContext(None, None, None, error="the default branch could not be read")
     missing, error_line, text = False, None, None
-    for path in BOOTSTRAP_FILES:
+    for path in MERGE_MARKERS:
         try:
             found = read_file(run, repo, branch, path, raw=path == CONTEXT_FILE)
         except bootstrap_github.CommandError as error:
@@ -173,8 +177,8 @@ def escape_report(report):
     each step's `title`, its action's `text`, every string in its `details` and in its
     `skill_call`, and `default_branch`. Commands (an action's `command`, and the top-level
     `commands`, which `_listed` already keeps to safe entries), documentation links, ids and states
-    are left alone; the format stays version 1 (only unsafe characters, and backslashes, are shown
-    differently). The report `start` reads is not escaped: it escapes where it prints."""
+    are left alone; the format version does not change (only unsafe characters, and backslashes, are
+    shown differently). The report `start` reads is not escaped: it escapes where it prints."""
     escaped = dict(report)
     if isinstance(escaped.get("default_branch"), str):
         escaped["default_branch"] = display_text.printable(escaped["default_branch"])
@@ -480,6 +484,7 @@ def detect_bootstrap_issue(root, run, repo, ctx, origin=None):
 
 
 CONTEXT_DOC = "docs/bootstrap.md#project-contexttoml"
+PROJECT_BRIEF_DOC = "docs/bootstrap.md#project-brief"
 CONSTITUTION_DOC = "docs/bootstrap.md#constitution"
 ROADMAP_DOC = "docs/bootstrap.md#roadmap"
 SETTINGS_DOC = "docs/bootstrap.md#github-settings"
@@ -541,6 +546,23 @@ def _project_context_step(root, ctx):
     return make_step(
         "project_context", "todo", f"project-context.toml is invalid: {problem}",
         action=action("Fix project-context.toml; start never overwrites it.", doc=CONTEXT_DOC))
+
+
+def detect_project_brief(root, ctx):
+    """The project brief; done once bootstrap is merged, or when the constitution already exists
+    (a bootstrap that got past this point before the brief existed; research D2)."""
+    if ctx.bootstrap_merged:
+        return make_step("project_brief", "done",
+                         "Project brief exists or is not needed (bootstrap is merged)")
+    if (root / BRIEF_FILE).is_file():
+        return make_step("project_brief", "done", "Project brief exists")
+    if (root / bootstrap_check.CONSTITUTION).is_file():
+        return make_step("project_brief", "done",
+                         "Project brief not needed: the constitution exists")
+    return make_step(
+        "project_brief", "todo", f"Project brief is missing ({BRIEF_FILE})",
+        action=action("Run the project-brief skill in your coding agent to answer the project "
+                      "questions.", doc=PROJECT_BRIEF_DOC))
 
 
 def detect_constitution(root, ctx):
@@ -1271,7 +1293,7 @@ def _first_sync_step(root, run, repo, ctx, skip_project, check_origin=False):
                      action=step_action, details=details)
 
 
-FORMAT_VERSION = 1
+FORMAT_VERSION = 2
 
 
 def _unchecked_details(step_id):
@@ -1310,11 +1332,16 @@ CONSTITUTION_SECTIONS = (
     "Merge gates", "Team-decision rules", "Security principle", "Quality gate",
     "Technology baseline", "Dev environment")
 CONSTITUTION_CALL = ('Required approvals: {approvals}. Cover each of these principles or '
-                     'sections by name: {sections}. Read the project name and description from '
-                     '`project-context.toml`. Draft a first version.')
-ROADMAP_CALL = ('Read the project name and description from `project-context.toml`. '
-                'Draft a first version with one entry.')
-SKILL_CALLS = {"constitution": ("speckit-constitution", CONSTITUTION_CALL),
+                     'sections by name: {sections}. Read the project name from '
+                     '`project-context.toml` and the project brief from `project-brief.md`: take '
+                     'the Technology baseline, Dev environment and Quality gate from its Starting '
+                     'choices. In your summary, list anything you add that is not in the brief as '
+                     'your assumption. Draft a first version.')
+ROADMAP_CALL = ('Read the project name from `project-context.toml`. Draft a first version with '
+                'one entry from the constitution and `project-brief.md` when it exists.')
+BRIEF_CALL = "Ask me the project questions and write project-brief.md."
+SKILL_CALLS = {"project_brief": ("project-brief", BRIEF_CALL),
+               "constitution": ("speckit-constitution", CONSTITUTION_CALL),
                "roadmap": ("roadmap-write", ROADMAP_CALL)}
 
 
@@ -1331,8 +1358,9 @@ def _valid_context(root, ctx):
 
 def skill_calls(root, ctx):
     """Step id to the `slash` and `dollar` forms of its skill call, with the facts filled in;
-    empty while project-context.toml is not valid (the approval count comes from it). The call
-    never holds the project description: the skill reads it from project-context.toml itself."""
+    empty while project-context.toml is not valid (the approval count comes from it). The calls
+    hold no project text: the skills read the name from project-context.toml and the brief from
+    project-brief.md themselves."""
     config = _valid_context(root, ctx)
     if config is None:
         return {}
@@ -1480,6 +1508,8 @@ def build_report(root, run, remote_default, push_remote_default=None):
             lambda: detect_bootstrap_issue(root, run, repo, ctx, origin=origin)),
         "project_context": _guarded(
             "project_context", lambda: detect_project_context(root, ctx, warning), CONTEXT_DOC),
+        "project_brief": _guarded(
+            "project_brief", lambda: detect_project_brief(root, ctx), PROJECT_BRIEF_DOC),
         "constitution": _guarded(
             "constitution", lambda: detect_constitution(root, ctx), CONSTITUTION_DOC),
         "roadmap": _guarded("roadmap", lambda: detect_roadmap(root, ctx), ROADMAP_DOC),

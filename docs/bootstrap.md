@@ -8,8 +8,10 @@ Bootstrap sets up your project's own governance and the GitHub settings the auto
 state is a repository where:
 
 - `project-context.toml` names your project, its GitHub Project board and its required approvals;
+- your project brief, `project-brief.md`, says what you build and why, written through the
+  `project-brief` skill from a few questions;
 - your constitution and `ROADMAP.md` exist, created through the `speckit-constitution` and
-  `roadmap-write` skills;
+  `roadmap-write` skills, from the brief;
 - labels, board fields and the `main` ruleset match what the workflows expect;
 - you can start your first feature with `speckit-specify`.
 
@@ -137,6 +139,28 @@ it) and run
 `project-context.toml`, with the number the constitution states. The old implicit value was 1, so
 `required_approvals = 1` keeps the current ruleset. Lowering an existing ruleset to 0 needs
 `bootstrap.py github --apply --allow-weaken`.
+
+## Project brief
+
+Run the `project-brief` skill in your coding agent. It asks seven short questions, one at a time:
+the problem and who has it, what the first usable version does, what is out of scope for now, how
+you will know it works, which language and framework, where it runs, and how strict testing should
+be. Each question offers two suggested answers, **propose something for me** and **not sure yet**,
+and accepts your own words. It then shows the brief and writes `project-brief.md` at the repository
+root only after your yes.
+
+The brief says what you build and why; the constitution, how you work; the roadmap, in what order.
+You never decide which file a fact belongs in: the skill sorts it. Anything the skill proposed
+instead of you is listed under **Assumptions**, and every "not sure yet" under **Open questions**.
+The answers about language, hosting and testing sit under **Starting choices**; the constitution
+skill turns them into the technology baseline, the dev environment and the quality gate, and the
+roadmap skill drafts the first entries from the brief.
+
+Stop at any point: nothing is written before your yes, and asking again starts from the first
+question. To change a written brief, ask the skill; it shows the changed brief and writes it after
+your yes. The brief is committed with the bootstrap pull request (see
+[One bootstrap pull request](#one-bootstrap-pull-request)). A repository whose constitution already
+exists skips this step.
 
 ## Constitution
 
@@ -465,10 +489,11 @@ python3 scripts/sync-roadmap-issues.py --apply
 
 ## One bootstrap pull request
 
-Commit `project-context.toml`, the constitution and `ROADMAP.md` together in one pull request. Once
-any of them exists the repository counts as initialized, so a partial setup fails CI: a missing or
-invalid `ROADMAP.md` fails the roadmap check, and a missing `project-context.toml` fails board sync
-when a board credential is configured.
+Commit `project-context.toml`, `project-brief.md`, the constitution and `ROADMAP.md` together in
+one pull request. Once `project-context.toml`, the constitution or `ROADMAP.md` exists the
+repository counts as initialized, so a partial setup fails CI: a missing or invalid `ROADMAP.md`
+fails the roadmap check, and a missing `project-context.toml` fails board sync when a board
+credential is configured.
 
 - **The first branch needs an issue.** Create a `CHORE:` issue and a linked branch named
   `<issue>-chore-bootstrap` (`gh issue develop <issue> --base main --name <issue>-chore-bootstrap --checkout`);
@@ -479,23 +504,23 @@ when a board credential is configured.
 - **Review before it opens:** like every pull request, the bootstrap pull request gets the
   `code-review-and-quality` review on its exact final diff before it is opened (see `AGENTS.md`),
   and the review runs again if a file changes afterwards. It checks, for example, that the
-  constitution has the sections listed in [Constitution](#constitution). The review looks at the
-  constitution without its Sync Impact Report comment, so the `pull_request` step removing that
-  comment does not count as a change after the review.
+  constitution has the sections listed in [Constitution](#constitution) and that the brief has its
+  headings. The review looks at the constitution without its Sync Impact Report comment, so the
+  `pull_request` step removing that comment does not count as a change after the review.
 - **Bootstrap review exception:** to keep the first run short, the review findings of this pull
   request are not handed to you to decide, for the bootstrap pull request only. The agent fixes the
-  review's Critical and Required findings itself through the skills (`speckit-constitution` and
-  `roadmap-write`), and in the first round also its Optional and Nit findings where feasible,
-  without asking, and reports them in one line; a second round fixes only Critical and Required
-  findings and drops the rest. A finding whose fix would change what the constitution or roadmap
-  decides is still asked of you, together in one multi-select question; dropped and FYI findings
-  are counted in the chat and listed in the pull request body. The agent writes them, one line each
-  under `## Review notes`, to `bootstrap-review-notes.md` at the repository root (Git ignores it),
-  the only file the agent writes outside the skills, and passes `--review-notes` to the
-  `pull_request` preview and its confirming command. With none of them there is no notes file and
-  no `--review-notes`. A constitution amended before this pull request keeps version 1.0.0,
-  because no earlier version was ever committed. After the bootstrap, every finding is relayed to
-  you again. The rule is in
+  review's Critical and Required findings itself through the skills (`project-brief`,
+  `speckit-constitution` and `roadmap-write`), and in the first round also its Optional and Nit
+  findings where feasible, without asking, and reports them in one line; a second round fixes only
+  Critical and Required findings and drops the rest. A finding whose fix would change what the
+  brief, the constitution or the roadmap decides is still asked of you, together in one
+  multi-select question; dropped and FYI findings are counted in the chat and listed in the pull
+  request body. The agent writes them, one line each under `## Review notes`, to
+  `bootstrap-review-notes.md` at the repository root (Git ignores it), the only file the agent
+  writes outside the skills, and passes `--review-notes` to the `pull_request` preview and its
+  confirming command. With none of them there is no notes file and no `--review-notes`. A
+  constitution amended before this pull request keeps version 1.0.0, because no earlier version was
+  ever committed. After the bootstrap, every finding is relayed to you again. The rule is in
   [review-and-approvals.md](review-and-approvals.md#bootstrap-review-exception).
 - **Code owners:** the toolkit ships no CODEOWNERS file. If you want code-owner reviews, add one and
   turn on "Require review from Code Owners" in the ruleset yourself; `bootstrap.py github` does not
@@ -588,13 +613,13 @@ python3 scripts/bootstrap.py start
 
 `start` is the guided way through the steps above. It reads the state like `check --json`, shows
 what the next step will do, and does it only after you confirm. It never does what only you can
-decide or do: the constitution and the roadmap (it stops there and names the skill to run), the
-review and merge of the bootstrap pull request, and the board credential and board workflow
-settings (it prints them and continues, since they do not block). Everything it does is what the
-manual commands above do, so you can leave the guided path and return to the manual one at any
-point, and the other way round: `start` works out where you are from the repository and GitHub each
-time, and stores no progress. It never overwrites an existing `project-context.toml`, never passes
-`--allow-weaken`, and never stashes.
+decide or do: the project brief, the constitution and the roadmap (it stops there and names the
+skill to run), the review and merge of the bootstrap pull request, and the board credential and
+board workflow settings (it prints them and continues, since they do not block). Everything it does
+is what the manual commands above do, so you can leave the guided path and return to the manual one
+at any point, and the other way round: `start` works out where you are from the repository and
+GitHub each time, and stores no progress. It never overwrites an existing `project-context.toml`,
+never passes `--allow-weaken`, and never stashes.
 
 It acts on five steps, each after a preview:
 
@@ -609,10 +634,11 @@ It acts on five steps, each after a preview:
 - `project_context`: runs `init` for a missing `project-context.toml`; with `--create-board` it also
   creates the board.
 - `github_settings`: runs `github --apply`.
-- `pull_request`: commits `project-context.toml`, the constitution and `ROADMAP.md` by name (nothing
-  else; other changed files are only listed) with the message `CHORE: bootstrap the project`, runs
-  `git push -u origin HEAD` and `gh pr create` with `Closes #<issue>`; only the parts that are still
-  missing. It stops (exit 1, nothing written) and prints the fix when:
+- `pull_request`: commits `project-context.toml`, the project brief, the constitution and
+  `ROADMAP.md` by name (nothing else; other changed files are only listed) with the message
+  `CHORE: bootstrap the project`, runs `git push -u origin HEAD` and `gh pr create` with
+  `Closes #<issue>`; only the parts that are still missing. It stops (exit 1, nothing written) and
+  prints the fix when:
   - no bootstrap branch is checked out, a merge conflict, or a bootstrap file was deleted;
   - the branch is behind the default branch (`git pull origin <default>`, preceded by
     `git fetch origin` when the default tip is not in the clone yet);
@@ -684,11 +710,11 @@ preview was shown. After your yes it reads the state and the preview again. It s
 when either changed while the prompt waited, ends with exit 0 when bootstrap became complete
 meanwhile, and with exit 1 when the step can no longer be done or a stop applies. A step that is
 not done and does not block (an optional board credential, a manual setting) is printed with its
-action, and `start` continues. At any other step it does not perform (`prerequisites`, the
-constitution, the roadmap, the merge, an invalid `project-context.toml`) it stops with exit 1 and
-prints the action, its command and the documentation anchor. A stop that a step finds for itself
-(for example a checkout that has to be updated first) prints a title, what to do and the command,
-but no anchor.
+action, and `start` continues. At any other step it does not perform (`prerequisites`, the project
+brief, the constitution, the roadmap, the merge, an invalid `project-context.toml`) it stops with
+exit 1 and prints the action, its command and the documentation anchor. A stop that a step finds
+for itself (for example a checkout that has to be updated first) prints a title, what to do and
+the command, but no anchor.
 
 Without a terminal, or with `--no-input`, it never prompts. At the first step that needs a
 confirmation it prints a blank line, `Next step (not done yet): <step>` and the preview. At exit 3
@@ -945,6 +971,7 @@ The `doc` of each step's `action` in `check --json` points to one of these headi
 - `prerequisites`: [Prerequisites](#prerequisites)
 - `bootstrap_issue`: [Bootstrap issue](#bootstrap-issue)
 - `project_context`: [`project-context.toml`](#project-contexttoml)
+- `project_brief`: [Project brief](#project-brief)
 - `constitution`: [Constitution](#constitution)
 - `roadmap`: [Roadmap](#roadmap)
 - `github_settings` and `board_workflows`: [GitHub settings](#github-settings)
@@ -1020,23 +1047,23 @@ the `board_credential` step's action, and the command to run after merging comes
 step's action; the agent shows them and never builds them itself. The agent passes `--report-exit`
 on every `bootstrap.py` command it runs and keeps it on the commands it shows you (see
 [Terminal, `--no-input` and exit codes](#terminal---no-input-and-exit-codes)). It takes the
-constitution and roadmap calls from the `skill_call` of `check --json`, and runs only the commands in
-the report's `commands` (see [Commands fields](#commands-fields)) and the confirming command a
-preview prints. After each command that can change state, it reads `check --json` again before it
-names the next step.
+project brief, constitution and roadmap calls from the `skill_call` of `check --json`, and runs
+only the commands in the report's `commands` (see [Commands fields](#commands-fields)) and the
+confirming command a preview prints. After each command that can change state, it reads
+`check --json` again before it names the next step.
 
 When bootstrap is complete, the agent starts its reply with `BOOTSTRAP IS COMPLETE`, as `start`
 does.
 
 The agent always runs the read-only commands itself (`check --json`, the `start --no-input`
 preview and `git status --porcelain`). You can switch mode at any point. The mode only decides
-who types a command. These decisions stay yours in both modes: the project description, the
-repository visibility, the approval count, the constitution and the roadmap. The agent never runs
-the `github --apply` command directly or any `--allow-weaken` command. The agent changes GitHub
-settings only through the `start` step, after you have seen its preview and approved it (a yes, or
-in "guide me" mode running the command). When the
-approval count is still to decide, the choice and the action are yours. The review and merge of
-the bootstrap pull request are yours too.
+who types a command. These decisions stay yours in both modes: the project description, your
+answers to the project questions, the repository visibility, the approval count, the constitution
+and the roadmap. The agent never runs the `github --apply` command directly or any `--allow-weaken`
+command. The agent changes GitHub settings only through the `start` step, after you have seen its
+preview and approved it (a yes, or in "guide me" mode running the command). When the approval count
+is still to decide, the choice and the action are yours. The review and merge of the bootstrap pull
+request are yours too.
 
 The constitution and the roadmap do not need to be final. A first version is enough (one roadmap
 entry is fine): the constitution is versioned and can be amended, and `roadmap-write` changes the
@@ -1075,7 +1102,7 @@ stderr. The command is read-only: it changes nothing locally or on GitHub and do
 only local sync run is the first-sync dry run (`first_sync` `details.pending_changes`). A failing `gh` call never ends the
 report early: the steps that need GitHub become `not_checked`.
 
-The current `format_version` is `1`. It is an integer, raised when, and only when, a field is
+The current `format_version` is `2`. It is an integer, raised when, and only when, a field is
 removed or its meaning changes, or when a value is added to `state`, `actor` or `result`, or a step
 is added. Adding fields, `details` keys or values inside `details` does not raise it. Callers must
 ignore fields they do not know, and must stop when `format_version` is higher than the one they
@@ -1091,17 +1118,17 @@ characters are escaped in the text that `check`, `start`, `github` and `init` pr
 escaped, because an escaped command would not run as shown: when a value in it contains such a
 character, `action.command` is `null` and `action.text` says that the command was left out; the
 user works it out by hand after checking the names. This does not change the meaning of any
-field, so `format_version` stays `1`.
+field, so `format_version` stays `2`.
 
 ### Example
 
-A shortened report: a real one always lists all 11 steps.
+A shortened report: a real one always lists all 12 steps.
 
 ```json
 {
-  "format_version": 1,
+  "format_version": 2,
   "result": "incomplete",
-  "next_step": "constitution",
+  "next_step": "project_brief",
   "bootstrap_merged": false,
   "default_branch": "main",
   "steps": [
@@ -1120,6 +1147,27 @@ A shortened report: a real one always lists all 11 steps.
       "skill_call": null
     },
     {
+      "id": "project_brief",
+      "title": "Project brief is missing (project-brief.md)",
+      "state": "todo",
+      "blocking": true,
+      "actor": "user",
+      "needs_decision": true,
+      "needs_confirmation": false,
+      "performable": false,
+      "bypasses_review": false,
+      "action": {
+        "text": "Run the project-brief skill in your coding agent to answer the project questions.",
+        "command": null,
+        "doc": "docs/bootstrap.md#project-brief"
+      },
+      "details": {},
+      "skill_call": {
+        "slash": "/project-brief Ask me the project questions and write project-brief.md.",
+        "dollar": "$project-brief Ask me the project questions and write project-brief.md."
+      }
+    },
+    {
       "id": "constitution",
       "title": "Constitution is missing (.specify/memory/constitution.md)",
       "state": "todo",
@@ -1136,8 +1184,8 @@ A shortened report: a real one always lists all 11 steps.
       },
       "details": {"required_approvals": 0},
       "skill_call": {
-        "slash": "/speckit-constitution Required approvals: 0. Cover each of these principles or sections by name: Scope boundaries, Spec-driven development, ..., Dev environment. Read the project name and description from `project-context.toml`. Draft a first version.",
-        "dollar": "$speckit-constitution Required approvals: 0. Cover each of these principles or sections by name: Scope boundaries, Spec-driven development, ..., Dev environment. Read the project name and description from `project-context.toml`. Draft a first version."
+        "slash": "/speckit-constitution Required approvals: 0. Cover each of these principles or sections by name: Scope boundaries, Spec-driven development, ..., Dev environment. Read the project name from `project-context.toml` and the project brief from `project-brief.md`: take the Technology baseline, Dev environment and Quality gate from its Starting choices. In your summary, list anything you add that is not in the brief as your assumption. Draft a first version.",
+        "dollar": "$speckit-constitution Required approvals: 0. Cover each of these principles or sections by name: Scope boundaries, Spec-driven development, ..., Dev environment. Read the project name from `project-context.toml` and the project brief from `project-brief.md`: take the Technology baseline, Dev environment and Quality gate from its Starting choices. In your summary, list anything you add that is not in the brief as your assumption. Draft a first version."
       }
     },
     {
@@ -1190,7 +1238,7 @@ A shortened report: a real one always lists all 11 steps.
 | `next_step`        | The `id` of the first blocking step that is not `done`, or `null` when there is none.    |
 | `bootstrap_merged` | Whether the bootstrap files are on the default branch, or `null` when it cannot be read. |
 | `default_branch`   | The repository's default branch, or `null` when it cannot be read.                       |
-| `steps`            | Every step listed below, always all 11, in that order. Step `id`s never change within a version. |
+| `steps`            | Every step listed below, always all 12, in that order. Step `id`s never change within a version. |
 | `commands`         | The commands a coding agent may run, and the ones that are yours, see [Commands fields](#commands-fields). |
 
 ### Step fields
@@ -1208,7 +1256,7 @@ A shortened report: a real one always lists all 11 steps.
 | `bypasses_review`    | `true` when the step changes something without a pull request review.                              |
 | `action`             | `null`, or `{text, command, doc}`: what to do, a command to run as is from the repository root (or `null`, never with a secret), and the documentation anchor. |
 | `details`            | Step-specific facts, see the last table. It never contains a secret value.                         |
-| `skill_call`         | `null`, or on `constitution` and `roadmap` the complete skill call as `{slash, dollar}`: `slash` for Claude Code and Copilot, `dollar` for Codex. It holds the approval count and the constitution's section list, with no placeholder, and is present whether or not the step is done. It never holds the project description: it tells the skill to read the name and description from `project-context.toml` itself. It is `null` on every other step and while `project-context.toml` is not valid. |
+| `skill_call`         | `null`, or on `project_brief`, `constitution` and `roadmap` the complete skill call as `{slash, dollar}`: `slash` for Claude Code and Copilot, `dollar` for Codex. On `constitution` it holds the approval count and the section list; no call holds a placeholder, and it is present whether or not the step is done. It never holds project text: it tells the skills to read the name from `project-context.toml` and the answers from `project-brief.md` themselves. It is `null` on every other step and while `project-context.toml` is not valid. |
 
 ### Commands fields
 
@@ -1237,6 +1285,7 @@ The steps are in report order. A `details` key is present only when it applies: 
 | `prerequisites`    | `project_scope`: a string, one of `listed`, `missing` or `not_readable` (for example `not_readable` with `GH_TOKEN`); it does not block. `agent_tools`: the saved coding-agent choice, the known names `claude`, `copilot` and `codex` in that order, then any saved names the toolkit does not know, in saved order, without duplicates; or `null` when none is saved; it never changes the step's state. |
 | `bootstrap_issue`  | `candidates`: a list of `{number, title, branch}`; `branch` is `null` when the issue has no branch.  |
 | `project_context`  | `ruleset_warning`: a note when the ruleset could not be read as expected.                            |
+| `project_brief`    | none                                                                                                 |
 | `constitution`     | `required_approvals`: the approval count to give the constitution skill, or `null` when `project-context.toml` cannot be read. |
 | `roadmap`          | none                                                                                                 |
 | `github_settings`  | `ruleset_warning`: a note when the ruleset could not be read as expected.                            |
@@ -1249,7 +1298,7 @@ The steps are in report order. A `details` key is present only when it applies: 
 A `board_workflows` step that is `done` (both "Pull request linked to issue" and "Auto-add to
 project" are on) still carries a reminder in its title: `Board workflows "Pull request linked to
 issue" and "Auto-add to project" are on; check that the first sets Status to In review (the API
-cannot read it)`. Its `action` is `null`, and the format version stays `1`.
+cannot read it)`. Its `action` is `null`, and the format version stays `2`.
 
 ### Exit codes
 

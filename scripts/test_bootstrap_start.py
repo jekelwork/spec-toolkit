@@ -57,7 +57,7 @@ def report(*steps, default_branch="main"):
     manual = any(s["state"] == "manual" for s in steps)
     result = "incomplete" if next_step else (
         "complete_with_manual_settings" if manual else "complete")
-    return {"format_version": 1, "result": result,
+    return {"format_version": 2, "result": result,
             "next_step": next_step, "bootstrap_merged": False,
             "default_branch": default_branch, "steps": list(steps)}
 
@@ -733,6 +733,29 @@ class DriverTest(unittest.TestCase):
                 self.assertEqual(1, code)
                 self.assertIn(blocked["action"]["text"], output(env))
                 self.assertIn(blocked["action"]["doc"], output(env))
+
+    def test_the_project_brief_stop_is_the_same_in_a_terminal_and_without_input(self):
+        with tempfile.TemporaryDirectory() as directory:
+            brief = bootstrap_steps.detect_project_brief(
+                Path(directory), bootstrap_steps.RepositoryContext(
+                    default_branch="main", bootstrap_merged=False, default_tip=None,
+                    context_text=None))
+        blocked = dataclasses.asdict(brief)
+        for name, kwargs, args in (("terminal", {"is_tty": True}, arguments()),
+                                   ("no input", {}, arguments(no_input=True))):
+            with self.subTest(mode=name):
+                code, env, stub = self.start(
+                    [report(done("project_context"), blocked, step("constitution", performable=False))],
+                    args=args, **kwargs)
+
+                self.assertEqual(1, code)
+                self.assertEqual([], stub.performed)
+                self.assertEqual(
+                    "Stopped at project_brief: Project brief is missing (project-brief.md)\n"
+                    "  Run the project-brief skill in your coding agent to answer the project "
+                    "questions.\n"
+                    "  See docs/bootstrap.md#project-brief\n",
+                    output(env)[output(env).index("Stopped at"):])
 
     def test_steps_after_a_stop_are_not_reached(self):
         stop = step("constitution", "todo", False, action={"text": "Run it.", "command": None,
@@ -3095,7 +3118,8 @@ class PullRequestActionTest(unittest.TestCase):
     def test_the_action_is_registered_and_the_file_set_is_the_pilot_result(self):
         self.assertIsNot(bootstrap_start.ACTIONS[PULL_REQUEST], bootstrap_start._DEFAULT_ACTION)
         self.assertEqual(
-            {"project-context.toml", ".specify/memory/constitution.md", "ROADMAP.md"},
+            {"project-context.toml", ".specify/memory/constitution.md", "ROADMAP.md",
+             "project-brief.md"},
             set(bootstrap_steps.BOOTSTRAP_FILES))
 
     def test_nothing_is_pushed_runs_commit_push_and_open_in_order(self):
@@ -3604,6 +3628,41 @@ class PullRequestActionTest(unittest.TestCase):
                       "ROADMAP.md, docs/a.md", text)
         self.assertEqual(["tip000...HEAD"], [
             call[-1] for call in run.calls if call[:3] == ("git", "diff", "--name-only")])
+
+    def test_a_new_or_changed_brief_is_committed_by_name_with_the_other_files(self):
+        run = PullRequestRun(status=self.OWN + "?? project-brief.md\0?? notes.txt\0")
+
+        _, env = self.preview(run)
+        _, _, calls = self.confirmed(PullRequestRun(
+            status=self.OWN + " M project-brief.md\0?? notes.txt\0"))
+
+        files = (".specify/memory/constitution.md", "ROADMAP.md", "project-brief.md")
+        self.assertIn(f'Will commit {", ".join(files)} with the message "{self.MESSAGE}"',
+                      output(env))
+        added, committed, _, _ = self.writes(calls)
+        self.assertEqual(("git", "add", "--") + files, added)
+        self.assertEqual(("git", "commit", "-m", self.MESSAGE, "--") + files, committed)
+
+    def test_without_a_brief_the_preview_does_not_mention_it_and_the_step_works(self):
+        run = PullRequestRun(status=self.OWN)
+
+        _, env = self.preview(run)
+        code, _, calls = self.confirmed(PullRequestRun(status=self.OWN))
+
+        self.assertNotIn("project-brief", output(env))
+        self.assertEqual(0, code)
+        self.assertNotIn("project-brief.md", " ".join(" ".join(call) for call in calls))
+        self.assertEqual(["add", "commit", "push", "pr"], [call[1] for call in self.writes(calls)])
+
+    def test_a_deleted_brief_stops_like_the_other_bootstrap_files(self):
+        (self.root / "project-brief.md").unlink()
+        run = PullRequestRun(status=" D project-brief.md\0" + self.OWN)
+
+        code, env = self.start(arguments(no_input=True), run)
+
+        self.assertEqual(1, code)
+        self.assertIn("project-brief.md deleted; the removal would not be committed",
+                      output(env))
 
     def test_a_preview_names_only_the_parts_that_will_run(self):
         run = PullRequestRun(branch_tip="head000")

@@ -17,6 +17,7 @@ import project_context
 
 OK, FAIL, SKIP = "✓", "✗", "–"
 CONSTITUTION = ".specify/memory/constitution.md"
+PROJECT_BRIEF = "project-brief.md"
 CHANGE_LINE = re.compile(r"(?:Labels|Board|Ruleset|Actions): ")
 # A weakening change refused without --allow-weaken: never applied, but drift.
 REFUSED_LINE = re.compile(r"Warning: .*--allow-weaken")
@@ -53,6 +54,16 @@ def check_context(root):
     except (ValueError, OSError) as error:
         return Step(FAIL, f"project-context.toml is invalid: {first_line(error)}", action), None
     return Step(OK, "project-context.toml is valid"), context
+
+
+def check_project_brief(root):
+    """OK when the brief exists, or when the constitution does (a bootstrap past this step)."""
+    if (root / PROJECT_BRIEF).is_file():
+        return Step(OK, f"Project brief exists ({PROJECT_BRIEF})")
+    if (root / CONSTITUTION).is_file():
+        return Step(OK, "Project brief not needed: the constitution exists")
+    return Step(FAIL, f"Project brief is missing ({PROJECT_BRIEF})",
+                "run the `project-brief` skill to answer the project questions")
 
 
 def check_constitution(root, context):
@@ -168,6 +179,7 @@ def run_check(args, root, run, remote_default, out=print):
     settings, credential = github_steps(root, run, remote_default, context)
     steps = [
         context_step,
+        check_project_brief(root),
         check_constitution(root, context),
         check_roadmap_step(root),
         settings,
