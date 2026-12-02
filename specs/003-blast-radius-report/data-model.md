@@ -10,8 +10,8 @@ block and the `plan.md` section.
 | `routes` | table: route name → profile name | Route names match `[a-z0-9]+(-[a-z0-9]+)*`; each profile is a `[profiles.<name>]` in `agent-definitions/agents.toml` (checked by `blast_radius.py` and the `project_context.py` command, not by `parse_context`). Optional; an empty table means "not set". |
 | `irreversible_failures` | array of tables | Optional; 0–5 entries (the guidance is two or three); an empty list means "not set". |
 | `irreversible_failures[].name` | string | Same pattern as route names; unique. |
-| `irreversible_failures[].outcome` | string | Non-empty, single line: what goes wrong, its direction and magnitude. |
-| `irreversible_failures[].paths` | array of strings | Non-empty; globs over tracked files with the `toolkit-export.toml` glob rules. |
+| `irreversible_failures[].outcome` | string | Non-empty, single line, without `<`, `>` or `@` (they would hide text or notify people in an issue): what goes wrong, its direction and magnitude. |
+| `irreversible_failures[].paths` | array of strings | Non-empty; globs over tracked files with the `toolkit-export.toml` glob rules. A pattern with a `.` or empty segment (such as `./docs/**` or `docs//x`), a trailing `/`, a backslash, or leading or trailing whitespace is rejected, because it can never match a tracked path. The `project_context.py` command's plain validation mode warns, without failing, when a pattern matches no tracked file, and skips the warning when the tracked files cannot be listed. |
 
 Unknown keys are errors, as in the rest of the file. A missing section or key is valid; reports then
 say "no route table set" or "no irreversible-failure list set". Without a route table, `--route` is

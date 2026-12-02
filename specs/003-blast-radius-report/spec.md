@@ -60,7 +60,34 @@
   starts? → A: A `## Plan` section in the issue body: the approach, the files to change, how the
   change is verified, and how a mistake would be noticed or undone; an agent on the
   `critical-review` profile reviews it, with the result (without unfixed security findings) as a
-  comment on the issue, before its branch starts.
+  comment on the issue, before its branch starts (what the comment may say: see the later answer
+  below).
+- Q: When someone outside the project opened a typed issue, what should writing the block with
+  `--apply` do? → A: Refuse: nothing is written, the command exits 1 and says to file a typed issue
+  owned by the project that links to it, so the block and the plan live only in an issue opened by
+  a bot or a repository insider; a maintainer label does not count for writing (#210).
+- Q: What may the review result posted on an escalated issue contain, and what happens when the work
+  fixes a security problem? → A: That the review ran, its verdict and the findings that do not bear
+  on security; in the whole repository, every finding that bears on security, from `code-reviewer`
+  or `security-auditor`, stays out of issues and pull requests until its fix is merged on `main`,
+  and goes to the user. Work that fixes a security problem that is not public gets no public typed
+  issue or `## Plan`: the agent stops and asks the user (#210).
+- Q: Should writing the block check that nobody edited the issue body between reading and writing
+  it? → A: Yes: the body is read again just before writing; if it changed, or the write fails,
+  nothing is written, the command exits 2 and says so, and the block is printed only after a
+  successful write (#210).
+- Q: How strict should the check of the irreversible-failure list be? → A: Paths with a `.` or
+  empty segment, a trailing `/`, a backslash, or leading or trailing whitespace, and outcomes with
+  `<`, `>` or `@`, are rejected; the plain validation mode warns, without failing, when a path
+  pattern matches no tracked file, and skips the warning when the tracked files cannot be listed
+  (#210).
+- Q: What should writing the block do when an HTML comment opened above an existing block (and
+  never closed before it) hides that block on GitHub? → A: Leave it in place, add a visible new
+  block and say that the old one is hidden under an open comment (#210). Only a `<!--` that starts
+  a line outside code fences opens a comment, as on GitHub; a block both hidden and holding a line the
+  command does not write gets the "has lines the command did not write" message; and a code fence or
+  HTML comment still open where the new block goes is closed first, so the new block is always
+  visible (#210).
 
 ## User Scenarios & Testing *(mandatory)*
 
@@ -134,6 +161,9 @@ of adding a second one.
 4. **Given** any block, **When** it is written, **Then** its heading comes from the command, not
    from hand-typed text, and it ends with a hidden provenance line giving the route, the profile and
    how much was compared.
+5. **Given** a typed issue opened by someone outside the project, **When** the block is written
+   with `--apply`, **Then** nothing is written, the command exits 1 and says to file a typed issue
+   owned by the project that links to it.
 
 ---
 
@@ -209,6 +239,17 @@ Blast radius section in the documented format, without any change to Spec Kit-ge
 - A Blast radius block that holds a line the command does not write (a hand edit, or a hidden
   provenance line pasted lower in the body): writing again leaves that text in place, adds a new
   block and says so.
+- A Blast radius block hidden on GitHub under an HTML comment opened above it and not closed before
+  it: writing again leaves it in place, adds a visible new block and says the old one is hidden.
+- A body that ends inside an open code fence or HTML comment: the fence or comment is closed before
+  the new block, so the new block is still visible and the text before it is unchanged.
+- The issue body is edited by someone else after the command read it: the body is read again just
+  before writing, and when it changed nothing is written and the command exits 2 and says to run it
+  again (a very short window between that read and the write remains).
+- An irreversible-failure path that can never match a tracked file as written (a `.` or empty
+  segment such as `./docs/**` or `docs//x`, a trailing `/`, a backslash, surrounding whitespace) is
+  rejected; one that is well formed but matches no tracked file yet only gives a warning, so a
+  path for a file still to be added can be listed.
 
 ## Requirements *(mandatory)*
 
@@ -222,8 +263,11 @@ Blast radius section in the documented format, without any change to Spec Kit-ge
   `agent-definitions/agents.toml`.
 - **FR-002**: The project-context validation MUST reject a route table entry that names an unknown
   profile, an empty route name, or a malformed irreversible-failure entry, with a message naming the
-  entry. Both settings MUST be optional: a project without them still validates, and reports say the
-  setting is missing.
+  entry. A malformed entry includes a path with a `.` or empty segment, a trailing `/`, a
+  backslash, or leading or trailing whitespace, and an outcome with `<`, `>` or `@`. The plain
+  validation mode MUST warn, without failing, when a path pattern matches no tracked file, and
+  skip that warning when the tracked files cannot be listed. Both settings MUST be optional: a
+  project without them still validates, and reports say the setting is missing.
 - **FR-003**: `project-context.example.toml` MUST show both settings with neutral example values
   (no names of adopters, maintainers or this repository).
 
@@ -253,19 +297,30 @@ Blast radius section in the documented format, without any change to Spec Kit-ge
   (written by the command), the files expected to change, the route and its profile, the
   irreversible failures in reach or "none in reach", and the overlaps with the counts compared.
   Writing it again MUST replace the block and leave the rest of the body unchanged; a block that
-  holds a line the command does not write (research R8) MUST be left in place, with a new block
-  added and a note saying so.
+  holds a line the command does not write, or that sits under an HTML comment opened above it and
+  not closed before it (research R8), MUST be left in place, with a new block added and a note
+  saying which of the two it is (the first, when both hold); the new block MUST be visible, so a
+  code fence or HTML comment still open where it goes is closed first. The command MUST write
+  nothing, and exit 1, for an issue whose author is not a bot or a repository insider, whatever
+  labels the issue carries (research R4), saying to file a typed issue owned by the project that
+  links to it. It MUST read the body again just before writing and, when the body changed or the
+  write fails, change nothing and exit 2; with `--apply` the block is printed only after the write
+  succeeded.
 - **FR-012**: When an irreversible failure is in reach, the block and the `plan.md` section MUST name
   it in their first sentence with its direction and magnitude, and MUST set the profile to
   `critical-review`; when none is in reach, they MUST say so in one sentence.
 - **FR-013**: Work with an irreversible failure in reach, or that changes a shared contract, MUST be
   escalated: a plan and a review by an agent on the `critical-review` profile before its branch
   starts. For a typed issue, the plan is a `## Plan` section in the issue body giving the approach,
-  the files to change, how the change is verified, and how a mistake would be noticed or undone,
-  and the review's result is a comment on the issue, leaving out unfixed security findings, which
-  go to the user; for a roadmap feature the plan is its `plan.md`. For a shared-contract change,
-  the agent first suggests a roadmap entry, as `AGENTS.md` already asks; if the user keeps the
-  typed issue, it gets the `## Plan` section.
+  the files to change, how the change is verified, and how a mistake would be noticed or undone, and
+  the review's result is a comment on the issue saying that the review ran, its verdict and the
+  findings that do not bear on security; for a roadmap feature the plan is its `plan.md`. In the
+  whole repository, every finding that bears on security, from `code-reviewer` or
+  `security-auditor`, MUST stay out of issues and pull requests until its fix is merged on `main`,
+  and goes to the user. Work that fixes a security problem that is not public MUST NOT get a public
+  typed issue or `## Plan`: the agent stops and asks the user. For a shared-contract change, the
+  agent first suggests a roadmap entry, as `AGENTS.md` already asks; if the user keeps the typed
+  issue, it gets the `## Plan` section.
 - **FR-014**: The agent writing the block or section MUST choose the route from the route table and
   judge the irreversible failures in reach from the project's list, not from the issue's type
   prefix; when unsure, it MUST escalate to `critical-review`. No separate classifier agent is used.
@@ -319,8 +374,8 @@ Blast radius section in the documented format, without any change to Spec Kit-ge
   output alone, and sees how many items were compared.
 - **SC-003**: Every typed issue filed through the documented command after this feature ships has
   exactly one Blast radius block with a provenance line, also after it is written again, unless
-  the block holds a line the command does not write or a provenance line was pasted lower in the
-  body.
+  the block holds a line the command does not write, a provenance line was pasted lower in the
+  body, or an HTML comment opened above the block hides it.
 - **SC-004**: No collision blocks a branch, merge or check; every recheck failure is reported as a
   warning with its cause.
 - **SC-005**: The collision report for a repository with 50 open items finishes within 30 seconds.

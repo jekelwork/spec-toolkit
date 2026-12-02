@@ -59,11 +59,19 @@ best user experience.
   issues are planning, not work in flight). Features with open Phases come from open issues that
   carry the existing `speckit-phase` marker (feature path from `roadmap_issues.phase_marker`). Only
   issues that pass `roadmap_issues.is_trusted_author` are compared (bots, repository insiders and
-  maintainer labels count as in the sync); others are counted as skipped.
-- **Rationale**: Reuses the sync's markers and trust rule; an outsider cannot plant collisions in a
-  public repository.
+  maintainer labels count as in the sync); others are counted as skipped. `issue-block --apply`
+  writes only into an issue whose author is a bot or a repository insider (owner, member or
+  collaborator), whatever labels the issue carries: a maintainer label does not count here,
+  because it does not stop the author from editing the body. Any other issue is not written
+  (exit 1), and the agent files a typed issue owned by the project that links to it, so the block
+  and the `## Plan` section live only in a body that a trusted author controls.
+- **Rationale**: Reuses the sync's markers and trust rule (writes use the stricter author-only
+  rule); an outsider cannot plant collisions in a public repository, and cannot later change the
+  block or the plan of work the project reviewed.
 - **Alternatives considered**: labels (adopters would have to keep them); search API (rate limits,
-  eventual consistency).
+  eventual consistency); writing into an outsider's issue and checking the block again before the
+  branch starts (rejected: the reviewed plan would still sit in a body its author can rewrite); a
+  flag to write anyway (rejected: one more option for a case a linked issue already covers).
 
 ## R5. Where a feature's `tasks.md` and `plan.md` are read
 
@@ -110,23 +118,34 @@ best user experience.
 
 - **Decision**: The block is found from its end: take the last provenance comment line
   `<!-- blast-radius: route=<route> profile=<profile> compared=<n> -->` outside code fences, then
-  the nearest `## Blast radius` heading outside code fences before it; only those two lines bound
-  the block. The bounded region counts as the block only when it is well formed: every line
-  between the heading and the provenance line is blank or starts with one of the line openings
-  the script writes (contracts/report-format.md "Line openings"). Writing replaces a well-formed
-  block. A stray heading earlier in the body, a heading with no provenance line after it, or one
-  inside a code fence is left as it is. When no such pair exists, the new block is added where a
-  new block goes. When a pair exists but the region is not well formed (for example a provenance
-  line pasted lower in the body, which a rendered issue hides, or a line added to the block by hand),
-  nothing is replaced: the new block is added where a new block goes and the command says that an existing
-  block was left in place (contracts/cli.md). So no hand-typed or outsider-typed text can make
-  `--apply` delete a line that lacks the shape of the script's own lines. A new block goes at the
-  end of an issue body; in `plan.md` a new section goes before `## Complexity Tracking` when that
-  heading exists, otherwise at the end. The issue body is updated with
-  `gh issue edit --body-file`; `--apply` is needed to write, and without it the block is printed
-  (the same dry-run convention as `bootstrap.py github`). Writing is read-modify-write: an edit
-  made to the body at the same moment is lost, which is acceptable for a command an agent runs
-  once; the documentation says so.
+  the nearest `## Blast radius` heading outside code fences before it; only those two lines bound the
+  block. The bounded region counts as the block only when it is well formed: every line between the
+  heading and the provenance line is blank or starts with one of the line openings the script writes
+  (contracts/report-format.md "Line openings"). Writing replaces a well-formed block, unless an HTML
+  comment is still open at its heading. As on GitHub, a line outside code fences that starts (after
+  up to three spaces) with `<!--` opens a comment, which stays open until a line that contains
+  `-->`, the opening line included (so a provenance line opens and closes on its own line); while a
+  comment is open, fence lines do not count. A `<!--` in the middle of a line or in a code span does
+  not open one. A block under an open comment is hidden on GitHub, so it is left in place, a new
+  block is added where a new block goes, and the command says so (contracts/cli.md). A stray heading
+  earlier in the body, a heading with no provenance line after it, or one inside a code fence is
+  left as it is. When no such pair exists, the new block is added where a new block goes. When a
+  pair exists but the region is not well formed (for example a provenance line pasted lower in the
+  body, which a rendered issue hides, or a line added to the block by hand), nothing is replaced:
+  the new block is added where a new block goes and the command says that an existing block was left
+  in place (contracts/cli.md); this message wins when a block is both not well formed and hidden. So
+  no hand-typed or outsider-typed text can make `--apply` delete a line that lacks the shape of the
+  script's own lines. A new block goes at the end of an issue body; in `plan.md` a new section goes
+  before a `## Complexity Tracking` heading that is outside code fences and HTML comments, otherwise
+  at the end. So the place where a new block goes can be inside an open code fence or HTML comment
+  only at the end of the text, and then it is closed first: the fence with a line of the opener's
+  character (backtick or `~`), at least as many as in the opener and nothing else; the comment with
+  a blank line and then `-->`. The new block is always visible, and the text before it is kept as it
+  is. The issue body is updated with `gh issue edit --body-file`; `--apply` is needed to write, and
+  without it the block is printed (the same dry-run convention as `bootstrap.py github`). Writing is
+  read-modify-write: the body is read again just before writing, and when it changed nothing is
+  written and the command exits 2, so an edit made in the meantime is not lost. A small window
+  between that read and the write remains; the documentation says so.
 - **Rationale**: Code writes the heading, so a hand-typed heading cannot hide a report (closes the
   kit's third blind spot); the provenance line doubles as the end marker, so no extra marker is
   needed. The well-formed check stops a stray provenance line from stretching the region over the
@@ -137,16 +156,20 @@ best user experience.
   body so the latest version is the only one); accepting any blank or `- ` line in the region
   (rejected: an author's own list between a block and a stray provenance line would be deleted);
   refusing `--apply` when the region is not well formed (rejected: appending loses nothing and
-  needs no manual fix).
+  needs no manual fix); accepting a concurrent edit as lost (rejected: a second read costs one
+  call, and running again is a simple fix); replacing a block hidden under an open comment in place
+  (rejected: the new block would stay hidden); treating any `<!--` outside code fences as opening
+  a comment (rejected: GitHub shows a `<!--` in the middle of a line as text, so it would add
+  needless blocks).
 
 ## R9. The `after_plan` hook
 
 - **Decision**: Register `blast-radius.plan` as a mandatory `after_plan` hook in
   `.specify/extensions.yml`, backed by a new skill `.agents/skills/blast-radius-plan/SKILL.md`. The
   skill tells the agent to choose the route, list the files the plan expects to change and run
-  `python3 scripts/blast_radius.py plan-section <feature dir> --route <route> [...]`. `extensions.yml`
-  is not listed in any Spec Kit integration manifest, so it is edited in this repository directly,
-  as for the existing roadmap hooks.
+  `python3 scripts/blast_radius.py plan-section <feature dir> --route <route> [...]`.
+  `extensions.yml` is not listed in any Spec Kit integration manifest, so it is edited in this
+  repository directly, as for the existing roadmap hooks.
 - **Rationale**: Clarification Q3. The skill is the only place that writes `plan.md` after
   `speckit-plan`, which keeps the "Spec Kit artifacts through skills" rule.
 - **Alternatives considered**: see the spec's clarifications.
