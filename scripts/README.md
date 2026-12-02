@@ -283,6 +283,37 @@ Exit codes: `0` report printed (with or without overlaps), `1` bad option, missi
 `agent-definitions/agents.toml` when routes are set, `2` the open items could not be read (is `gh`
 logged in?). On `2` the script never says `No overlap.`
 
+### issue-block
+
+Builds the Blast radius block of a typed issue: the files it expects to change, the route and its
+profile, the irreversible failures in reach, and the overlaps with other open work. The issue is
+compared as a draft that names the given files.
+
+```bash
+python3 scripts/blast_radius.py issue-block NUMBER [--route ROUTE] --files PATH[:N[-M]] ... \
+    [--in-reach NAME ...] [--contract-change] [--apply]
+```
+
+- `--route ROUTE`: a route of `[blast_radius.routes]`. Required when the project sets a route table;
+  without one, leave it out.
+- `--files PATH[:N[-M]] ...`: the files the issue expects to change, each exactly one tracked file,
+  optionally with lines. An entry that is not one tracked file exits `1` and names it. A range wider
+  than 40 lines is cited as the whole file, and a note on stderr says so.
+- `--in-reach NAME ...`: add irreversible failures from the project's list by name. Failures whose
+  paths match the files are always included.
+- `--contract-change`: the work changes a shared contract.
+- `--apply`: write the block into the issue body, replacing an earlier block and leaving the rest of
+  the body unchanged (a code fence left open at the end is closed first). Without it the block is
+  only printed (a dry run).
+
+The write reads the body, replaces the block and writes the whole body back, so a body edit made by
+someone else in between is lost. The script reads the body last to keep that window short.
+
+Exit codes: `0` block printed (and written with `--apply`), `1` bad option, a file that is not one
+tracked file, a bad `[blast_radius]` section, a missing or broken `agent-definitions/agents.toml`
+(when routes are set), or an issue that is closed or missing (or a pull request number), `2` the
+issue or the open items could not be read, or the body could not be written.
+
 ## Repositories created from the template
 
 A new project is created from the
