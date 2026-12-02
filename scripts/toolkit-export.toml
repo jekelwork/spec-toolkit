@@ -86,6 +86,16 @@ exclude = [
   ".github/workflows/evals.yml",
   # Maintainer documentation for publishing; it names this repository's tooling.
   "docs/publishing.md",
+  # Langfuse agent tracing (copied from knowit/langfuse-tracing) and its agent hooks are
+  # repository-only: adopting projects never receive them. The tracer matches the include
+  # pattern scripts/**; the hook files and the example env match no include and would
+  # otherwise be unclassified. Its ignore rules live in .git/info/exclude, not in the
+  # exported .gitignore (see docs/publishing.md).
+  "scripts/langfuse_tracing.py",
+  "scripts/langfuse_tracing_lib/**",
+  ".claude/settings.json",
+  ".github/hooks/langfuse.json",
+  ".langfuse.example.env",
 ]
 
 [symlinks]
