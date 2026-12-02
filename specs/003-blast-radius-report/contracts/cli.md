@@ -44,6 +44,11 @@ python3 scripts/blast_radius.py issue-block NUMBER [--route ROUTE] --files PATH[
   #NUMBER has lines the command did not write, so it was left in place and a new block was added.`
   (without `--apply`: `... so a new block would be added.`). The exit code stays 0. The same holds
   for `plan-section`, with "section" for "block" and `FEATURE_DIR/plan.md` for `#NUMBER`.
+- A well-formed block under an HTML comment opened above it and still open at its heading (research
+  R8) is left in place the same way, and stderr says `The existing Blast radius block in #NUMBER
+  is hidden under an HTML comment left open above it, so it was left in place and a new block was
+  added.` (without `--apply`: `... so a new block would be added.`). The exit code stays 0. The
+  same holds for `plan-section`, as above.
 - With `--apply`, an issue whose author is not a bot or a repository insider (owner, member or
   collaborator), whatever labels it carries (research R4), is not written: the command exits 1 and
   says `#NUMBER was opened by someone outside the project, so its body was not changed. File a
@@ -68,10 +73,10 @@ python3 scripts/blast_radius.py plan-section FEATURE_DIR [--route ROUTE] --files
 - Item ID is `FEATURE_DIR`. `--files` is required: the section lists only the files the plan
   expects to change, which the hook's skill passes (reading the whole plan would invent
   collisions, R6).
-- Prints the section; with `--apply`, writes it into `FEATURE_DIR/plan.md` before
-  `## Complexity Tracking`, or at the end, replacing an existing section. If the write fails,
-  `plan.md` is left unchanged, the command exits 2 and says `Could not write the Blast radius
-  section to FEATURE_DIR/plan.md: <cause>`.
+- Prints the section; with `--apply`, writes it into `FEATURE_DIR/plan.md` before a
+  `## Complexity Tracking` heading outside code fences and HTML comments, or at the end, replacing
+  an existing section. If the write fails, `plan.md` is left unchanged, the command exits 2 and says
+  `Could not write the Blast radius section to FEATURE_DIR/plan.md: <cause>`.
 
 ## `recheck`
 

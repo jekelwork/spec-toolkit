@@ -81,6 +81,13 @@
   `<`, `>` or `@`, are rejected; the plain validation mode warns, without failing, when a path
   pattern matches no tracked file, and skips the warning when the tracked files cannot be listed
   (#210).
+- Q: What should writing the block do when an HTML comment opened above an existing block (and
+  never closed before it) hides that block on GitHub? → A: Leave it in place, add a visible new
+  block and say that the old one is hidden under an open comment (#210). Only a `<!--` that starts
+  a line outside code fences opens a comment, as on GitHub; a block both hidden and holding a line the
+  command does not write gets the "has lines the command did not write" message; and a code fence or
+  HTML comment still open where the new block goes is closed first, so the new block is always
+  visible (#210).
 
 ## User Scenarios & Testing *(mandatory)*
 
@@ -232,6 +239,10 @@ Blast radius section in the documented format, without any change to Spec Kit-ge
 - A Blast radius block that holds a line the command does not write (a hand edit, or a hidden
   provenance line pasted lower in the body): writing again leaves that text in place, adds a new
   block and says so.
+- A Blast radius block hidden on GitHub under an HTML comment opened above it and not closed before
+  it: writing again leaves it in place, adds a visible new block and says the old one is hidden.
+- A body that ends inside an open code fence or HTML comment: the fence or comment is closed before
+  the new block, so the new block is still visible and the text before it is unchanged.
 - The issue body is edited by someone else after the command read it: the body is read again just
   before writing, and when it changed nothing is written and the command exits 2 and says to run it
   again (a very short window between that read and the write remains).
@@ -286,12 +297,15 @@ Blast radius section in the documented format, without any change to Spec Kit-ge
   (written by the command), the files expected to change, the route and its profile, the
   irreversible failures in reach or "none in reach", and the overlaps with the counts compared.
   Writing it again MUST replace the block and leave the rest of the body unchanged; a block that
-  holds a line the command does not write (research R8) MUST be left in place, with a new block
-  added and a note saying so. The command MUST write nothing, and exit 1, for an issue whose author
-  is not a bot or a repository insider, whatever labels the issue carries (research R4), saying to
-  file a typed issue owned by the project that links to it. It MUST read the body again just before
-  writing and, when the body changed or the write fails, change nothing and exit 2; with `--apply`
-  the block is printed only after the write succeeded.
+  holds a line the command does not write, or that sits under an HTML comment opened above it and
+  not closed before it (research R8), MUST be left in place, with a new block added and a note
+  saying which of the two it is (the first, when both hold); the new block MUST be visible, so a
+  code fence or HTML comment still open where it goes is closed first. The command MUST write
+  nothing, and exit 1, for an issue whose author is not a bot or a repository insider, whatever
+  labels the issue carries (research R4), saying to file a typed issue owned by the project that
+  links to it. It MUST read the body again just before writing and, when the body changed or the
+  write fails, change nothing and exit 2; with `--apply` the block is printed only after the write
+  succeeded.
 - **FR-012**: When an irreversible failure is in reach, the block and the `plan.md` section MUST name
   it in their first sentence with its direction and magnitude, and MUST set the profile to
   `critical-review`; when none is in reach, they MUST say so in one sentence.
@@ -360,8 +374,8 @@ Blast radius section in the documented format, without any change to Spec Kit-ge
   output alone, and sees how many items were compared.
 - **SC-003**: Every typed issue filed through the documented command after this feature ships has
   exactly one Blast radius block with a provenance line, also after it is written again, unless
-  the block holds a line the command does not write or a provenance line was pasted lower in the
-  body.
+  the block holds a line the command does not write, a provenance line was pasted lower in the
+  body, or an HTML comment opened above the block hides it.
 - **SC-004**: No collision blocks a branch, merge or check; every recheck failure is reported as a
   warning with its cause.
 - **SC-005**: The collision report for a repository with 50 open items finishes within 30 seconds.
