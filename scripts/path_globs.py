@@ -1,12 +1,15 @@
-"""Glob matching over repository paths, shared by export_toolkit.py and blast_radius.py.
+"""Glob matching over repository paths. Standard library only.
 
-The rules are those of scripts/toolkit-export.toml. Standard library only.
+Paths are relative to the repository root and use "/". A pattern is anchored at the root and
+matches the whole path. `*` and `?` never match "/"; `[abc]`, `[!abc]` and `[a-z]` are character
+classes; `**` as a whole segment matches any number of segments ("dir/**" matches everything below
+dir, not dir itself). Empty segments, an unterminated `[` and a reversed range are errors.
 """
 
 import functools
 
 
-class GlobError(Exception):
+class GlobError(ValueError):
     """A pattern is not valid."""
 
 

@@ -126,10 +126,10 @@ with each rule removed.
 
 ### Writing the block (FR-011)
 
-- [ ] T022 [US2] Write failing tests in `scripts/test_blast_radius.py` for finding and replacing the block (research R8): the block is bounded by the last provenance line outside code fences and the nearest `## Blast radius` heading outside code fences before it; it is replaced and the rest of the body is unchanged byte for byte; a stray heading earlier in the body, a heading with no provenance line after it, and a heading or provenance line inside a code fence are left alone, and the new block is appended at the end; writing twice gives exactly one block (SC-003); no body text outside the bounded block can make the write delete other text.
-- [ ] T023 [US2] Implement T022 in `scripts/blast_radius.py` (depends on T022).
-- [ ] T024 [US2] Write failing tests in `scripts/test_blast_radius.py` for the `issue-block` subcommand (contracts/cli.md): `NUMBER --route ROUTE --files PATH[:N[-M]] ...` uses the files as a draft of the issue, so the comparison includes it and replaces its current body's citations; without `--apply` the block is printed and nothing is written; with `--apply` the body is written once with `gh issue edit NUMBER --body-file`; a closed or missing issue exits 1; exit 2 when the issue or the open items cannot be read, with nothing written (depends on T023).
-- [ ] T025 [US2] Implement T024 in `scripts/blast_radius.py` (depends on T024).
+- [x] T022 [US2] Write failing tests in `scripts/test_blast_radius.py` for finding and replacing the block (research R8): the block is bounded by the last provenance line outside code fences and the nearest `## Blast radius` heading outside code fences before it; it is replaced and the rest of the body is unchanged byte for byte; a stray heading earlier in the body, a heading with no provenance line after it, and a heading or provenance line inside a code fence are left alone, and the new block is appended at the end; writing twice gives exactly one block (SC-003); no body text outside the bounded block can make the write delete other text.
+- [x] T023 [US2] Implement T022 in `scripts/blast_radius.py` (depends on T022).
+- [x] T024 [US2] Write failing tests in `scripts/test_blast_radius.py` for the `issue-block` subcommand (contracts/cli.md): `NUMBER --route ROUTE --files PATH[:N[-M]] ...` uses the files as a draft of the issue, so the comparison includes it and replaces its current body's citations; without `--apply` the block is printed and nothing is written; with `--apply` the body is written once with `gh issue edit NUMBER --body-file`; a closed or missing issue exits 1; exit 2 when the issue or the open items cannot be read, with nothing written (depends on T023).
+- [x] T025 [US2] Implement T024 in `scripts/blast_radius.py` (depends on T024).
 
 ### `AGENTS.md` rules (FR-013, FR-014, FR-016)
 

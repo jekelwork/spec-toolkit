@@ -288,6 +288,9 @@ class FakeGitHub:
             return self._result(stdout=f"https://github.com/{OWNER}/{REPO}/issues/{number}\n")
         if args[:2] == ["issue", "edit"]:
             issue = self.issues[int(args[2])]
+            if "--body-file" in args:
+                # Read at call time, like gh: a missing file fails the call.
+                issue["body"] = Path(self._option(args, "--body-file")).read_bytes().decode("utf-8")
             if "--add-assignee" in args:
                 issue["assignees"].append(self._option(args, "--add-assignee"))
             for name in self._options(args, "--add-label"):
@@ -498,6 +501,11 @@ class FakeGitHub:
             self.comments.setdefault(number, []).append(fields["body"])
             return self._emit(args, {"id": len(self.comments[number]), "body": fields["body"]})
         if rest == "" and method == "GET":
+            if number not in self.issues and number in self.pull_requests:
+                return self._emit(args, self.raw_pull_request(self.pull_requests[number]))
+            if number not in self.issues:
+                return self._result(1, stderr="gh: Not Found (HTTP 404)", args=args,
+                                    check=self._check)
             return self._emit(args, self.raw_issue(self.issues[number]))
         if rest == "" and method == "PATCH":
             issue = self.issues[number]

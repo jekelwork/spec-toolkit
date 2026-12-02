@@ -134,6 +134,10 @@ raw values and escaped once, where they are printed. A line feed inside a quoted
 `gh` or git is shown as U+23CE (⏎), so the value stays on its line. `toml_string` writes every unsafe character as
 a `\uXXXX` escape (`\UXXXXXXXX` above U+FFFF).
 
+`path_globs.py` (standard library only) matches a path against a glob such as `migrations/**`. The
+rules are written at the top of the file. `project_context.py` uses it to check the `paths` of
+`[blast_radius]` failures and `blast_radius.py` to match files against them.
+
 `github` (code in `bootstrap_github.py`) previews by default, one line per change grouped as
 Labels, Board, Ruleset and Actions; `--apply` makes them and `--check` changes nothing and exits 1 on drift.
 `--allow-weaken` lets `--apply` lower the approval count or turn off last-push approval of an existing ruleset; without it those changes only print a `Warning:`. Stale-review dismissal is never turned off: it is turned on with 2 or more approvals and otherwise left as it is. A `Note:` is printed when the existing ruleset has `bypass_actors`, because anyone or any App listed there can merge around the review requirement.

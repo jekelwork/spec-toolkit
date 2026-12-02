@@ -11,6 +11,7 @@ from pathlib import Path
 import re
 import subprocess
 import sys
+import tempfile
 from typing import NamedTuple
 from urllib.parse import quote
 
@@ -388,10 +389,14 @@ def sorted_overlaps(overlaps):
     return sorted(overlaps, key=lambda o: (CLASSES.index(o.cls), *map(item_sort_key, o.items)))
 
 
-def counts_line(counts):
-    return (f"Compared {counts.typed_issues} issues and {counts.features} features in progress "
+def counts_text(counts):
+    return (f"{counts.typed_issues} issues and {counts.features} features in progress "
             f"({counts.without_citations} name no files; "
-            f"skipped {counts.skipped_untrusted} from outside contributors).")
+            f"skipped {counts.skipped_untrusted} from outside contributors)")
+
+
+def counts_line(counts):
+    return f"Compared {counts_text(counts)}."
 
 
 # -- the report ---------------------------------------------------------------------------------
@@ -435,11 +440,25 @@ def blast_config(context):
 
 
 def load_blast_config(root):
-    """The configuration of the repository at `root`; empty when it has no project context."""
+    """The validated configuration of the repository at `root`, read once.
+
+    A repository without a project context has nothing set. A file that cannot be read, a bad
+    `[blast_radius]` section or a route whose profile `agents.toml` does not define is a
+    `UsageError` (exit 1) naming the problem.
+    """
     try:
         context = project_context.load_context(Path(root) / "project-context.toml")
     except FileNotFoundError:
         return BlastConfig({}, [])
+    except (OSError, ValueError) as error:  # ValueError includes TOML errors
+        reason = error.strerror if isinstance(error, OSError) and error.strerror else error
+        raise UsageError(f"project-context.toml: {reason}") from None
+    try:
+        project_context.check_route_profiles(context, root)
+    except project_context.AgentsFileError as error:
+        raise UsageError(str(error)) from None
+    except ValueError as error:
+        raise UsageError(f"project-context.toml: {error}") from None
     return blast_config(context)
 
 
@@ -471,16 +490,17 @@ def choose_route(config, route):
     return route, config.routes[route]
 
 
-def build_report(item_id, files, items, counts, config, route=None, in_reach=(),
+def build_report(item_id, files, items, skipped, config, route=None, in_reach=(),
                  contract_change=False):
     """The report for `item_id` with `files` as a draft of it, compared with the open `items`."""
     route, profile = choose_route(config, route)
+    # Look the names up even when no list is set, so `--in-reach` is an error then, not ignored.
     reach = failures_in_reach(config, files, set(in_reach))
     if not config.failures:
         reach = None  # no list set: not the same as none in reach
     draft = WorkItem(item_id, "draft", list(files), "draft")
     items = with_draft(items, draft)
-    counts = count_items([item for item in items if item.kind != "draft"], counts.skipped_untrusted)
+    counts = count_items([item for item in items if item.kind != "draft"], skipped)
     report = Report(item_id, list(files), route, profile, reach, contract_change,
                     sorted_overlaps(o for o in find_overlaps(items) if item_id in o.items),
                     counts)
@@ -503,19 +523,23 @@ def provenance_line(report):
             f"compared={report.counts.compared} -->")
 
 
+def sentence(text):
+    """The text as a sentence: a full stop unless it already ends in one, `!` or `?`."""
+    return text if text.endswith((".", "!", "?")) else f"{text}."
+
+
 def render_block(report):
     """The `## Blast radius` block of a typed issue's body, ending with the provenance line."""
     if report.in_reach is None:
         reach = ["- Irreversible failures: no list set."]
     elif report.in_reach:
-        reach = [f"- Irreversible failure in reach: {failure.name} — {failure.outcome.rstrip('.')}."
+        reach = [f"- Irreversible failure in reach: {failure.name} — {sentence(failure.outcome)}"
                  for failure in report.in_reach]
     else:
         reach = ["- Irreversible failures: none in reach."]
     if report.escalated:
         reason = "shared contract changes; " if report.contract_change else ""
         reach.append(f"- Escalated: {reason}{ESCALATION}")
-    counts = counts_line(report.counts).removeprefix("Compared ").removesuffix(".")
     overlaps = "; ".join(overlap_line(o, report.item) for o in report.overlaps) or "none"
     files = ", ".join(map(cited, report.files)) or "none"
     return "\n".join([
@@ -525,10 +549,73 @@ def render_block(report):
         f"- Files: {files}",
         f"- Route: {report.route} · profile: {report.profile}",
         f"- Overlaps: {overlaps}",
-        f"- Compared: {counts}",
+        f"- Compared: {counts_text(report.counts)}",
         "",
         provenance_line(report),
     ])
+
+
+# -- finding and replacing the block in a body ---------------------------------------------------
+
+HEADING = re.compile(r" {0,3}## Blast radius[ \t]*")
+PROVENANCE = re.compile(
+    r" {0,3}<!-- blast-radius: route=\S+ profile=\S+ compared=\d+ -->[ \t]*"
+)
+FENCE_OPEN = re.compile(r" {0,3}(`{3,}|~{3,})(.*)")
+
+
+def fenced_lines(lines):
+    """For each line, whether it is part of a fenced code block (fence lines included).
+
+    A fence opens with three or more backticks or tildes (a backtick fence's info string has no
+    backtick) and closes with a line of the same character, at least as long, and nothing else.
+    An unclosed fence runs to the end, as in CommonMark.
+    """
+    flags, marker = [], None
+    for line in lines:
+        text = line.rstrip("\r")
+        if marker is None:
+            opened = FENCE_OPEN.fullmatch(text)
+            if opened and not (opened.group(1)[0] == "`" and "`" in opened.group(2)):
+                marker = opened.group(1)
+            flags.append(marker is not None)
+        else:
+            flags.append(True)
+            if re.fullmatch(rf" {{0,3}}{re.escape(marker[0])}{{{len(marker)},}}[ \t]*", text):
+                marker = None
+    return flags
+
+
+def find_block(lines):
+    """The (first, last) line numbers of the block: the last provenance line outside code fences
+    and the nearest `## Blast radius` heading outside code fences before it. None when there is
+    no such pair."""
+    fenced = fenced_lines(lines)
+    outside = [i for i, line in enumerate(lines) if not fenced[i]]
+    ends = [i for i in outside if PROVENANCE.fullmatch(lines[i].rstrip("\r"))]
+    if not ends:
+        return None
+    end = ends[-1]
+    starts = [i for i in outside if i < end and HEADING.fullmatch(lines[i].rstrip("\r"))]
+    return (starts[-1], end) if starts else None
+
+
+def replace_block(body, block):
+    """`body` with its Blast radius block replaced by `block`, or `block` appended.
+
+    Only the lines from the heading to the provenance line are replaced; everything else is kept
+    byte for byte. Lines are split on "\\n" only, so no other character acts as a line break.
+    """
+    lines = body.split("\n")
+    found = find_block(lines)
+    if found:
+        first, last = found
+        carriage_return = "\r" if lines[last].endswith("\r") else ""  # the line end is not the block's
+        return "\n".join(lines[:first] + [block + carriage_return] + lines[last + 1:])
+    if not body:
+        return block
+    separator = "" if body.endswith("\n\n") else "\n" if body.endswith("\n") else "\n\n"
+    return f"{body}{separator}{block}"
 
 
 # -- the collisions command ---------------------------------------------------------------------
@@ -551,23 +638,6 @@ def normalize_id(value):
     if value.startswith("specs/") and len(value.rstrip("/")) > len("specs/"):
         return value.rstrip("/")
     raise UsageError(f"{value!r} is not an issue number or a feature directory such as specs/001-name")
-
-
-def check_configuration(root):
-    """Stop on a bad `[blast_radius]` section. A repository without the file has nothing to check."""
-    try:
-        context = project_context.load_context(Path(root) / "project-context.toml")
-    except FileNotFoundError:
-        return
-    except (OSError, ValueError) as error:  # ValueError includes TOML errors
-        reason = error.strerror if isinstance(error, OSError) and error.strerror else error
-        raise UsageError(f"project-context.toml: {reason}") from None
-    try:
-        project_context.check_route_profiles(context, root)
-    except project_context.AgentsFileError as error:
-        raise UsageError(str(error)) from None
-    except ValueError as error:
-        raise UsageError(f"project-context.toml: {error}") from None
 
 
 def repository_api():
@@ -597,12 +667,82 @@ def collisions(args, root, api):
         except OSError as error:
             raise UsageError(f"cannot read draft file {path}: {error.strerror or error}") from None
         draft = WorkItem(draft_id, "draft", plan_citations(text, tracked), "draft file")
-    check_configuration(root)
+    load_blast_config(root)  # stops on a bad section; the collisions need nothing from it
     items, counts = read_items(api or repository_api(), root, tracked)
     if draft:
         items = with_draft(items, draft)
         counts = count_items([i for i in items if i.kind != "draft"], counts.skipped_untrusted)
     print("\n".join(report_lines(items, counts, item_id) + [counts_line(counts)]))
+
+
+# -- the issue-block command --------------------------------------------------------------------
+
+
+def parse_files(entries, tracked):
+    """The citations of `--files` entries. Each must be exactly one tracked file, optionally with a
+    line range, so the block never lists a file the report would ignore."""
+    citations = {}
+    for entry in entries:
+        found = extract_citations(entry, tracked) if TOKEN.fullmatch(entry) else []
+        if len(found) != 1:
+            raise UsageError(f"--files {entry!r}: not exactly one tracked file "
+                             "(write PATH, PATH:N or PATH:N-M)")
+        citations[found[0]] = None
+    return list(citations)
+
+
+def read_open_issue(api, number):
+    """The body of open issue `number`. A missing, closed or pull request number is a usage error;
+    anything that cannot be read is a `ReadError`."""
+    result = gh("api", f"{api}/issues/{number}", check=False)
+    if result.returncode != 0:
+        if NOT_FOUND.search(result.stderr):
+            raise UsageError(f"#{number} is not an issue in this repository")
+        raise ReadError(f"could not read #{number}: {result.stderr.strip()}")
+    try:
+        issue = json.loads(result.stdout)
+        state, body = issue["state"], issue.get("body") or ""
+    except (ValueError, KeyError, TypeError):
+        raise ReadError(f"could not read #{number}: GitHub's answer was not understood") from None
+    if "pull_request" in issue:
+        raise UsageError(f"#{number} is a pull request, not an issue")
+    if state != "open":
+        raise UsageError(f"#{number} is not open")
+    return body if isinstance(body, str) else ""
+
+
+def write_issue_body(number, body):
+    """Write `body` with `gh issue edit --body-file`; the temporary file is always removed."""
+    handle = tempfile.NamedTemporaryFile("wb", suffix=".md", delete=False)
+    try:
+        with handle:
+            handle.write(body.encode("utf-8"))
+        result = gh("issue", "edit", str(number), "--body-file", handle.name, check=False)
+    finally:
+        Path(handle.name).unlink(missing_ok=True)
+    if result.returncode != 0:
+        raise ReadError(f"could not write the body of #{number}: {result.stderr.strip()}")
+
+
+def issue_block(args, root, api):
+    item_id = normalize_id(args.number)
+    if not item_id.startswith("#"):
+        raise UsageError(f"{args.number!r} is not an issue number")
+    config = load_blast_config(root)
+    tracked = tracked_files(root)
+    files = parse_files(args.files, tracked)
+    # Check the options before anything is read from GitHub.
+    build_report(item_id, files, [], 0, config, args.route, args.in_reach, args.contract_change)
+    api = api or repository_api()
+    body = read_open_issue(api, item_id[1:])
+    items, counts = read_items(api, root, tracked)
+    report = build_report(item_id, files, items, counts.skipped_untrusted, config, args.route,
+                          args.in_reach, args.contract_change)
+    block = render_block(report)
+    print(block)
+    if args.apply:
+        write_issue_body(item_id[1:], replace_block(body, block))
+        print(f"Wrote the Blast radius block to {item_id}.")
 
 
 def report_lines(items, counts, item_id):
@@ -629,6 +769,16 @@ def build_parser():
     sub.add_argument("--as", dest="as_id", metavar="ID",
                      help="what the draft is: an issue number or a feature directory")
     sub.add_argument("--item", metavar="ID", help="show only overlaps that involve this item")
+    block = commands.add_parser("issue-block", help="write the Blast radius block into an issue")
+    block.add_argument("number", metavar="NUMBER", help="the issue number")
+    block.add_argument("--route", metavar="ROUTE", help="a route of the route table")
+    block.add_argument("--files", metavar="PATH[:N[-M]]", nargs="+", required=True,
+                       help="the files the issue expects to change")
+    block.add_argument("--in-reach", metavar="NAME", nargs="+", action="extend", default=[],
+                       help="irreversible failures that are in reach, by name")
+    block.add_argument("--contract-change", action="store_true",
+                       help="the work changes a shared contract")
+    block.add_argument("--apply", action="store_true", help="write the block into the issue")
     return parser
 
 
@@ -640,9 +790,12 @@ def main(argv=None, root=ROOT, api=None):
             print("Error: name a command, for example: collisions", file=sys.stderr)
             print(parser.format_usage(), file=sys.stderr, end="")
             return 1
-        if bool(args.draft) != bool(args.as_id):
-            raise UsageError("--draft and --as must be used together")
-        collisions(args, root, api)
+        if args.command == "issue-block":
+            issue_block(args, root, api)
+        else:
+            if bool(args.draft) != bool(args.as_id):
+                raise UsageError("--draft and --as must be used together")
+            collisions(args, root, api)
     except UsageError as error:
         print(f"Error: {error}", file=sys.stderr)
         return 1

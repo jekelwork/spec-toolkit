@@ -15,6 +15,9 @@ class PathGlobsTest(unittest.TestCase):
         self.assertFalse(path_globs.matches("migrations/**", "migrations"))
         self.assertTrue(path_globs.matches("**/x.py", "x.py"))
 
+    def test_glob_error_is_a_value_error(self):
+        self.assertTrue(issubclass(path_globs.GlobError, ValueError))
+
     def test_a_bad_pattern_raises_glob_error_with_the_same_messages(self):
         with self.assertRaisesRegex(path_globs.GlobError, r"unterminated '\[' in pattern"):
             path_globs.matches("a[b", "ab")

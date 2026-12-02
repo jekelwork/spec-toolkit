@@ -7,6 +7,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import tomllib
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
@@ -814,17 +815,16 @@ LEAK = blast_radius.Failure("leak-to-template", "a published file names this rep
                             ["scripts/export_toolkit.py", "templates/**"])
 LOSS = blast_radius.Failure("data-loss", "a migration deletes records", ["migrations/**"])
 ROUTES = {"docs": "default", "code": "implementation"}
-NO_COUNTS = blast_radius.Counts(0, 0, 0, 0)
 
 
 def config(routes=ROUTES, failures=(LEAK, LOSS)):
     return blast_radius.BlastConfig(dict(routes), list(failures))
 
 
-def build(files, items=(), counts=NO_COUNTS, cfg=None, **options):
+def build(files, items=(), skipped=0, cfg=None, **options):
     cfg = config() if cfg is None else cfg
     options.setdefault("route", "code")
-    return blast_radius.build_report("#5", [Citation(f) for f in files], list(items), counts, cfg,
+    return blast_radius.build_report("#5", [Citation(f) for f in files], list(items), skipped, cfg,
                                      **options)
 
 
@@ -901,9 +901,8 @@ class BuildReportTest(unittest.TestCase):
         other = blast_radius.WorkItem("#7", "typed-issue", [Citation("scripts/a.py", 10, 20)], "")
         stale = blast_radius.WorkItem("#5", "typed-issue", [Citation("docs/d.md")], "")
         third = blast_radius.WorkItem("#8", "typed-issue", [Citation("scripts/a.py", 12, 14)], "")
-        counts = blast_radius.Counts(3, 0, 0, 0)
         draft_files = [Citation("scripts/a.py", 15, 25)]
-        report = blast_radius.build_report("#5", draft_files, [other, stale, third], counts,
+        report = blast_radius.build_report("#5", draft_files, [other, stale, third], 0,
                                            config(), route="code")
         self.assertEqual([o.items for o in report.overlaps],
                          [("#5", "#7"), ("#5", "#8")])
@@ -912,7 +911,7 @@ class BuildReportTest(unittest.TestCase):
 
     def test_the_item_with_the_same_id_is_not_compared_with_itself(self):
         stale = blast_radius.WorkItem("#5", "typed-issue", [Citation("scripts/a.py")], "")
-        report = build(["scripts/a.py"], items=[stale], counts=blast_radius.Counts(1, 0, 0, 0))
+        report = build(["scripts/a.py"], items=[stale])
         self.assertEqual(report.overlaps, [])
 
 
@@ -921,7 +920,7 @@ class LoadConfigTest(unittest.TestCase):
         context = ('[blast_radius.routes]\ndocs = "default"\n\n'
                    '[[blast_radius.irreversible_failures]]\nname = "data-loss"\n'
                    'outcome = "records are lost"\npaths = ["migrations/**"]\n')
-        cfg = blast_radius.blast_config(__import__("tomllib").loads(context))
+        cfg = blast_radius.blast_config(tomllib.loads(context))
         self.assertEqual(cfg.routes, {"docs": "default"})
         self.assertEqual(cfg.failures, [blast_radius.Failure("data-loss", "records are lost",
                                                              ["migrations/**"])])
@@ -931,8 +930,75 @@ class LoadConfigTest(unittest.TestCase):
         self.assertEqual((cfg.routes, cfg.failures), ({}, []))
 
 
-def block(files=("scripts/a.py",), items=(), counts=NO_COUNTS, cfg=None, **options):
-    return blast_radius.render_block(build(files, items, counts, cfg, **options)).split("\n")
+ROUTE_TABLE = """
+[blast_radius.routes]
+docs = "default"
+
+[[blast_radius.irreversible_failures]]
+name = "data-loss"
+outcome = "records are lost"
+paths = ["migrations/**"]
+"""
+
+
+class LoadBlastConfigTest(unittest.TestCase):
+    """The one loader: a bad file or section is a usage error (exit 1) naming the problem."""
+
+    def load(self, files):
+        root, directory = make_repo(files)
+        self.addCleanup(directory.cleanup)
+        return blast_radius.load_blast_config(root)
+
+    def test_a_missing_project_context_has_nothing_set(self):
+        cfg = self.load({"a.py": ""})
+        self.assertEqual((cfg.routes, cfg.failures), ({}, []))
+
+    def test_a_real_file_gives_its_routes_and_failures(self):
+        cfg = self.load({"project-context.toml": CONTEXT + ROUTE_TABLE,
+                         "agent-definitions/agents.toml": AGENTS})
+        self.assertEqual(cfg.routes, {"docs": "default"})
+        self.assertEqual([f.name for f in cfg.failures], ["data-loss"])
+
+    def test_a_bad_section_is_a_usage_error_naming_it(self):
+        with self.assertRaisesRegex(blast_radius.UsageError, "project-context.toml: .*blast_radius"):
+            self.load({"project-context.toml": CONTEXT + "\n[blast_radius]\nroutes = 5\n",
+                       "agent-definitions/agents.toml": AGENTS})
+
+    def test_a_route_with_an_unknown_profile_is_a_usage_error(self):
+        table = ROUTE_TABLE.replace('"default"', '"nope"')
+        with self.assertRaisesRegex(blast_radius.UsageError, "nope"):
+            self.load({"project-context.toml": CONTEXT + table,
+                       "agent-definitions/agents.toml": AGENTS})
+
+    def test_a_toml_error_is_a_usage_error_naming_the_file(self):
+        with self.assertRaisesRegex(blast_radius.UsageError, "project-context.toml"):
+            self.load({"project-context.toml": "not = [valid"})
+
+    def test_a_missing_agents_file_is_a_usage_error_when_routes_are_set(self):
+        with self.assertRaisesRegex(blast_radius.UsageError, "agents.toml"):
+            self.load({"project-context.toml": CONTEXT + ROUTE_TABLE})
+
+    def test_the_file_is_read_once(self):
+        root, directory = make_repo({"project-context.toml": CONTEXT + ROUTE_TABLE,
+                                     "agent-definitions/agents.toml": AGENTS})
+        self.addCleanup(directory.cleanup)
+        with patch.object(blast_radius.project_context, "load_context",
+                          wraps=blast_radius.project_context.load_context) as load:
+            blast_radius.load_blast_config(root)
+        self.assertEqual(load.call_count, 1)
+
+
+class CountsTextTest(unittest.TestCase):
+    def test_counts_line_and_the_block_share_one_text(self):
+        counts = blast_radius.Counts(9, 2, 3, 1)
+        text = blast_radius.counts_text(counts)
+        self.assertEqual(text, "9 issues and 2 features in progress "
+                               "(3 name no files; skipped 1 from outside contributors)")
+        self.assertEqual(blast_radius.counts_line(counts), f"Compared {text}.")
+
+
+def block(files=("scripts/a.py",), items=(), skipped=0, cfg=None, **options):
+    return blast_radius.render_block(build(files, items, skipped, cfg, **options)).split("\n")
 
 
 class RenderBlockTest(unittest.TestCase):
@@ -944,7 +1010,7 @@ class RenderBlockTest(unittest.TestCase):
         features = [blast_radius.WorkItem(f"specs/00{n}-x", "feature", [Citation("x")], "")
                     for n in (1, 2)]
         report = blast_radius.build_report("#5", draft_cite, [other, *issues, *features],
-                                           NO_COUNTS, config(), route="code")
+                                           0, config(), route="code")
         self.assertEqual(blast_radius.render_block(report).split("\n"), [
             "## Blast radius",
             "",
@@ -973,6 +1039,14 @@ class RenderBlockTest(unittest.TestCase):
         lines = block(["migrations/x.sql"], cfg=config(failures=[loss]))
         self.assertEqual(lines[2], "- Irreversible failure in reach: data-loss — records are lost.")
 
+    def test_an_outcome_that_ends_in_punctuation_gets_no_full_stop(self):
+        for ending in (".", "!", "?"):
+            with self.subTest(ending=ending):
+                loss = blast_radius.Failure("data-loss", f"records are lost{ending}", ["migrations/**"])
+                lines = block(["migrations/x.sql"], cfg=config(failures=[loss]))
+                self.assertEqual(
+                    lines[2], f"- Irreversible failure in reach: data-loss — records are lost{ending}")
+
     def test_several_failures_get_one_bullet_each_before_the_escalation_line(self):
         lines = block(["templates/a.md", "migrations/x.sql"])
         self.assertTrue(lines[2].startswith("- Irreversible failure in reach: leak-to-template"))
@@ -998,7 +1072,7 @@ class RenderBlockTest(unittest.TestCase):
     def test_overlaps_are_joined_with_a_semicolon_or_none(self):
         a = blast_radius.WorkItem("#7", "typed-issue", [Citation("scripts/a.py", 1, 5)], "")
         b = blast_radius.WorkItem("#8", "typed-issue", [Citation("scripts/a.py")], "")
-        lines = block(items=[a, b], counts=blast_radius.Counts(2, 0, 0, 0))
+        lines = block(items=[a, b])
         overlaps = next(line for line in lines if line.startswith("- Overlaps:"))
         self.assertEqual(overlaps, "- Overlaps: #7 changes the same file `scripts/a.py`: "
                                    "fine in parallel, expect merge conflicts; "
@@ -1007,16 +1081,284 @@ class RenderBlockTest(unittest.TestCase):
         self.assertIn("- Overlaps: none", block())
 
     def test_a_single_line_file_is_cited_as_one_number(self):
-        report = blast_radius.build_report("#5", [Citation("a.py", 7, 7)], [], NO_COUNTS, config(),
+        report = blast_radius.build_report("#5", [Citation("a.py", 7, 7)], [], 0, config(),
                                            route="code")
         self.assertIn("- Files: `a.py:7`", blast_radius.render_block(report))
 
     def test_the_provenance_line_is_the_last_line_and_counts_compared(self):
         items = [blast_radius.WorkItem(f"#{n}", "typed-issue", [], "") for n in range(10, 14)]
         items.append(blast_radius.WorkItem("specs/001-x", "feature", [], ""))
-        lines = block(items=items, counts=blast_radius.Counts(0, 0, 0, 2))
+        lines = block(items=items, skipped=2)
         self.assertEqual(lines[-1],
                          "<!-- blast-radius: route=code profile=implementation compared=5 -->")
+
+
+BLOCK = "\n".join([
+    "## Blast radius",
+    "",
+    "- Irreversible failures: none in reach.",
+    "- Files: `scripts/a.py`",
+    "- Route: docs · profile: default",
+    "- Overlaps: none",
+    "- Compared: 0 issues and 0 features in progress (0 name no files; skipped 0 from outside contributors)",
+    "",
+    "<!-- blast-radius: route=docs profile=default compared=0 -->",
+])
+OLD_BLOCK = BLOCK.replace("scripts/a.py", "scripts/old.py").replace("route=docs", "route=code")
+
+
+def count_blocks(body):
+    return body.count("\n## Blast radius\n") + body.startswith("## Blast radius\n")
+
+
+class ReplaceBlockTest(unittest.TestCase):
+    def replaced(self, body):
+        return blast_radius.replace_block(body, BLOCK)
+
+    def test_an_existing_block_is_replaced_and_the_rest_is_unchanged_byte_for_byte(self):
+        before, after = "Intro é\r\n\r\nmore\r\n\r\n", "\r\n\r\nAfter\t \r\n"
+        self.assertEqual(self.replaced(before + OLD_BLOCK + after), before + BLOCK + after)
+
+    def test_a_body_with_no_block_gets_it_appended(self):
+        for body, expected in (("", BLOCK), ("text", f"text\n\n{BLOCK}"),
+                               ("text\n", f"text\n\n{BLOCK}"), ("text\n\n", f"text\n\n{BLOCK}")):
+            with self.subTest(body=body):
+                self.assertEqual(self.replaced(body), expected)
+
+    def test_writing_twice_gives_exactly_one_block(self):
+        once = self.replaced("Intro\n\n- [ ] task\n")
+        twice = self.replaced(once)
+        self.assertEqual(once, twice)
+        self.assertEqual(count_blocks(twice), 1)
+
+    def test_a_stray_heading_earlier_in_the_body_is_left_alone(self):
+        body = f"## Blast radius\n\nhand typed\n\nMiddle\n\n{OLD_BLOCK}\n\nEnd"
+        result = self.replaced(body)
+        self.assertEqual(result, f"## Blast radius\n\nhand typed\n\nMiddle\n\n{BLOCK}\n\nEnd")
+
+    def test_a_heading_with_no_provenance_line_after_it_is_left_alone_and_the_block_appended(self):
+        body = "## Blast radius\n\nhand typed\n"
+        self.assertEqual(self.replaced(body), f"{body}\n{BLOCK}")
+
+    def test_a_provenance_line_with_no_heading_before_it_is_left_alone(self):
+        body = "text\n<!-- blast-radius: route=code profile=default compared=1 -->\n"
+        self.assertEqual(self.replaced(body), f"{body}\n{BLOCK}")
+
+    def test_a_heading_before_the_last_provenance_line_only_counts_when_outside_a_fence(self):
+        for fence in ("```", "~~~", "````", "  ```"):
+            with self.subTest(fence=fence):
+                body = f"{fence}\n{OLD_BLOCK}\n{fence.strip()}\ntail\n"
+                self.assertEqual(self.replaced(body), f"{body}\n{BLOCK}")
+
+    def test_a_fenced_example_does_not_hide_the_real_block_after_it(self):
+        example = f"```\n{OLD_BLOCK}\n```"
+        real = OLD_BLOCK.replace("old.py", "real.py")
+        self.assertEqual(self.replaced(f"{example}\n\n{real}\n"), f"{example}\n\n{BLOCK}\n")
+
+    def test_only_the_heading_or_only_the_provenance_line_in_a_fence_is_not_a_block(self):
+        provenance = "<!-- blast-radius: route=code profile=default compared=1 -->"
+        for body in (f"## Blast radius\n\ntext\n```\n{provenance}\n```\n",
+                     f"```\n## Blast radius\n```\ntext\n{provenance}\n"):
+            with self.subTest(body=body):
+                self.assertEqual(self.replaced(body), f"{body}\n{BLOCK}")
+
+    def test_a_longer_fence_is_not_closed_by_a_shorter_one_and_an_unclosed_fence_runs_on(self):
+        body = f"````\n```\n{OLD_BLOCK}\n```\n````\n"
+        self.assertEqual(self.replaced(body), f"{body}\n{BLOCK}")
+        unclosed = f"```\n{OLD_BLOCK}\n"
+        self.assertEqual(self.replaced(unclosed), f"{unclosed}\n{BLOCK}")
+
+    def test_a_backtick_fence_with_a_backtick_in_its_info_string_is_not_a_fence(self):
+        body = f"``` a`b\n{OLD_BLOCK}\n"
+        self.assertEqual(self.replaced(body), f"``` a`b\n{BLOCK}\n")
+
+    def test_the_last_provenance_line_wins_and_earlier_blocks_stay(self):
+        first = OLD_BLOCK.replace("old.py", "first.py")
+        second = OLD_BLOCK.replace("old.py", "second.py")
+        self.assertEqual(self.replaced(f"{first}\n\n{second}\n"), f"{first}\n\n{BLOCK}\n")
+
+    def test_text_outside_the_bounded_block_is_never_removed(self):
+        body = "Top\n## Notes\nkeep\n" + OLD_BLOCK + "\n## After\nkeep too\n"
+        result = self.replaced(body)
+        self.assertTrue(result.startswith("Top\n## Notes\nkeep\n"))
+        self.assertTrue(result.endswith("\n## After\nkeep too\n"))
+
+    def test_the_heading_and_provenance_line_must_stand_alone_on_their_line(self):
+        body = "see ## Blast radius\n<!-- blast-radius: route=a profile=b compared=1 --> trailing\n"
+        self.assertEqual(self.replaced(body), f"{body}\n{BLOCK}")
+
+    def test_a_line_separator_character_in_the_body_is_not_a_line_break(self):
+        before = "a b\x0bc\x1cd\n\n"
+        self.assertEqual(self.replaced(before + OLD_BLOCK), before + BLOCK)
+
+
+class IssueBlockTest(unittest.TestCase):
+    def setUp(self):
+        self.root, directory = make_repo({
+            "scripts/a.py": "", "scripts/b.py": "", "migrations/m.sql": "",
+            "project-context.toml": CONTEXT + ROUTE_TABLE,
+            "agent-definitions/agents.toml": AGENTS,
+        })
+        self.addCleanup(directory.cleanup)
+        self.fake = FakeGitHub()
+        patcher = patch.object(blast_radius, "gh", self.fake)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def issue(self, number, body, title="CHORE: thing", **kwargs):
+        self.fake.add_issue(number, body, title=title, **kwargs)
+
+    def run_block(self, *args, number="5", files=("scripts/a.py:10-20",), route="docs"):
+        argv = ["issue-block", number, *(["--route", route] if route else []),
+                *(["--files", *files] if files else []), *args]
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = blast_radius.main(argv, root=self.root)
+        return code, out.getvalue(), err.getvalue()
+
+    def edits(self):
+        return [call for call in self.fake.calls if call[:2] == ("issue", "edit")]
+
+    def test_without_apply_the_block_is_printed_and_nothing_is_written(self):
+        self.issue(5, "Plan")
+        code, out, _ = self.run_block()
+        self.assertEqual(code, 0)
+        self.assertTrue(out.startswith("## Blast radius\n"))
+        self.assertIn("- Files: `scripts/a.py:10-20`", out)
+        self.assertIn("- Route: docs · profile: default", out)
+        self.assertEqual(self.fake.mutations(), [])
+        self.assertEqual(self.fake.issues[5]["body"], "Plan")
+
+    def test_the_files_are_a_draft_and_the_comparison_includes_it(self):
+        self.issue(5, "`scripts/b.py`")  # the current body's citations are replaced by the draft
+        self.issue(7, "`scripts/a.py:15-25`")
+        self.issue(8, "`scripts/b.py`")
+        code, out, _ = self.run_block()
+        self.assertEqual(code, 0)
+        self.assertIn("- Overlaps: #7 changes the same lines in `scripts/a.py` (15-25): "
+                      "don't work on both at once\n", out)
+        self.assertNotIn("#8", out)
+        self.assertIn("- Compared: 2 issues and 0 features in progress", out)
+
+    def test_apply_writes_the_body_once_with_a_body_file(self):
+        self.issue(5, "Plan\n")
+        code, out, _ = self.run_block("--apply")
+        self.assertEqual(code, 0)
+        self.assertEqual(len(self.edits()), 1)
+        self.assertEqual(self.edits()[0][:3], ("issue", "edit", "5"))
+        self.assertEqual(self.edits()[0][3], "--body-file")
+        self.assertTrue(self.fake.issues[5]["body"].startswith("Plan\n\n## Blast radius\n"))
+        self.assertTrue(self.fake.issues[5]["body"].rstrip().endswith(
+            "<!-- blast-radius: route=docs profile=default compared=0 -->"))
+
+    def test_applying_twice_leaves_exactly_one_block(self):
+        self.issue(5, "Plan\n")
+        self.run_block("--apply")
+        first = self.fake.issues[5]["body"]
+        self.run_block("--apply")
+        self.assertEqual(self.fake.issues[5]["body"], first)
+        self.assertEqual(count_blocks(first), 1)
+
+    def test_apply_replaces_a_block_in_place_and_keeps_the_rest(self):
+        self.issue(5, f"Before\r\n\r\n{OLD_BLOCK}\r\n\r\nAfter\r\n")
+        self.run_block("--apply")
+        body = self.fake.issues[5]["body"]
+        self.assertTrue(body.startswith("Before\r\n\r\n## Blast radius\n"))
+        self.assertTrue(body.endswith("\r\n\r\nAfter\r\n"))
+        self.assertEqual(count_blocks(body), 1)
+
+    def test_the_body_file_is_removed_and_the_body_never_reaches_a_command_line(self):
+        self.issue(5, "$(touch /tmp/x) `id` ; \"quoted\"")
+        self.run_block("--apply")
+        edit = self.edits()[0]
+        self.assertFalse(Path(edit[4]).exists())
+        self.assertEqual(len(edit), 5)
+        self.assertFalse(any("$(touch" in str(part) for part in edit))
+
+    def test_the_body_file_is_removed_when_the_write_fails(self):
+        self.issue(5, "Plan")
+        self.fake.fail_on = lambda args: args[:2] == ("issue", "edit")
+        code, _, err = self.run_block("--apply")
+        self.assertEqual(code, 2)
+        self.assertIn("#5", err)
+        self.assertFalse(Path(self.edits()[0][4]).exists())
+
+    def test_a_failure_in_reach_names_it_and_escalates(self):
+        self.issue(5, "Plan")
+        code, out, _ = self.run_block(files=("migrations/m.sql",))
+        self.assertEqual(code, 0)
+        self.assertIn("- Irreversible failure in reach: data-loss — records are lost.", out)
+        self.assertIn("- Route: docs · profile: critical-review", out)
+
+    def test_in_reach_and_contract_change_options(self):
+        self.issue(5, "Plan")
+        code, out, _ = self.run_block("--in-reach", "data-loss", "--contract-change")
+        self.assertEqual(code, 0)
+        self.assertIn("- Irreversible failure in reach: data-loss", out)
+        self.assertIn("shared contract changes", out)
+        code, _, err = self.run_block("--in-reach", "nope")
+        self.assertEqual(code, 1)
+        self.assertIn("nope", err)
+
+    def test_usage_errors_exit_1_and_write_nothing(self):
+        self.issue(5, "Plan")
+        cases = {
+            "unknown route": dict(route="ops"),
+            "route missing": dict(route=None),
+            "file not tracked": dict(files=("scripts/missing.py",)),
+            "two files in one entry": dict(files=("scripts/a.py scripts/b.py",)),
+            "not an issue number": dict(number="specs/001-x"),
+        }
+        for name, options in cases.items():
+            with self.subTest(name):
+                code, out, err = self.run_block("--apply", **options)
+                self.assertEqual(code, 1, err)
+                self.assertEqual(out, "")
+                self.assertTrue(err.startswith("Error: "))
+        self.assertEqual(self.fake.mutations(), [])
+
+    def test_a_file_that_is_not_tracked_is_named(self):
+        self.issue(5, "Plan")
+        _, _, err = self.run_block(files=("scripts/missing.py",))
+        self.assertIn("scripts/missing.py", err)
+
+    def test_a_closed_missing_or_pull_request_number_exits_1(self):
+        self.issue(5, "Plan", state="closed")
+        self.fake.add_pull_request(9, "A pull request")
+        for number in ("5", "404", "9"):
+            with self.subTest(number=number):
+                code, out, err = self.run_block("--apply", number=number)
+                self.assertEqual(code, 1, err)
+                self.assertEqual(out, "")
+                self.assertIn(f"#{number}", err)
+        self.assertEqual(self.fake.mutations(), [])
+
+    def test_a_bad_blast_radius_section_exits_1(self):
+        self.issue(5, "Plan")
+        (self.root / "project-context.toml").write_text(CONTEXT + "\n[blast_radius]\nroutes = 5\n",
+                                                        encoding="utf-8")
+        code, _, err = self.run_block()
+        self.assertEqual(code, 1)
+        self.assertIn("project-context.toml", err)
+
+    def test_an_issue_or_open_items_that_cannot_be_read_exit_2_and_write_nothing(self):
+        self.issue(5, "Plan")
+        for name, fail in (("the issue", lambda a: a[:1] == ("api",) and a[-1].endswith("/issues/5")),
+                           ("the open items", lambda a: "issues?state=open" in " ".join(a))):
+            with self.subTest(name):
+                self.fake.fail_on = fail
+                code, out, err = self.run_block("--apply")
+                self.assertEqual(code, 2, err)
+                self.assertEqual(out, "")
+        self.fake.fail_on = None
+        self.assertEqual(self.fake.mutations(), [])
+
+    def test_unauthenticated_gh_exits_2(self):
+        self.issue(5, "Plan")
+        self.fake.unauthenticated = True
+        code, _, _ = self.run_block("--apply")
+        self.assertEqual(code, 2)
+        self.assertEqual(self.edits(), [])
 
 
 if __name__ == "__main__":
