@@ -35,24 +35,30 @@ Rules:
 - Headings exactly as above, in this order. The Assumptions and Open questions sections are always
   present; each holds `- None.` when empty.
 - A section whose answer the adopter gave or picked holds that answer, in their words.
-- Marking is per answer. An answer the agent filled ("propose something for me", or after a vague
-  answer and its one follow-up) stays in its place, and Assumptions gets a line naming the item (a
-  section, or one Starting choices line) and the proposal.
+- Marking is per answer. An answer the agent filled ("propose something for me" picked in a
+  question or its follow-up, or written by the agent because the answer was still too vague after
+  the follow-up) stays in its place, and Assumptions gets a line naming the item (a section, or one
+  Starting choices line) and the proposal. An answer given or picked in the follow-up is not marked.
+- The summary sentence only restates the answers: it is never marked and adds no other fact.
 - A "not sure yet" answer's place (a section or one Starting choices line) holds `Not decided yet.`,
   and Open questions holds the question.
 - The title is the project name from `project-context.toml`, or the repository directory's name
   when that file does not exist.
 - No secrets, no names of other projects; the summary sentence replaces the old project description.
+- Written from an existing document (research D15): the same headings and rules; an answer taken
+  from the document counts as `own`; text that fits no section is left out, and the shown brief
+  (not the written file) says so in one line between the purpose line and the brief.
 
 ## Interview answer (in the conversation only, never stored separately)
 
 | Field | Values |
 | --- | --- |
 | question | 1–7, fixed order (see [contracts/project-brief-skill.md](contracts/project-brief-skill.md)) |
-| source | `own` (typed), `picked` (a suggestion), `proposed` (agent), `open` ("not sure yet") |
+| source | `own` (typed, or taken from the adopter's document), `picked` (a suggestion), `proposed` (agent), `open` ("not sure yet") |
 | text | the answer as it goes into the brief |
 
-`proposed` → Assumptions; `open` → Open questions; `own` and `picked` are not marked.
+`proposed` → Assumptions; `open` → Open questions; `own` and `picked` are not marked. A follow-up
+answer has its own source; it replaces the vague answer.
 
 ## Step `project_brief` (in `check --json`)
 

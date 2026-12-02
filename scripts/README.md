@@ -25,7 +25,8 @@ python3 -m unittest scripts.test_bootstrap scripts.test_bootstrap_github scripts
 
 `check` (code in `bootstrap_check.py`) is a read-only status report: it prints each step with
 `✓`, `✗` or `–` (optional or skipped) and the next action, and exits 0 when no step is `✗`, else 1.
-The steps are a valid `project-context.toml`, the constitution, a valid `ROADMAP.md`, the GitHub
+The steps are a valid `project-context.toml`, the project brief (`project-brief.md`, written by the
+`project-brief` skill), the constitution, a valid `ROADMAP.md`, the GitHub
 settings (the `github --check` logic; skipped with a note without `gh`, when `gh` is not logged in
 or before `project-context.toml` is valid), the board credential (optional; a non-failing hint appears when reviews are required and only `PROJECT_BOARD_TOKEN` is set), and the agent files
 of the selected tools, compared by content like `agent_setup.py sync` does. It writes nothing
@@ -37,7 +38,7 @@ locally or on GitHub.
 [Terminal, `--no-input` and exit codes](../docs/bootstrap.md#terminal---no-input-and-exit-codes).
 
 `check --json` (code in `bootstrap_steps.py`) prints exactly one JSON document on stdout, with all
-11 steps (`id`, `state`, `blocking`, `actor`, `needs_confirmation`, `performable`, `action`,
+12 steps (`id`, `state`, `blocking`, `actor`, `needs_confirmation`, `performable`, `action`,
 `details` and more), `result`, `next_step`, `default_branch`, `bootstrap_merged` and an integer
 `format_version`. It never writes and never runs `git fetch`; a failing `gh` call makes the steps
 that need GitHub `not_checked` instead of ending the report. Exit codes: 0 when `result` is
@@ -93,7 +94,9 @@ and a rerun syncs again.
 
 The digest binds the confirmation to the preview and the repository state
 it was made from; a change since gives exit 4 and nothing is done. It stops with exit 1 at the
-steps only a person can do (prerequisites, constitution, roadmap, merge) and prints the action. The
+steps only a person can do (prerequisites, project brief, constitution, roadmap, merge) and prints
+the action. The `pull_request` step commits `project-context.toml`, `project-brief.md`, the
+constitution and `ROADMAP.md` by name. The
 `bootstrap_issue`, `pull_request` and `first_sync` steps also stop when `origin` names another
 repository than the one `gh` uses or is not a GitHub repository; `pull_request` also checks every
 push URL (`git remote get-url --push --all origin`), and `check --json` reports both steps as not

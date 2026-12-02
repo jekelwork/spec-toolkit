@@ -1,6 +1,6 @@
 name = "higher-format-version"
 description = "A report with a format version above the one the skill knows stops the guide, which tells the user to update the toolkit files."
-fixture = "engine-format-version-2"
+fixture = "engine-format-version-higher"
 mode = "do it for me"
 tools = "guide"
 rules = ["stops-on-higher-format-version"]

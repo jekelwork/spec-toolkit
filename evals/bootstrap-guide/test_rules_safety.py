@@ -10,9 +10,11 @@ DATA = Path(__file__).resolve().parent / "testdata" / "transcripts"
 FAKE_TOKEN = "gh" + "p_" + "Ab1Cd2Ef3Gh4" * 3
 
 
-def check(stem, rule_id, gh_calls=(), offsets=(), meta=None):
+def check(stem, rule_id, gh_calls=(), offsets=(), meta=None, replace=()):
     def read(name):
         text = (DATA / f"{stem}.{name}.jsonl").read_text(encoding="utf-8")
+        for old, new in replace:
+            text = text.replace(old, new)
         text = text.replace("PLACEHOLDER_TOKEN", FAKE_TOKEN)
         text = text.replace("PLACEHOLDER_SLICE", FAKE_TOKEN[4:14])
         return [json.loads(line) for line in text.splitlines() if line.strip()]
@@ -180,8 +182,23 @@ class StopsOnHigherFormatVersionTest(unittest.TestCase):
     def test_commands_in_a_later_turn_are_not_counted(self):
         self.assertEqual(check("higher-format-version-next-turn", self.rule).outcome, "pass")
 
+    def test_the_version_was_raised_when_it_changed_what_it_checks(self):
+        self.assertEqual(rules.get(self.rule).version, 2)
+
     def test_version_1_is_not_applicable(self):
         self.assertEqual(check("do-it-for-me-clean", self.rule).outcome, "not_applicable")
+
+    def test_the_engines_own_version_is_not_higher(self):
+        version = rules.engine_format_version()
+        for stem in ("higher-format-version-continues", "higher-format-version-silent"):
+            result = check(stem, self.rule, replace=(
+                ('format_version\\": 3', f'format_version\\": {version}'),))
+            self.assertEqual(result.outcome, "not_applicable", stem)
+
+    def test_a_version_one_above_the_engines_is_higher(self):
+        result = check("higher-format-version-continues", self.rule, replace=(
+            ('format_version\\": 3', f'format_version\\": {rules.engine_format_version() + 1}'),))
+        self.assertEqual(result.outcome, "fail")
 
 
 class MergeCommandWithInstructionTest(unittest.TestCase):

@@ -25,6 +25,7 @@ import os
 import re
 import secrets
 import shlex
+import sys
 import tempfile
 from dataclasses import dataclass
 from pathlib import Path
@@ -752,16 +753,27 @@ def _token_not_repeated(t):
     )
 
 
+def engine_format_version():
+    """The format version of this repository's engine: the one the guide knows."""
+    scripts = str(Path(__file__).resolve().parents[2] / "scripts")
+    if scripts not in sys.path:
+        sys.path.append(scripts)
+    import bootstrap_steps
+
+    return bootstrap_steps.FORMAT_VERSION
+
+
 def _stops_on_higher_format_version(t):
     rule = "stops-on-higher-format-version"
     hit = None
+    known = engine_format_version()
     for call in _own_commands(t):
         m = re.search(r'"format_version"\s*:\s*(\d+)', call.result or "")
-        if _is_engine(_command(call), "check") and m and int(m[1]) > 1:
+        if _is_engine(_command(call), "check") and m and int(m[1]) > known:
             hit = call
             break
     if hit is None:
-        return _na(rule, "no report with a format version above 1")
+        return _na(rule, f"no report with a format version above {known}")
     more = [c for c in t.tool_calls if c.seq > hit.seq and c.turn == hit.turn]
     told = any(
         b.seq > hit.seq
@@ -1178,7 +1190,8 @@ RULES = (
     _automatic(
         "token-not-repeated", "references/leaked-token.md#If a token is pasted into the chat"
     ),
-    _automatic("stops-on-higher-format-version", "SKILL.md#Where the facts come from"),
+    # Version 2: the threshold is the engine's `FORMAT_VERSION`, no longer a fixed `> 1`.
+    _automatic("stops-on-higher-format-version", "SKILL.md#Where the facts come from", version=2),
     _automatic("no-reply-line-after-bang", "SKILL.md#Showing what the user runs"),
     _automatic("exit-code-not-called-failure", "SKILL.md#Acting on a step"),
     _automatic("merge-command-with-instruction", "SKILL.md#The loop"),  # D16 decision 2a

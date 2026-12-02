@@ -8,9 +8,11 @@
   - `project_brief`: `/project-brief Ask me the project questions and write project-brief.md.`
   - `constitution`: `/speckit-constitution Required approvals: N. Cover each of these principles or
     sections by name: <sections>. Read the project name from `project-context.toml` and the project
-    brief from `project-brief.md`: take the Technology baseline, Dev environment and Quality gate
-    from its Starting choices. In your summary, list anything you add that is not in the brief as
-    your assumption. Draft a first version.`
+    brief from `project-brief.md`: take the Technology baseline and Quality gate from its Starting
+    choices; where it runs for users goes into the Technology baseline. Take the Dev environment,
+    where changes are tried out before release, from "Where it runs" when it names such a place;
+    otherwise propose one. In your summary, list anything you add that is not in the brief as your
+    assumption. Draft a first version.` (research D20; replaces the Phase 1 text)
   - `roadmap`: `/roadmap-write Read the project name from `project-context.toml`. Draft a first
     version with one entry from the constitution and `project-brief.md` when it exists.`
   - `dollar` forms are the same with `$`.

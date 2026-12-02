@@ -1319,5 +1319,27 @@ class SharedGlobModuleTest(unittest.TestCase):
             export_toolkit.parse_manifest('include = ["a[b"]\nexclude = []\n', "test")
 
 
+class GovernanceFilesExcludedTest(unittest.TestCase):
+    """The template stays uninitialized: the repository's own governance files, including a
+    root `project-brief.md`, are never exported (research D13)."""
+
+    def classify(self, manifest_text, path):
+        include, exclude, _ = export_toolkit.parse_manifest(manifest_text, "toolkit-export.toml")
+        return export_toolkit.classify([path], include, exclude)
+
+    def test_a_root_project_brief_is_excluded_like_the_roadmap(self):
+        text = REAL_MANIFEST.read_text(encoding="utf-8")
+        for path in ("ROADMAP.md", "project-brief.md"):
+            with self.subTest(path=path):
+                self.assertEqual(([], [path], []), self.classify(text, path))
+
+    def test_the_project_brief_exclude_is_needed(self):
+        text = REAL_MANIFEST.read_text(encoding="utf-8")
+        line = '  "project-brief.md",\n'
+        self.assertIn(line, text)
+        self.assertEqual(([], [], ["project-brief.md"]),
+                         self.classify(text.replace(line, ""), "project-brief.md"))
+
+
 if __name__ == "__main__":
     unittest.main()
