@@ -239,7 +239,7 @@ class AgentsFieldTests(Base):
         self.assertEqual(self.errors(GOOD), [])  # without `agents` the stub fixture is fine
 
     def test_the_stub_engine_fixture_is_known(self):
-        self.assertTrue(harness.has_stub_engine(FIXTURES_DIR / "engine-format-version-2"))
+        self.assertTrue(harness.has_stub_engine(FIXTURES_DIR / "engine-format-version-higher"))
         self.assertFalse(harness.has_stub_engine(FIXTURES_DIR / "credential-not-set"))
         self.assertFalse(harness.has_stub_engine(FIXTURES_DIR / "no-such-fixture"))
 

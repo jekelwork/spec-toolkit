@@ -331,7 +331,7 @@ SKILL_RULES = {
         "`manual`, `optional` or `not_checked`",
         "[Board settings](references/board.md#board-settings)",
         "[Board token](references/board.md#board-token)",
-        "For `constitution` and `roadmap`, first read "
+        "For `project_brief`, `constitution` and `roadmap`, first read "
         "[the decision rules](references/decisions.md)",
         "when the engine first reports `board_credential`",
         "[Board token](references/board.md#board-token) before you first mention "
@@ -526,13 +526,14 @@ SKILL_RULES = {
         "fix the review's Critical and Required findings yourself through the skills",
         "in the first round also its Optional and Nit findings where feasible",
         "second round fixes only Critical and Required findings and drops the rest",
-        "whose fix would change what the constitution or roadmap decides is still the user's "
-        "decision",
+        "whose fix would change what the brief, the constitution or the roadmap decides is still "
+        "the user's decision",
         "`security-auditor` findings are not covered by this exception",
         "applies again after the bootstrap",
         # research D21: announce in bold, fix silently, one multi-select question, notes file
-        "**I am reviewing the constitution, the roadmap and `project-context.toml` before the "
-        "pull request. I fix what I can myself and ask you only what needs your decision.**",
+        "**I am reviewing the project brief, the constitution, the roadmap and "
+        "`project-context.toml` before the pull request. I fix what I can myself and ask you "
+        "only what needs your decision.**",
         "fix them without asking and report them in one line",
         "ask these together in one multi-select question",
         "Name dropped findings and FYI findings only by their count in the chat",
@@ -627,7 +628,8 @@ SKILL_RULES = {
         "do not ask the user to set `SPECIFY_FEATURE_DIRECTORY` or to run the entry check",
         "name the board workflow check only if you have not named it yet",
         # the word order: the change line, the indented calls, then the `Next:` line
-        "The constitution and the roadmap can be changed at any time:\n  /speckit-constitution <change>\n"
+        "The project brief, the constitution and the roadmap can be changed at any time:\n"
+        "  /project-brief <change>\n  /speckit-constitution <change>\n"
         "  /roadmap-write <change>\n\nNext: run /speckit-specify for entry 001 on its SPEC issue branch.",
         "ask only to run `/speckit-specify` ($speckit-specify in Codex) for entry 001"),
 }
@@ -644,7 +646,7 @@ REVIEW_RULES = {
         "together in one multi-select question",
         "dropped and FYI findings are counted in the chat and listed in the pull request body",
         "`bootstrap-review-notes.md`", "`## Review notes`", "`--review-notes`",
-        "whose fix would change what the constitution or roadmap decides is still asked of the user",
+        "whose fix would change what the brief, the constitution or the roadmap decides is still asked of the user",
         "`security-auditor` findings are not covered by this exception",
         "applies again after the bootstrap"),
     "AGENTS.md": (
@@ -696,7 +698,7 @@ DOC_RULES = {
         # FR-016: the agent passes `--report-exit` and takes calls and commands from the report
         "passes `--report-exit` on every `bootstrap.py` command it runs",
         "keeps it on the commands it shows you",
-        "takes the constitution and roadmap calls from the `skill_call` of `check --json`",
+        "takes the project brief, constitution and roadmap calls from the `skill_call` of `check --json`",
         "runs only the commands in the report's `commands`",
         "In Claude Code it shows a `python3 scripts/bootstrap.py` command with the `!` prefix",
         "Interactive commands such as `gh auth login`, `gh auth refresh` and `gh secret set` are "
@@ -707,6 +709,7 @@ DOC_RULES = {
         "work when you send them unchanged",
         "the agent summarizes what the draft decides"),
     ("Guided path with start", "Terminal, `--no-input` and exit codes"): (
+        "(`prerequisites`, the project brief, the constitution, the roadmap, the merge",
         "Reading the repository and GitHub state", "Done: <step>: <result>.",
         "Next step (not done yet)", "To do it, run:", "Next step project_context needs your decisions",
         "To give them, run:", "`--guided`", "Go back to your coding agent",
@@ -755,7 +758,7 @@ DOC_RULES = {
         "fixes the review's Critical and Required findings itself through the skills",
         "in the first round also its Optional and Nit findings where feasible",
         "a second round fixes only Critical and Required findings and drops the rest",
-        "whose fix would change what the constitution or roadmap decides is still asked of you",
+        "whose fix would change what the brief, the constitution or the roadmap decides is still asked of you",
         "together in one multi-select question",
         "dropped and FYI findings are counted in the chat and listed in the pull request body",
         "`## Review notes`", "`bootstrap-review-notes.md`", "`--review-notes`",
