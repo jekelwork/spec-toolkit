@@ -19,7 +19,7 @@ escalation line follows it:
 
 ```markdown
 - Irreversible failure in reach: leak-to-template — <outcome text>.
-- Escalated: needs a full plan and a `critical-review` review before the branch starts.
+- Escalated: needs a `## Plan` section in this issue and a `critical-review` review before the branch starts.
 ```
 
 Other first-bullet forms: `Irreversible failures: no list set.` when the configuration has none.
@@ -28,8 +28,14 @@ With `--contract-change`, the escalation line says `shared contract changes`.
 ## `plan.md` section
 
 The same lines under `## Blast radius`, except that the first line is a sentence, not a bullet
-(FR-012): "Irreversible failure in reach: …" or "No irreversible failure is in reach." The
-provenance comment is the last line of the section.
+(FR-012): "Irreversible failure in reach: …", "No irreversible failure is in reach." or, when the
+configuration has no list, "No irreversible-failure list is set." The escalation line reads:
+
+```markdown
+- Escalated: needs a `critical-review` review of this plan before the branch starts.
+```
+
+The provenance comment is the last line of the section.
 
 ## Overlap lines
 
@@ -59,3 +65,15 @@ the counts line.
 
 `<!-- blast-radius: route=<route|none> profile=<profile|none> compared=<n> -->`, the last line of
 every block and section, and the end marker the script uses to replace it.
+
+## Line openings
+
+The script replaces a block or section only when every line between its `## Blast radius` heading
+and its provenance line is blank (empty or only whitespace, including a trailing `\r`) or starts
+with one of these openings (research R8); otherwise it adds a new one and leaves the old text in
+place:
+
+- Issue-body block: `- Irreversible failure in reach: `, `- Irreversible failures: `,
+  `- Escalated: `, `- Files: `, `- Route: `, `- Overlaps: `, `- Compared: `.
+- `plan.md` section: the same openings, plus the opening `Irreversible failure in reach: ` and the
+  exact lines `No irreversible failure is in reach.` and `No irreversible-failure list is set.`
