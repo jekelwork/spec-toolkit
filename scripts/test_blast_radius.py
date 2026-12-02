@@ -607,6 +607,20 @@ class CollisionsTest(unittest.TestCase):
         self.assertEqual(len(out.splitlines()), 2)
         self.assertNotIn("#2", out)
 
+    def test_leading_zeros_in_an_issue_number_are_dropped(self):
+        self.issue(1, "`scripts/a.py:10-20`")
+        draft = self.root / "draft.md"
+        draft.write_text("`scripts/a.py:12`", encoding="utf-8")
+        for value in ("0077", "#0077"):
+            with self.subTest(value=value):
+                code, out, _ = self.collisions("--draft", str(draft), "--as", value)
+                self.assertEqual(code, 0)
+                self.assertIn("#1 and #77 change the same lines", out)
+        self.assertEqual(blast_radius.normalize_id("#007"), "#7")
+        self.assertEqual(blast_radius.normalize_id("0"), "#0")
+        with self.assertRaises(blast_radius.UsageError):
+            blast_radius.normalize_id("9" * 5000)
+
     def test_draft_replaces_the_open_item_with_the_same_id(self):
         self.issue(123, "`scripts/a.py`")
         self.issue(1, "`scripts/a.py`")
@@ -1166,7 +1180,7 @@ class ReplaceBlockTest(unittest.TestCase):
         body = f"````\n```\n{OLD_BLOCK}\n```\n````\n"
         self.assertEqual(self.replaced(body), f"{body}\n{BLOCK}")
         unclosed = f"```\n{OLD_BLOCK}\n"
-        self.assertEqual(self.replaced(unclosed), f"{unclosed}\n{BLOCK}")
+        self.assertEqual(self.replaced(unclosed), f"{unclosed}```\n\n{BLOCK}")  # closed, then the block
 
     def test_a_backtick_fence_with_a_backtick_in_its_info_string_is_not_a_fence(self):
         body = f"``` a`b\n{OLD_BLOCK}\n"
@@ -1186,6 +1200,24 @@ class ReplaceBlockTest(unittest.TestCase):
     def test_the_heading_and_provenance_line_must_stand_alone_on_their_line(self):
         body = "see ## Blast radius\n<!-- blast-radius: route=a profile=b compared=1 --> trailing\n"
         self.assertEqual(self.replaced(body), f"{body}\n{BLOCK}")
+
+    def test_a_body_that_ends_inside_a_fence_gets_the_fence_closed_before_the_block(self):
+        for fence, closing in (("```", "```"), ("~~~", "~~~"), ("````", "````")):
+            with self.subTest(fence=fence):
+                body = f"{fence}\nexample\n"
+                once = self.replaced(body)
+                self.assertEqual(once, f"{body}{closing}\n\n{BLOCK}")
+                lines = once.split("\n")
+                self.assertEqual(blast_radius.find_block(lines)[0], lines.index("## Blast radius"))
+                self.assertEqual(self.replaced(once), once)
+                self.assertEqual(count_blocks(self.replaced(once)), 1)
+
+    def test_an_open_fence_without_a_final_line_break_is_closed_on_its_own_line(self):
+        self.assertEqual(self.replaced("```\nexample"), f"```\nexample\n```\n\n{BLOCK}")
+
+    def test_a_crlf_body_that_ends_in_a_blank_line_gets_no_extra_blank_line(self):
+        self.assertEqual(self.replaced("text\r\n\r\n"), f"text\r\n\r\n{BLOCK}")
+        self.assertEqual(self.replaced("text\r\n"), f"text\r\n\n{BLOCK}")
 
     def test_a_line_separator_character_in_the_body_is_not_a_line_break(self):
         before = "a b\x0bc\x1cd\n\n"
@@ -1274,6 +1306,68 @@ class IssueBlockTest(unittest.TestCase):
         self.assertFalse(Path(edit[4]).exists())
         self.assertEqual(len(edit), 5)
         self.assertFalse(any("$(touch" in str(part) for part in edit))
+
+    def test_the_body_is_read_after_the_open_items(self):
+        self.issue(5, "Plan")
+        self.run_block("--apply")
+        reads = [call for call in self.fake.calls if call[:1] == ("api",)]
+        listing = next(i for i, call in enumerate(reads) if "issues?state=open" in " ".join(call))
+        body = next(i for i, call in enumerate(reads) if call[-1].endswith("/issues/5"))
+        self.assertLess(listing, body)
+        self.assertLess(body, next(i for i, call in enumerate(self.fake.calls)
+                                   if call[:2] == ("issue", "edit")))
+
+    def test_a_closed_issue_is_still_found_when_the_body_is_read_last(self):
+        self.issue(5, "Plan", state="closed")
+        code, _, err = self.run_block("--apply")
+        self.assertEqual(code, 1)
+        self.assertIn("#5", err)
+        self.assertEqual(self.edits(), [])
+
+    def test_leading_zeros_in_the_issue_number_are_dropped(self):
+        self.issue(5, "Plan")
+        code, out, _ = self.run_block("--apply", number="005")
+        self.assertEqual(code, 0)
+        self.assertEqual(self.edits()[0][:3], ("issue", "edit", "5"))
+        self.assertIn("Wrote the Blast radius block to #5.", out)
+
+    def test_a_failed_write_is_not_a_read_error_and_still_exits_2(self):
+        self.assertFalse(issubclass(blast_radius.WriteError, blast_radius.ReadError))
+        self.issue(5, "Plan")
+        self.fake.fail_on = lambda args: args[:2] == ("issue", "edit")
+        code, _, err = self.run_block("--apply")
+        self.assertEqual(code, 2)
+        self.assertTrue(err.startswith("Error: could not write the body of #5"))
+
+    def test_a_range_wider_than_forty_lines_is_cited_as_the_whole_file_with_a_note(self):
+        self.issue(5, "Plan")
+        code, out, err = self.run_block(files=("scripts/a.py:1-100", "scripts/b.py:1-40"))
+        self.assertEqual(code, 0)
+        self.assertIn("- Files: `scripts/a.py`, `scripts/b.py:1-40`", out)
+        self.assertEqual(err, "Note: scripts/a.py:1-100 is wider than 40 lines, so it is "
+                              "cited as the whole file.\n")
+
+    def test_a_file_given_twice_is_cited_once(self):
+        self.issue(5, "Plan")
+        for files in (("scripts/a.py", "scripts/a.py"),
+                      ("scripts/a.py:10-20", "scripts/a.py:10-20")):
+            with self.subTest(files=files):
+                _, out, _ = self.run_block(files=files)
+                self.assertIn(f"- Files: `{files[0]}`\n", out)
+
+    def test_a_bare_file_and_its_range_are_both_kept_so_the_class_stays_same_lines(self):
+        self.issue(5, "Plan")
+        self.issue(7, "`scripts/a.py:12-14`")
+        for files in (("scripts/a.py", "scripts/a.py:10-20"), ("scripts/a.py:10-20", "scripts/a.py")):
+            with self.subTest(files=files):
+                _, out, _ = self.run_block(files=files)
+                self.assertIn(f"- Files: `{files[0]}`, `{files[1]}`\n", out)
+                self.assertIn("#7 changes the same lines in `scripts/a.py` (12-14)", out)
+
+    def test_two_ranges_of_one_file_are_both_kept(self):
+        self.issue(5, "Plan")
+        _, out, _ = self.run_block(files=("scripts/a.py:1-5", "scripts/a.py:30-35"))
+        self.assertIn("- Files: `scripts/a.py:1-5`, `scripts/a.py:30-35`\n", out)
 
     def test_the_body_file_is_removed_when_the_write_fails(self):
         self.issue(5, "Plan")

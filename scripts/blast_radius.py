@@ -31,6 +31,10 @@ class ReadError(Exception):
     """Something could not be read; the report must not say "No overlap"."""
 
 
+class WriteError(Exception):
+    """Something could not be written to GitHub."""
+
+
 def run(*command, cwd=ROOT):
     """Run a command and return the result without raising. The one place git is called."""
     return subprocess.run(command, cwd=cwd, capture_output=True, text=True,
@@ -571,6 +575,11 @@ def fenced_lines(lines):
     backtick) and closes with a line of the same character, at least as long, and nothing else.
     An unclosed fence runs to the end, as in CommonMark.
     """
+    return fence_state(lines)[0]
+
+
+def fence_state(lines):
+    """`fenced_lines` and the fence marker still open after the last line (None when closed)."""
     flags, marker = [], None
     for line in lines:
         text = line.rstrip("\r")
@@ -583,7 +592,7 @@ def fenced_lines(lines):
             flags.append(True)
             if re.fullmatch(rf" {{0,3}}{re.escape(marker[0])}{{{len(marker)},}}[ \t]*", text):
                 marker = None
-    return flags
+    return flags, marker
 
 
 def find_block(lines):
@@ -614,7 +623,11 @@ def replace_block(body, block):
         return "\n".join(lines[:first] + [block + carriage_return] + lines[last + 1:])
     if not body:
         return block
-    separator = "" if body.endswith("\n\n") else "\n" if body.endswith("\n") else "\n\n"
+    marker = fence_state(lines)[1]
+    if marker:  # the body ends inside a code fence: close it, so the block is not part of it
+        body += ("" if body.endswith("\n") else "\n") + marker + "\n"
+    blank_line = re.search(r"\n\r?\n\Z", body)
+    separator = "" if blank_line else "\n" if body.endswith("\n") else "\n\n"
     return f"{body}{separator}{block}"
 
 
@@ -633,8 +646,9 @@ class Parser(argparse.ArgumentParser):
 def normalize_id(value):
     """`123` and `#123` name issue 123; `specs/<dir>` names a feature."""
     value = value.strip()
-    if re.fullmatch(r"#?\d+", value):
-        return f"#{value.lstrip('#')}"
+    number = re.fullmatch(r"#?0*(\d{1,9})", value)  # no leading zeros; a bounded length
+    if number:
+        return f"#{number.group(1)}"
     if value.startswith("specs/") and len(value.rstrip("/")) > len("specs/"):
         return value.rstrip("/")
     raise UsageError(f"{value!r} is not an issue number or a feature directory such as specs/001-name")
@@ -683,12 +697,16 @@ def parse_files(entries, tracked):
     line range, so the block never lists a file the report would ignore."""
     citations = {}
     for entry in entries:
-        found = extract_citations(entry, tracked) if TOKEN.fullmatch(entry) else []
+        token = TOKEN.fullmatch(entry)
+        found = extract_citations(entry, tracked) if token else []
         if len(found) != 1:
             raise UsageError(f"--files {entry!r}: not exactly one tracked file "
                              "(write PATH, PATH:N or PATH:N-M)")
+        if found[0].start is None and token.group(1) is not None:
+            print(f"Note: {entry} is wider than {WHOLE_FILE_RANGE} lines, so it is cited as the "
+                  "whole file.", file=sys.stderr)
         citations[found[0]] = None
-    return list(citations)
+    return list(citations)  # only exact duplicates are dropped, as when an issue body is read
 
 
 def read_open_issue(api, number):
@@ -721,7 +739,7 @@ def write_issue_body(number, body):
     finally:
         Path(handle.name).unlink(missing_ok=True)
     if result.returncode != 0:
-        raise ReadError(f"could not write the body of #{number}: {result.stderr.strip()}")
+        raise WriteError(f"could not write the body of #{number}: {result.stderr.strip()}")
 
 
 def issue_block(args, root, api):
@@ -734,8 +752,8 @@ def issue_block(args, root, api):
     # Check the options before anything is read from GitHub.
     build_report(item_id, files, [], 0, config, args.route, args.in_reach, args.contract_change)
     api = api or repository_api()
-    body = read_open_issue(api, item_id[1:])
     items, counts = read_items(api, root, tracked)
+    body = read_open_issue(api, item_id[1:])  # last, so the read-modify-write window is short
     report = build_report(item_id, files, items, counts.skipped_untrusted, config, args.route,
                           args.in_reach, args.contract_change)
     block = render_block(report)
@@ -799,7 +817,7 @@ def main(argv=None, root=ROOT, api=None):
     except UsageError as error:
         print(f"Error: {error}", file=sys.stderr)
         return 1
-    except ReadError as error:
+    except (ReadError, WriteError) as error:
         print(f"Error: {error}", file=sys.stderr)
         return 2
     except Exception as error:  # never show a traceback to the user
