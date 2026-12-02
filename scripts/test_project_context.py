@@ -567,5 +567,242 @@ class ParseContextTest(unittest.TestCase):
                 self.module.load_context(path)
 
 
+FAILURE = """
+[[blast_radius.irreversible_failures]]
+name = "data-loss"
+outcome = "a migration deletes records"
+paths = ["migrations/**"]
+"""
+
+
+class BlastRadiusSectionTest(unittest.TestCase):
+    def setUp(self):
+        import project_context
+
+        self.module = project_context
+
+    def rejected(self, extra, expected):
+        with self.assertRaises(ValueError) as raised:
+            self.module.parse_context(VALID + extra)
+        self.assertIn(expected, str(raised.exception))
+
+    def test_the_section_is_optional(self):
+        self.assertNotIn("blast_radius", self.module.parse_context(VALID))
+
+    def test_every_existing_required_section_message_is_unchanged(self):
+        with self.assertRaises(ValueError) as raised:
+            self.module.parse_context(NO_REVIEW + "\n[blast_radius.routes]\ndocs = 'default'\n")
+        self.assertEqual(str(raised.exception), self.module.MISSING_REVIEW_MESSAGE)
+        with self.assertRaisesRegex(ValueError, "unknown sections: extra"):
+            self.module.parse_context(VALID + "\n[blast_radius.routes]\n[extra]\nx = 1\n")
+
+    def test_empty_routes_and_an_empty_failure_list_are_valid(self):
+        for extra in ("\n[blast_radius]\n", "\n[blast_radius.routes]\n", "\n[blast_radius]\nirreversible_failures = []\n"):
+            with self.subTest(extra=extra):
+                self.assertIn("blast_radius", self.module.parse_context(VALID + extra))
+
+    def test_a_valid_section_is_returned(self):
+        context = self.module.parse_context(
+            VALID + "\n[blast_radius.routes]\ndocs = 'default'\ngithub-write = 'critical-review'\n" + FAILURE
+        )
+        self.assertEqual(
+            context["blast_radius"],
+            {
+                "routes": {"docs": "default", "github-write": "critical-review"},
+                "irreversible_failures": [
+                    {
+                        "name": "data-loss",
+                        "outcome": "a migration deletes records",
+                        "paths": ["migrations/**"],
+                    }
+                ],
+            },
+        )
+
+    def test_unknown_keys_are_named(self):
+        self.rejected("\n[blast_radius]\nrotes = {}\n", "blast_radius.rotes")
+        self.rejected(FAILURE + "severity = 'high'\n", "blast_radius.irreversible_failures[0].severity")
+
+    def test_route_names_and_values(self):
+        for name in ("Docs", "a_b", "-a", "a--b", "a-"):
+            with self.subTest(name=name):
+                self.rejected(
+                    f'\n[blast_radius.routes]\n"{name}" = "default"\n',
+                    "blast_radius.routes: route names must be lowercase words joined by hyphens",
+                )
+        for value in ('""', "'  '", "3"):
+            with self.subTest(value=value):
+                self.rejected(
+                    f"\n[blast_radius.routes]\ndocs = {value}\n",
+                    "blast_radius.routes.docs must be a non-empty profile name",
+                )
+
+    def test_shapes_must_be_tables_and_lists(self):
+        self.rejected("\n[blast_radius]\nroutes = 'x'\n", "blast_radius.routes must be a table")
+        self.rejected("\n[blast_radius]\nirreversible_failures = 'x'\n", "blast_radius.irreversible_failures must be")
+        self.rejected("\n[blast_radius]\nirreversible_failures = [1]\n", "blast_radius.irreversible_failures[0] must be a table")
+
+    def test_at_most_five_failures(self):
+        five = "".join(FAILURE.replace("data-loss", f"f{i}") for i in range(5))
+        self.assertIn("blast_radius", self.module.parse_context(VALID + five))
+        six = five + FAILURE.replace("data-loss", "f5")
+        self.rejected(six, "blast_radius.irreversible_failures: at most 5 entries")
+
+    def test_failure_names(self):
+        self.rejected(FAILURE.replace("data-loss", "Data_Loss"), "blast_radius.irreversible_failures[0].name must be lowercase words joined by hyphens")
+        self.rejected(FAILURE + FAILURE, "blast_radius.irreversible_failures[1].name")
+        self.rejected(FAILURE.replace('name = "data-loss"\n', ""), "blast_radius.irreversible_failures[0].name is missing")
+
+    def test_failure_outcomes(self):
+        for value in ('""', '"two\\nlines"', "3"):
+            with self.subTest(value=value):
+                self.rejected(
+                    FAILURE.replace('"a migration deletes records"', value),
+                    "blast_radius.irreversible_failures[0].outcome must be a non-empty single line",
+                )
+        self.rejected(FAILURE.replace('outcome = "a migration deletes records"\n', ""), "blast_radius.irreversible_failures[0].outcome is missing")
+
+    def test_failure_paths(self):
+        for value in ("[]", "'x'", "[1]", '[""]'):
+            with self.subTest(value=value):
+                self.rejected(
+                    FAILURE.replace('["migrations/**"]', value),
+                    "blast_radius.irreversible_failures[0].paths must be a non-empty list of path patterns",
+                )
+        self.rejected(FAILURE.replace('paths = ["migrations/**"]\n', ""), "blast_radius.irreversible_failures[0].paths is missing")
+
+    def test_route_profiles_and_paths_reject_control_characters(self):
+        self.rejected('\n[blast_radius.routes]\ndocs = "a\\u0001b"\n',
+                      "blast_radius.routes.docs must be a non-empty profile name")
+        self.rejected(FAILURE.replace('["migrations/**"]', '["a\\u0007b"]'),
+                      "blast_radius.irreversible_failures[0].paths must be relative")
+
+    def test_paths_must_be_relative_without_dot_dot(self):
+        for value in ('"/etc/**"', '"../x"', '"a/../b"', '"C:/x"', '"\\\\share"'):
+            with self.subTest(value=value):
+                self.rejected(FAILURE.replace('["migrations/**"]', f"[{value}]"),
+                              "blast_radius.irreversible_failures[0].paths must be relative")
+        self.assertIn("blast_radius", self.module.parse_context(
+            VALID + FAILURE.replace('["migrations/**"]', '["a..b/**", "./x"]')))
+
+    def test_parsing_never_reads_a_file(self):
+        # A profile that agents.toml does not define must not matter, and no file is opened.
+        from unittest import mock
+
+        with mock.patch("builtins.open", side_effect=AssertionError("opened a file")), \
+                mock.patch.object(Path, "read_bytes", side_effect=AssertionError("read a file")), \
+                mock.patch.object(Path, "read_text", side_effect=AssertionError("read a file")):
+            self.module.parse_context(VALID + "\n[blast_radius.routes]\ndocs = 'no-such-profile'\n")
+
+
+ROUTES = "\n[blast_radius.routes]\ndocs = 'default'\ncode = 'implementation'\n"
+AGENTS = "[profiles.default.claude]\nmodel = 'm'\n\n[profiles.implementation.claude]\nmodel = 'm'\n"
+
+
+class RouteProfilesCommandTest(unittest.TestCase):
+    def run_command(self, content, agents, *args, env=None):
+        """Run the command with a temporary repository root; `agents` is the text of
+        agent-definitions/agents.toml, or None for no file."""
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            config = root / "context.toml"
+            config.write_text(content, encoding="utf-8")
+            (root / "ROADMAP.md").write_text("# Roadmap\n", encoding="utf-8")  # initialized
+            if agents is not None:
+                (root / "agent-definitions").mkdir()
+                (root / "agent-definitions" / "agents.toml").write_text(agents, encoding="utf-8")
+            return subprocess.run(
+                [sys.executable, str(SCRIPT), "--config", str(config), "--root", str(root), *args],
+                capture_output=True,
+                text=True,
+                check=False,
+                env=env,
+            )
+
+    def test_a_route_with_an_undefined_profile_fails(self):
+        result = self.run_command(VALID + ROUTES.replace("'implementation'", "'nope'"), AGENTS)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn(
+            'blast_radius.routes.code: profile "nope" is not defined in '
+            "agent-definitions/agents.toml",
+            result.stderr,
+        )
+        self.assertEqual(result.stdout, "")
+
+    def test_a_missing_agents_toml_is_named_and_not_blamed_on_the_context(self):
+        result = self.run_command(VALID + ROUTES, None)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("agent-definitions/agents.toml not found: it is needed to check the "
+                      "[blast_radius] routes.", result.stderr)
+        self.assertNotIn("Invalid project context", result.stderr)
+        self.assertNotIn("Traceback", result.stderr)
+
+    def test_a_broken_agents_toml_is_named_and_not_blamed_on_the_context(self):
+        result = self.run_command(VALID + ROUTES, "not = [valid")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("agent-definitions/agents.toml is not valid", result.stderr)
+        self.assertNotIn("Invalid project context", result.stderr)
+
+    def test_an_unreadable_agents_toml_gives_one_line(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            config = root / "context.toml"
+            config.write_text(VALID + ROUTES, encoding="utf-8")
+            (root / "ROADMAP.md").write_text("# Roadmap\n", encoding="utf-8")
+            (root / "agent-definitions" / "agents.toml").mkdir(parents=True)  # a folder, not a file
+            result = subprocess.run(
+                [sys.executable, str(SCRIPT), "--config", str(config), "--root", str(root)],
+                capture_output=True, text=True, check=False)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("cannot read agent-definitions/agents.toml", result.stderr)
+        self.assertNotIn("Traceback", result.stderr)
+
+    def test_defined_profiles_pass(self):
+        result = self.run_command(VALID + ROUTES, AGENTS)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(json.loads(result.stdout)["blast_radius"]["routes"]["code"], "implementation")
+
+    def test_without_routes_agents_toml_is_not_read(self):
+        for extra in ("", "\n[blast_radius]\n"):
+            with self.subTest(extra=extra):
+                self.assertEqual(self.run_command(VALID + extra, None).returncode, 0)
+
+    def test_the_other_modes_never_read_agents_toml(self):
+        bad_routes = VALID + ROUTES.replace("'implementation'", "'nope'")
+        for agents in (None, "not = [valid"):
+            for args, expected in (
+                (("--required-approvals",), "1\n"),
+                (("--bootstrap-state",), "initialized\n"),
+            ):
+                with self.subTest(agents=agents, args=args):
+                    result = self.run_command(bad_routes, agents, *args)
+                    self.assertEqual((result.returncode, result.stdout), (0, expected), result.stderr)
+            with self.subTest(agents=agents, args="board"):
+                result = self.run_command(
+                    bad_routes,
+                    agents,
+                    "--board-owner-or-skip",
+                    "--repository-owner",
+                    "example-org",
+                    env={"HAS_BOARD_PAT": "true", "PATH": ""},
+                )
+                self.assertEqual((result.returncode, result.stdout), (0, "example-org\n"), result.stderr)
+
+    def test_helpers_report_the_exact_message(self):
+        import project_context
+
+        context = project_context.parse_context(VALID + ROUTES.replace("docs = 'default'", "docs = 'nope'"))
+        with tempfile.TemporaryDirectory() as directory:
+            (Path(directory) / "agent-definitions").mkdir()
+            (Path(directory) / "agent-definitions" / "agents.toml").write_text(AGENTS, encoding="utf-8")
+            self.assertEqual(project_context.profile_names(directory), {"default", "implementation"})
+            with self.assertRaises(ValueError) as raised:
+                project_context.check_route_profiles(context, directory)
+        self.assertEqual(
+            str(raised.exception),
+            'blast_radius.routes.docs: profile "nope" is not defined in agent-definitions/agents.toml',
+        )
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -44,6 +44,10 @@ SCHEMA = {
     "github_project": {"owner", "number"},
     "review": {"required_approvals"},
 }
+NAME_PATTERN = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
+BLAST_RADIUS_KEYS = ("routes", "irreversible_failures")
+FAILURE_KEYS = ("name", "outcome", "paths")
+MAX_IRREVERSIBLE_FAILURES = 5
 MISSING_REVIEW_MESSAGE = (
     "missing review.required_approvals: add `[review] required_approvals = N`, using the "
     "number of independent approvals your constitution's Git workflow principle sets "
@@ -146,7 +150,8 @@ def load_context(path):
 def parse_context(text):
     """Validate project-context.toml text; the one validation shared with the bootstrap scripts."""
     context = tomllib.loads(text)
-    unknown_sections = set(context) - set(SCHEMA)
+    # The optional blast_radius section is not a required section; check it on its own.
+    unknown_sections = set(context) - set(SCHEMA) - {"blast_radius"}
     missing_sections = set(SCHEMA) - set(context)
     if missing_sections == {"review"} and not unknown_sections:
         raise ValueError(MISSING_REVIEW_MESSAGE)
@@ -186,7 +191,115 @@ def parse_context(text):
     approvals = context["review"]["required_approvals"]
     if type(approvals) is not int or approvals < 0:
         raise ValueError("review.required_approvals must be a non-negative integer")
+    if "blast_radius" in context:
+        validate_blast_radius(context["blast_radius"])
     return context
+
+
+def validate_blast_radius(section):
+    """Check the structure of the optional [blast_radius] section. It never reads agents.toml:
+    `check_route_profiles` does that, for the callers that need it."""
+    if not isinstance(section, dict):
+        raise ValueError("blast_radius must be a table")
+    for key in section:
+        if key not in BLAST_RADIUS_KEYS:
+            raise ValueError(f"blast_radius.{key} is not a known setting")
+    routes = section.get("routes", {})
+    if not isinstance(routes, dict):
+        raise ValueError("blast_radius.routes must be a table")
+    for route, profile in routes.items():
+        if not NAME_PATTERN.fullmatch(route):
+            raise ValueError(
+                "blast_radius.routes: route names must be lowercase words joined by hyphens"
+            )
+        if (not isinstance(profile, str) or not profile.strip()
+                or any(display_text.is_input_forbidden(char) for char in profile)):
+            raise ValueError(f"blast_radius.routes.{route} must be a non-empty profile name")
+    failures = section.get("irreversible_failures", [])
+    if not isinstance(failures, list):
+        raise ValueError("blast_radius.irreversible_failures must be a list of tables")
+    if len(failures) > MAX_IRREVERSIBLE_FAILURES:
+        raise ValueError(
+            f"blast_radius.irreversible_failures: at most {MAX_IRREVERSIBLE_FAILURES} entries "
+            f"(found {len(failures)})"
+        )
+    names = []
+    for index, failure in enumerate(failures):
+        where = f"blast_radius.irreversible_failures[{index}]"
+        if not isinstance(failure, dict):
+            raise ValueError(f"{where} must be a table")
+        for key in failure:
+            if key not in FAILURE_KEYS:
+                raise ValueError(f"{where}.{key} is not a known field")
+        for key in FAILURE_KEYS:
+            if key not in failure:
+                raise ValueError(f"{where}.{key} is missing")
+        name = failure["name"]
+        if not isinstance(name, str) or not NAME_PATTERN.fullmatch(name):
+            raise ValueError(f"{where}.name must be lowercase words joined by hyphens")
+        if name in names:
+            raise ValueError(f'{where}.name "{name}" is already used by entry {names.index(name)}')
+        names.append(name)
+        outcome = failure["outcome"]
+        if (not isinstance(outcome, str) or not outcome.strip()
+                or any(display_text.is_input_forbidden(char) for char in outcome)):
+            raise ValueError(f"{where}.outcome must be a non-empty single line")
+        paths = failure["paths"]
+        if (not isinstance(paths, list) or not paths
+                or not all(isinstance(path, str) and path.strip() for path in paths)):
+            raise ValueError(f"{where}.paths must be a non-empty list of path patterns")
+        if not all(is_relative_pattern(path) for path in paths):
+            raise ValueError(
+                f'{where}.paths must be relative patterns without ".." or control characters'
+            )
+
+
+def is_relative_pattern(path):
+    """A path pattern inside the repository: not absolute, no `..` part, no control characters."""
+    parts = path.replace("\\", "/").split("/")
+    return not (
+        any(display_text.is_input_forbidden(char) for char in path)
+        or path.startswith(("/", "\\"))
+        or re.match(r"[A-Za-z]:", path)
+        or ".." in parts
+    )
+
+
+AGENTS_FILE = "agent-definitions/agents.toml"
+
+
+class AgentsFileError(ValueError):
+    """agents.toml is missing or unreadable; this is not a mistake in project-context.toml."""
+
+
+def profile_names(root=ROOT):
+    """The profile names defined as [profiles.<name>] in agent-definitions/agents.toml."""
+    path = Path(root) / AGENTS_FILE
+    try:
+        return set(tomllib.loads(path.read_bytes().decode("utf-8")).get("profiles", {}))
+    except FileNotFoundError:
+        raise AgentsFileError(
+            f"{AGENTS_FILE} not found: it is needed to check the [blast_radius] routes."
+        ) from None
+    except (tomllib.TOMLDecodeError, UnicodeDecodeError) as error:
+        raise AgentsFileError(f"{AGENTS_FILE} is not valid: {error}") from None
+    except OSError as error:
+        raise AgentsFileError(f"cannot read {AGENTS_FILE}: {error.strerror or error}") from None
+
+
+def check_route_profiles(context, root=ROOT):
+    """Raise ValueError when a route names a profile agents.toml does not define. Reads
+    agents.toml only when the context has routes."""
+    routes = context.get("blast_radius", {}).get("routes", {})
+    if not routes:
+        return
+    defined = profile_names(root)
+    for route, profile in routes.items():
+        if profile not in defined:
+            raise ValueError(
+                f'blast_radius.routes.{route}: profile "{profile}" is not defined in '
+                "agent-definitions/agents.toml"
+            )
 
 
 def required_approvals(context):
@@ -218,7 +331,10 @@ def main():
         help="print uninitialized or initialized (see bootstrap_state)",
     )
     parser.add_argument(
-        "--root", type=Path, default=ROOT, help="repository root for --bootstrap-state"
+        "--root",
+        type=Path,
+        default=ROOT,
+        help="repository root (for --bootstrap-state and the agents.toml route check)",
     )
     modes.add_argument(
         "--required-approvals",
@@ -271,6 +387,14 @@ def main():
     if args.required_approvals:
         print(required_approvals(context))
         return 0
+    try:
+        check_route_profiles(context, args.root)
+    except AgentsFileError as error:
+        print(f"Error: {error}", file=sys.stderr)
+        return 1
+    except ValueError as error:
+        print(f"Invalid project context TOML {args.config}: {error}", file=sys.stderr)
+        return 1
     print(json.dumps(context))
     return 0
 
