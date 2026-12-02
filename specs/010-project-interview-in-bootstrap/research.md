@@ -149,3 +149,77 @@ experience.
 - **Decision**: the template is not published between Phase 1 and Phase 2. Until Phase 2 merges, the
   bootstrap still asks for a description that nothing uses.
 - **Rationale**: avoids publishing a half-changed bootstrap; each Phase still passes all checks.
+
+## D15. Starting from an existing document (2026-12-02)
+
+- **Decision**: before question 1 the skill asks one question: "Do you already have a project brief
+  or a similar document?", with the choices **yes, here is the path**, **yes, I'll paste it** and
+  **no, ask me the questions**. This question is not counted among the seven project questions
+  (FR-002): it chooses how to answer. A restart begins with it; revising an existing brief skips
+  it. With a document, it maps the text onto the seven questions; an
+  answer found there counts as the adopter's own (source `own`) and is not marked. It then asks, in
+  the usual order and with the usual four choices, only the questions the document does not answer.
+  A question the document answers too vaguely gets the one follow-up, as for a typed answer. Text
+  that fits no section is left out of the brief, and the preview says so in one line between the
+  purpose line and the brief ("Some text in your document fit no section and was left out."). The
+  brief is then shown and written after a yes, as for an interview. The skill never changes, moves,
+  copies or commits the source document; pasted text is not saved anywhere else.
+- **Rationale**: people often write a brief before they meet the toolkit (#203); one fixed format
+  keeps the constitution and roadmap calls reliable (spec clarification 2026-12-02).
+- **Alternatives**: use the document as it is (the calls would get any structure, with no
+  Assumptions or Open questions); keep extra text in an "Other notes" section (changes the format).
+
+## D16. A path that cannot be read
+
+- **Decision**: if the path does not exist or cannot be read, the skill says so in one line and asks
+  once more for a path or the pasted text. If the second try fails too, it says it will ask the
+  questions instead and goes on with question 1. A file already named `project-brief.md` at the root
+  never reaches the skill through the step: the step is done and the file is used as it is (FR-009,
+  unchanged); `docs/bootstrap.md` "Project brief" says so in one line, and adds that to get the
+  standard format the adopter renames the file and gives its path to the `project-brief` skill.
+- **Rationale**: one retry covers a typo without looping; the interview is always a way forward.
+
+## D17. Secrets in a provided document
+
+- **Decision**: the leaked-token rule covers the document too: a token or key in the file or pasted
+  text makes the skill stop, not repeat it, and follow the bootstrap guide's leaked-token rules;
+  nothing from the document is written. A 40-character hex string counts as a token only where a
+  token is expected (as `references/leaked-token.md` says), so commit hashes in a design document do
+  not stop it. Once the adopter confirms the token is revoked, the skill asks for a cleaned document
+  (a path or pasted text) or goes on with question 1.
+- **Rationale**: a pasted document is the likeliest place for a stray secret; same rule as answers,
+  without false stops on commit hashes.
+- **Alternatives**: re-read the same document after revocation (it still holds the secret); stop on
+  every 40-character hex string (false stops).
+
+## D18. Follow-up choices and marking
+
+- **Decision**: a follow-up offers the same four choices as a main question (two suggestions,
+  **propose something for me**, **not sure yet**) and accepts the adopter's own words. The answer to
+  the follow-up is marked by its own source: own or picked → not marked; proposed → Assumptions;
+  not sure yet → Open questions. Only when the follow-up answer is still too vague does the agent
+  write the answer itself and mark it as an assumption.
+- **Rationale**: the adopter can always opt out; the source of every answer stays clear.
+
+## D19. The summary sentence
+
+- **Decision**: the brief's one-sentence summary only restates the answers and is never marked; it
+  adds no fact that is not in them. A proposed answer it repeats is already marked on its own line.
+- **Rationale**: an always-present Assumptions line would be noise.
+
+## D20. "Where it runs" in the constitution call
+
+- **Decision**: the constitution call becomes: `Required approvals: {approvals}. Cover each of these
+  principles or sections by name: {sections}. Read the project name from project-context.toml and
+  the project brief from project-brief.md: take the Technology baseline and Quality gate from its
+  Starting choices; where it runs for users goes into the Technology baseline. Take the Dev
+  environment, where changes are tried out before release, from "Where it runs" when it names such
+  a place; otherwise propose one. In your summary, list anything you add that is not in the brief as
+  your assumption. Draft a first version.` (file names in backticks, as today). The roadmap call is
+  unchanged. The format version stays 2: only a value changes, not a field's meaning
+  (`docs/bootstrap.md` "Machine-readable status").
+- **Rationale**: the constitution's Dev environment means the try-out place, while "Where it runs"
+  usually names the place users reach; the call says how to map one to the other without adding a
+  question (spec clarification 2026-12-02).
+- **Alternatives**: an eighth question (longer interview, changes FR-002 and SC-001); the
+  constitution always proposes the Dev environment (drops a useful answer).

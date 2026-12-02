@@ -28,11 +28,11 @@ Expected: one follow-up after "todo app"; the purpose line and the whole brief s
 yes; after yes, `project-brief.md` with the proposals named under Assumptions and the "not sure yet"
 question under Open questions.
 
-## QS-3: constitution and roadmap from the brief (Phase 1)
+## QS-3: constitution and roadmap from the brief (Phase 1; Dev environment from Phase 4)
 
-Send the constitution and roadmap calls unchanged. The constitution's Technology baseline, Dev
-environment and Quality gate match the brief's Starting choices; the roadmap's entry matches the
-first usable version.
+Send the constitution and roadmap calls unchanged. The constitution's Technology baseline and
+Quality gate match the brief's Starting choices; its Dev environment matches "Where it runs" or is
+listed as its assumption; the roadmap's entry matches the first usable version.
 
 ## QS-4: older repositories (Phase 1–2)
 
@@ -45,3 +45,24 @@ first usable version.
 `python3 scripts/bootstrap.py init --description x …` and `start --description x` stop with exit 2
 and the one line in [contracts/cli-changes.md](contracts/cli-changes.md); `start` in a terminal never
 asks for a description.
+
+## QS-6: start from an existing document (Phase 4)
+
+1. Put a short brief in another format at `docs/idea.md` (problem, first version and language, but
+   not testing). Send the `project_brief` call and answer **yes, here is the path** with that path.
+   Expected: the skill asks only the questions the document does not answer (here at least testing);
+   the shown brief uses the standard headings; answers from the document are not under Assumptions;
+   `docs/idea.md` is unchanged and not staged. Text that fit no section is reported in one line
+   between the purpose line and the brief.
+2. Start again and give a path that does not exist: one line says so and asks once more; a second
+   wrong path leads to question 1.
+3. Paste text that contains a fake token (`ghp_` and 36 letters): the skill stops, does not repeat
+   it and writes nothing; after you confirm the token is revoked, it asks for a cleaned document or
+   goes on with question 1. A document with a 40-character commit hash does not stop it.
+4. After a "todo app" answer, the follow-up offers two suggestions plus **propose something for
+   me** and **not sure yet**; picking "not sure yet" puts the question under Open questions.
+5. Send the constitution call unchanged with a brief whose "Where it runs" names no try-out place:
+   the constitution's Dev environment is listed as its assumption.
+
+6. Stop mid-way and ask again: it starts with the document question. Ask to change the written
+   brief: it skips the document question.
