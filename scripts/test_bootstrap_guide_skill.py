@@ -463,6 +463,94 @@ class SkillReferenceTest(unittest.TestCase):
         self.assertNotIn('The "Manual step" line in the `github_settings` preview', flat)
 
 
+REFERENCES = SKILL.parent / "references"
+BOLD_REVIEW_SENTENCE = re.compile(r"\*\*I am reviewing[^*]*\*\*")
+
+
+def check_brief_in_core(core):
+    """FR-018: the core reads the decision rules first for `project_brief`, `constitution` and
+    `roadmap` together."""
+    phrase = "For `project_brief`, `constitution` and `roadmap`, first read [the decision rules]"
+    return [] if phrase in squash(core) else [f"the core lacks: {phrase}"]
+
+
+def check_brief_in_decisions(text):
+    """FR-018: the `project_brief` call is shown unchanged, and the interview is not a command, so
+    both modes run it the same way."""
+    flat = squash(text)
+    return [f"decisions.md lacks: {phrase}" for phrase in (
+        "Show the `project_brief` call unchanged",
+        "The interview is not a command",
+        "in both modes",
+    ) if phrase not in flat]
+
+
+def check_brief_in_review(text):
+    """The brief is in the bold sentence and fixed through `project-brief`; a fix that changes an
+    answer is the user's decision."""
+    flat = squash(text)
+    sentence = BOLD_REVIEW_SENTENCE.search(flat)
+    errors = []
+    if not sentence or "project brief" not in sentence.group(0):
+        errors.append("the bold sentence does not name the project brief")
+    if "(`project-brief`, `speckit-constitution` and `roadmap-write`" not in flat:
+        errors.append("the fixing skills do not list `project-brief`")
+    if "what the brief, the constitution or the roadmap decides" not in flat:
+        errors.append("the user's decision does not name the brief")
+    return errors
+
+
+def check_brief_in_completion(text):
+    """The completion summary names `project-brief` as the way to change the brief."""
+    flat = squash(text)
+    return [f"completion.md lacks: {phrase}" for phrase in (
+        "the project brief, the constitution and the roadmap can be changed at any time",
+        "`/project-brief <change>`",
+    ) if phrase not in flat] + (
+        [] if flat.count("/project-brief <change>") >= 2 else ["the layout lacks the brief call"])
+
+
+class BriefTextsTest(unittest.TestCase):
+    """Entry 010: the guide handles the `project_brief` step like the other skill steps."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.core = SKILL.read_text()
+        cls.decisions = (REFERENCES / "decisions.md").read_text()
+        cls.review = (REFERENCES / "bootstrap-review.md").read_text()
+        cls.completion = (REFERENCES / "completion.md").read_text()
+
+    def test_the_core_reads_the_decision_rules_for_the_brief(self):
+        self.assertEqual([], check_brief_in_core(self.core))
+        self.assertTrue(check_brief_in_core(self.core.replace("`project_brief`, ", "")))
+
+    def test_decisions_show_the_call_unchanged_and_the_interview_is_not_a_command(self):
+        self.assertEqual([], check_brief_in_decisions(self.decisions))
+        for phrase in ("Show the `project_brief` call unchanged", "The interview is not a command",
+                       "in both modes"):
+            self.assertTrue(check_brief_in_decisions(self.decisions.replace(phrase, "x")), phrase)
+
+    def test_the_review_names_the_brief(self):
+        self.assertEqual([], check_brief_in_review(self.review))
+        for broken in (
+            self.review.replace("the project brief, ", ""),
+            self.review.replace("`project-brief`, ", ""),
+            self.review.replace("what the brief, the constitution or the roadmap decides",
+                                "what the constitution or roadmap decides"),
+        ):
+            self.assertTrue(check_brief_in_review(broken))
+
+    def test_the_completion_summary_names_the_brief_skill(self):
+        self.assertEqual([], check_brief_in_completion(self.completion))
+        self.assertTrue(check_brief_in_completion(
+            self.completion.replace("`/project-brief <change>`", "`/x <change>`")))
+        self.assertTrue(check_brief_in_completion(
+            self.completion.replace("  /project-brief <change>\n", "")))
+        self.assertTrue(check_brief_in_completion(
+            self.completion.replace("the project brief, the constitution and the roadmap can be",
+                                    "the constitution and the roadmap can be")))
+
+
 class GuardTest(unittest.TestCase):
     """Each assertion must fail on a deliberately broken copy of the skill."""
 

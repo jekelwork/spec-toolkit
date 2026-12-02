@@ -6,6 +6,15 @@ take the approval count's meaning from
 [`project-context.toml`](../../../../docs/bootstrap.md#project-contexttoml). Do not offer a value of
 your own for the description, visibility or approval count; explain the options from the docs.
 
+## The project brief
+
+- Show the `project_brief` call unchanged, from the step's `steps[].skill_call`, as for the
+  constitution and the roadmap; never write or edit a call yourself. Do not write `project-brief.md`
+  yourself. If `skill_call` is `null`, `project-context.toml` is not valid yet: tell the user to fix
+  it first.
+- The interview is not a command, so the mode does not change it: in both modes the user answers
+  the `project-brief` skill's questions in this chat. Do not ask the questions yourself.
+
 ## The constitution and the roadmap
 
 - Tell the user to run the `speckit-constitution` and `roadmap-write` skills and show the call from

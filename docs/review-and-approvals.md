@@ -12,15 +12,16 @@ Reference detail for the pull request rules in [`AGENTS.md`](../AGENTS.md). The 
 `AGENTS.md` says that every review finding is relayed to the user. There is an exception for the
 bootstrap pull request only (the one the `pull_request` step of `bootstrap.py start` opens, see
 [One bootstrap pull request](bootstrap.md#one-bootstrap-pull-request)), so that the user is not
-handed a list of findings to decide on a first constitution and roadmap:
+handed a list of findings to decide on a first project brief, constitution and roadmap:
 
 - The agent fixes the review's Critical and Required findings itself through the skills
-  (`speckit-constitution` for the constitution, `roadmap-write` for the roadmap), and in the first
+  (`project-brief` for the brief, `speckit-constitution` for the constitution, `roadmap-write` for
+  the roadmap), and in the first
   round also its Optional and Nit findings where feasible, without asking, and reports them in one
   line.
 - A second round fixes only Critical and Required findings and drops the rest.
-- A finding whose fix would change what the constitution or roadmap decides is still asked of the
-  user, together in one multi-select question: those decisions stay with the user.
+- A finding whose fix would change what the brief, the constitution or the roadmap decides is still
+  asked of the user, together in one multi-select question: those decisions stay with the user.
 - No other finding is handed to the user to decide: dropped and FYI findings are counted in the
   chat and listed in the pull request body. The agent writes them, one line each under
   `## Review notes`, to

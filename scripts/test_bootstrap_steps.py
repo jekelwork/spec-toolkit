@@ -3174,6 +3174,67 @@ class DocumentedStatusTest(unittest.TestCase):
             self.assertLessEqual(set(step["details"]), details_keys(tables)[step["id"]])
 
 
+class DocumentedStepsTest(unittest.TestCase):
+    """The docs name every step and its real texts (research D12)."""
+
+    def setUp(self):
+        self.doc = BOOTSTRAP_DOC.read_text()
+        self.tables, _, self.example = documented_status()
+        self.readme = (BOOTSTRAP_DOC.parent.parent / "scripts" / "README.md").read_text()
+
+    def test_the_documents_name_the_real_number_of_steps(self):
+        count = len(bootstrap_steps.CATALOGUE)
+        self.assertIn(f"always all {count}, in that order", self.doc)
+        self.assertIn(f"with all\n{count} steps", self.readme)
+
+    def test_the_step_anchors_list_names_every_step_and_its_doc(self):
+        start = self.doc.index("### Step anchors")
+        section = self.doc[start:self.doc.index("\n### ", start + 5)]
+        for step_id in IDS:
+            self.assertIn(f"`{step_id}`", section, step_id)
+        self.assertIn("`project_brief`: [Project brief](#project-brief)", section)
+
+    def test_the_example_lists_the_steps_in_report_order_and_shows_the_brief_step(self):
+        ids = [step["id"] for step in self.example["steps"]]
+        self.assertIn("project_brief", ids)
+        self.assertEqual(sorted(ids, key=IDS.index), ids)
+        self.assertEqual("project_brief", self.example["next_step"])
+
+    def test_the_example_skill_calls_are_the_engines(self):
+        brief = bootstrap_steps.BRIEF_CALL
+        sections = ", ".join(bootstrap_steps.CONSTITUTION_SECTIONS)
+        short = "Scope boundaries, Spec-driven development, ..., Dev environment"
+        constitution = bootstrap_steps.CONSTITUTION_CALL.format(approvals=0, sections=short)
+        self.assertNotEqual(short, sections)
+        calls = {step["id"]: step["skill_call"] for step in self.example["steps"]
+                 if step["skill_call"]}
+        self.assertEqual({"slash": f"/project-brief {brief}", "dollar": f"$project-brief {brief}"},
+                         calls["project_brief"])
+        self.assertEqual({"slash": f"/speckit-constitution {constitution}",
+                          "dollar": f"$speckit-constitution {constitution}"},
+                         calls["constitution"])
+
+    def test_the_example_brief_step_matches_the_engine(self):
+        with tempfile.TemporaryDirectory() as directory:
+            ctx = bootstrap_steps.RepositoryContext("main", False, "abc")
+            step = dataclasses.asdict(bootstrap_steps.detect_project_brief(Path(directory), ctx))
+        shown = next(s for s in self.example["steps"] if s["id"] == "project_brief")
+        for key in ("title", "state", "actor", "action", "details"):
+            self.assertEqual(step[key], shown[key], key)
+
+    def test_the_skill_call_row_names_the_brief_step_and_the_brief(self):
+        cell = self.tables["Step fields"]["skill_call"]
+        self.assertIn("`project_brief`", cell)
+        self.assertNotIn("project description", cell)
+
+    def test_the_brief_is_in_the_pull_request_file_list_and_the_stop_list(self):
+        flat = " ".join(self.doc.split())
+        self.assertIn("commits `project-context.toml`, the project brief, the constitution and "
+                      "`ROADMAP.md` by name", flat)
+        self.assertIn("what the brief, the constitution or the roadmap decides", flat)
+        self.assertIn("the project brief, the constitution and the roadmap (it stops there", flat)
+
+
 class ReportTest(unittest.TestCase):
     """build_report(root, run, remote_default) -> dict (contracts/check-json.md, data-model.md)."""
 

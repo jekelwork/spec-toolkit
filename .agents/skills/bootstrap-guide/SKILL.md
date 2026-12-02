@@ -181,7 +181,7 @@ In Claude Code:
      from the user. When `details.candidates` of the `bootstrap_issue` step lists more than one
      issue, read them too, before the preview.
    - `steps[].actor` is `user` or `user_web`, or an engine step is not `performable`: the user acts
-     or resolves it. For `constitution` and `roadmap`, first read
+     or resolves it. For `project_brief`, `constitution` and `roadmap`, first read
      [the decision rules](references/decisions.md). Show `title`, `action.text` and, if not `null`,
      `action.command` (for an engine command, show the command as `commands` lists it, with
      `--report-exit`). Explain it from the section `action.doc` names. Do not ask for the

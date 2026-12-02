@@ -70,6 +70,7 @@ exclude = [
   # creates its own through bootstrap.
   "project-context.toml",
   "ROADMAP.md",
+  "project-brief.md",
   ".specify/memory/**",
   "specs/**",
   # The export tooling, its tests and its workflow exist only for this repository.
