@@ -37,6 +37,15 @@ exported (the script warns about them).
 - `evals/` (the bootstrap-guide evaluation) and `.github/workflows/evals.yml` are never exported:
   the evaluation tests this repository's working tree and is not part of the template. How to run
   it and read its report: [evals/bootstrap-guide/README.md](../evals/bootstrap-guide/README.md).
+- Langfuse agent tracing (`scripts/langfuse_tracing.py`, `scripts/langfuse_tracing_lib/`,
+  `.claude/settings.json`, `.github/hooks/langfuse.json`, `.langfuse.example.env`), copied from
+  `knowit/langfuse-tracing`, is for this repository only. Its ignore rules (`/.langfuse.env`,
+  `/.langfuse.env.*.tmp`, `/.langfuse/`) go in each clone's `.git/info/exclude`, not in the
+  exported `.gitignore`; then run `python3 scripts/langfuse_tracing.py setup`. Without keys the
+  hooks do nothing. `.claude/settings.json` holds only the tracing hook, so it is committed here
+  rather than kept personal (see [Coding agents](coding-agents.md)). The committed hooks run the
+  checked-out branch's scripts on every agent turn: do not run a coding agent in a checkout of an
+  untrusted branch.
 
 Everything else is exported. The `Toolkit source` workflow's `Toolkit export` job runs
 `export_toolkit.py --check`; the export tests (`scripts/test_export_toolkit.py`) and
