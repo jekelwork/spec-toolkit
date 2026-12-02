@@ -202,6 +202,51 @@ class CitationTest(unittest.TestCase):
         paths = [c.path for c in blast_radius.plan_citations(plan, self.tracked)]
         self.assertEqual(sorted(paths), ["LICENSE", "scripts/tool.py"])
 
+    def files_line(self, text):
+        return blast_radius.blast_radius_files_line(text)
+
+    def section(self, files, route="code"):
+        return (f"## Blast radius\n\n- Files: {files}\n- Route: {route}\n\n"
+                f"<!-- blast-radius: route={route} profile=default compared=0 -->\n")
+
+    def test_the_files_line_comes_from_the_last_section_not_the_first(self):
+        plan = "# Plan\n\n" + self.section("`old.py`") + "\ntext\n\n" + self.section("`new.py`")
+        self.assertEqual(self.files_line(plan), "- Files: `new.py`")
+
+    def test_a_fenced_section_is_not_the_last_section(self):
+        plan = self.section("`real.py`") + "\n```\n" + self.section("`example.py`") + "```\n"
+        self.assertEqual(self.files_line(plan), "- Files: `real.py`")
+
+    def test_a_section_bounded_by_provenance_ignores_a_later_heading_without_one(self):
+        plan = self.section("`real.py`") + "\n## Blast radius\n\n- Files: `draft.py`\n"
+        self.assertEqual(self.files_line(plan), "- Files: `real.py`")
+
+    def test_with_no_provenance_line_the_last_heading_outside_fences_is_read(self):
+        plan = ("## Blast radius\n\n- Files: `a.py`\n\n```\n## Blast radius\n\n- Files: `fenced.py`\n"
+                "```\n\n## Blast radius\n\n- Files: `b.py`\n")
+        self.assertEqual(self.files_line(plan), "- Files: `b.py`")
+
+    def test_a_crlf_section_is_read(self):
+        plan = self.section("`a.py`").replace("\n", "\r\n")
+        self.assertEqual(self.files_line(plan), "- Files: `a.py`")
+
+    def test_the_last_pair_is_read_even_when_it_is_not_well_formed(self):
+        plan = (self.section("`old.py`") + "\n## Blast radius\n\n- Files: `mine.py`\n\nauthor text\n\n"
+                "<!-- blast-radius: route=code profile=default compared=0 -->\n")
+        self.assertEqual(self.files_line(plan), "- Files: `mine.py`")
+
+    def test_a_section_stops_at_a_heading_with_up_to_three_leading_spaces(self):
+        plan = "## Blast radius\n\n- Route: code\n   ## Other\n- Files: `late.py`\n"
+        self.assertEqual(self.files_line(plan), "")
+
+    def test_a_fence_opened_after_a_lone_carriage_return_hides_a_heading_from_the_reader(self):
+        plan = "## Blast radius\n\n- Files: `real.py`\n\nx\r```\n## Blast radius\n\n- Files: `fenced.py`\n"
+        self.assertEqual(self.files_line(plan), "- Files: `real.py`")
+
+    def test_no_heading_gives_none_and_a_section_without_files_gives_empty(self):
+        self.assertIsNone(self.files_line("text\n"))
+        self.assertEqual(self.files_line("## Blast radius\n\n- Route: code\n"), "")
+
 
 def item(item_id, *citations, kind="typed-issue"):
     return blast_radius.WorkItem(item_id, kind, list(citations), "test")
@@ -1043,8 +1088,8 @@ class RenderBlockTest(unittest.TestCase):
         lines = block(["templates/a.md"])
         self.assertEqual(lines[2], "- Irreversible failure in reach: leak-to-template — "
                                    "a published file names this repository.")
-        self.assertEqual(lines[3], "- Escalated: needs a full plan and a `critical-review` review "
-                                   "before the branch starts.")
+        self.assertEqual(lines[3], "- Escalated: needs a `## Plan` section in this issue and a "
+                                   "`critical-review` review before the branch starts.")
         self.assertEqual(lines[5], "- Route: code · profile: critical-review")
         self.assertTrue(lines[-1].startswith("<!-- blast-radius: route=code profile=critical-review"))
 
@@ -1070,8 +1115,9 @@ class RenderBlockTest(unittest.TestCase):
     def test_contract_change_says_so_in_the_escalation_line(self):
         lines = block(["docs/d.md"], contract_change=True)
         self.assertEqual(lines[2], "- Irreversible failures: none in reach.")
-        self.assertEqual(lines[3], "- Escalated: shared contract changes; needs a full plan and a "
-                                   "`critical-review` review before the branch starts.")
+        self.assertEqual(lines[3], "- Escalated: shared contract changes; needs a `## Plan` section "
+                                   "in this issue and a `critical-review` review before the "
+                                   "branch starts.")
 
     def test_no_list_set(self):
         lines = block(["docs/d.md"], cfg=config(failures=()))
@@ -1119,6 +1165,11 @@ BLOCK = "\n".join([
     "<!-- blast-radius: route=docs profile=default compared=0 -->",
 ])
 OLD_BLOCK = BLOCK.replace("scripts/a.py", "scripts/old.py").replace("route=docs", "route=code")
+
+
+def not_well_formed(body):
+    bounds, well_formed = blast_radius.classify_block(body.split("\n"))
+    return bool(bounds) and not well_formed
 
 
 def count_blocks(body):
@@ -1208,7 +1259,7 @@ class ReplaceBlockTest(unittest.TestCase):
                 once = self.replaced(body)
                 self.assertEqual(once, f"{body}{closing}\n\n{BLOCK}")
                 lines = once.split("\n")
-                self.assertEqual(blast_radius.find_block(lines)[0], lines.index("## Blast radius"))
+                self.assertEqual(blast_radius.classify_block(lines)[0][0], lines.index("## Blast radius"))
                 self.assertEqual(self.replaced(once), once)
                 self.assertEqual(count_blocks(self.replaced(once)), 1)
 
@@ -1222,6 +1273,89 @@ class ReplaceBlockTest(unittest.TestCase):
     def test_a_line_separator_character_in_the_body_is_not_a_line_break(self):
         before = "a b\x0bc\x1cd\n\n"
         self.assertEqual(self.replaced(before + OLD_BLOCK), before + BLOCK)
+
+    def assert_left_in_place(self, body):
+        result = self.replaced(body)
+        self.assertTrue(result.startswith(body), result)
+        self.assertTrue(result.endswith(BLOCK), result)
+        self.assertEqual(result.count("<!-- blast-radius:"), body.count("<!-- blast-radius:") + 1)
+        self.assertTrue(not_well_formed(body))
+        again = self.replaced(result)  # the new block is well formed, so a second write replaces it
+        self.assertEqual(again, result)
+        self.assertFalse(not_well_formed(result))
+
+    def test_a_provenance_line_pasted_lower_in_the_body_leaves_the_author_text_in_place(self):
+        provenance = OLD_BLOCK.splitlines()[-1]
+        body = f"## Blast radius\n\n- Files: `scripts/old.py`\n\nMy own notes\n\n{provenance}\n"
+        self.assert_left_in_place(body)
+
+    def test_a_hand_added_line_inside_the_block_leaves_the_block_in_place(self):
+        body = OLD_BLOCK.replace("- Overlaps: none", "- Overlaps: none\n- Note: by hand")
+        self.assert_left_in_place(f"Intro\n\n{body}\n\nEnd\n")
+
+    def test_an_authors_bullet_list_between_a_block_and_a_stray_provenance_line_is_kept(self):
+        provenance = OLD_BLOCK.splitlines()[-1]
+        body = f"{OLD_BLOCK}\n\n- buy milk\n- walk dog\n\n{provenance.replace('route=code', 'route=x')}\n"
+        result = self.replaced(body)
+        self.assertIn("- buy milk\n- walk dog\n", result)
+        self.assertTrue(result.startswith(body))
+        self.assertTrue(not_well_formed(body))
+
+    def test_blank_lines_with_whitespace_or_a_carriage_return_are_well_formed(self):
+        for blank in ("", " \t", "\r"):
+            with self.subTest(blank=repr(blank)):
+                body = OLD_BLOCK.replace("\n\n", f"\n{blank}\n")
+                self.assertFalse(not_well_formed(body))
+                self.assertEqual(self.replaced(body), BLOCK)
+
+    def test_every_issue_block_opening_is_well_formed(self):
+        for opening in ("- Irreversible failure in reach: x", "- Irreversible failures: none",
+                        "- Escalated: x", "- Files: x", "- Route: x", "- Overlaps: x",
+                        "- Compared: x"):
+            with self.subTest(opening=opening):
+                body = OLD_BLOCK.replace("- Overlaps: none", opening)
+                self.assertEqual(self.replaced(body), BLOCK)
+
+    def test_a_crlf_block_is_replaced_and_a_crlf_block_with_a_hand_line_is_left(self):
+        crlf = OLD_BLOCK.replace("\n", "\r\n")
+        self.assertEqual(self.replaced(f"a\r\n\r\n{crlf}\r\n"), f"a\r\n\r\n{BLOCK}\r\n")
+        extra = crlf.replace("- Files:", "extra\r\n- Files:")
+        self.assert_left_in_place(f"a\r\n\r\n{extra}\r\n")
+
+    def test_the_note_is_only_for_a_pair_that_is_not_well_formed(self):
+        self.assertFalse(not_well_formed("text"))
+        self.assertFalse(not_well_formed("## Blast radius\n\nhand typed\n"))
+        self.assertFalse(not_well_formed(OLD_BLOCK))
+
+    def test_a_lone_carriage_return_is_a_line_break_so_the_text_after_it_is_not_deleted(self):
+        provenance = OLD_BLOCK.splitlines()[-1]
+        body = ("## Blast radius\n\n- Files: x\rSECRET author paragraph\r\r## Plan\rkeep me\n\n"
+                f"{provenance}\n")
+        self.assertTrue(not_well_formed(body))
+        result = self.replaced(body)
+        self.assertTrue(result.startswith(body))
+        self.assertIn("SECRET author paragraph", result)
+        self.assertTrue(result.endswith(BLOCK))
+
+    def test_a_fence_opened_after_a_lone_carriage_return_hides_the_pair(self):
+        provenance = OLD_BLOCK.splitlines()[-1]
+        body = f"a\r```\n## Blast radius\n\n- Files: x\n\n{provenance}\n```"
+        result = self.replaced(body)
+        self.assertTrue(result.startswith(body))
+        self.assertTrue(result.endswith(BLOCK))
+        self.assertEqual(result.count("<!-- blast-radius:"), 2)
+        self.assertEqual(self.replaced(result), result)  # the appended block stays replaceable
+
+    def test_a_fence_closed_after_a_lone_carriage_return_ends_the_fence(self):
+        body = f"```\nexample\r```\n{OLD_BLOCK}\n"
+        self.assertEqual(self.replaced(body), f"```\nexample\r```\n{BLOCK}\n")
+
+    def test_a_trailing_carriage_return_alone_is_still_well_formed(self):
+        self.assertEqual(self.replaced(OLD_BLOCK.replace("\n", "\r\n")), BLOCK)
+
+    def test_an_unwell_formed_block_with_an_open_fence_gets_the_fence_closed(self):
+        body = OLD_BLOCK.replace("- Overlaps: none", "hand") + "\n```\nexample\n"
+        self.assertEqual(self.replaced(body), f"{body}```\n\n{BLOCK}")
 
 
 class IssueBlockTest(unittest.TestCase):
@@ -1298,6 +1432,49 @@ class IssueBlockTest(unittest.TestCase):
         self.assertTrue(body.startswith("Before\r\n\r\n## Blast radius\n"))
         self.assertTrue(body.endswith("\r\n\r\nAfter\r\n"))
         self.assertEqual(count_blocks(body), 1)
+
+    def hand_edited_body(self):
+        return "Before\n\n" + OLD_BLOCK.replace("- Overlaps: none", "- Overlaps: none\nby hand") + "\n"
+
+    def test_a_block_with_lines_the_command_did_not_write_is_left_and_a_note_is_printed(self):
+        body = self.hand_edited_body()
+        self.issue(5, body)
+        code, _, err = self.run_block("--apply")
+        self.assertEqual(code, 0)
+        self.assertEqual(err, "The existing Blast radius block in #5 has lines the command did not "
+                              "write, so it was left in place and a new block was added.\n")
+        written = self.fake.issues[5]["body"]
+        self.assertTrue(written.startswith(body))
+        self.assertEqual(written.count("<!-- blast-radius:"), 2)
+
+    def test_the_note_says_would_be_added_without_apply_and_nothing_is_written(self):
+        self.issue(5, self.hand_edited_body())
+        code, _, err = self.run_block()
+        self.assertEqual(code, 0)
+        self.assertEqual(err, "The existing Blast radius block in #5 has lines the command did not "
+                              "write, so it was left in place and a new block would be added.\n")
+        self.assertEqual(self.fake.mutations(), [])
+
+    def test_a_failed_write_does_not_claim_the_block_was_added(self):
+        self.issue(5, self.hand_edited_body())
+        self.fake.fail_on = lambda args: args[:2] == ("issue", "edit")
+        code, _, err = self.run_block("--apply")
+        self.assertEqual(code, 2)
+        self.assertNotIn("was added", err)
+        self.assertTrue(err.startswith("Error: could not write the body of #5"))
+
+    def test_a_well_formed_block_or_none_prints_no_note(self):
+        for body in ("Plan", f"Plan\n\n{OLD_BLOCK}\n"):
+            with self.subTest(body=body):
+                self.issue(5, body)
+                _, _, err = self.run_block("--apply")
+                self.assertEqual(err, "")
+
+    def test_usage_shows_the_optional_route(self):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), self.assertRaises(SystemExit):
+            blast_radius.main(["issue-block", "--help"], root=self.root)
+        self.assertIn("[--route ROUTE]", out.getvalue())
 
     def test_the_body_file_is_removed_and_the_body_never_reaches_a_command_line(self):
         self.issue(5, "$(touch /tmp/x) `id` ; \"quoted\"")

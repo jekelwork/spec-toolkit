@@ -304,7 +304,8 @@ python3 scripts/blast_radius.py issue-block NUMBER [--route ROUTE] --files PATH[
 - `--contract-change`: the work changes a shared contract.
 - `--apply`: write the block into the issue body, replacing an earlier block and leaving the rest of
   the body unchanged (a code fence left open at the end is closed first). Without it the block is
-  only printed (a dry run).
+  only printed (a dry run). A block that has lines the command did not write is left in place, a
+  new block is added at the end, and a note on stderr says so (the exit code stays `0`).
 
 The write reads the body, replaces the block and writes the whole body back, so a body edit made by
 someone else in between is lost. The script reads the body last to keep that window short.

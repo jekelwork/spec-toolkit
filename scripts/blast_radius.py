@@ -109,15 +109,25 @@ def extract_citations(text, tracked):
 def blast_radius_files_line(text):
     """The `Files:` bullet (with its indented continuation lines) of a `## Blast radius` section.
 
-    Returns None when the text has no such section, and "" when the section has no `Files:` line.
+    The section is the last one, bounded as in research R8 (`block_bounds`). Without such a pair
+    the last `## Blast radius` heading outside code fences starts it and the next `## ` heading
+    ends it. Returns None when the text has no such section, and "" when the section has no
+    `Files:` line.
     """
-    lines = text.splitlines()
-    start = next((i for i, line in enumerate(lines) if line.strip() == "## Blast radius"), None)
-    if start is None:
-        return None
+    lines = text.split("\n")
+    bounds = block_bounds(lines)
+    if bounds:
+        start, stop = bounds
+    else:
+        fenced = fenced_lines(lines)
+        starts = [i for i, line in enumerate(lines)
+                  if not fenced[i] and HEADING.fullmatch(line.rstrip("\r"))]
+        if not starts:
+            return None
+        start, stop = starts[-1], len(lines)
     collected = []
-    for line in lines[start + 1:]:
-        if line.startswith("## "):
+    for line in (line.rstrip("\r") for line in lines[start + 1:stop]):
+        if re.match(r" {0,3}## ", line):
             break
         if collected and line.startswith((" ", "\t")) and line.strip():
             collected.append(line)
@@ -513,7 +523,8 @@ def build_report(item_id, files, items, skipped, config, route=None, in_reach=()
     return report
 
 
-ESCALATION = "needs a full plan and a `critical-review` review before the branch starts."
+ESCALATION = ("needs a `## Plan` section in this issue and a `critical-review` review "
+              "before the branch starts.")
 
 
 def cited(citation):
@@ -573,7 +584,8 @@ def fenced_lines(lines):
 
     A fence opens with three or more backticks or tildes (a backtick fence's info string has no
     backtick) and closes with a line of the same character, at least as long, and nothing else.
-    An unclosed fence runs to the end, as in CommonMark.
+    An unclosed fence runs to the end, as in CommonMark. Fences are also found after a lone "\\r",
+    which CommonMark treats as a line break; a line is fenced when any part of it is.
     """
     return fence_state(lines)[0]
 
@@ -582,23 +594,34 @@ def fence_state(lines):
     """`fenced_lines` and the fence marker still open after the last line (None when closed)."""
     flags, marker = [], None
     for line in lines:
-        text = line.rstrip("\r")
-        if marker is None:
-            opened = FENCE_OPEN.fullmatch(text)
-            if opened and not (opened.group(1)[0] == "`" and "`" in opened.group(2)):
-                marker = opened.group(1)
-            flags.append(marker is not None)
-        else:
-            flags.append(True)
-            if re.fullmatch(rf" {{0,3}}{re.escape(marker[0])}{{{len(marker)},}}[ \t]*", text):
-                marker = None
+        fenced = False
+        # A lone carriage return is a line break too (CommonMark), so each part is a line.
+        for text in line.rstrip("\r").split("\r"):
+            if marker is None:
+                opened = FENCE_OPEN.fullmatch(text)
+                if opened and not (opened.group(1)[0] == "`" and "`" in opened.group(2)):
+                    marker = opened.group(1)
+                fenced = fenced or marker is not None
+            else:
+                fenced = True
+                if re.fullmatch(rf" {{0,3}}{re.escape(marker[0])}{{{len(marker)},}}[ \t]*", text):
+                    marker = None
+        flags.append(fenced)
     return flags, marker
 
 
-def find_block(lines):
-    """The (first, last) line numbers of the block: the last provenance line outside code fences
-    and the nearest `## Blast radius` heading outside code fences before it. None when there is
-    no such pair."""
+ISSUE_BLOCK_OPENINGS = (
+    "- Irreversible failure in reach: ", "- Irreversible failures: ", "- Escalated: ",
+    "- Files: ", "- Route: ", "- Overlaps: ", "- Compared: ",
+)  # contracts/report-format.md "Line openings", issue-body block. The plan.md section (T035) adds
+# the opening `Irreversible failure in reach: ` and the exact whole lines (not prefixes)
+# `No irreversible failure is in reach.` and `No irreversible-failure list is set.`
+
+
+def block_bounds(lines):
+    """The (first, last) line numbers of the heading and provenance line that bound the block:
+    the last provenance line outside code fences and the nearest `## Blast radius` heading outside
+    code fences before it. None when there is no such pair. The region may not be well formed."""
     fenced = fenced_lines(lines)
     outside = [i for i, line in enumerate(lines) if not fenced[i]]
     ends = [i for i in outside if PROVENANCE.fullmatch(lines[i].rstrip("\r"))]
@@ -609,16 +632,36 @@ def find_block(lines):
     return (starts[-1], end) if starts else None
 
 
+def well_formed(lines, bounds, openings=ISSUE_BLOCK_OPENINGS):
+    """Whether every line between the heading and the provenance line is blank or opens like a
+    line the script writes. A lone carriage return inside a line is a line break, so such a line
+    holds text the script did not write."""
+    first, last = bounds
+    return all("\r" not in line.rstrip("\r") and (not line.strip() or line.startswith(openings))
+               for line in lines[first + 1:last])
+
+
+def classify_block(lines):
+    """`(bounds, well_formed)`: the heading and provenance line that bound the block (None when
+    there is no such pair) and whether the region between them is one the script may replace.
+    Both `replace_block` and the note of `issue_block` read this, so they cannot disagree."""
+    bounds = block_bounds(lines)
+    return bounds, bool(bounds) and well_formed(lines, bounds)
+
+
 def replace_block(body, block):
     """`body` with its Blast radius block replaced by `block`, or `block` appended.
 
-    Only the lines from the heading to the provenance line are replaced; everything else is kept
-    byte for byte. Lines are split on "\\n" only, so no other character acts as a line break.
+    Only the lines from the heading to the provenance line are replaced, and only when they are
+    well formed; everything else is kept byte for byte, and a region that is not well formed is
+    left in place with the new block appended. Lines are split on "\\n" only, so the kept text
+    is exact; a lone "\\r", which a renderer also treats as a line break, makes a line fenced or
+    not well formed (`fence_state`, `well_formed`) and so is never replaced.
     """
     lines = body.split("\n")
-    found = find_block(lines)
-    if found:
-        first, last = found
+    bounds, replaceable = classify_block(lines)
+    if replaceable:
+        first, last = bounds
         carriage_return = "\r" if lines[last].endswith("\r") else ""  # the line end is not the block's
         return "\n".join(lines[:first] + [block + carriage_return] + lines[last + 1:])
     if not body:
@@ -758,9 +801,20 @@ def issue_block(args, root, api):
                           args.in_reach, args.contract_change)
     block = render_block(report)
     print(block)
+    bounds, replaceable = classify_block(body.split("\n"))
+    left_in_place = bool(bounds) and not replaceable
+
+    def note(outcome):
+        if left_in_place:
+            print(f"The existing Blast radius block in {item_id} has lines the command did not "
+                  f"write, so it was left in place and a new block {outcome}.", file=sys.stderr)
+
     if args.apply:
         write_issue_body(item_id[1:], replace_block(body, block))
+        note("was added")  # only after the write succeeded
         print(f"Wrote the Blast radius block to {item_id}.")
+    else:
+        note("would be added")
 
 
 def report_lines(items, counts, item_id):
