@@ -123,7 +123,7 @@ project; and protection-weakened — `scripts/project_context.py` is one of its 
 shared with `bootstrap_github.py`, so a schema change that misreads `[review]` could set the wrong
 approval count on a real repository.
 
-- Escalated: needs a full plan and a `critical-review` review before the branch starts (the
+- Escalated: needs a `critical-review` review of this plan before the branch starts (the
   spec-and-plan review by `code-reviewer`); shared contracts change (a CLI, the
   `project-context.toml` format, a Spec Kit hook).
 - Files: `scripts/blast_radius.py`, `scripts/test_blast_radius.py`, `scripts/fake_github.py`,

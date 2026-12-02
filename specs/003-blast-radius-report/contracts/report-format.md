@@ -19,7 +19,7 @@ escalation line follows it:
 
 ```markdown
 - Irreversible failure in reach: leak-to-template — <outcome text>.
-- Escalated: needs a full plan and a `critical-review` review before the branch starts.
+- Escalated: needs a `## Plan` section in this issue and a `critical-review` review before the branch starts.
 ```
 
 Other first-bullet forms: `Irreversible failures: no list set.` when the configuration has none.
@@ -29,8 +29,13 @@ With `--contract-change`, the escalation line says `shared contract changes`.
 
 The same lines under `## Blast radius`, except that the first line is a sentence, not a bullet
 (FR-012): "Irreversible failure in reach: …", "No irreversible failure is in reach." or, when the
-configuration has no list, "No irreversible-failure list is set." The provenance comment is the
-last line of the section.
+configuration has no list, "No irreversible-failure list is set." The escalation line reads:
+
+```markdown
+- Escalated: needs a `critical-review` review of this plan before the branch starts.
+```
+
+The provenance comment is the last line of the section.
 
 ## Overlap lines
 
