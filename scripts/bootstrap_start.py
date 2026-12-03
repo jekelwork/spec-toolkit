@@ -42,6 +42,7 @@ import bootstrap_steps
 import display_text
 import project_board
 import project_context
+import roadmap_issues
 
 EXIT_OK, EXIT_STOPPED, EXIT_ERROR, EXIT_CONFIRM, EXIT_CHANGED, EXIT_INTERRUPTED = (
     0, 1, 2, 3, 4, 130)
@@ -1772,9 +1773,10 @@ BOARD_ITEM = re.compile(r"^add .+ to project \S+/\d+")
 
 def summarize_dry_run(lines):
     """(summary lines, kept lines) of the sync's escaped dry run (research D19): counts of the
-    issues to create by kind (the title's prefix up to its first `:`), sub-issue links, board
-    items and other changes, from the `[dry-run]` lines; and every other line in full, because
-    `[skip]` lines and the like explain a block."""
+    issues to create by kind (the title's prefix up to its first `:`, after dropping a leading
+    roadmap ID such as `001 · `), sub-issue links, board items and other changes, from the
+    `[dry-run]` lines; and every other line in full, because `[skip]` lines and the like explain
+    a block."""
     kinds, links, items, other, kept = {}, 0, 0, 0, []
     for line in lines:
         if not line.startswith(DRY_RUN_PREFIX):
@@ -1783,6 +1785,7 @@ def summarize_dry_run(lines):
         message = line[len(DRY_RUN_PREFIX):]
         if message.startswith("create "):
             title = message[len("create "):]
+            title = roadmap_issues.strip_phase_title_id(title)
             kind = title.split(":", 1)[0] if ":" in title else "other"
             kinds[kind] = kinds.get(kind, 0) + 1
         elif SUB_ISSUE_LINK.search(message):
