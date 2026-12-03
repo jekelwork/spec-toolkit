@@ -1390,11 +1390,11 @@ class ReplaceBlockTest(unittest.TestCase):
         self.assertEqual(self.replaced(OLD_BLOCK.replace("\n", "\r\n")), BLOCK)
 
     def test_a_body_that_ends_inside_an_html_comment_gets_the_comment_closed_before_the_block(self):
-        # the closing form of research R8: a blank line, then `-->` on its own line
-        for body, closing in (("Fix X\n<!-- template note", "\n\n-->\n\n"),
-                              ("Fix X\n<!-- template note\n", "\n-->\n\n"),
-                              ("a\r\n<!-- note\r\n", "\n-->\n\n"),
-                              ("<!-- one --> text\n   <!-- two", "\n\n-->\n\n")):
+        # the closing form of research R8: a blank line, then a `<!-- -->` line
+        for body, closing in (("Fix X\n<!-- template note", "\n\n<!-- -->\n\n"),
+                              ("Fix X\n<!-- template note\n", "\n<!-- -->\n\n"),
+                              ("a\r\n<!-- note\r\n", "\n<!-- -->\n\n"),
+                              ("<!-- one --> text\n   <!-- two", "\n\n<!-- -->\n\n")):
             with self.subTest(body=body):
                 once = self.replaced(body)
                 self.assertEqual(once, f"{body}{closing}{BLOCK}")
@@ -1427,16 +1427,20 @@ class ReplaceBlockTest(unittest.TestCase):
         # was: "the fence is closed first, then the comment" for "<!-- note\n```\nexample\n"; now the
         # fence line inside the open comment is plain comment text, so only the comment is closed
         body = "<!-- note\n```\nexample\n"
-        self.assertEqual(self.replaced(body), f"{body}\n-->\n\n{BLOCK}")
+        self.assertEqual(self.replaced(body), f"{body}\n<!-- -->\n\n{BLOCK}")
         self.assertEqual(self.replaced("```\n<!-- note\n"), f"```\n<!-- note\n```\n\n{BLOCK}")
 
-    def test_only_a_line_starting_with_a_comment_opener_opens_one(self):
-        for body in ("text <!-- note\n", "`<!--` in a code span\n", "    <!-- indented code\n",
-                     "<!-- one --> text <!-- two\n", "- item <!-- note\n", "> <!-- quoted\n"):
+    def test_only_a_comment_opener_not_closed_on_its_line_and_outside_code_opens_one(self):
+        for body in ("`<!--` in a code span\n", "``a ` <!-- b`` text\n", "<!-- one --> text\n",
+                     "text <!-- a --> more\n", "```\n<!-- fenced\n```\n",
+                     "~~~\n<!-- fenced\n~~~\n", "<!-- one -->\n"):
             with self.subTest(body=body):
                 self.assertFalse(blast_radius.comment_is_open(body.split("\n")))
                 self.assertEqual(self.replaced(body), f"{body}\n{BLOCK}")
-        for body in ("<!-- note\n", " <!-- note\n", "   <!-- note\n", "<!--note"):
+        for body in ("text <!-- note\n", "    <!-- indented\n", "<!-- one --> text <!-- two\n",
+                     "- item <!-- note\n", "> <!-- quoted\n", "<!-- note\n", " <!-- note\n",
+                     "   <!-- note\n", "<!--note", "an unmatched ` then <!-- note\n",
+                     "`a` <!-- note\n"):
             with self.subTest(body=body):
                 self.assertTrue(blast_radius.comment_is_open(body.split("\n")))
 
@@ -1469,6 +1473,255 @@ class ReplaceBlockTest(unittest.TestCase):
     def test_an_unwell_formed_block_with_an_open_fence_gets_the_fence_closed(self):
         body = OLD_BLOCK.replace("- Overlaps: none", "hand") + "\n```\nexample\n"
         self.assertEqual(self.replaced(body), f"{body}```\n\n{BLOCK}")
+
+
+class OpenCommentRuleTest(unittest.TestCase):
+    """The open-comment rule of research R8 (#220): one state, each line read left to right."""
+
+    def replaced(self, body):
+        return blast_radius.replace_block(body, BLOCK)
+
+    def is_open(self, text):
+        return blast_radius.comment_is_open(text.split("\n"))
+
+    def classify(self, body):
+        return blast_radius.classify_block(body.split("\n"))[1]
+
+    def assert_hidden_then_settles(self, opener):
+        """`opener` leaves a comment open above an old block: the block is left in place, the new
+        block goes after a visible closer, and a second write replaces it."""
+        body = f"{opener}\n\n{OLD_BLOCK}\n-->\n"
+        self.assertEqual(self.classify(body), blast_radius.HIDDEN)
+        once = self.replaced(body)
+        self.assertTrue(once.startswith(body))
+        self.assertTrue(once.endswith(BLOCK))
+        self.assertEqual(self.replaced(once), once)
+        self.assertEqual(count_blocks(once), 2)
+        self.assertIsNone(self.classify(once))
+        return once
+
+    # -- what opens a comment ----------------------------------------------------------------
+
+    def test_a_provenance_line_and_a_mid_line_comment_open_nothing(self):
+        for text in (OLD_BLOCK, "text <!-- a --> text", "<!-- a --> <!-- b -->", "<!--x-->"):
+            with self.subTest(text=text):
+                self.assertFalse(self.is_open(text))
+
+    def test_a_stray_comment_opener_in_plain_text_counts_as_open(self):
+        for text in ("see <!-- here", "a <!-- b --> c <!-- d", "plain <!--"):
+            with self.subTest(text=text):
+                self.assertTrue(self.is_open(text))
+        body = f"see <!-- here\n\n{OLD_BLOCK}\n"
+        self.assertEqual(self.classify(body), blast_radius.HIDDEN)  # a needless block, never hidden
+
+    def test_code_spans_are_matched_backtick_runs_on_one_line(self):
+        self.assertFalse(self.is_open("`<!--`"))
+        self.assertFalse(self.is_open("``<!-- ` -->``"))
+        self.assertFalse(self.is_open("a `b` ``c <!-- d`` e"))
+        self.assertTrue(self.is_open("`<!--` and `a` <!-- b"))
+        self.assertTrue(self.is_open("`a\n<!-- b`"))  # no span across lines: `a opens none
+        self.assertTrue(self.is_open("`` a ` <!-- b"))  # the double run has no partner of its length
+        self.assertTrue(self.is_open("one ` two <!-- three"))
+
+    def test_a_comment_inside_a_fence_opens_nothing(self):
+        self.assertFalse(self.is_open("```\n<!-- a\n```"))
+        self.assertFalse(self.is_open("~~~~\n<!-- a\n~~~\n~~~~"))
+        self.assertTrue(self.is_open("```\n<!-- a\n```\n<!-- b"))
+
+    # -- line comments -----------------------------------------------------------------------
+
+    def test_a_line_comment_closes_at_the_first_closer_and_ignores_what_it_hides(self):
+        self.assertTrue(self.is_open("<!-- a\nb"))
+        self.assertFalse(self.is_open("<!-- a\nb --> c"))
+        self.assertFalse(self.is_open("<!-- a\n<!-- b\n-->"))  # the inner `<!--` does not count
+        self.assertFalse(self.is_open("<!-- a\n```\n-->"))  # nor does a fence line
+        self.assertFalse(self.is_open("<!-- a\n`\n-->"))  # nor a backtick
+        self.assertFalse(self.is_open("<!-- a\n\n\n-->"))  # blank lines do not close it
+
+    def test_a_comment_after_a_closed_one_on_the_same_line_is_not_a_line_comment(self):
+        self.assertTrue(self.is_open("<!-- a --> <!-- b\n-->"))
+
+    # -- other comments ----------------------------------------------------------------------
+
+    def test_a_comment_opened_after_text_stays_open_through_later_closer_lines(self):
+        for opener in ("> <!-- note", "- <!-- note", "* <!-- note", "1. <!-- note", "  <!-- note",
+                       "    <!-- note", "<div>\n<!-- note", "  <div>\n<!-- note",
+                       "<div>\n  <!-- note", "</div>\n<!-- note", "<div>\ntext\n<!-- note",
+                       "<!-- a --> <!-- note", "> <!-- note\n\nmore text"):
+            with self.subTest(opener=opener):
+                self.assertTrue(self.is_open(opener))
+                self.assertTrue(self.is_open(f"{opener}\n-->"))
+                self.assertTrue(self.is_open(f"{opener}\nb\n-->\nc\n-->"))
+
+    def test_a_blank_line_ends_the_html_block_so_a_comment_after_it_is_a_line_comment(self):
+        self.assertFalse(self.is_open("<div>\n\n<!-- note\n-->"))
+        self.assertTrue(self.is_open("<div>\n<!-- note\n-->"))
+        self.assertTrue(self.is_open("<span>\n<!-- note\n-->"))
+        self.assertFalse(self.is_open("<!-- x -->\n<!-- note\n-->"))  # `<!--` is not a tag
+        self.assertFalse(self.is_open("a < b\n<!-- note\n-->"))
+
+    def test_fences_and_code_spans_still_count_while_it_is_open(self):
+        self.assertTrue(self.is_open("> <!-- a\n```\n-->\n```"))  # the fenced `-->` is code
+        self.assertTrue(self.is_open("> <!-- a\n```\n<!-- -->\n```\n"))
+        self.assertTrue(self.is_open("> <!-- a\n`<!-- b -->`"))
+        marker = blast_radius.scan("> <!-- a\n```\ncode".split("\n"))
+        self.assertEqual(marker[2], "```")  # the fence is open at the end, inside the comment
+
+    def test_a_comment_inside_it_that_is_not_a_line_comment_is_ignored(self):
+        self.assertTrue(self.is_open("> <!-- a\ntext <!-- b -->\n-->"))
+        self.assertTrue(self.is_open("> <!-- a\n  <!-- b -->"))
+        self.assertTrue(self.is_open("> <!-- a\n- <!-- b\n"))
+
+    def test_a_line_comment_outside_fences_and_spans_closes_it(self):
+        for closer in ("<!-- -->", "<!-- blast-radius: route=a profile=b compared=1 -->",
+                       "<!-- note\nmore\n-->", "<!-- note\n-->"):
+            with self.subTest(closer=closer):
+                self.assertFalse(self.is_open(f"> <!-- a\n\n{closer}"))
+        # the state then follows the line comment from its `<!--` on
+        self.assertTrue(self.is_open("> <!-- a\n\n<!-- note\nmore"))
+        self.assertTrue(self.is_open("> <!-- a\n\n<!-- -->  <!-- b"))
+        self.assertFalse(self.is_open("> <!-- a\n\n<!-- note\n--> <!-- b -->"))
+
+    def test_a_mid_line_comment_does_not_close_it(self):
+        self.assertTrue(self.is_open("> <!-- a\ntext <!-- b --> text"))
+        self.assertTrue(self.is_open("> <!-- a\n\n  <!-- b -->"))
+        self.assertTrue(self.is_open("> <!-- a\n\nx <!-- b -->"))
+
+    def test_a_closer_line_inside_a_fence_does_not_close_it(self):
+        self.assertTrue(self.is_open("> <!-- a\n```\n<!-- -->\n```"))
+        self.assertTrue(self.is_open("> <!-- a\n~~~\n<!-- -->\n~~~"))
+        self.assertFalse(self.is_open("> <!-- a\n```\n<!-- -->\n```\n\n<!-- -->"))
+
+    def test_a_closer_line_inside_a_code_span_does_not_close_it(self):
+        self.assertTrue(self.is_open("> <!-- a\n`<!-- b -->`"))
+
+    # -- hidden blocks and the render cases of research R8 ------------------------------------
+
+    def test_a_block_under_any_of_these_is_hidden_left_in_place_and_a_new_block_is_added(self):
+        for opener in ("> <!-- note", "<div>\n<!-- note", "  <div>\n<!-- note", "- item\n  <!-- note",
+                       "  <!-- note", "- <!-- note", "<!-- a --> <!-- note", "text <!-- note"):
+            with self.subTest(opener=opener):
+                self.assert_hidden_then_settles(opener)
+
+    def test_a_later_closer_line_leaves_the_heading_hidden_render_cases(self):
+        # research R8, rendered through GitHub's Markdown API (#220): each stayed hidden
+        for body in ("> <!--\n\n## Blast radius\n-->", "<div>\n<!--\n\n## Blast radius\n-->",
+                     "- item\n  <!--\n\n## Blast radius\n-->",
+                     "  <div>\n  <!--\n\n## Blast radius\n-->", "  <div>\n<!--\n\n## Blast radius\n-->",
+                     "> <!--\n```\n<!-- -->\n```\n\n## Blast radius"):
+            with self.subTest(body=body):
+                lines = body.split("\n")
+                self.assertTrue(blast_radius.scan(lines)[1][lines.index("## Blast radius")])
+
+    def test_a_closer_line_makes_the_heading_visible_with_the_fence_closed_first_render_cases(self):
+        self.assertEqual(self.replaced("> <!-- a\n```\ncode"),
+                         f"> <!-- a\n```\ncode\n```\n\n<!-- -->\n\n{BLOCK}")
+        for opener in ("> <!-- a", "<div>\n<!-- a", "- item\n  <!-- a", "  <div>\n  <!-- a"):
+            with self.subTest(opener=opener):
+                result = self.replaced(opener)
+                self.assertEqual(result, f"{opener}\n\n<!-- -->\n\n{BLOCK}")
+                lines = result.split("\n")
+                self.assertFalse(blast_radius.scan(lines)[1][lines.index("## Blast radius")])
+
+    def test_a_comment_opener_inside_an_open_line_comment_does_not_stop_its_closer(self):
+        body = "<!-- a <!-- b\n-->\n\n" + OLD_BLOCK + "\n"
+        self.assertIsNone(self.classify(body))
+        self.assertEqual(self.replaced(body), body.replace(OLD_BLOCK, BLOCK))
+
+    def test_a_line_comment_over_several_lines_closes_an_opener_after_a_quote_marker(self):
+        body = "> <!-- a\n\n<!-- b\nc\n-->\n\n" + OLD_BLOCK + "\n"
+        self.assertIsNone(self.classify(body))
+        self.assertEqual(self.replaced(body), body.replace(OLD_BLOCK, BLOCK))
+
+    def test_a_closed_comment_then_the_block_is_replaced_and_a_fenced_comment_is_ignored(self):
+        for opener in ("<!-- a -->", "text <!-- a --> text", "```\n<!-- a\n```", "`<!--`"):
+            with self.subTest(opener=opener):
+                body = f"{opener}\n\n{OLD_BLOCK}\n"
+                self.assertEqual(self.replaced(body), f"{opener}\n\n{BLOCK}\n")
+
+    def test_the_provenance_line_of_an_older_block_closes_a_comment_for_the_block_after_it(self):
+        body = f"> <!-- a\n\n{OLD_BLOCK}\n\n{OLD_BLOCK.replace('old', 'older')}\n"
+        self.assertIsNone(self.classify(body))  # the last block follows a line comment that closed it
+
+    def test_not_well_formed_wins_over_hidden(self):
+        hand = OLD_BLOCK.replace("- Overlaps: none", "hand")
+        self.assertEqual(self.classify(f"> <!-- a\n\n{hand}"), blast_radius.NOT_WELL_FORMED)
+
+    # -- the end of the text ------------------------------------------------------------------
+
+    def test_at_the_end_an_open_fence_is_closed_first_then_an_open_comment(self):
+        self.assertEqual(self.replaced("> <!-- a\n```\ncode\n"),
+                         f"> <!-- a\n```\ncode\n```\n\n<!-- -->\n\n{BLOCK}")
+        self.assertEqual(self.replaced("~~~~ x\n> <!-- a"), f"~~~~ x\n> <!-- a\n~~~~\n\n{BLOCK}")
+        self.assertEqual(self.replaced("```\n<!-- a\n"), f"```\n<!-- a\n```\n\n{BLOCK}")
+
+    def test_the_closer_after_a_line_comment_is_a_line_comment_after_a_blank_line(self):
+        for body in ("<!-- a", "<!-- a\n", "<div>\n<!-- a", "<div>\n<!-- a\n\n", "text <!-- a\n\nb",
+                     "> <!-- a\n", "x\n<!-- a\n```"):
+            with self.subTest(body=body):
+                once = self.replaced(body)
+                self.assertTrue(once.endswith(BLOCK))
+                self.assertIn("\n\n<!-- -->\n\n", once)
+                lines = once.split("\n")
+                self.assertFalse(blast_radius.scan(lines)[1][lines.index("## Blast radius")])
+                self.assertFalse(blast_radius.scan(lines)[3])
+
+    def test_writing_twice_settles_on_one_block(self):
+        for body in ("", "text", "<!-- a", "> <!-- a", "<div>\n<!-- a\n", "x <!-- a", "- <!-- a\n```\nx",
+                     f"> <!-- a\n\n{OLD_BLOCK}", f"<div>\n<!-- a\n\n{OLD_BLOCK}\n-->\n"):
+            with self.subTest(body=body):
+                once = self.replaced(body)
+                self.assertEqual(self.replaced(once), once)
+                self.assertEqual(self.replaced(self.replaced(once)), once)
+
+    def test_the_provenance_line_and_the_closer_are_line_comments_so_the_second_write_replaces(self):
+        once = self.replaced("<div>\n<!-- a")
+        self.assertEqual(count_blocks(once), 1)
+        self.assertEqual(count_blocks(self.replaced(once)), 1)
+
+    # -- plan.md lookups ----------------------------------------------------------------------
+
+    def test_the_plan_files_line_lookup_ignores_a_section_inside_a_code_fence(self):
+        section = "## Blast radius\n\n- Files: `scripts/a.py`\n\n" + BLOCK.splitlines()[-1]
+        text = f"```\n## Blast radius\n\n- Files: `scripts/fenced.py`\n```\n\n{section}\n"
+        self.assertEqual(blast_radius.blast_radius_files_line(text), "- Files: `scripts/a.py`")
+
+    # -- review fixes: what counts as an HTML-block line, blank lines, short comment forms ------
+
+    def test_a_tag_inside_a_fence_or_a_line_comment_does_not_start_an_html_block(self):
+        fenced = f"```\n<div>\n```\n<!-- x\n```\n-->\n\n{OLD_BLOCK}\n"
+        commented = f"<!--\n<div>\n-->\n<!-- y\n```\n-->\n\n{OLD_BLOCK}\n"
+        for body in (fenced, commented):
+            with self.subTest(body=body):
+                self.assertIsNone(self.classify(body))
+                self.assertEqual(self.replaced(body), body.replace(OLD_BLOCK, BLOCK))
+
+    def test_only_spaces_and_tabs_make_a_line_blank_for_the_html_block(self):
+        for line in ("\N{NO-BREAK SPACE}", "\f", "\v", " \N{NO-BREAK SPACE} "):
+            with self.subTest(line=line):
+                self.assertTrue(self.is_open(f"<div>\n{line}\n<!-- a\n-->"))
+        self.assertFalse(self.is_open("<div>\n \t \n<!-- a\n-->"))  # spaces and tabs end the block
+
+    def test_a_lone_carriage_return_is_a_line_break_for_the_html_block_and_a_closing_comment(self):
+        self.assertTrue(self.is_open("<div>\r<!-- a\r-->"))
+        self.assertFalse(self.is_open("> <!-- a\n\nx\r<!-- -->"))
+        self.assertFalse(self.is_open("> <!-- a\n\n<!-- b\r-->"))
+
+    def test_a_tab_before_a_comment_makes_it_the_other_kind_not_in_column_0(self):
+        # R8: a line comment starts in column 0, and an HTML-block line after up to three spaces
+        self.assertTrue(self.is_open("\t<!-- a\n-->"))
+
+    def test_a_tab_before_a_tag_is_not_an_html_block_line_after_up_to_three_spaces(self):
+        self.assertFalse(self.is_open("\t<div>\n<!-- a\n-->"))
+        self.assertTrue(self.is_open("   <div>\n<!-- a\n-->"))
+
+    def test_a_tag_line_directly_before_a_column_0_comment_does_not_let_it_close_the_other_kind(self):
+        self.assertTrue(self.is_open("> <!-- a\n<div>\n<!-- -->"))
+
+    def test_the_short_comment_forms_close_on_their_own_line_and_open_nothing(self):
+        for text in ("<!-->", "<!--->", "x <!-->", "x <!--->"):
+            with self.subTest(text=text):
+                self.assertFalse(self.is_open(text))
 
 
 class IssueBlockTest(unittest.TestCase):
@@ -1586,7 +1839,7 @@ class IssueBlockTest(unittest.TestCase):
         self.issue(5, body)
         code, _, err = self.run_block("--apply")
         self.assertEqual(code, 0)
-        self.assertEqual(err, "The existing Blast radius block in #5 is hidden under an HTML comment "
+        self.assertEqual(err, "The existing Blast radius block in #5 may be hidden under an HTML comment "
                               "left open above it, so it was left in place and a new block was added.\n")
         written = self.fake.issues[5]["body"]
         self.assertTrue(written.startswith(body))
@@ -1596,7 +1849,7 @@ class IssueBlockTest(unittest.TestCase):
         self.issue(5, self.hidden_body())
         code, _, err = self.run_block()
         self.assertEqual(code, 0)
-        self.assertEqual(err, "The existing Blast radius block in #5 is hidden under an HTML comment "
+        self.assertEqual(err, "The existing Blast radius block in #5 may be hidden under an HTML comment "
                               "left open above it, so it was left in place and a new block "
                               "would be added.\n")
         self.assertEqual(self.fake.mutations(), [])

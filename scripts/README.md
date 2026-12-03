@@ -316,13 +316,26 @@ python3 scripts/blast_radius.py issue-block NUMBER [--route ROUTE] --files PATH[
   paths match the files are always included.
 - `--contract-change`: the work changes a shared contract.
 - `--apply`: write the block into the issue body, replacing an earlier block and leaving the rest of
-  the body unchanged (a code fence or HTML comment left open at the end is closed first). Without
-  it the block is only printed (a dry run). A block that has lines the command did not write, or
-  that sits under an HTML comment left open above it, is left in place, a new block is added at the
-  end, and a note on stderr says so (the exit code stays `0`). The note is "has lines the command
-  did not write" for the first case and "is hidden under an HTML comment left open above it" for
-  the second; when both hold, the first is the one shown. Without `--apply` the note says a new
-  block "would be added".
+  the body unchanged. Where the new block goes, a code fence left open at the end is closed first,
+  then an HTML comment left open, with a blank line and a `<!-- -->` line, so the block is visible.
+  Without `--apply` the block is only printed (a dry run). A block that has lines the command did
+  not write, or that may sit under an HTML comment left open above it, is left in place, a new
+  block is added at the end, and a note on stderr says so (the exit code stays `0`). The note is
+  "has lines the command did not write" for the first case and "may be hidden under an HTML comment
+  left open above it" for the second; when both hold, the first is the one shown. Without `--apply`
+  the note says a new block "would be added".
+  - The comment rule (research R8): the text is read line by line, left to right, with one comment
+    state. Outside code fences and code spans, a `<!--` with no `-->` later on its line opens a
+    comment, so the block's own provenance line and a mid-line `<!-- a -->` open nothing. A `<!--`
+    in column 0 (when no line since the last blank line is an HTML block line such as `<div>`; a tag
+    inside a fence or inside an open line comment does not count) closes at the first `-->`, and
+    while it is open it ignores fences, backticks and other `<!--`. Any other (indented, after `>`
+    or a list marker, after an HTML block line) stays open through later `-->` lines, and fences and
+    code spans still count. It closes only at a line comment outside fences and code spans, once
+    that comment's `-->` comes, such as a provenance line or a `<!-- -->` line; a `<!--` after an
+    HTML-block line (since the last blank line) does not close it. This errs toward one needless
+    extra block (a stray `<!--` in plain text counts as open). The `plan.md` Files-line lookup uses
+    the same fence rule.
 - An issue opened by someone who is not a bot, owner, member or collaborator is never written,
   whatever labels it carries (`--apply` exits `1`, writes nothing and prints nothing on stdout).
   Without `--apply` the block is printed, and the only note on stderr says `--apply` would not

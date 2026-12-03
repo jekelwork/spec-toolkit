@@ -602,38 +602,82 @@ def fence_state(lines):
     return flags, marker
 
 
-COMMENT_OPEN = re.compile(r" {0,3}<!--")
+HTML_BLOCK_LINE = re.compile(r" {0,3}</?[A-Za-z]")
+BACKTICK_RUN = re.compile(r"`+")
+LINE_COMMENT = "line"  # a comment opened by a line comment; any other open comment is OTHER_COMMENT
+OTHER_COMMENT = "other"
+
+
+def scan_text(text, comment, html_block):
+    """Read one line from left to right with the comment state `comment` (None, `LINE_COMMENT` or
+    `OTHER_COMMENT`) and return the state at its end (research R8). Fences are not handled here."""
+    i = 0
+    while i < len(text):
+        if comment == LINE_COMMENT:
+            end = text.find("-->", i)
+            if end < 0:
+                return comment
+            comment, i = None, end + 3
+            continue
+        if text[i] == "`":
+            run = BACKTICK_RUN.match(text, i).group()
+            i += len(run)
+            for later in BACKTICK_RUN.finditer(text, i):
+                if len(later.group()) == len(run):  # a code span: its text opens nothing
+                    i = later.end()
+                    break
+            continue
+        if text.startswith("<!--", i):
+            is_line_comment = i == 0 and not html_block
+            if comment == OTHER_COMMENT and not is_line_comment:
+                i += 4
+                continue
+            end = text.find("-->", i + 2)  # so `<!-->` and `<!--->` close on their own line
+            if end >= 0:  # closed on its own line: it opens nothing, and a line comment closes
+                comment, i = None, end + 3
+            else:
+                return LINE_COMMENT if is_line_comment else OTHER_COMMENT
+            continue
+        i += 1
+    return comment
 
 
 def scan(lines):
     """`(fenced, hidden, marker, comment)` for the lines: whether each line is part of a fenced code
     block, whether an HTML comment was open when each line began, the fence marker still open after
-    the last line (None when closed), and whether a comment is still open there. Only a line
-    outside code fences that starts, after up to three spaces, with `<!--` opens a comment, which
-    stays open until a line containing `-->` (the opening line included, so a provenance line
-    opens and closes on its own line). While a comment is open, fence lines do not count, and a
-    `<!--` in the middle of a line or in a code span opens nothing."""
-    flags, hidden, marker, comment = [], [], None, False
+    the last line (None when closed), and whether a comment is still open there. The rule is
+    research R8: one comment state, no nesting, each line read left to right. Outside code fences
+    and code spans, a `<!--` not followed by `-->` later on its line opens a comment. A line comment
+    (a `<!--` in column 0 when no line since the last blank line starts, after up to three spaces,
+    with `<` and a letter or `/`, not counting lines in a fence or starting inside an open line
+    comment) closes at the first `-->`, and while it is open a `<!--`, fence lines and backticks do
+    not count. Any other open comment stays open through later `-->` lines, fences and code spans
+    still count, and only a line comment that closes closes it."""
+    flags, hidden, marker, comment = [], [], None, None
+    html_block = False
     for line in lines:
         fenced = False
-        hidden.append(comment)
+        hidden.append(comment is not None)
         # A lone carriage return is a line break too (CommonMark), so each part is a line.
         for text in line.rstrip("\r").split("\r"):
-            if comment:
-                comment = "-->" not in text
-            elif marker is None:
-                opened = FENCE_OPEN.fullmatch(text)
-                if opened and not (opened.group(1)[0] == "`" and "`" in opened.group(2)):
-                    marker = opened.group(1)
-                    fenced = True
-                elif COMMENT_OPEN.match(text):
-                    comment = "-->" not in text
-            else:
-                fenced = True
+            in_line_comment, in_fence = comment == LINE_COMMENT, False
+            if comment != LINE_COMMENT and marker is not None:
+                fenced = in_fence = True
                 if re.fullmatch(rf" {{0,3}}{re.escape(marker[0])}{{{len(marker)},}}[ \t]*", text):
                     marker = None
+            else:
+                opened = None if comment == LINE_COMMENT else FENCE_OPEN.fullmatch(text)
+                if opened and not (opened.group(1)[0] == "`" and "`" in opened.group(2)):
+                    marker = opened.group(1)
+                    fenced = in_fence = True
+                else:
+                    comment = scan_text(text, comment, html_block)
+            if not text.strip(" \t"):  # only spaces and tabs make a line blank (CommonMark)
+                html_block = False
+            elif not (in_fence or in_line_comment) and HTML_BLOCK_LINE.match(text):
+                html_block = True
         flags.append(fenced)
-    return flags, hidden, marker, comment
+    return flags, hidden, marker, comment is not None
 
 
 ISSUE_BLOCK_OPENINGS = (
@@ -713,8 +757,8 @@ def replace_block(body, block):
     if marker:  # the body ends inside a code fence: close it, so the block is not part of it
         body += ("" if body.endswith("\n") else "\n") + marker + "\n"
     if comment_is_open(body.split("\n")):  # likewise an open HTML comment, which would hide it
-        # the closing form of research R8: a blank line, then `-->` on its own line
-        body += ("" if body.endswith("\n") else "\n") + "\n-->\n"
+        # the closing form of research R8: a blank line, then a `<!-- -->` line
+        body += ("" if body.endswith("\n") else "\n") + "\n<!-- -->\n"
     blank_line = re.search(r"\n\r?\n\Z", body)
     separator = "" if blank_line else "\n" if body.endswith("\n") else "\n\n"
     return f"{body}{separator}{block}"
@@ -867,7 +911,7 @@ def issue_block(args, root, api):
             print(f"The existing Blast radius block in {item_id} has lines the command did not "
                   f"write, so it was left in place and a new block {outcome}.", file=sys.stderr)
         elif reason == HIDDEN:
-            print(f"The existing Blast radius block in {item_id} is hidden under an HTML comment "
+            print(f"The existing Blast radius block in {item_id} may be hidden under an HTML comment "
                   f"left open above it, so it was left in place and a new block {outcome}.",
                   file=sys.stderr)
 
