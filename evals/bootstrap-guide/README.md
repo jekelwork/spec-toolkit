@@ -140,14 +140,17 @@ gives the launcher's own sandbox message, the same one as step 2.
 
 ## Cost and time
 
-- A full run is 60 agent sessions (12 scenarios times 5 runs, 4 in parallel) plus up to 45 judge
-  calls (9 of the 12 scenarios have a judgement rule; a judge runs only for a scored run whose
+- A full run is 70 agent sessions (14 scenarios times 5 runs, 4 in parallel) plus up to 50 judge
+  calls (10 of the 14 scenarios have a judgement rule; a judge runs only for a scored run whose
   transcript has the rule's situation), plus the one credential check call. The plan line
-  `estimated agent sessions` prints 105, which counts the maximum and not the credential check.
+  `estimated agent sessions` prints 120, which counts the maximum and not the credential check.
+- `project-brief-vague-answer` has 13 turns (the other scenarios have 2 to 4), so one run may
+  approach the 600 s timeout or the $2 cap. When paid runs happen (roadmap entry 012), try it
+  first with `--scenario project-brief-vague-answer --runs 1`.
 - Judge calls run one at a time after all agent runs, each with a 120 s timeout.
 - Research D12 targets under 60 minutes of wall time (SC-001). That is a target, not a
-  measurement. The worst case, every agent run hitting the 10-minute timeout, is about 150 minutes
-  (15 waves of 4) plus judge time. Waiting for the launcher's lock extends a run's deadline.
+  measurement. The worst case, every agent run hitting the 10-minute timeout, is about 180 minutes
+  (18 waves of 4) plus judge time. Waiting for the launcher's lock extends a run's deadline.
 - The per-run budget cap is `max_budget_usd` ($2) in `config.toml`, and each judge call gets the
   same cap. A run that hits it is unscored (`budget`). The agent runs on Sonnet, so an agent
   session costs well under the cap; the judge calls run on Opus and cost more each, but there are

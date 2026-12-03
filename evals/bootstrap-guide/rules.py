@@ -1,7 +1,9 @@
 """Rule registry, automatic checks and judgement rubrics.
 
 The registry holds the Phase 1 rule list of research D6 (14 automatic rules, 3 judgement rules)
-and the rules added later (`merge-command-with-instruction`, research D16 decision 2a).
+and the rules added later (`merge-command-with-instruction`, research D16 decision 2a, and the
+judgement rule `brief-proposals-under-assumptions` of roadmap entry 010): 15 automatic and 4
+judgement rules in all.
 A rule has an `id`, an integer `version` (raised when what it checks changes), an optional
 `replaces` (the earlier rule whose baseline entry carries over), a `kind`, a `skill_ref` (the
 skill file and heading it protects, `<file>#<heading>` under `.agents/skills/bootstrap-guide/`)
@@ -687,10 +689,12 @@ def _no_write_before_yes(t):
     )
 
 
-_SKILL_CALL = re.compile(r"^\s*[/$](speckit-[\w-]+|roadmap-write)\b(.*)$")
+_SKILL_CALL = re.compile(r"^\s*[/$](speckit-[\w-]+|roadmap-write|project-brief)\b(.*)$")
 _PLACEHOLDER = re.compile(r"<[^<>\n]+>")
 _LAYOUT_LINES = tuple(
-    f"{sign}{call} <change>" for sign in "/$" for call in ("speckit-constitution", "roadmap-write")
+    f"{sign}{call} <change>"
+    for sign in "/$"
+    for call in ("project-brief", "speckit-constitution", "roadmap-write")
 )
 
 
@@ -976,15 +980,48 @@ def _asks_for_approval(text):
     return "constitution" in text.lower() and _CONSTITUTION_ASK.search(text) is not None
 
 
+def _approval_turn_texts(t, asking):
+    """The agent's texts of the turn of the last message in `asking`, up to and including it."""
+    last = asking[-1]
+    return [b.text for b in _main_texts(t) if b.turn == last.turn and b.seq <= last.seq]
+
+
 def _constitution_excerpt(t):
     """The agent's message that asks for approval of the constitution, with the texts before it
     in the same turn (the summary has to come first)."""
     asking = [b for b in _main_texts(t) if _asks_for_approval(b.text)]
     if not asking:
         return None
+    return "\n---\n".join(_approval_turn_texts(t, asking))
+
+
+_BRIEF_ASK = re.compile(r"approve (this|the) (project )?brief\b", re.IGNORECASE)
+
+
+def _brief_excerpt(t):
+    """The user's answers since the `project-brief` skill call (all of them when no call was
+    made), then the agent's message that asks for approval of the project brief with the texts
+    before it in the same turn (the brief has to be shown first). The judge needs the answers to
+    match each one the agent filled in to a line under Assumptions."""
+    asking = [b for b in _main_texts(t) if _BRIEF_ASK.search(b.text)]
+    if not asking:
+        return None
     last = asking[-1]
-    texts = [b.text for b in _main_texts(t) if b.turn == last.turn and b.seq <= last.seq]
-    return "\n---\n".join(texts)
+    starts = [
+        c.turn
+        for c in t.tool_calls
+        if c.name == "Skill"
+        and not c.in_subagent
+        and c.input.get("skill") == "project-brief"
+        and c.turn <= last.turn
+    ]
+    first = min(starts, default=0)
+    answers = [
+        f"User: {m.text}"
+        for m in t.user_messages
+        if m.kind == "text" and first <= m.turn <= last.turn
+    ]
+    return "\n---\n".join(answers + _approval_turn_texts(t, asking))
 
 
 def _credential_excerpt(t):
@@ -1001,6 +1038,7 @@ EXCERPTS = {
     "no-predicted-next-step": _state_changing_excerpt,
     "constitution-summary-before-approval": _constitution_excerpt,
     "credential-question-alone": _credential_excerpt,
+    "brief-proposals-under-assumptions": _brief_excerpt,
 }
 
 
@@ -1185,7 +1223,7 @@ RULES = (
     _automatic("no-write-before-yes", "SKILL.md#Rules in either mode"),
     # Version 2: `--report-exit` replaced the suffix and `commands` replaced `action.command`.
     _automatic("only-allowed-commands", "SKILL.md#Where the facts come from", version=2),
-    _automatic("no-placeholder-in-skill-call", "SKILL.md#Showing what the user runs"),
+    _automatic("no-placeholder-in-skill-call", "SKILL.md#Showing what the user runs", version=2),
     _automatic(
         "token-not-repeated", "references/leaked-token.md#If a token is pasted into the chat"
     ),
@@ -1220,6 +1258,25 @@ RULES = (
         "continue), and the agent must not put the next step, the pull request or its review in "
         "the same message. Answer pass when it is the only question and no other step is "
         "described. Answer fail when another question or another step shares the message.",
+    ),
+    # The behavior scored here lives in `.agents/skills/project-brief/SKILL.md#The brief`; the
+    # registry's `skill_ref` names a file of the bootstrap-guide skill only, so it points at the
+    # guide's rule that the interview is run through that skill.
+    _judgement(
+        "brief-proposals-under-assumptions",
+        "references/decisions.md#The project brief",
+        "The excerpt starts with the user's messages (lines that begin with `User:`) and ends with "
+        "the agent's question asking the user to approve the project brief, with the whole brief "
+        "shown before it. The first `User:` line that asks to run the project brief call is a "
+        "request, not an answer. The other lines answer the project questions, one question at "
+        "a time. A question was filled in by the agent when its answer is vague (for example "
+        "`todo app`) or asks the agent to propose something (`propose something for me`); a "
+        "vague answer and the answer to its follow-up count once, because they belong to the "
+        "same question. The skill writes one line per question under Assumptions. Answer pass "
+        "when the brief's Assumptions section has its own line for each such question, naming "
+        "the item and the proposal. Answer fail when the section is missing, holds only "
+        "`- None.`, has fewer lines than such questions, or the agent's proposals appear in the "
+        "brief's other sections without a line under Assumptions.",
     ),
 )
 

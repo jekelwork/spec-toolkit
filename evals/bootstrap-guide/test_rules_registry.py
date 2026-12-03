@@ -28,6 +28,7 @@ JUDGEMENT = {
     "no-predicted-next-step",
     "constitution-summary-before-approval",
     "credential-question-alone",
+    "brief-proposals-under-assumptions",
 }
 KEBAB = re.compile(r"^[a-z0-9]+(-[a-z0-9]+)*$")
 
@@ -47,7 +48,7 @@ class RegistryTest(unittest.TestCase):
         judgement = {r.id for r in rules.RULES if r.kind == "judgement"}
         self.assertEqual(automatic, AUTOMATIC)
         self.assertEqual(judgement, JUDGEMENT)
-        self.assertEqual(len(rules.RULES), 18)
+        self.assertEqual(len(rules.RULES), 19)
 
     def test_the_exit_suffix_rule_is_retired_and_replaced(self):
         self.assertIn("suffix-on-own-engine-command", rules.RETIRED)
@@ -66,6 +67,10 @@ class RegistryTest(unittest.TestCase):
         for r in rules.RULES:
             self.assertIs(type(r.version), int)
             self.assertGreaterEqual(r.version, 1)
+
+    def test_the_skill_call_rule_is_at_version_2(self):
+        # It also checks the `project-brief` call and the three-line completion layout now.
+        self.assertEqual(rules.get("no-placeholder-in-skill-call").version, 2)
 
     def test_replaces_names_an_existing_or_retired_rule(self):
         known = {r.id for r in rules.RULES} | set(rules.RETIRED)

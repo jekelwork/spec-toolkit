@@ -575,7 +575,7 @@ python3 scripts/sync-task-issues.py --roadmap-only --apply --skip-project
 - Phase numbers are immutable identities, matched by the `speckit-phase: <feature>#phase-N` marker. A Phase closed as not planned is retired and its number cannot be reused: `tasks.md` defining it again stops the run. Roadmap-deferred/needs-info phases carry a pause marker and may be reopened only when the roadmap entry returns to `planned`. If such a Phase is removed from `tasks.md` while paused, it becomes retired.
 - A Phase deleted from `tasks.md` while still `Planned` is closed as not planned with a comment and does not block the Epic. A deleted Phase that is In progress (phase branch exists), In review (open PR) or Done (closed as completed) stops the run with an actionable message and no changes: restore the Phase in `tasks.md` or resolve the branch/PR/issue by hand.
 - A retired Phase (closed as not planned, not paused) is removed from the Project through GraphQL with the board credential, on the run that retires it or any later run that still finds it on the board; a dry run prints `remove #N from project ...`, `--skip-project` leaves the board alone, and `sync-project-status.py` removes such a Phase instead of setting a Status. The issue stays closed as not planned; reopening it by hand adds it back as `Planned`.
-- Checkboxes govern completion: a Phase closes as completed when all its tasks are checked (a Phase with no tasks is never complete), and unchecked or new tasks reopen a completed Phase. The Epic closes only when the spec-plan issue is closed as completed and every currently defined Phase is complete; it reopens automatically if incomplete Phase work returns. Progress is recorded on GitHub, not in roadmap statuses. When a run closes or reopens a Phase and the Project is not skipped, it also sets that Phase's board Status with the status sync's rules (closed: `Done`; reopened: In progress, In review or Planned by its branch and PR), because changes made with `GITHUB_TOKEN` do not trigger the status workflow; a dry run prints the change.
+- Checkboxes govern completion: a Phase closes as completed when all its tasks are checked (a Phase with no tasks is never complete), and unchecked or new tasks reopen a completed Phase. The Epic closes only when the spec-plan issue is closed as completed and every currently defined Phase is complete; it reopens automatically if incomplete Phase work returns. Progress is recorded on GitHub, not in roadmap statuses. When a run closes or reopens a Phase (or closes the Epic) and the Project is not skipped, it also sets the board Status of that issue and its Epic with the status sync's rules (closed: `Done`; reopened: In progress, In review or Planned by its branch and PR), because changes made with `GITHUB_TOKEN` do not trigger the status workflow; a dry run prints the change.
 - `--check` makes no changes, like a dry run, and exits 1 when any create, update, close, reopen or removal is pending, 0 when the issues are in sync. Use it to verify the post-merge sync, not as a prerequisite to starting implementation.
 - Only creates issues in the repository named by `git remote origin`. Create the labels first with `python3 scripts/bootstrap.py github --apply`.
 - If an issue-sync run is cancelled while waiting for the shared `issue-sync` concurrency group, the
@@ -586,9 +586,9 @@ python3 scripts/sync-task-issues.py --roadmap-only --apply --skip-project
 
 ## sync-project-status.py
 
-Reconciles Phase (`Story`) statuses in the configured Project. Only `Story`
-(Phase) issues are changed; Epics, Planning issues and all other issues are left
-untouched.
+Reconciles the statuses of Phase (`Story`) issues and roadmap Epics in the configured Project.
+Planning issues and all other issues are left untouched. `--issue N` for a Phase or a spec-plan
+issue also reconciles its Epic.
 
 ```bash
 # Uses the board in project-context.toml; without --apply these commands only preview changes.
@@ -613,6 +613,14 @@ python3 scripts/sync-project-status.py --all --project-owner example-org --proje
   `Backlog` is treated as not started. Closed issues with `state_reason=not_planned`
   move to Backlog rather than Done. When an issue reopens, its status returns to
   Planned unless an active branch or PR moves it to a later state.
+- An Epic follows the work of its spec-plan issue and its Phases (matched by their roadmap
+  markers; a marker counts only on an issue with the matching `Epic`, `Planning` or `Story`
+  label), in this order:
+  - closed: `Done`, or `Backlog` when closed as not planned;
+  - `In review` while the spec-plan issue or a Phase has an open PR (as for a Phase, a draft
+    counts);
+  - `In progress` once the spec-plan issue or a Phase has a branch or is closed as completed;
+  - otherwise unchanged (`Backlog` or `Planned`, or a Status someone set by hand).
 - The workflow uses a board credential: a GitHub App installation token or, for a personal-account
   board, the `PROJECT_BOARD_TOKEN` classic PAT (see
   [Board credentials](../docs/bootstrap.md#board-credentials)). For the App, configure repository secrets
