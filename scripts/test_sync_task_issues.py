@@ -253,6 +253,31 @@ class SyncTaskIssuesTest(unittest.TestCase):
         self.assertIn("repos/example/project/issues/1", gh.call_args.args)
 
     @patch.object(sync_task_issues, "gh")
+    def test_records_every_state_change_including_the_epic(self, gh):
+        state_changes = {}
+        sync_task_issues.close_completed_issues(
+            "repos/example/project",
+            [("Phase 1", {"number": 1, "state": "open"}), ("epic", {"number": 20, "state": "open"})],
+            apply=False,
+            state_changes=state_changes,
+        )
+
+        self.assertEqual(
+            {1: ("closed", "completed"), 20: ("closed", "completed")}, state_changes
+        )
+
+    def test_status_sync_sees_every_state_change(self):
+        status = unittest.mock.Mock()
+        args = unittest.mock.Mock(project_owner="example-org", project_number=42)
+        changes = {1: ("closed", "completed"), 20: ("closed", "completed")}
+        with patch.object(sync_task_issues, "load_status_sync", return_value=status):
+            sync_task_issues.sync_phase_statuses("o", "r", args, changes, False)
+
+        self.assertEqual([1, 20], [c.kwargs["issue_number"] for c in status.reconcile.call_args_list])
+        for call in status.reconcile.call_args_list:
+            self.assertEqual(changes, call.kwargs["state_overrides"])
+
+    @patch.object(sync_task_issues, "gh")
     def test_dry_run_does_not_close(self, gh):
         sync_task_issues.close_completed_issues(
             "repos/example/project", [("Phase 1", {"number": 1, "state": "open"})], apply=False
