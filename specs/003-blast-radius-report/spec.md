@@ -84,10 +84,26 @@
 - Q: What should writing the block do when an HTML comment opened above an existing block (and
   never closed before it) hides that block on GitHub? → A: Leave it in place, add a visible new
   block and say that the old one is hidden under an open comment (#210). Only a `<!--` that starts
-  a line outside code fences opens a comment, as on GitHub; a block both hidden and holding a line the
-  command does not write gets the "has lines the command did not write" message; and a code fence or
-  HTML comment still open where the new block goes is closed first, so the new block is always
-  visible (#210).
+  a line outside code fences opens a comment, as on GitHub (superseded by the 2026-12-03 answer);
+  a block both hidden and holding a line the command does not write gets the "has lines the command
+  did not write" message; and a code fence or HTML comment still open where the new block goes is
+  closed first, so the new block is always visible (#210).
+
+### Session 2026-12-03
+
+- Q: How should the block command treat HTML comments that GitHub leaves open in ways a
+  line-start rule misses (a `<!--` after `>` or a list marker, a second `<!--` later on a line that
+  already closed one, a `<!--` inside an HTML block such as `<div>`)? → A: A wider rule: any `<!--`
+  outside code fences and code spans that is not closed later on its line opens a comment. One that
+  starts a line closes on a line containing `-->`; any other one stays open until a comment that
+  starts a line is closed. A comment still open where a new block goes is closed with a blank line
+  and a `<!-- -->` line. The rule errs toward adding a block, never toward hiding one (#220;
+  research R8 defines which `<!--` starts a line).
+- Q: The constitution's merge gates record the reason for a rejected review finding in the pull
+  request; what does a pull request record for a security finding the maintainer rejects? → A:
+  For a security finding the merge gates require fixed, only that a security finding was rejected
+  and that the maintainer holds the reason, with no details; the constitution is not changed
+  (#220).
 
 ## User Scenarios & Testing *(mandatory)*
 
@@ -240,7 +256,12 @@ Blast radius section in the documented format, without any change to Spec Kit-ge
   provenance line pasted lower in the body): writing again leaves that text in place, adds a new
   block and says so.
 - A Blast radius block hidden on GitHub under an HTML comment opened above it and not closed before
-  it: writing again leaves it in place, adds a visible new block and says the old one is hidden.
+  it: writing again leaves it in place, adds a visible new block and says the old one may be
+  hidden. This holds for a comment opened indented, after `>` or a list marker, after a comment
+  closed earlier on the same line, or inside an HTML block, which a later `-->` line does not close
+  on GitHub.
+- A stray `<!--` in plain text that GitHub shows as text: it still counts as an open comment, so
+  writing again may add a needless new block; it never hides one.
 - A body that ends inside an open code fence or HTML comment: the fence or comment is closed before
   the new block, so the new block is still visible and the text before it is unchanged.
 - The issue body is edited by someone else after the command read it: the body is read again just
@@ -300,27 +321,32 @@ Blast radius section in the documented format, without any change to Spec Kit-ge
   holds a line the command does not write, or that sits under an HTML comment opened above it and
   not closed before it (research R8), MUST be left in place, with a new block added and a note
   saying which of the two it is (the first, when both hold); the new block MUST be visible, so a
-  code fence or HTML comment still open where it goes is closed first. The command MUST write
-  nothing, and exit 1, for an issue whose author is not a bot or a repository insider, whatever
-  labels the issue carries (research R4), saying to file a typed issue owned by the project that
-  links to it. It MUST read the body again just before writing and, when the body changed or the
-  write fails, change nothing and exit 2; with `--apply` the block is printed only after the write
-  succeeded.
+  code fence or HTML comment still open where it goes is closed first. A `<!--` outside code fences
+  and code spans that is not closed later on its line opens a comment; one at the very start of a
+  line, outside an HTML block, closes at the next `-->`, any other one only when such a line comment
+  is closed, and the command closes one with a blank line and a `<!-- -->` line (research R8). The
+  command MUST write nothing, and exit 1, for an issue whose author is not a bot or a repository
+  insider, whatever labels the issue carries (research R4), saying to file a typed issue owned by
+  the project that links to it. It MUST read the body again just before writing and, when the body
+  changed or the write fails, change nothing and exit 2; with `--apply` the block is printed only
+  after the write succeeded.
 - **FR-012**: When an irreversible failure is in reach, the block and the `plan.md` section MUST name
   it in their first sentence with its direction and magnitude, and MUST set the profile to
   `critical-review`; when none is in reach, they MUST say so in one sentence.
-- **FR-013**: Work with an irreversible failure in reach, or that changes a shared contract, MUST be
-  escalated: a plan and a review by an agent on the `critical-review` profile before its branch
+- **FR-013**: Work with an irreversible failure in reach, or that changes a shared contract, MUST
+  be escalated: a plan and a review by an agent on the `critical-review` profile before its branch
   starts. For a typed issue, the plan is a `## Plan` section in the issue body giving the approach,
   the files to change, how the change is verified, and how a mistake would be noticed or undone, and
   the review's result is a comment on the issue saying that the review ran, its verdict and the
   findings that do not bear on security; for a roadmap feature the plan is its `plan.md`. In the
   whole repository, every finding that bears on security, from `code-reviewer` or
   `security-auditor`, MUST stay out of issues and pull requests until its fix is merged on `main`,
-  and goes to the user. Work that fixes a security problem that is not public MUST NOT get a public
-  typed issue or `## Plan`: the agent stops and asks the user. For a shared-contract change, the
-  agent first suggests a roadmap entry, as `AGENTS.md` already asks; if the user keeps the typed
-  issue, it gets the `## Plan` section.
+  and goes to the user; when the maintainer rejects such a finding that the constitution's merge
+  gates require fixed, the pull request records only that a security finding was rejected and that
+  the maintainer holds the reason. Work that fixes a security problem that is not public MUST NOT
+  get a public typed issue or `## Plan`: the agent stops and asks the user. For a shared-contract
+  change, the agent first suggests a roadmap entry, as `AGENTS.md` already asks; if the user keeps
+  the typed issue, it gets the `## Plan` section.
 - **FR-014**: The agent writing the block or section MUST choose the route from the route table and
   judge the irreversible failures in reach from the project's list, not from the issue's type
   prefix; when unsure, it MUST escalate to `critical-review`. No separate classifier agent is used.
@@ -375,7 +401,7 @@ Blast radius section in the documented format, without any change to Spec Kit-ge
 - **SC-003**: Every typed issue filed through the documented command after this feature ships has
   exactly one Blast radius block with a provenance line, also after it is written again, unless
   the block holds a line the command does not write, a provenance line was pasted lower in the
-  body, or an HTML comment opened above the block hides it.
+  body, or a `<!--` above the block counts as an open comment (research R8).
 - **SC-004**: No collision blocks a branch, merge or check; every recheck failure is reported as a
   warning with its cause.
 - **SC-005**: The collision report for a repository with 50 open items finishes within 30 seconds.

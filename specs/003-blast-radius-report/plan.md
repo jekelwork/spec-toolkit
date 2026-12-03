@@ -56,7 +56,7 @@ read (FR-009); published files stay neutral (constitution VI); no Spec Kit-gener
 | II. Spec-Driven Development | Entry 003 is `planned`; this spec-and-plan PR merges before tasks. | Pass |
 | III. Traceable Work Tracking | Reads Phase issues by the sync's markers; creates no issues; `T###` tasks unaffected. | Pass |
 | IV. Quality Gate | Tests first for the script and the `project_context.py` validation; reference tests for the new skill, the `AGENTS.md` rule and the `roadmap-dependency-check` step; a guard test shows the escalation failing without its rule. | Pass |
-| V. Security | No workflow, token or permission change. Untrusted issue authors are skipped, and an issue not opened by a bot or a repository insider is never written (R4); the script writes only with `--apply`, only the issue body or `plan.md` it was given, replaces only a well-formed block and writes nothing when the body changed since it was read (R8). Findings that bear on security stay out of issues and pull requests until their fix is merged (FR-013). Because it parses untrusted issue text, writes issue bodies and touches `project_context.py`, a `security-auditor` pass runs before the implementation pull request. | Pass |
+| V. Security | No workflow, token or permission change. Untrusted issue authors are skipped, and an issue not opened by a bot or a repository insider is never written (R4); the script writes only with `--apply`, only the issue body or `plan.md` it was given, replaces only a well-formed block and writes nothing when the body changed since it was read (R8). Findings that bear on security stay out of issues and pull requests until their fix is merged; for a security finding that the merge gates require fixed and the maintainer rejects, the pull request records only that a security finding was rejected and that the maintainer holds the reason, an exception to the merge gates' "reason in the pull request" (FR-013, #220; see Complexity Tracking). Because it parses untrusted issue text, writes issue bodies and touches `project_context.py`, a `security-auditor` pass runs before the implementation pull request. | Pass |
 | VI. Neutrality | The example section uses neutral values; skill and docs text name no adopter or issue; `toolkit-export.toml` already includes `scripts/**` and `.agents/**`. | Pass |
 | VII. Git Workflow | Issue-backed branches; every commit approved by the maintainer. | Pass |
 | Technology Baseline | Standard library, `gh`, `git`; no new dependency. | Pass |
@@ -142,4 +142,6 @@ approval count on a real repository.
 
 ## Complexity Tracking
 
-No constitution violations.
+| Deviation | Why it is needed | Simpler alternative rejected because |
+| --- | --- | --- |
+| Merge Gates: for a security finding that the merge gates require fixed and the maintainer rejects, the pull request records only that a security finding was rejected and that the maintainer holds the reason (FR-013, #220). | The repository is public; the reason for rejecting a security finding can describe the weakness before any fix is merged. | Writing the reason in the pull request, as the Merge Gates ask, would publish it; the maintainer chose not to amend the constitution (#220). |
