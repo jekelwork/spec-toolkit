@@ -69,10 +69,11 @@ every block and section, and the end marker the script uses to replace it.
 ## Line openings
 
 The script replaces a block or section only when every line between its `## Blast radius` heading
-and its provenance line is blank (empty or only whitespace, including a trailing `\r`) or starts
-with one of these openings (research R8); otherwise it adds a new one and leaves the old text in
-place. It also leaves a well-formed block in place, and adds a new one, when an HTML comment opened
-above its heading is still open there (research R8). The openings:
+and its provenance line is blank (empty or only whitespace, with lines split as in research R8;
+this wider blank applies only here, while the comment rule of R8 counts only spaces and tabs) or
+starts with one of these openings (research R8); otherwise it adds a new one and leaves the old
+text in place. It also leaves a well-formed block in place, and adds a new one, when an HTML
+comment opened above its heading is still open there (research R8). The openings:
 
 - Issue-body block: `- Irreversible failure in reach: `, `- Irreversible failures: `,
   `- Escalated: `, `- Files: `, `- Route: `, `- Overlaps: `, `- Compared: `.

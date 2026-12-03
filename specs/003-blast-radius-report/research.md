@@ -122,54 +122,68 @@ best user experience.
   the block. The bounded region counts as the block only when it is well formed: every line between
   the heading and the provenance line is blank or starts with one of the line openings the script
   writes (contracts/report-format.md "Line openings"). Writing replaces a well-formed block, unless
-  an HTML comment is still open at its heading. Lines are read in order, each from left to right,
-  with one comment state; comments do not nest. Outside code fences and code spans (a run of
-  backticks closed by a run of the same length on the same line; an unmatched backtick starts no
-  span), a `<!--` that is not followed by `-->` later on its line opens a comment, so a provenance
-  line, or a mid-line `<!-- a -->`, opens nothing. A line comment is a `<!--` at the very start of a
-  line, with no indentation, when no line since the last blank line starts, after up to three
-  spaces, with `<` followed by a letter or `/` (an HTML block such as `<div>`). There are two kinds
-  of open comment. One opened by a line comment closes at the first `-->` after it, on its own line
-  or a later one; while it is open, a `<!--`, fence lines and backticks do not count. Any other
-  `<!--` (indented, after `>` or a list marker, after a comment closed earlier on the same line, or
-  inside an HTML block) opens a comment that a later `-->` line does not close on GitHub: while it
-  is open, code fences and code spans still count and a `<!--` that is not a line comment is
-  ignored; a line comment outside fences and spans closes it once that line comment's own `-->`
-  comes, on the same line (as in a provenance line or a `<!-- -->` line) or a later one, and from
-  that `<!--` on, the state is that line comment's. A mid-line `<!-- a -->` does not close it;
-  GitHub shows the text after one, so this errs toward an extra block. A block under an open comment
-  is hidden on GitHub, so it is left in place, a new block is added where a new block goes, and the
-  command says so (contracts/cli.md). A stray heading earlier in the body, a heading with no
-  provenance line after it, or one inside a code fence is left as it is. When no such pair exists,
-  the new block is added where a new block goes. When a pair exists but the region is not well
-  formed (for example a provenance line pasted lower in the body, which a rendered issue hides, or a
-  line added to the block by hand), nothing is replaced: the new block is added where a new block
-  goes and the command says that an existing block was left in place (contracts/cli.md); this
-  message wins when a block is both not well formed and hidden. So no hand-typed or outsider-typed
-  text can make `--apply` delete a line that lacks the shape of the script's own lines. A new block
-  goes at the end of an issue body; in `plan.md` a new section goes before a
-  `## Complexity Tracking` heading that is outside code fences and HTML comments, otherwise at the
-  end. So the place where a new block goes can be inside an open code fence or HTML comment only at
-  the end of the text, and then it is closed first, the fence before the comment: the fence with a
-  line of the opener's character (backtick or `~`), at least as many as in the opener and nothing
-  else; the comment with a blank line and then a `<!-- -->` line. In render tests through GitHub's
-  Markdown API (#220), a later `-->` line left the heading after it hidden for a `<!--` after `>`,
-  after `<div>`, indented under a list item, and for a `<!-- -->` line inside a fence under a `<!--`
-  after `>`; a blank line and a `<!-- -->` line made the heading visible in each of these, the fence
-  closed first; a `<!--` inside an open line comment did not stop its `-->` from closing it; a line
-  comment over several lines closed a `<!--` after `>`; a `<!--` after a `<div>` indented by two
-  spaces stayed hidden after a later `-->` line. The new block is always visible, and the text
-  before it is kept as it is. The issue body is updated with `gh issue edit --body-file`; `--apply`
-  is needed to write, and without it the block is printed (the same dry-run convention as
-  `bootstrap.py github`). Writing is read-modify-write: the body is read again just before writing,
-  and when it changed nothing is written and the command exits 2, so an edit made in the meantime is
-  not lost. A small window between that read and the write remains; the documentation says so.
+  an HTML comment is still open at its heading. Lines are read in order, split at `\r\n`, `\r` or
+  `\n`, each from left to right, with one comment state; comments do not nest. A `-->` may share the
+  dashes of the `<!--` before it, so the short forms `<!-->` and `<!--->` close on their own line
+  (#226). Outside code fences and code spans (a run of backticks closed by a run of the same length
+  on the same line; an unmatched backtick starts no span), a `<!--` that is not followed by `-->`
+  later on its line opens a comment, so a provenance line, or a mid-line `<!-- a -->`, opens
+  nothing. An HTML-block line starts, after up to three spaces, with `<` followed by a letter or `/`
+  (an HTML block such as `<div>`). It counts only outside a code fence and when it does not start
+  inside an open line comment, since a `<div>` shown as code or hidden in a comment starts no HTML
+  block; under any other open comment it still counts (#226). From an HTML-block line up to the next
+  blank line (one holding only spaces and tabs), fence lines do not count, since GitHub reads them
+  as part of the HTML block (#226). A line comment is a `<!--` at the very start of a line, with no
+  indentation, when no HTML-block line came since the last blank line. There are two kinds of open
+  comment. One opened by a line comment closes at the first `-->` after it, on its own line or a
+  later one; while it is open, a `<!--`, fence lines and backticks do not count. Any other `<!--`
+  (indented, after `>` or a list marker, after a comment closed earlier on the same line, or inside
+  an HTML block) opens a comment that a later `-->` line does not close on GitHub: while it is open,
+  code fences and code spans still count and a `<!--` that is not a line comment is ignored; a line
+  comment outside fences and spans closes it once that line comment's own `-->` comes, on the same
+  line (as in a provenance line or a `<!-- -->` line) or a later one, and from that `<!--` on, the
+  state is that line comment's. A mid-line `<!-- a -->` does not close it; GitHub shows the text
+  after one, so this errs toward an extra block. The rule does not model every HTML block GitHub
+  recognises: in a body that mixes HTML blocks with code fences or code spans (for example a tag
+  that GitHub does not treat as starting a block, or a block such as `<pre>` that ends at its
+  closing tag rather than at a blank line), the rule may read a line differently from GitHub, and a
+  block can stay hidden after a write (#226). A block under an open comment is hidden on GitHub, so
+  it is left in place, a new block is added where a new block goes, and the command says so
+  (contracts/cli.md). A stray heading earlier in the body, a heading with no provenance line after
+  it, or one inside a code fence is left as it is. When no such pair exists, the new block is added
+  where a new block goes. When a pair exists but the region is not well formed (for example a
+  provenance line pasted lower in the body, which a rendered issue hides, or a line added to the
+  block by hand), nothing is replaced: the new block is added where a new block goes and the command
+  says that an existing block was left in place (contracts/cli.md); this message wins when a block
+  is both not well formed and hidden. So no hand-typed or outsider-typed text can make `--apply`
+  delete a line that lacks the shape of the script's own lines. A new block goes at the end of an
+  issue body; in `plan.md` a new section goes before a `## Complexity Tracking` heading that is
+  outside code fences and HTML comments, otherwise at the end. So the place where a new block goes
+  can be inside an open code fence or HTML comment only at the end of the text, and then it is
+  closed first, the fence before the comment: the fence with a line of the opener's character
+  (backtick or `~`), at least as many as in the opener and nothing else; the comment with a blank
+  line and then a `<!-- -->` line. In render tests through GitHub's Markdown API (#220), a later
+  `-->` line left the heading after it hidden for a `<!--` after `>`, after `<div>`, indented under
+  a list item, and for a `<!-- -->` line inside a fence under a `<!--` after `>`; a blank line and a
+  `<!-- -->` line made the heading visible in each of these, the fence closed first; a `<!--` inside
+  an open line comment did not stop its `-->` from closing it; a line comment over several lines
+  closed a `<!--` after `>`; a `<!--` after a `<div>` indented by two spaces stayed hidden after a
+  later `-->` line; in #226, a `<!--` between fence-looking lines in an HTML block hid the heading
+  after it, and a blank line and a `<!-- -->` line made it visible. The new block is always visible,
+  except under the limit above, and the text before it is kept as it is. The issue body is updated
+  with `gh issue edit --body-file`; `--apply` is needed to write, and without it the block is
+  printed (the same dry-run convention as `bootstrap.py github`). Writing is read-modify-write: the
+  body is read again just before writing, and when it changed nothing is written and the command
+  exits 2, so an edit made in the meantime is not lost. A small window between that read and the
+  write remains; the documentation says so.
 - **Rationale**: Code writes the heading, so a hand-typed heading cannot hide a report (closes the
   kit's third blind spot); the provenance line doubles as the end marker, so no extra marker is
   needed. The well-formed check stops a stray provenance line from stretching the region over the
   author's text; checking the script's own line openings, not just "a `- ` bullet", keeps an
-  author's bullet list safe too. A block with a line the script does not write is then left in
-  place and a fresh one is added, which is noisier but loses nothing.
+  author's bullet list safe too. A block with a line the script does not write is then left in place
+  and a fresh one is added, which is noisier but loses nothing. The HTML-block limit is accepted to
+  keep the rule simple: the command writes only to bodies owned by bots and repository insiders, and
+  agent-written bodies rarely hold HTML blocks (#226).
 - **Alternatives considered**: an issue comment (the kit's approach; the spec puts the block in the
   body so the latest version is the only one); accepting any blank or `- ` line in the region
   (rejected: an author's own list between a block and a stray provenance line would be deleted);
