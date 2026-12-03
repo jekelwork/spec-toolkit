@@ -1,10 +1,10 @@
 # Decisions that stay with the user
 
-In both modes, never decide on the user's behalf: the project description, repository visibility,
-the approval count, the answers to the project questions, the constitution's content and the
-roadmap's content. Ask the user for each, and take the approval count's meaning from
+In both modes, never decide on the user's behalf: the repository visibility, the approval count,
+the answers to the project questions, the constitution's content and the roadmap's content. Ask the
+user for each, and take the approval count's meaning from
 [`project-context.toml`](../../../../docs/bootstrap.md#project-contexttoml). Do not offer a value of
-your own for the description, visibility or approval count; explain the options from the docs.
+your own for the visibility or approval count; explain the options from the docs.
 
 After a skill call, do not ask the user to reply "done", for the project brief as for the
 constitution and the roadmap: the skill runs in this chat, so you see when it finishes and go on by
@@ -57,7 +57,7 @@ yourself.
 
 ## The `project_context` step
 
-Collect `--description`, `--required-approvals` and either `--project-number` or `--create-board`
+Collect `--required-approvals` and either `--project-number` or `--create-board`
 from the user (and `--owner` or `--name` when asked), as described in
 [The `project_context` step and the init flags](../../../../docs/bootstrap.md#the-project_context-step-and-the-init-flags).
 Pass the same flags to the preview run and to the confirming run; a changed flag gives exit 4. Quote

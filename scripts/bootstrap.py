@@ -44,7 +44,6 @@ FLAG_MESSAGES = (
     ("github_project", "owner", "--owner", "must be a GitHub owner login"),
     ("github_project", "number", "--project-number", "must be a positive integer"),
     ("project", "name", "--name", project_context.SINGLE_LINE_MESSAGE),
-    ("project", "description", "--description", project_context.SINGLE_LINE_MESSAGE),
     ("review", "required_approvals", "--required-approvals", "must be a non-negative integer"),
 )
 NEXT_STEPS = """\
@@ -177,8 +176,6 @@ def validate(context):
     except ValueError as error:
         for section, key, flag, requirement in FLAG_MESSAGES:
             if str(error).startswith(f"{section}.{key}"):
-                if str(error).endswith(project_context.DESCRIPTION_TOO_LONG_MESSAGE):
-                    requirement = project_context.DESCRIPTION_TOO_LONG_MESSAGE
                 raise project_context.InvalidValue(
                     flag, shown(section, key), requirement) from error
         raise
@@ -273,7 +270,6 @@ def init(args, root, run, is_tty, prompt):
         raise ValueError(f"{label} is required: pass {flag}")
 
     name = resolve(args.name, "Project name", "--name", remote[1] if remote else root.name)
-    description = resolve(args.description, "Project description", "--description")
     owner = resolve(args.owner, "GitHub owner", "--owner", remote[0] if remote else None)
     number = args.project_number
     create = args.create_board
@@ -303,7 +299,7 @@ def init(args, root, run, is_tty, prompt):
     except ValueError:
         raise ValueError(f"Required approvals must be a whole number, not '{approvals}'") from None
     context = {
-        "project": {"name": name, "description": description},
+        "project": {"name": name},
         "github_project": {"owner": owner, "number": number if number is not None else 1},
         "review": {"required_approvals": approvals},
     }
@@ -330,6 +326,15 @@ def init(args, root, run, is_tty, prompt):
         )
     print()
     print(NEXT_STEPS)
+
+
+class _RemovedDescription(argparse.Action):
+    """The removed --description: it only stops, before anything is read or written."""
+
+    # Twin of `bootstrap_start._RemovedDescription`: `init` has no guided ending, so it exits here.
+
+    def __call__(self, parser, namespace, values, option_string=None):
+        parser.exit(2, f"{project_context.DESCRIPTION_REMOVED_MESSAGE}\n")
 
 
 class _Parser(argparse.ArgumentParser):
@@ -366,7 +371,8 @@ def build_parser():
     init_parser = commands.add_parser(
         "init", help="write project-context.toml", allow_abbrev=False)
     init_parser.add_argument("--name", help="project name (default: repository name)")
-    init_parser.add_argument("--description", help="one-line project description (required)")
+    init_parser.add_argument("--description", nargs="?", action=_RemovedDescription,
+                             help=argparse.SUPPRESS)
     init_parser.add_argument("--owner", help="GitHub owner (default: owner of the origin remote)")
     board = init_parser.add_mutually_exclusive_group()
     board.add_argument("--project-number", type=display_text.int_argument, help="number of the GitHub Project board")

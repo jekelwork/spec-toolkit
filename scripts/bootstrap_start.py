@@ -390,7 +390,6 @@ COMPLETE_MANUAL = "BOOTSTRAP IS COMPLETE; MANUAL SETTINGS REMAIN (SEE ABOVE)"
 START_COMMAND = "python3 scripts/bootstrap.py start --no-input"
 INIT_PLACEHOLDERS = {
     "--name": "--name '<name>'",
-    "--description": "--description '<description>'",
     "--owner": "--owner <owner>",
     "--project-number": "--project-number <number>",
     "--required-approvals": "--required-approvals <number>",
@@ -483,7 +482,7 @@ def _init_flags(env, invalid=()):
     format characters `init` accepts, for emoji sequences and some scripts). They are the user's
     own values, repeated unchanged and shell-quoted, so the command runs with the same value."""
     args, flags = env.args, []
-    for name in ("name", "description", "owner"):
+    for name in ("name", "owner"):
         value = getattr(args, name, None)
         if (value is not None and f"--{name}" not in invalid
                 and not any(display_text.is_output_unsafe(char)
@@ -1015,7 +1014,7 @@ ACTIONS[ISSUE_STEP] = BootstrapIssueAction()
 # --- the project_context action (research D13, D14) --------------------------------------------
 
 PROJECT_CONTEXT = "project_context"
-INIT_FIELDS = ("name", "description", "owner", "project_number", "create_board",
+INIT_FIELDS = ("name", "owner", "project_number", "create_board",
                "required_approvals")
 
 
@@ -1047,8 +1046,6 @@ class ProjectContextAction(StepAction):
     def missing_flags(self, env, step):
         values = self._resolved(env)
         missing = []
-        if values["description"] is None:
-            missing.append("--description")
         if values["owner"] is None:
             missing.append("--owner")
         if values["project_number"] is None and not values["create_board"]:
@@ -1067,7 +1064,7 @@ class ProjectContextAction(StepAction):
             return placeholder if values[key] is None else values[key]
 
         context = {
-            "project": {"name": values["name"], "description": given("description", "x")},
+            "project": {"name": values["name"]},
             "github_project": {"owner": given("owner", "x"),
                                "number": given("project_number", 1)},
             "review": {"required_approvals": given("required_approvals", 0)},
@@ -1094,7 +1091,7 @@ class ProjectContextAction(StepAction):
         base = dict.fromkeys(INIT_FIELDS)
         base.update(name="x", create_board=False)
         invalid = {}
-        for key in ("name", "description", "owner", "project_number", "required_approvals"):
+        for key in ("name", "owner", "project_number", "required_approvals"):
             error = (None if given[key] is None
                      else self._failure(env, {**base, key: given[key]}))
             if error is not None:
@@ -1135,9 +1132,6 @@ class ProjectContextAction(StepAction):
 
     def prepare(self, env, step):
         values = self._resolved(env)
-        if values["description"] is None:
-            values["description"] = self._ask_valid(
-                env, values, "description", "Project description: ", "--description")
         if values["owner"] is None:
             values["owner"] = self._ask_valid(
                 env, values, "owner", "GitHub owner: ", "--owner")
@@ -1164,7 +1158,6 @@ class ProjectContextAction(StepAction):
                  if values["create_board"] else f"#{values['project_number']}")
         lines = [f"Will write {bootstrap_steps.CONTEXT_FILE} with:",
                  f"  name = {shown(values['name'])}",
-                 f"  description = {shown(values['description'])}",
                  f"  owner = {shown(values['owner'])}",
                  f"  project board = {board}",
                  f"  required_approvals = {values['required_approvals']}"]
@@ -2054,6 +2047,17 @@ class UsageError(ValueError):
     """A command line usage error: its message quotes the user's argv, so it is shown on one line."""
 
 
+class RemovedFlag(Exception):
+    """The removed --description was given: `run_cli` stops on it before anything else."""
+
+
+class _RemovedDescription(argparse.Action):
+    # Twin of `bootstrap._RemovedDescription`: this one raises RemovedFlag so `run_cli` can end a
+    # guided run properly; that one calls `parser.exit`.
+    def __call__(self, parser, namespace, values, option_string=None):
+        raise RemovedFlag(project_context.DESCRIPTION_REMOVED_MESSAGE)
+
+
 class _Parser(argparse.ArgumentParser):
     def error(self, message):
         raise UsageError(message)
@@ -2084,7 +2088,8 @@ def build_parser(prog="bootstrap.py start"):
                         help="save the coding agents you use (comma-separated: "
                              f"{', '.join(agent_setup.TOOLS)}) and generate their files")
     parser.add_argument("--name", help="project name (default: repository name)")
-    parser.add_argument("--description", help="one-line project description")
+    parser.add_argument("--description", nargs="?", action=_RemovedDescription,
+                        help=argparse.SUPPRESS)  # removed: it only stops
     parser.add_argument("--owner", help="GitHub owner (default: owner of the origin remote)")
     board = parser.add_mutually_exclusive_group()
     board.add_argument("--project-number", type=display_text.int_argument, help="number of the GitHub Project board")
@@ -2095,7 +2100,8 @@ def build_parser(prog="bootstrap.py start"):
 
 
 def parse_arguments(argv):
-    """The parsed options; a usage error raises ValueError instead of ending the process."""
+    """The parsed options; a usage error raises UsageError (a ValueError) instead of ending the
+    process, and the removed --description raises RemovedFlag."""
     return build_parser().parse_args(argv)
 
 
@@ -2103,6 +2109,9 @@ def run_cli(env, argv):
     """Parse `argv` and run `start`: 0, 1, 2, 3, 4 or 130 (interrupted)."""
     try:
         args = parse_arguments(argv)
+    except RemovedFlag as error:  # nothing was read or written; no `exit` line either
+        env.err(str(error))
+        return _guided_end(env, EXIT_ERROR) if "--guided" in argv else EXIT_ERROR
     except UsageError as error:  # `--report-exit` was not parsed: no `exit` line
         env.err(_printable(f"bootstrap start failed: {error}"))
         return _guided_end(env, EXIT_ERROR) if "--guided" in argv else EXIT_ERROR

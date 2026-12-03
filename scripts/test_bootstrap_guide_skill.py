@@ -520,6 +520,17 @@ def check_brief_in_completion(text):
         [] if flat.count("/project-brief <change>") >= 2 else ["the layout lacks the brief call"])
 
 
+def check_no_description(core, decisions):
+    """Entry 010: the project description is gone from the guide, so the decision rules and the
+    init-flag text name no `--description` and no description to collect."""
+    errors = []
+    for owner, text in (("the core", core), ("decisions.md", decisions)):
+        flat = squash(text).lower()
+        errors += [f"{owner} still mentions {p!r}" for p in (
+            "--description", "project description", "the description") if p in flat]
+    return errors
+
+
 class BriefTextsTest(unittest.TestCase):
     """Entry 010: the guide handles the `project_brief` step like the other skill steps."""
 
@@ -529,6 +540,12 @@ class BriefTextsTest(unittest.TestCase):
         cls.decisions = (REFERENCES / "decisions.md").read_text()
         cls.review = (REFERENCES / "bootstrap-review.md").read_text()
         cls.completion = (REFERENCES / "completion.md").read_text()
+
+    def test_the_guide_no_longer_mentions_the_description(self):
+        self.assertEqual([], check_no_description(self.core, self.decisions))
+        for phrase in ("--description", "the project description", "the description"):
+            self.assertTrue(check_no_description(self.core + f" x {phrase} y", self.decisions))
+            self.assertTrue(check_no_description(self.core, self.decisions + f" x {phrase} y"))
 
     def test_the_core_reads_the_decision_rules_for_the_brief(self):
         self.assertEqual([], check_brief_in_core(self.core))

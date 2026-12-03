@@ -517,7 +517,6 @@ class ShownCommandRejected(ValueError):
 # `--create-board` is a bare flag in the engine (`store_true`), not a value flag.
 _BARE_FLAGS = ("--report-exit", "--review-notes", "--full-dry-run", "--create-board")
 _INIT_FLAGS = (
-    "--description",
     "--required-approvals",
     "--project-number",
     "--owner",
@@ -531,8 +530,6 @@ _PREFIX = ["python3", "scripts/bootstrap.py", "start", "--no-input"]
 _CONFIRM = re.compile(r"^[A-Za-z0-9_.-]+@[0-9a-f]+$")
 _DIGITS = re.compile(r"^[0-9]+$")
 _AGENTS = re.compile(r"^(claude|copilot|codex)(,(claude|copilot|codex))*$")
-# A free-text value may not hold anything a shell would act on, even inside quotes.
-_UNSAFE_VALUE = re.compile(r"[\x00-\x1f\x7f$`;&|<>\\]")
 _CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f]")
 _OWNER = re.compile(r"^[A-Za-z0-9][A-Za-z0-9-]{0,38}$")  # GitHub user or organisation login
 _NAME = re.compile(r"^[A-Za-z0-9._-]{1,100}$")  # GitHub repository or project name
@@ -628,12 +625,7 @@ def _value_ok(flag, value):
         return bool(_OWNER.match(value))
     if flag == "--name":
         return bool(_NAME.match(value)) and value not in (".", "..")
-    return (
-        bool(value)
-        and not value.startswith("-")
-        and not _UNSAFE_VALUE.search(value)
-        and not _has_invisible(value)
-    )
+    return False  # a value flag without a pattern of its own is rejected
 
 
 def _check_options(rest):

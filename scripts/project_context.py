@@ -40,10 +40,12 @@ NO_CREDENTIAL_NOTICE = (
     "(personal-account boards) to enable it."
 )
 SCHEMA = {
-    "project": {"name", "description"},
+    "project": {"name"},
     "github_project": {"owner", "number"},
     "review": {"required_approvals"},
 }
+# Accepted and ignored: older files carry project.description; the project brief replaced it.
+IGNORED_KEYS = {"project": {"description"}}
 NAME_PATTERN = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
 BLAST_RADIUS_KEYS = ("routes", "irreversible_failures")
 FAILURE_KEYS = ("name", "outcome", "paths")
@@ -54,13 +56,12 @@ MISSING_REVIEW_MESSAGE = (
     "(0 for a solo project)"
 )
 OWNER_PATTERN = re.compile(r"[A-Za-z0-9]+(?:-[A-Za-z0-9]+)*")
-# The characters project.name and project.description may not hold (control characters,
-# separators and format characters except ZWJ, ZWNJ and soft hyphen) are defined once, in
-# display_text.
+# The characters project.name may not hold (control characters, separators and format characters
+# except ZWJ, ZWNJ and soft hyphen) are defined once, in display_text.
 SINGLE_LINE_MESSAGE = "must be a non-empty single-line string without control characters"
-DESCRIPTION_MAX_LENGTH = 350
-DESCRIPTION_TOO_LONG_MESSAGE = (
-    f"must be at most {DESCRIPTION_MAX_LENGTH} characters (GitHub's repository description limit)"
+# What `bootstrap.py init` and `start` print, and stop on, when given the removed --description.
+DESCRIPTION_REMOVED_MESSAGE = (
+    "--description is no longer used: the project questions (the project-brief skill) replace it."
 )
 
 
@@ -169,19 +170,17 @@ def parse_context(text):
         if not isinstance(values, dict):
             raise ValueError(f"{section} must be a table")
         missing = keys - values.keys()
-        unknown = values.keys() - keys
+        unknown = values.keys() - keys - IGNORED_KEYS.get(section, set())
         if unknown:
             raise ValueError(f"unknown {section} keys: {', '.join(sorted(unknown))}")
         if missing:
             hint = f": {MISSING_REVIEW_MESSAGE.partition(': ')[2]}" if section == "review" else ""
             raise ValueError(f"missing {section}.{', '.join(sorted(missing))}{hint}")
-    for key in ("name", "description"):
-        value = context["project"][key]
-        if (not isinstance(value, str) or not value.strip()
-                or any(display_text.is_input_forbidden(char) for char in value)):
-            raise ValueError(f"project.{key} {SINGLE_LINE_MESSAGE}")
-    if len(context["project"]["description"]) > DESCRIPTION_MAX_LENGTH:
-        raise ValueError(f"project.description {DESCRIPTION_TOO_LONG_MESSAGE}")
+    context["project"].pop("description", None)
+    value = context["project"]["name"]
+    if (not isinstance(value, str) or not value.strip()
+            or any(display_text.is_input_forbidden(char) for char in value)):
+        raise ValueError(f"project.name {SINGLE_LINE_MESSAGE}")
     owner = context["github_project"]["owner"]
     if not isinstance(owner, str) or len(owner) > 39 or not OWNER_PATTERN.fullmatch(owner):
         raise ValueError("github_project.owner must be a GitHub owner login")

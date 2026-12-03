@@ -1752,7 +1752,7 @@ class EscapingTest(GitHubTestCase):
         err = io.StringIO()
         with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(err):
             code = bootstrap.main(
-                ["init", "--description", "D", "--owner", "acme", "--create-board",
+                ["init", "--owner", "acme", "--create-board",
                  "--required-approvals", "1"], root=self.root,
                 run=lambda argv, cwd=None: "x\nApplied 3 change(s).", is_tty=False)
 

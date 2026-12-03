@@ -13,7 +13,7 @@ python3 scripts/bootstrap.py start             # guided: preview and confirm eac
 python3 scripts/bootstrap.py start --no-input  # never prompt; exit 3 with a preview to confirm
 python3 scripts/bootstrap.py start --no-input --agents claude,copilot,codex  # save the coding agents you use
 python3 scripts/bootstrap.py start --no-input --confirm <step-id>@<digest> [--review-notes] [--guided]
-python3 scripts/bootstrap.py init --description "What it does" --create-board
+python3 scripts/bootstrap.py init --create-board
 python3 scripts/bootstrap.py github            # preview
 python3 scripts/bootstrap.py github --apply    # make the changes
 python3 scripts/bootstrap.py github --check    # exit 1 if anything differs
@@ -53,7 +53,7 @@ a step-name line (`Confirm "<fixed step label>":`) and `confirm: <step-id>@<dige
 latter) and, in a terminal, asks `Proceed? [y/N]`. Without a terminal or with
 `--no-input` it never prompts: it exits 3 after the preview and prints `To do it, run:` with the
 full command (`--confirm <step-id>@<digest>`, plus `--issue N` when several bootstrap issues are
-listed, and the same `init` flags: `--name`, `--description`, `--owner`, `--project-number` or
+listed, and the same `init` flags: `--name`, `--owner`, `--project-number` or
 `--create-board`, `--required-approvals`). Progress and every other non-error output go to stdout
 and only errors to stderr, and a performed step prints `Done: <step>: <result>.`. The
 `first_sync` preview is a count summary of the dry run; `--full-dry-run` adds the full dry run and
@@ -130,7 +130,7 @@ becomes `\\`, so an escape cannot be faked), once, where text GitHub or git cont
 A command is never escaped: one that would contain such a character is left out. `init` refuses
 control characters, line and paragraph separators and every other format character (Unicode
 category Cf: the bidi controls and marks, zero-width space, word joiner, byte order mark, tag
-characters) in `--name` and `--description`; only the zero-width joiner U+200D (emoji sequences),
+characters) in `--name`; only the zero-width joiner U+200D (emoji sequences),
 the zero-width non-joiner U+200C and the soft hyphen U+00AD stay valid. These are the user's own
 values and are repeated unchanged, shell-quoted, in the confirming command. Messages are built from
 raw values and escaped once, where they are printed. A line feed inside a quoted value from GitHub,
@@ -184,14 +184,13 @@ python3 scripts/project_context.py
 python3 -m unittest scripts.test_project_context
 ```
 
-The description is one line of at most 350 characters (GitHub's repository description
-limit), because the bootstrap guide passes it unchanged to skills.
+An old `project.description` is accepted and ignored: the project brief replaced it.
 
 The optional `[blast_radius]` section is shown in the example file. Leaving it out is valid.
 `python3 scripts/project_context.py` also checks that each route's profile exists in
 `agent-definitions/agents.toml`.
 
-Update the project name and description when reusing the agent instructions, and
+Update the project name when reusing the agent instructions, and
 set the GitHub Projects owner and number to the intended board. The
 [`project-context.example.toml`](../project-context.example.toml) file provides
 valid placeholder values; replace them before using it. The
@@ -200,7 +199,7 @@ board and honors values explicitly supplied by the user. This file is not a
 secret store and does not override the constitution, workflow gates, GitHub
 CODEOWNERS, or Spec Kit configuration. `--config PATH` validates another file.
 Missing or invalid settings cause an error rather than selecting a default board.
-`project.name` and `project.description` must be a non-empty single line without
+`project.name` must be a non-empty single line without
 control characters, separators and format characters such as bidi controls, except the zero-width
 joiner and non-joiner and the soft hyphen (an existing multi-line or tab-containing value is
 rejected).

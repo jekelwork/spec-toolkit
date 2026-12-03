@@ -1,6 +1,5 @@
 [project]
 name = "Example project"
-description = "Describe your project."
 
 [github_project]
 owner = "example-org"

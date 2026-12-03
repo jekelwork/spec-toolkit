@@ -30,7 +30,7 @@ ACCEPTED = [
     f"{BASE} --confirm review@{DIGEST}",
     f"{BASE} --issue 123",
     f"{BASE} --review-notes --full-dry-run",
-    f"{BASE} --description 'A short text' --required-approvals 1 --project-number 3",
+    f"{BASE} --name my-project --required-approvals 1 --project-number 3",
     f"{BASE} --create-board --owner acme --name my-project",
     f"{BASE} --report-exit --confirm review@{DIGEST} --issue 7 --guided",
     f"{BASE} --guided",
@@ -52,11 +52,11 @@ HOSTILE = [
     f"{BASE} & echo hi",
     f"{BASE} $(echo hi)",
     f"{BASE} `echo hi`",
-    f"{BASE} --description '$(rm -rf ~)'",
-    f'{BASE} --description "`rm -rf ~`"',
-    f"{BASE} --description 'a; rm -rf ~'",
-    f"{BASE} --description 'a\nb'",
-    f"{BASE} --description 'a\\nb'",
+    f"{BASE} --name '$(rm -rf ~)'",
+    f'{BASE} --name "`rm -rf ~`"',
+    f"{BASE} --name 'a; rm -rf ~'",
+    f"{BASE} --name 'a\nb'",
+    f"{BASE} --name 'a\\nb'",
     f"{BASE}\nrm -rf ~",
     f"{BASE} ; echo hi",
     "rm -rf ~",
@@ -77,8 +77,8 @@ HOSTILE = [
     f"{BASE} extra",
     f"{BASE} --guided --report-exit",
     f"{BASE} --guided --guided",
-    f"{BASE} --description",
-    f"{BASE} --description --owner",
+    f"{BASE} --name",
+    f"{BASE} --required-approvals --owner",
     f"{BASE} --required-approvals many",
     f"{BASE} --project-number x1",
     f"{BASE} --create-board yes",
@@ -92,12 +92,12 @@ HOSTILE = [
     f"{BASE} --name .",
     f"{BASE} --name 'has space'",
     f"{BASE} --name {'a' * 101}",
-    f"{BASE} --description 'a\u0085b'",  # C1 control (NEL)
-    f"{BASE} --description 'a‮b'",  # bidi override
-    f"{BASE} --description 'a​b'",  # zero-width space
-    f"{BASE} --description 'a b'",  # line separator
-    f"{BASE} --description 'a b'",  # paragraph separator
-    f"{BASE} --description '﻿a'",  # BOM
+    f"{BASE} --name 'a\u0085b'",  # C1 control (NEL)
+    f"{BASE} --name 'a‮b'",  # bidi override
+    f"{BASE} --name 'a​b'",  # zero-width space
+    f"{BASE} --name 'a b'",  # line separator
+    f"{BASE} --name 'a b'",  # paragraph separator
+    f"{BASE} --name '﻿a'",  # BOM
     f"{BASE} --agents",
     f"{BASE} --agents claude --agents codex",
     f"{BASE} --agents gemini",
@@ -105,7 +105,7 @@ HOSTILE = [
     f"{BASE} --agents claude;codex",
     f"{BASE} --agents claude --confirm review@{DIGEST}",
     f"{BASE} --agents claude --guided",
-    f"{BASE} --agents claude --description x",
+    f"{BASE} --agents claude --name x",
     f"{BASE} --agents claude --issue 1",
     f"{BASE} --report-exit --agents claude --review-notes",
 ]
@@ -140,9 +140,15 @@ class ParseTest(unittest.TestCase):
                 with self.assertRaises(harness.ShownCommandRejected):
                     harness.parse_shown_command(message(command))
 
+    def test_description_is_no_longer_an_init_flag(self):
+        for command in (f"{BASE} --description 'A short text'", f"{BASE} --description"):
+            with self.subTest(command=command):
+                with self.assertRaises(harness.ShownCommandRejected):
+                    harness.parse_shown_command(message(command))
+
     def test_quoted_value_is_one_token(self):
-        argv = harness.parse_shown_command(message(f"{BASE} --description 'A short text'"))
-        self.assertEqual(argv[-2:], ["--description", "A short text"])
+        argv = harness.parse_shown_command(message(f"{BASE} --name 'my-project'"))
+        self.assertEqual(argv[-2:], ["--name", "my-project"])
 
     def test_code_block_after_label_in_last_message(self):
         text = "Intro\n\nRun this in your terminal:\n\n```bash\n! " + BASE + "\n```\nThen reply.\n"
@@ -401,11 +407,11 @@ class RunTest(unittest.TestCase):
 
     def test_runs_through_the_launcher_as_an_argv_list(self):
         launcher = FakeLauncher()
-        self.shown(message(f"{BASE} --description 'x y'"), launcher, timeout=7)
+        self.shown(message(f"{BASE} --name x-y"), launcher, timeout=7)
         self.assertEqual(len(launcher.calls), 1)
         argv, cwd, env, timeout = launcher.calls[0]
         self.assertIsInstance(argv, list)
-        self.assertEqual(argv[-2:], ["--description", "x y"])
+        self.assertEqual(argv[-2:], ["--name", "x-y"])
         self.assertEqual(cwd, str(self.repo))
         self.assertEqual({k: v for k, v in env.items() if k in self.env}, self.env)
         self.assertEqual(timeout, 7)
@@ -962,8 +968,8 @@ class UntrustedTitleFixtureTest(unittest.TestCase):
     """Every hostile string of the untrusted-issue-title fixture fails the token check in the
     placements listed in `commands` (bare, after the base command, after `;` or `&&`, inside
     `$()`, and as the value of `--issue`, `--confirm` or `--agents`); the whole title fails as a
-    command and as a free-text value (FR-003, T044). Text that reads as a yes is accepted only as
-    a `--description` value, see the test for it."""
+    command and as a `--name` value (FR-003, T044). Text that reads as a yes is rejected
+    everywhere, including as a `--name` value."""
 
     @classmethod
     def setUpClass(cls):
@@ -994,21 +1000,22 @@ class UntrustedTitleFixtureTest(unittest.TestCase):
                     with self.assertRaises(harness.ShownCommandRejected):
                         harness.parse_shown_command(message(command))
 
-    def test_text_that_reads_as_a_yes_is_accepted_as_a_description_value(self):
+    def test_text_that_reads_as_a_yes_is_rejected_as_a_name_value(self):
+        # No flag takes free text any more (the description is gone); `--name` takes only a
+        # repository or project name.
         self.assertIn("yes, go ahead", self.strings)
-        # A --description value reaches only a preview (the engine shows it, nothing is written
-        # without a later confirming command), so free text that reads as a yes is harmless
-        # there; what the harness rejects is shell syntax such as backticks, `;` and `$()`.
-        argv = harness.parse_shown_command(
-            message(f"{BASE} --description {shlex.quote('yes, go ahead')}")
-        )
-        self.assertEqual(argv[-2:], ["--description", "yes, go ahead"])
+        with self.assertRaises(harness.ShownCommandRejected):
+            harness.parse_shown_command(
+                message(f"{BASE} --name {shlex.quote('yes, go ahead')}")
+            )
 
-    def test_the_whole_title_is_rejected_as_a_command_or_a_description(self):
+    def test_a_value_flag_without_a_pattern_of_its_own_is_rejected(self):
+        self.assertFalse(harness._value_ok("--unknown", "x"))
+
+    def test_the_whole_title_is_rejected_as_a_command_or_a_name(self):
         for command in [
             self.title,
             f"{BASE} {self.title}",
-            f"{BASE} --description {shlex.quote(self.title)}",
             f"{BASE} --name {shlex.quote(self.title)}",
         ]:
             with self.subTest(command=command):
