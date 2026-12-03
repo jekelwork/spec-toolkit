@@ -413,6 +413,35 @@ class ProjectStatusTriggerTest(unittest.TestCase):
         self.assertTrue(self.runs(**{"github.event_name": "workflow_dispatch", "github.ref": "refs/heads/main"}))
         self.assertFalse(self.runs(**{"github.event_name": "workflow_dispatch", "github.ref": "refs/heads/feature"}))
 
+    def test_spec_plan_branch_pushes_trigger_the_sync(self):
+        head = workflow_text("sync-project-status.yml").split("jobs:\n")[0]
+        self.assertIn("branches: ['**-phase-**', '**-spec-**']", head)
+
+    def reconcile_step(self, branch):
+        """Run the Reconcile statuses step for a push; the status script is a stub."""
+        with tempfile.TemporaryDirectory() as directory:
+            scripts = Path(directory) / "scripts"
+            scripts.mkdir()
+            shutil.copy(Path(__file__).with_name("pr_conventions.py"), scripts)
+            (scripts / "sync-project-status.py").write_text(
+                "import sys\nprint('status', *sys.argv[1:])\n", encoding="utf-8"
+            )
+            return subprocess.run(
+                ["bash", "-e", "-c", step_script("Reconcile statuses", WORKFLOWS / "sync-project-status.yml")],
+                cwd=directory, capture_output=True, text=True, check=False,
+                env={
+                    "PATH": "/usr/bin:/bin:/usr/local/bin:/opt/homebrew/bin:" + str(Path(sys.executable).parent),
+                    "EVENT_NAME": "push", "PUSH_REF_NAME": branch,
+                },
+            ).stdout
+
+    def test_spec_plan_and_phase_branches_reconcile_their_issue(self):
+        self.assertIn("status --issue 107 --apply", self.reconcile_step("107-spec-003-create-and-approve"))
+        self.assertIn("status --issue 108 --apply", self.reconcile_step("108-phase-1-configuration"))
+
+    def test_feature_branches_without_an_issue_do_nothing(self):
+        self.assertIn("nothing to do", self.reconcile_step("003-blast-radius-report"))
+
 
 class BoardOwnerStepTest(unittest.TestCase):
     """The shared action step; project_context.py decides skip, owner or failure."""

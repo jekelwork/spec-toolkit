@@ -562,7 +562,7 @@ def close_completed_issues(api, completed, apply, state_changes=None):
         if issue.get("state") == "closed":
             already_closed += 1
             continue
-        if label != "epic" and state_changes is not None:
+        if state_changes is not None:
             state_changes[issue["number"]] = ("closed", "completed")
         if not apply:
             dry_run(f"close #{issue['number']} ({label})")
@@ -797,10 +797,11 @@ def sync_project(owner, repo, args, phase_issues, feature, apply, removed=()):
 
 
 def sync_phase_statuses(owner, repo, args, state_changes, apply):
-    """Set the board Status of Phases this run closed or reopened, using the status sync's rules.
+    """Set the board Status of Phases and Epics this run closed or reopened (status sync rules).
 
     Changes made with GITHUB_TOKEN do not trigger the status workflow, so the board would stay
-    stale until its daily run. A dry run previews the status the new state will get.
+    stale until its daily run. A dry run previews the status the new state will get; every call
+    sees all the run's changes, so a Phase's Epic is previewed with its own new state too.
     """
     status = load_status_sync()
     for number in sorted(state_changes):
@@ -811,7 +812,7 @@ def sync_phase_statuses(owner, repo, args, state_changes, apply):
             apply=apply,
             project_owner=args.project_owner,
             project_number=args.project_number,
-            state_overrides={number: state_changes[number]},
+            state_overrides=state_changes,
         )
 
 
