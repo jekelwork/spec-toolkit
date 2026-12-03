@@ -195,6 +195,16 @@ The optional `[blast_radius]` section is shown in the example file. Leaving it o
 `python3 scripts/project_context.py` also checks that each route's profile exists in
 `agent-definitions/agents.toml`.
 
+An `irreversible_failures` path pattern must not have an empty or `.` segment (so no `./README.md`:
+write `README.md`), a trailing `/`, a backslash, or leading or trailing whitespace, and an outcome
+must not contain `<`, `>` or `@` (they would break the Blast radius block in an issue). Plain
+validation (`python3 scripts/project_context.py`, with no other mode) also prints
+`Warning: blast_radius.irreversible_failures[<i>].paths: "<pattern>" matches no tracked file.` on
+stderr for a pattern that matches nothing in `git ls-files`, so a typo does not silently switch a
+failure off. The warning never fails validation, and it is skipped when the tracked files cannot
+be listed (not a Git checkout, or `git` missing). Parsing the file and the other modes do not list
+files.
+
 Update the project name and description when reusing the agent instructions, and
 set the GitHub Projects owner and number to the intended board. The
 [`project-context.example.toml`](../project-context.example.toml) file provides
@@ -310,15 +320,29 @@ python3 scripts/blast_radius.py issue-block NUMBER [--route ROUTE] --files PATH[
   the body unchanged (a code fence or HTML comment left open at the end is closed first). Without
   it the block is only printed (a dry run). A block that has lines the command did not write, or
   that sits under an HTML comment left open above it, is left in place, a new block is added at the
-  end, and a note on stderr says so (the exit code stays `0`).
+  end, and a note on stderr says so (the exit code stays `0`). The note is "has lines the command
+  did not write" for the first case and "is hidden under an HTML comment left open above it" for
+  the second; when both hold, the first is the one shown. Without `--apply` the note says a new
+  block "would be added".
+- An issue opened by someone who is not a bot, owner, member or collaborator is never written,
+  whatever labels it carries (`--apply` exits `1`, writes nothing and prints nothing on stdout).
+  Without `--apply` the block is printed, and the only note on stderr says `--apply` would not
+  change it (not that a block "would be added").
+  File a typed issue owned by the project that links to it, and write the block there.
 
-The write reads the body, replaces the block and writes the whole body back, so a body edit made by
-someone else in between is lost. The script reads the body last to keep that window short.
+The write reads the body, replaces the block and writes the whole body back. The body is read once
+more just before writing: if it changed since the first read, nothing is written and the command
+exits `2` and asks you to run it again, so an edit made by someone else in the meantime is not
+lost. A small window remains between that second read and the write, in which an edit would still
+be overwritten. With `--apply` the block is printed only after the write succeeded; a failed write
+exits `2` with `Could not write the Blast radius block to #NUMBER: <cause>`, and stdout stays empty
+on exit `1` and `2`.
 
 Exit codes: `0` block printed (and written with `--apply`), `1` bad option, a file that is not one
 tracked file, a bad `[blast_radius]` section, a missing or broken `agent-definitions/agents.toml`
-(when routes are set), or an issue that is closed or missing (or a pull request number), `2` the
-issue or the open items could not be read, or the body could not be written.
+(when routes are set), an issue that is closed or missing (or a pull request number), or `--apply`
+on an issue opened by someone outside the project, `2` the issue or the open items could not be
+read, the body changed after it was read, or the body could not be written.
 
 ## Repositories created from the template
 

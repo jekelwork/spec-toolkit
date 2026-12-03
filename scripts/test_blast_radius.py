@@ -95,6 +95,19 @@ class FakeGitHubReadsTest(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("404", result.stderr)
 
+    def test_before_call_hook_sees_every_call_and_can_change_the_state(self):
+        fake = FakeGitHub()
+        fake.add_issue(1, "old")
+        seen = []
+
+        def edit_in_the_meantime(args):
+            seen.append(args)
+            fake.issues[1]["body"] = "new"
+
+        fake.before_call = edit_in_the_meantime
+        answer = json.loads(fake("api", f"{API}/issues/1").stdout)
+        self.assertEqual((answer["body"], len(seen)), ("new", 1))
+
     def test_unauthenticated_switch_fails_every_read(self):
         fake = FakeGitHub()
         fake.add_issue(1, "body")
@@ -1191,8 +1204,8 @@ OLD_BLOCK = BLOCK.replace("scripts/a.py", "scripts/old.py").replace("route=docs"
 
 
 def not_well_formed(body):
-    bounds, well_formed = blast_radius.classify_block(body.split("\n"))
-    return bool(bounds) and not well_formed
+    bounds, reason = blast_radius.classify_block(body.split("\n"))
+    return bool(bounds) and reason is not None
 
 
 def count_blocks(body):
@@ -1377,17 +1390,16 @@ class ReplaceBlockTest(unittest.TestCase):
         self.assertEqual(self.replaced(OLD_BLOCK.replace("\n", "\r\n")), BLOCK)
 
     def test_a_body_that_ends_inside_an_html_comment_gets_the_comment_closed_before_the_block(self):
-        # a blank line comes before `-->`, so a `<!--` in the middle of a paragraph cannot become
-        # an inline comment that hides the author's text
+        # the closing form of research R8: a blank line, then `-->` on its own line
         for body, closing in (("Fix X\n<!-- template note", "\n\n-->\n\n"),
                               ("Fix X\n<!-- template note\n", "\n-->\n\n"),
                               ("a\r\n<!-- note\r\n", "\n-->\n\n"),
-                              ("<!-- one --> text <!-- two", "\n\n-->\n\n")):
+                              ("<!-- one --> text\n   <!-- two", "\n\n-->\n\n")):
             with self.subTest(body=body):
                 once = self.replaced(body)
                 self.assertEqual(once, f"{body}{closing}{BLOCK}")
                 lines = once.split("\n")
-                self.assertEqual(blast_radius.classify_block(lines), ((len(lines) - 9, len(lines) - 1), True))
+                self.assertEqual(blast_radius.classify_block(lines), ((len(lines) - 9, len(lines) - 1), None))
                 self.assertEqual(self.replaced(once), once)  # the next write replaces it
                 self.assertEqual(count_blocks(self.replaced(once)), 1)
 
@@ -1411,10 +1423,48 @@ class ReplaceBlockTest(unittest.TestCase):
         body = "```\n<!-- not a comment\n```\ntext\n"
         self.assertEqual(self.replaced(body), f"{body}\n{BLOCK}")
 
-    def test_with_a_fence_and_a_comment_open_the_fence_is_closed_first_then_the_comment(self):
+    def test_a_fence_line_does_not_count_while_a_comment_is_open_and_a_comment_does_not_in_a_fence(self):
+        # was: "the fence is closed first, then the comment" for "<!-- note\n```\nexample\n"; now the
+        # fence line inside the open comment is plain comment text, so only the comment is closed
         body = "<!-- note\n```\nexample\n"
-        self.assertEqual(self.replaced(body), f"{body}```\n\n-->\n\n{BLOCK}")
+        self.assertEqual(self.replaced(body), f"{body}\n-->\n\n{BLOCK}")
         self.assertEqual(self.replaced("```\n<!-- note\n"), f"```\n<!-- note\n```\n\n{BLOCK}")
+
+    def test_only_a_line_starting_with_a_comment_opener_opens_one(self):
+        for body in ("text <!-- note\n", "`<!--` in a code span\n", "    <!-- indented code\n",
+                     "<!-- one --> text <!-- two\n", "- item <!-- note\n", "> <!-- quoted\n"):
+            with self.subTest(body=body):
+                self.assertFalse(blast_radius.comment_is_open(body.split("\n")))
+                self.assertEqual(self.replaced(body), f"{body}\n{BLOCK}")
+        for body in ("<!-- note\n", " <!-- note\n", "   <!-- note\n", "<!--note"):
+            with self.subTest(body=body):
+                self.assertTrue(blast_radius.comment_is_open(body.split("\n")))
+
+    def test_a_comment_stays_open_until_a_line_containing_the_closer_and_that_line_may_open_it(self):
+        self.assertFalse(blast_radius.comment_is_open(["<!-- one line -->"]))
+        self.assertTrue(blast_radius.comment_is_open(["<!-- a", "b", "c"]))
+        self.assertFalse(blast_radius.comment_is_open(["<!-- a", "b", "c --> text"]))
+        self.assertFalse(blast_radius.comment_is_open(["<!-- a", "b", "-->", "<!-- c -->"]))
+        self.assertTrue(blast_radius.comment_is_open(["<!-- a", "-->", "<!-- c"]))
+
+    def test_a_fence_opened_inside_an_open_comment_does_not_hide_the_block_after_it(self):
+        body = f"<!-- note\n```\n-->\n{OLD_BLOCK}\nAfter\n"
+        self.assertEqual(self.replaced(body), f"<!-- note\n```\n-->\n{BLOCK}\nAfter\n")
+
+    def test_a_comment_after_a_closed_fence_opens_and_a_fenced_closer_is_ignored(self):
+        self.assertTrue(blast_radius.comment_is_open("```\ncode\n```\n<!-- note".split("\n")))
+        self.assertTrue(blast_radius.comment_is_open("<!-- note\n```\n-->\nx\n<!-- again".split("\n")))
+        self.assertFalse(blast_radius.comment_is_open("<!-- note\n```\n-->\n```\n<!-- hidden".split("\n")))
+
+    def test_classify_block_says_why_a_block_is_left_in_place(self):
+        classify = lambda body: blast_radius.classify_block(body.split("\n"))
+        self.assertEqual(classify("text"), (None, None))
+        self.assertEqual(classify(OLD_BLOCK)[1], None)
+        hand = OLD_BLOCK.replace("- Overlaps: none", "hand")
+        self.assertEqual(classify(hand)[1], blast_radius.NOT_WELL_FORMED)
+        self.assertEqual(classify(f"<!-- note\n\n{OLD_BLOCK}")[1], blast_radius.HIDDEN)
+        # both: not well formed wins
+        self.assertEqual(classify(f"<!-- note\n\n{hand}")[1], blast_radius.NOT_WELL_FORMED)
 
     def test_an_unwell_formed_block_with_an_open_fence_gets_the_fence_closed(self):
         body = OLD_BLOCK.replace("- Overlaps: none", "hand") + "\n```\nexample\n"
@@ -1524,7 +1574,136 @@ class IssueBlockTest(unittest.TestCase):
         code, _, err = self.run_block("--apply")
         self.assertEqual(code, 2)
         self.assertNotIn("was added", err)
-        self.assertTrue(err.startswith("Error: could not write the body of #5"))
+        self.assertTrue(err.startswith("Error: Could not write the Blast radius block to #5: "))
+
+    def hidden_body(self):
+        # a well-formed block whose heading is under a comment still open there (its own
+        # provenance line is what closes the comment)
+        return f"Plan\n<!-- note\n\n{OLD_BLOCK}\n"
+
+    def test_a_hidden_block_gets_its_own_note_and_a_new_block(self):
+        body = self.hidden_body()
+        self.issue(5, body)
+        code, _, err = self.run_block("--apply")
+        self.assertEqual(code, 0)
+        self.assertEqual(err, "The existing Blast radius block in #5 is hidden under an HTML comment "
+                              "left open above it, so it was left in place and a new block was added.\n")
+        written = self.fake.issues[5]["body"]
+        self.assertTrue(written.startswith(body))
+        self.assertEqual(written.count("<!-- blast-radius:"), 2)
+
+    def test_a_hidden_block_says_would_be_added_without_apply(self):
+        self.issue(5, self.hidden_body())
+        code, _, err = self.run_block()
+        self.assertEqual(code, 0)
+        self.assertEqual(err, "The existing Blast radius block in #5 is hidden under an HTML comment "
+                              "left open above it, so it was left in place and a new block "
+                              "would be added.\n")
+        self.assertEqual(self.fake.mutations(), [])
+
+    def test_a_block_that_is_both_hand_edited_and_hidden_gets_the_not_well_formed_note(self):
+        self.issue(5, "Plan\n<!-- note\n\n" + OLD_BLOCK.replace("- Overlaps: none", "hand") + "\n")
+        _, _, err = self.run_block()
+        self.assertEqual(err, "The existing Blast radius block in #5 has lines the command did not "
+                              "write, so it was left in place and a new block would be added.\n")
+
+    def outsider(self, **kwargs):
+        self.issue(5, "Plan", **{"author": "stranger", "author_association": "NONE", **kwargs})
+
+    def test_apply_on_an_issue_from_outside_the_project_exits_1_and_writes_nothing(self):
+        for name, kwargs in (("none", {}), ("contributor", dict(author_association="CONTRIBUTOR")),
+                             ("maintainer label", dict(labels=["Epic", "Story", "Planning"])),
+                             ("first timer", dict(author_association="FIRST_TIME_CONTRIBUTOR"))):
+            with self.subTest(name):
+                self.outsider(**kwargs)
+                code, out, err = self.run_block("--apply")
+                self.assertEqual(code, 1)
+                self.assertEqual(out, "")
+                self.assertEqual(err, "Error: #5 was opened by someone outside the project, so its "
+                                      "body was not changed. File a typed issue owned by the project "
+                                      "that links to #5, and write the block there.\n")
+                self.assertEqual(self.fake.mutations(), [])
+
+    def test_without_apply_an_outsiders_issue_gets_the_block_and_a_note_and_exit_0(self):
+        self.outsider(labels=["Epic"])
+        code, out, err = self.run_block()
+        self.assertEqual(code, 0)
+        self.assertTrue(out.startswith("## Blast radius\n"))
+        self.assertEqual(err, "#5 was opened by someone outside the project, so --apply would not "
+                              "change it.\n")
+        self.assertEqual(self.fake.mutations(), [])
+
+    def test_a_dry_run_on_an_outsiders_issue_leaves_out_the_would_be_added_note(self):
+        for body in (self.hidden_body(), self.hand_edited_body()):
+            with self.subTest(body=body):
+                self.issue(5, body, author="stranger", author_association="NONE")
+                code, out, err = self.run_block()
+                self.assertEqual(code, 0)
+                self.assertTrue(out.startswith("## Blast radius\n"))
+                self.assertEqual(err, "#5 was opened by someone outside the project, so --apply "
+                                      "would not change it.\n")
+
+    def test_a_bot_or_an_insider_may_be_written_whatever_the_labels(self):
+        for author, association in (("github-actions[bot]", "NONE"), ("some-app[bot]", "NONE"),
+                                    ("pat", "OWNER"), ("pat", "MEMBER"), ("pat", "COLLABORATOR")):
+            with self.subTest(author=author, association=association):
+                self.issue(5, "Plan", author=author, author_association=association)
+                code, out, err = self.run_block("--apply")
+                self.assertEqual((code, err), (0, ""))
+                self.assertIn("## Blast radius", self.fake.issues[5]["body"])
+
+    def test_a_body_that_changed_after_it_was_read_is_not_overwritten(self):
+        self.issue(5, "Plan")
+        reads = []
+
+        def edit_in_the_meantime(args):
+            if args[:1] == ("api",) and args[-1].endswith("/issues/5"):
+                reads.append(args)
+                if len(reads) == 2:  # the read just before writing
+                    self.fake.issues[5]["body"] = "Plan, edited by someone else"
+
+        self.fake.before_call = edit_in_the_meantime
+        code, out, err = self.run_block("--apply")
+        self.assertEqual(code, 2)
+        self.assertEqual(out, "")
+        self.assertEqual(err, "Error: #5 changed after it was read, so nothing was written. "
+                              "Run the command again.\n")
+        self.assertEqual(self.edits(), [])
+        self.assertEqual(self.fake.issues[5]["body"], "Plan, edited by someone else")
+
+    def test_the_body_is_read_again_just_before_writing_and_an_unchanged_body_is_written(self):
+        self.issue(5, "Plan")
+        self.run_block("--apply")
+        reads = [call for call in self.fake.calls
+                 if call[:1] == ("api",) and call[-1].endswith("/issues/5")]
+        self.assertEqual(len(reads), 2)
+        self.assertEqual(len(self.edits()), 1)
+
+    def test_a_failed_write_exits_2_with_the_cause_and_prints_nothing_on_stdout(self):
+        self.issue(5, "Plan")
+        self.fake.fail_on = lambda args: args[:2] == ("issue", "edit")
+        code, out, err = self.run_block("--apply")
+        self.assertEqual(code, 2)
+        self.assertEqual(out, "")
+        self.assertEqual(err, "Error: Could not write the Blast radius block to #5: "
+                              "simulated failure\n")
+
+    def test_with_apply_the_block_is_printed_after_the_write_succeeded(self):
+        self.issue(5, "Plan")
+        edits_when_printed = []
+        real_print = print
+
+        def printing(*args, **kwargs):
+            if kwargs.get("file") is None:
+                edits_when_printed.append(len(self.edits()))
+            real_print(*args, **kwargs)
+
+        with patch("builtins.print", printing):
+            code, out, _ = self.run_block("--apply")
+        self.assertEqual(code, 0)
+        self.assertTrue(edits_when_printed and all(count == 1 for count in edits_when_printed))
+        self.assertTrue(out.startswith("## Blast radius\n"))
+        self.assertIn("Wrote the Blast radius block to #5.", out)
 
     def test_a_well_formed_block_or_none_prints_no_note(self):
         for body in ("Plan", f"Plan\n\n{OLD_BLOCK}\n"):
@@ -1577,7 +1756,7 @@ class IssueBlockTest(unittest.TestCase):
         self.fake.fail_on = lambda args: args[:2] == ("issue", "edit")
         code, _, err = self.run_block("--apply")
         self.assertEqual(code, 2)
-        self.assertTrue(err.startswith("Error: could not write the body of #5"))
+        self.assertTrue(err.startswith("Error: Could not write the Blast radius block to #5: "))
 
     def test_a_range_wider_than_forty_lines_is_cited_as_the_whole_file_with_a_note(self):
         self.issue(5, "Plan")

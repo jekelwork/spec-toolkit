@@ -78,6 +78,9 @@ class FakeGitHub:
         self.branches = []
         self.calls = []
         self.fail_on = None
+        # When set, called with the arguments of every call before it is answered, so a test can
+        # change the state between two reads (an edit made by someone else in the meantime).
+        self.before_call = None
         # When set, every call fails like a `gh` that is not logged in.
         self.unauthenticated = False
         # Branches linked to an issue (GraphQL `linkedBranches`): issue number -> branch names.
@@ -188,6 +191,8 @@ class FakeGitHub:
     # -- gh entry point ------------------------------------------------------------
     def __call__(self, *args, check=True):
         self.calls.append(tuple(args))
+        if self.before_call:
+            self.before_call(args)
         if self.unauthenticated:
             return self._result(1, stderr="gh: To get started with GitHub CLI, please run: "
                                           "gh auth login", check=check, args=args)

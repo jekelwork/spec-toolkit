@@ -7,7 +7,13 @@ AGENTS.md is prose that agents follow, so the two rules must not be dropped or r
   when unsure;
 - the escalation rule: work with an irreversible failure in reach, or a shared-contract change,
   gets a full plan and a review by an agent on the `critical-review` profile before its branch
-  starts.
+  starts, with the review's result posted on the issue saying only that the review ran, its
+  verdict and the findings that do not bear on security;
+- what the agent does on `issue-block` exit 1 and exit 2 (part of the filing rule);
+- the repository-wide rule that findings that bear on security stay out of issues and pull requests
+  until their fix is merged on `main` and go to the user, in `AGENTS.md`, `docs/review-and-approvals.md`,
+  the pull-request mode of `agent-definitions/code-reviewer.md`, the `code-review-and-quality` skill
+  and `agent-definitions/security-auditor.md`.
 
 Each phrase is guarded: `test_every_phrase_is_guarded` removes it and expects the check to fail.
 """
@@ -21,7 +27,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import blast_radius  # noqa: E402
-from skill_text_helpers import doc_anchors, remove_phrase, squash  # noqa: E402
+from skill_text_helpers import doc_anchors, remove_phrase, section_of, squash  # noqa: E402
 
 AGENTS = ROOT / "AGENTS.md"
 README_ANCHOR = "scripts/README.md#issue-block"
@@ -44,6 +50,11 @@ RULES = {
         "not from the type prefix",
         "when unsure whether a failure is in reach, add it with `--in-reach`",
         "when unsure whether a shared contract changes, add `--contract-change`",
+        "If the command exits 1 saying the issue was opened by someone outside the project, file a "
+        "typed issue owned by the project that links to that issue, and write the block there; for "
+        "any other exit 1, fix the command or the cause the message names",
+        "If it exits 2 (the body changed, or reading the issue or the open items, or writing the "
+        "issue, failed), run the command again once; if it fails again, show the error to the user",
         README_ANCHOR,
     ),
     "escalation": (
@@ -56,14 +67,93 @@ RULES = {
         "noticed or undone",
         "a review by an agent on the `critical-review` profile (`code-reviewer` or `security-auditor`)",
         "before its branch starts",
-        "and the review's result is posted as a comment on the issue, leaving out unfixed security "
-        "findings, which go to the user "
-        "(see [Keeping Track Across Sessions](#keeping-track-across-sessions))",
+        "and the review's result is posted as a comment on the issue that says only that the review "
+        "ran, its verdict and the findings that do not bear on security",
+        "findings that bear on security go to the user; see "
+        "[Keeping Track Across Sessions](#keeping-track-across-sessions))",
         "For a shared-contract change, first suggest a roadmap entry (see the **Roadmap.** rule in "
         "[Non-Negotiable Guidance](#non-negotiable-guidance))",
         "if the user keeps the typed issue, it gets the `## Plan` section",
     ),
 }
+
+EXCEPTION = (
+    "The one exception: when the maintainer rejects a security finding that the constitution's "
+    "Merge Gates require fixed, the pull request records only that a security finding was rejected "
+    "and that the maintainer holds the reason, without its details"
+)
+SECURITY_LEAD = "Keep findings that bear on security out of issues and pull requests."
+TRACK = "Keeping Track Across Sessions"
+
+# (name, file, pattern of the heading whose section holds the phrases, phrases)
+SECURITY_GUARDS = (
+    ("agents-md", "AGENTS.md", r"^Keeping Track Across Sessions$", (
+        f"**{SECURITY_LEAD}**",
+        "Findings that bear on security, from `code-reviewer` or `security-auditor`, stay out of "
+        "issues and pull requests",
+        "(bodies, comments and review comments, including the \"Open decisions\" comment and the "
+        "bootstrap pull request's list of dropped and FYI findings)",
+        "until their fix is merged on `main`; they go to the user, who decides where to keep them",
+        "Work on a security problem that is not public gets no public typed issue and no `## Plan` "
+        "section: stop and ask the user",
+        EXCEPTION,
+        "Findings that bear on security never go there; see the rule below",
+    )),
+    ("docs-delegated", "docs/review-and-approvals.md", r"^Delegated review fixes$", (
+        "A finding that bears on security goes only to the user, and stays out of issues and pull "
+        "requests until its fix is merged on `main`",
+        "A security finding that the constitution's Merge Gates require fixed and the maintainer "
+        "rejects is recorded in the pull request only as rejected, "
+        "with the reason held by the maintainer (see the exception in "
+        "\"Keeping Track Across Sessions\" in `AGENTS.md`)",
+    )),
+    ("docs-open-decisions", "docs/review-and-approvals.md", r"Open decisions", (
+        "Findings that bear on security never go in the comment or the PR body, and stay out of "
+        "every issue and pull request until their fix is merged on `main`",
+    )),
+    ("docs-bootstrap-except", "docs/review-and-approvals.md", r"^Bootstrap review exception$", (
+        "No other finding is handed to the user to decide (a finding that bears on security goes to "
+        "the user): dropped and FYI findings",
+    )),
+    ("agents-relay", "AGENTS.md", r"^Agents$", (
+        "A finding that bears on security is never listed in the pull request body; see "
+        "[Keeping Track Across Sessions](#keeping-track-across-sessions)",
+    )),
+    ("agents-pr", "AGENTS.md", r"^When Creating a Pull Request$", (
+        "a finding that bears on security is not listed in the pull request body; see "
+        "[Keeping Track Across Sessions](#keeping-track-across-sessions)",
+    )),
+    ("code-reviewer-description", "agent-definitions/code-reviewer.md",
+     re.compile(r"^description:.*$", re.M), (
+        "(findings that bear on security go only to the caller)",
+    )),
+    ("sub-agents-table", "docs/sub-agents.md",
+     re.compile(r"^\| \[`code-reviewer`\].*$", re.M), (
+        "(findings that bear on security go only to the caller)",
+    )),
+    ("docs-bootstrap", "docs/review-and-approvals.md", r"^Bootstrap review exception$", (
+        "A finding that bears on security is never listed in the review notes or the pull request "
+        "body: it goes only to the user",
+    )),
+    ("code-reviewer", "agent-definitions/code-reviewer.md", r"^PR Mode$", (
+        "Hold back findings that bear on security: do not post them as line comments or in the "
+        "review summary body",
+        "report them only to the caller, in the closing summary, until their fix is merged on `main`",
+        "Also list findings held back because they bear on security, in the same one-line format, "
+        "marked as held back",
+    )),
+    ("review-skill", ".agents/skills/code-review-and-quality/SKILL.md",
+     r"^Step 4: Categorize Findings$", (
+        "**Findings that bear on security.**",
+        "hold back findings that bear on security and report them only to the caller",
+        "until their fix is merged on `main`",
+    )),
+    ("security-auditor", "agent-definitions/security-auditor.md", r"^Rules$", (
+        "Report findings only to the caller. Never post a finding to an issue, a pull request or a "
+        "comment",
+        "until its fix is merged on `main`",
+    )),
+)
 
 
 def section(text):
@@ -92,6 +182,21 @@ def check_rules(text):
     return errors
 
 
+def security_errors(name, text):
+    for guard, path, pattern, phrases in SECURITY_GUARDS:
+        if guard != name:
+            continue
+        if isinstance(pattern, re.Pattern):  # a compiled pattern anchors to one line
+            found = pattern.search(text)
+            body = found.group(0) if found else None
+        else:  # a string anchors to the section under the matching heading
+            body = section_of(text, pattern)
+        if body is None:
+            return [f"{path} has no section or line matching {pattern!r}"]
+        flat = squash(body)
+        return [f"{path} lacks {p!r}" for p in phrases if squash(p) not in flat]
+
+
 class BlastRadiusRulesTest(unittest.TestCase):
     def setUp(self):
         self.text = AGENTS.read_text(encoding="utf-8")
@@ -112,6 +217,37 @@ class BlastRadiusRulesTest(unittest.TestCase):
                 with self.subTest(rule=name, phrase=phrase):
                     broken = remove_phrase(self.text, phrase)
                     self.assertTrue(check_rules(broken), phrase)
+
+    def test_the_security_rule_is_in_every_file(self):
+        for name, path, _, _ in SECURITY_GUARDS:
+            with self.subTest(name=name):
+                text = (ROOT / path).read_text(encoding="utf-8")
+                self.assertEqual([], security_errors(name, text))
+
+    def test_every_security_phrase_is_guarded(self):
+        for name, path, _, phrases in SECURITY_GUARDS:
+            text = (ROOT / path).read_text(encoding="utf-8")
+            for phrase in phrases:
+                with self.subTest(file=name, phrase=phrase):
+                    self.assertTrue(security_errors(name, remove_phrase(text, phrase)), phrase)
+
+    def test_unfixed_security_findings_wording_is_gone(self):
+        # the old wording ("unfixed security findings") is replaced by "findings that bear on security"
+        files = {path for _, path, _, _ in SECURITY_GUARDS}
+        files.add("agent-definitions/code-reviewer.md")
+        for path in sorted(files):
+            text = (ROOT / path).read_text(encoding="utf-8")
+            with self.subTest(path=path):
+                self.assertNotIn("unfixed security finding", squash(text).lower())
+
+    def test_the_security_rule_comes_after_the_open_decisions_rule(self):
+        body = section_of(self.text, r"^Keeping Track Across Sessions$")
+        self.assertLess(body.index("Open decisions"), body.index(SECURITY_LEAD))
+
+    def test_the_anchor_the_security_wording_cites_exists(self):
+        self.assertIn("keeping-track-across-sessions", doc_anchors(self.text))
+        docs = (ROOT / "docs" / "review-and-approvals.md").read_text(encoding="utf-8")
+        self.assertIn(f'"{TRACK}" in `AGENTS.md`', docs)
 
     def test_the_escalation_rule_does_not_ask_for_a_full_plan(self):
         # chores may skip the full Spec Kit flow, so the rule asks for a plan, not a full one

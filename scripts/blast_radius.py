@@ -598,22 +598,42 @@ def fenced_lines(lines):
 
 def fence_state(lines):
     """`fenced_lines` and the fence marker still open after the last line (None when closed)."""
-    flags, marker = [], None
+    flags, _, marker, _ = scan(lines)
+    return flags, marker
+
+
+COMMENT_OPEN = re.compile(r" {0,3}<!--")
+
+
+def scan(lines):
+    """`(fenced, hidden, marker, comment)` for the lines: whether each line is part of a fenced code
+    block, whether an HTML comment was open when each line began, the fence marker still open after
+    the last line (None when closed), and whether a comment is still open there. Only a line
+    outside code fences that starts, after up to three spaces, with `<!--` opens a comment, which
+    stays open until a line containing `-->` (the opening line included, so a provenance line
+    opens and closes on its own line). While a comment is open, fence lines do not count, and a
+    `<!--` in the middle of a line or in a code span opens nothing."""
+    flags, hidden, marker, comment = [], [], None, False
     for line in lines:
         fenced = False
+        hidden.append(comment)
         # A lone carriage return is a line break too (CommonMark), so each part is a line.
         for text in line.rstrip("\r").split("\r"):
-            if marker is None:
+            if comment:
+                comment = "-->" not in text
+            elif marker is None:
                 opened = FENCE_OPEN.fullmatch(text)
                 if opened and not (opened.group(1)[0] == "`" and "`" in opened.group(2)):
                     marker = opened.group(1)
-                fenced = fenced or marker is not None
+                    fenced = True
+                elif COMMENT_OPEN.match(text):
+                    comment = "-->" not in text
             else:
                 fenced = True
                 if re.fullmatch(rf" {{0,3}}{re.escape(marker[0])}{{{len(marker)},}}[ \t]*", text):
                     marker = None
         flags.append(fenced)
-    return flags, marker
+    return flags, hidden, marker, comment
 
 
 ISSUE_BLOCK_OPENINGS = (
@@ -647,25 +667,29 @@ def well_formed(lines, bounds, openings=ISSUE_BLOCK_OPENINGS):
                for line in lines[first + 1:last])
 
 
+NOT_WELL_FORMED = "not well formed"
+HIDDEN = "hidden"
+
+
 def classify_block(lines):
-    """`(bounds, well_formed)`: the heading and provenance line that bound the block (None when
-    there is no such pair) and whether the region between them is one the script may replace.
-    A block under an HTML comment that is still open at its heading is hidden on GitHub, so it is
-    not replaceable either: a visible new block is added, and the next run replaces that one.
-    Both `replace_block` and the note of `issue_block` read this, so they cannot disagree."""
+    """`(bounds, reason)`: the heading and provenance line that bound the block (None when there
+    is no such pair) and why the region between them is left in place: `None` when the script may
+    replace it, `NOT_WELL_FORMED` when it has lines the script did not write, or `HIDDEN` when it
+    is well formed but an HTML comment is still open at its heading, so GitHub hides it (a visible
+    new block is added, and the next run replaces that one). A block that is both is
+    `NOT_WELL_FORMED`. Both `replace_block` and the note of `issue_block` read this, so they
+    cannot disagree."""
     bounds = block_bounds(lines)
-    replaceable = (bool(bounds) and well_formed(lines, bounds)
-                   and not comment_is_open(lines[:bounds[0]]))
-    return bounds, replaceable
+    if not bounds:
+        return None, None
+    if not well_formed(lines, bounds):
+        return bounds, NOT_WELL_FORMED
+    return bounds, HIDDEN if scan(lines)[1][bounds[0]] else None
 
 
 def comment_is_open(lines):
-    """Whether the lines end inside an HTML comment: the last `<!--` outside code fences comes
-    after the last `-->` outside code fences. A `<!--` in indented code or a code span counts as
-    open too, which only adds one harmless visible `-->`."""
-    fenced = fenced_lines(lines)
-    text = "\n".join(line for line, inside in zip(lines, fenced) if not inside)
-    return text.rfind("<!--") > text.rfind("-->")
+    """Whether the lines end inside an HTML comment (`scan`)."""
+    return scan(lines)[3]
 
 
 def replace_block(body, block):
@@ -678,8 +702,8 @@ def replace_block(body, block):
     not well formed (`fence_state`, `well_formed`) and so is never replaced.
     """
     lines = body.split("\n")
-    bounds, replaceable = classify_block(lines)
-    if replaceable:
+    bounds, reason = classify_block(lines)
+    if bounds and reason is None:
         first, last = bounds
         carriage_return = "\r" if lines[last].endswith("\r") else ""  # the line end is not the block's
         return "\n".join(lines[:first] + [block + carriage_return] + lines[last + 1:])
@@ -689,7 +713,7 @@ def replace_block(body, block):
     if marker:  # the body ends inside a code fence: close it, so the block is not part of it
         body += ("" if body.endswith("\n") else "\n") + marker + "\n"
     if comment_is_open(body.split("\n")):  # likewise an open HTML comment, which would hide it
-        # a blank line first, so a `<!--` in the middle of a paragraph is not an inline comment
+        # the closing form of research R8: a blank line, then `-->` on its own line
         body += ("" if body.endswith("\n") else "\n") + "\n-->\n"
     blank_line = re.search(r"\n\r?\n\Z", body)
     separator = "" if blank_line else "\n" if body.endswith("\n") else "\n\n"
@@ -774,8 +798,13 @@ def parse_files(entries, tracked):
     return list(citations)  # only exact duplicates are dropped, as when an issue body is read
 
 
+class OpenIssue(NamedTuple):
+    body: str
+    insider: bool  # opened by a bot or a repository insider; labels do not count (research R4)
+
+
 def read_open_issue(api, number):
-    """The body of open issue `number`. A missing, closed or pull request number is a usage error;
+    """The `OpenIssue` `number`. A missing, closed or pull request number is a usage error;
     anything that cannot be read is a `ReadError`."""
     result = gh("api", f"{api}/issues/{number}", check=False)
     if result.returncode != 0:
@@ -791,7 +820,10 @@ def read_open_issue(api, number):
         raise UsageError(f"#{number} is a pull request, not an issue")
     if state != "open":
         raise UsageError(f"#{number} is not open")
-    return body if isinstance(body, str) else ""
+    login = (issue.get("user") or {}).get("login") or ""
+    insider = (login.endswith("[bot]")
+               or issue.get("author_association") in roadmap_issues.TRUSTED_ASSOCIATIONS)
+    return OpenIssue(body if isinstance(body, str) else "", insider)
 
 
 def write_issue_body(number, body):
@@ -804,7 +836,8 @@ def write_issue_body(number, body):
     finally:
         Path(handle.name).unlink(missing_ok=True)
     if result.returncode != 0:
-        raise WriteError(f"could not write the body of #{number}: {result.stderr.strip()}")
+        raise WriteError(f"Could not write the Blast radius block to #{number}: "
+                         f"{result.stderr.strip()}")
 
 
 def issue_block(args, root, api):
@@ -818,25 +851,43 @@ def issue_block(args, root, api):
     build_report(item_id, files, [], 0, config, args.route, args.in_reach, args.contract_change)
     api = api or repository_api()
     items, counts = read_items(api, root, tracked)
-    body = read_open_issue(api, item_id[1:])  # last, so the read-modify-write window is short
+    issue = read_open_issue(api, item_id[1:])  # last, so the read-modify-write window is short
+    body = issue.body
+    if args.apply and not issue.insider:
+        raise UsageError(f"{item_id} was opened by someone outside the project, so its body was "
+                         f"not changed. File a typed issue owned by the project that links to "
+                         f"{item_id}, and write the block there.")
     report = build_report(item_id, files, items, counts.skipped_untrusted, config, args.route,
                           args.in_reach, args.contract_change)
     block = render_block(report)
-    print(block)
-    bounds, replaceable = classify_block(body.split("\n"))
-    left_in_place = bool(bounds) and not replaceable
+    reason = classify_block(body.split("\n"))[1]
 
-    def note(outcome):
-        if left_in_place:
+    def notes(outcome):
+        if reason == NOT_WELL_FORMED:
             print(f"The existing Blast radius block in {item_id} has lines the command did not "
                   f"write, so it was left in place and a new block {outcome}.", file=sys.stderr)
+        elif reason == HIDDEN:
+            print(f"The existing Blast radius block in {item_id} is hidden under an HTML comment "
+                  f"left open above it, so it was left in place and a new block {outcome}.",
+                  file=sys.stderr)
 
     if args.apply:
+        # Read again just before writing, so an edit made since the first read is not lost; only
+        # the moment between this read and the write is left open.
+        if read_open_issue(api, item_id[1:]).body != body:
+            raise WriteError(f"{item_id} changed after it was read, so nothing was written. "
+                             "Run the command again.")
         write_issue_body(item_id[1:], replace_block(body, block))
-        note("was added")  # only after the write succeeded
+        print(block)  # only after the write succeeded
+        notes("was added")
         print(f"Wrote the Blast radius block to {item_id}.")
     else:
-        note("would be added")
+        print(block)
+        if issue.insider:
+            notes("would be added")
+        else:  # --apply would write nothing, so no note about what it would add
+            print(f"{item_id} was opened by someone outside the project, so --apply would not "
+                  "change it.", file=sys.stderr)
 
 
 def report_lines(items, counts, item_id):

@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import re
+import subprocess
 import sys
 import tomllib
 
@@ -245,6 +246,8 @@ def validate_blast_radius(section):
         if (not isinstance(outcome, str) or not outcome.strip()
                 or any(display_text.is_input_forbidden(char) for char in outcome)):
             raise ValueError(f"{where}.outcome must be a non-empty single line")
+        if re.search(r"[<>@]", outcome):
+            raise ValueError(f'{where}.outcome: "{outcome}" must not contain <, > or @')
         paths = failure["paths"]
         if (not isinstance(paths, list) or not paths
                 or not all(isinstance(path, str) and path.strip() for path in paths)):
@@ -254,6 +257,12 @@ def validate_blast_radius(section):
                 f'{where}.paths must be relative patterns without ".." or control characters'
             )
         for path in paths:
+            if (path != path.strip() or "\\" in path or path.endswith("/")
+                    or any(part in ("", ".") for part in path.split("/"))):
+                raise ValueError(
+                    f'{where}.paths: "{path}" must not have an empty or "." segment, a trailing '
+                    '"/", a backslash, or leading or trailing whitespace'
+                )
             try:
                 path_globs.compile_pattern(path)
             except path_globs.GlobError as error:
@@ -291,6 +300,30 @@ def profile_names(root=ROOT):
         raise AgentsFileError(f"{AGENTS_FILE} is not valid: {error}") from None
     except OSError as error:
         raise AgentsFileError(f"cannot read {AGENTS_FILE}: {error.strerror or error}") from None
+
+
+def unmatched_path_warnings(context, root=ROOT):
+    """`Warning:` lines for the `irreversible_failures` path patterns that match no tracked file.
+    Nothing when there is no such list, or when the tracked files cannot be listed (not a Git
+    checkout, `git` missing): the warning is advice and never fails validation."""
+    failures = context.get("blast_radius", {}).get("irreversible_failures", [])
+    if not failures:
+        return []
+    try:
+        listing = subprocess.run(["git", "ls-files"], cwd=root, capture_output=True, text=True,
+                                 stdin=subprocess.DEVNULL, check=False)
+    except OSError:
+        return []
+    if listing.returncode != 0:
+        return []
+    tracked = listing.stdout.splitlines()
+    return [
+        f'Warning: blast_radius.irreversible_failures[{index}].paths: "{pattern}" '
+        "matches no tracked file."
+        for index, failure in enumerate(failures)
+        for pattern in failure["paths"]
+        if not any(path_globs.matches(pattern, path) for path in tracked)
+    ]
 
 
 def check_route_profiles(context, root=ROOT):
@@ -401,6 +434,8 @@ def main():
     except ValueError as error:
         print(f"Invalid project context TOML {args.config}: {error}", file=sys.stderr)
         return 1
+    for line in unmatched_path_warnings(context, args.root):
+        print(line, file=sys.stderr)
     print(json.dumps(context))
     return 0
 
