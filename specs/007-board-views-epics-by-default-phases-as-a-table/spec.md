@@ -19,6 +19,7 @@ The maintainer was away and delegated these decisions; the agent chose the simpl
 - Q: In what order are the Epic cards shown within each Status column? → A: By the board's `Roadmap order` field, ascending, so Epics follow the roadmap. The Phases table is grouped by parent Epic and not sorted (Phase issues have no `Roadmap order`). (Agent decision, per the maintainer's delegation.)
 - Q: What exact form does a Phase title take? → A: `<ID> · Phase <N>: <Phase name>`, with a middle dot between the ID and `Phase`, as in the roadmap example; the provisional Phase 1 keeps its ` — <Epic name>` suffix. (Agent decision, per the maintainer's delegation.)
 - Q: Where are the views reported, and what happens when a view call fails? → A: With the existing board settings, so nothing new is added to the status output: a missing view is one more change in the `bootstrap.py github` preview and apply, and makes the existing GitHub settings step of `check` a to-do until the apply runs; `check --json` gets no new field. "`Epics` is not the first tab" is a note, never a change and never blocking: `bootstrap.py github` prints it when `Epics` exists and is not first, and after an apply that created `Epics` behind the adopter's own views; `start` prints it after `Done: github_settings: …`, and the guide passes it on once. The views are applied last, after every other setting, so a failed view call never stops the labels, board fields or ruleset; it fails like any other setting, with the manual steps in `docs/bootstrap.md`. (Agent decision, per the maintainer's delegation.)
+- Q: Does the guide pass on only the drag note, or every note `start` prints after `Done: github_settings: …`? → A: Every such note: the drag note and the note that a view was created without a built-in field (research D7), each once, never blocking. (Agent decision, per the maintainer's delegation; analyze finding I1.)
 
 ## User Scenarios & Testing *(mandatory)*
 
@@ -61,16 +62,17 @@ An adopter finishes bootstrap and opens the project board. The first tab, which 
 
 ### User Story 3 - The guide and the status output know about the views (Priority: P3)
 
-An adopter bootstraps through the `bootstrap-guide` skill, or a tool reads `bootstrap.py check --json`. Missing views count as GitHub settings that still differ, so the guide's existing "apply the GitHub settings" step sets them up with everything else. When `Epics` is not the first tab, the guide passes on the note once: drag it to the first tab.
+An adopter bootstraps through the `bootstrap-guide` skill, or a tool reads `bootstrap.py check --json`. Missing views count as GitHub settings that still differ, so the guide's existing "apply the GitHub settings" step sets them up with everything else. The guide passes on, once, each note `start` prints after the GitHub settings are applied: drag `Epics` to the first tab, or add a field a view was created without.
 
-**Why this priority**: Most adopters bootstrap through the guide; the note only helps if the guide passes it on. The machine-readable output is a shared contract and must not break existing callers.
+**Why this priority**: Most adopters bootstrap through the guide; the notes only help if the guide passes them on. The machine-readable output is a shared contract and must not break existing callers.
 
-**Independent Test**: Run `check --json` for a board with the views set up and with a view missing, and compare each result with the documented fields. Walk the guide on a scratch board where `Epics` is not the first tab.
+**Independent Test**: Run `check --json` for a board with the views set up and with a view missing, and compare each result with the documented fields. Walk the guide on a scratch board where the apply creates `Epics` behind the adopter's own views.
 
 **Acceptance Scenarios**:
 
 1. **Given** a board with a toolkit view missing, **When** a caller reads `check --json`, **Then** the existing GitHub settings step is a to-do that counts the view among its changes, and no field is added or changes meaning.
 2. **Given** the apply created `Epics` behind the adopter's own views, **When** the guide shows the GitHub settings result, **Then** it passes on the note to drag `Epics` to the first tab once, and the bootstrap is not blocked.
+3. **Given** the apply created a view without a built-in field the board did not return, **When** the guide shows the GitHub settings result, **Then** it passes on that note once, and the bootstrap is not blocked.
 
 ---
 
@@ -108,10 +110,10 @@ An adopter bootstraps through the `bootstrap-guide` skill, or a tool reads `boot
 - **FR-007**: `bootstrap.py github` MUST plan, and with `--apply` set up, two views on the board: `Epics` (board layout, filtered to Epic issues, Status columns, cards sorted by `Roadmap order`, showing sub-issue progress) and `Phases` (table layout, filtered to Phase issues, grouped by parent Epic, showing Status and linked pull request).
 - **FR-008**: GitHub's default view is a view named `View 1` with table layout and no filter, sort or grouping. When the board has it and every other view is named `Epics` or `Phases`, the apply MUST create the missing toolkit views first and then delete it, so `Epics` is the first tab. Otherwise the apply MUST create only the missing views without changing any existing view (FR-010 covers the note when `Epics` is not first).
 - **FR-009**: Bootstrap MUST recognise its views by name only (`Epics`, `Phases`, ignoring case, as for labels): an existing view with that name counts as present whatever its settings, is never changed, and is never duplicated. A missing toolkit view is a change on every run until it exists. Apart from FR-008's default view, bootstrap MUST NOT rename, reconfigure or delete any view.
-- **FR-010**: `bootstrap.py github` without `--apply`, `github --check` and `bootstrap.py check` MUST report a missing toolkit view as a change, like any other board setting, without changing anything. When `Epics` exists but is not the first tab, `bootstrap.py github` MUST print a note to drag it there, and after an apply that created `Epics` behind other views it MUST print the note once after `Applied N change(s).`; `start` MUST print it after `Done: github_settings: …`. The note is never a change and never makes `--check` fail.
+- **FR-010**: `bootstrap.py github` without `--apply`, `github --check` and `bootstrap.py check` MUST report a missing toolkit view as a change, like any other board setting, without changing anything. When `Epics` exists but is not the first tab, `bootstrap.py github` MUST print a note to drag it there, and after an apply that created `Epics` behind other views it MUST print the note once after `Applied N change(s).`; `start` MUST print it after `Done: github_settings: …`. When the apply creates a view without a built-in field the board did not return, `bootstrap.py github` MUST print one note naming the view and the field after `Applied N change(s).`, and `start` MUST print it after `Done: github_settings: …`. Notes are never changes and never make `--check` fail.
 - **FR-011**: The apply MUST make the view changes after every other setting, so a refused view call cannot stop the labels, board fields, ruleset or fork approval. A refused call fails like any other setting, naming the views, and `docs/bootstrap.md` MUST give the manual steps to create them.
 - **FR-012**: `check --json` MUST NOT gain a field or change a field's meaning for this feature; the views are part of the existing GitHub settings step.
-- **FR-013**: The `bootstrap-guide` skill MUST pass on the "drag `Epics` to the first tab" note once when the `start` output shows it after `Done: github_settings: …`, and MUST NOT block on it.
+- **FR-013**: The `bootstrap-guide` skill MUST pass on, once, each note the `start` output shows after `Done: github_settings: …` (the "drag `Epics` to the first tab" note and the note that a view was created without a built-in field), and MUST NOT block on them.
 - **FR-014**: `docs/bootstrap.md` MUST describe the two views, what the apply does and the manual fallback, and the text this feature makes false (the manual "configure two Project views" instruction in `scripts/README.md`, and the lists of what the board settings cover) MUST be updated.
 
 **Both Phases**
