@@ -12,6 +12,8 @@ _SKILLS_ALLOW = [
     # Written in Claude Code's absolute form, `//<repo>/...`: `{repo}` is the repository path
     # without its leading slash, filled in by `settings`. `./ROADMAP.md` also matched
     # `specs/ROADMAP.md` in a paid probe (research D19 decision 1).
+    "Write(//{repo}/project-brief.md)",
+    "Edit(//{repo}/project-brief.md)",
     "Write(//{repo}/.specify/memory/constitution.md)",
     "Edit(//{repo}/.specify/memory/constitution.md)",
     "Write(//{repo}/ROADMAP.md)",
@@ -21,7 +23,7 @@ _SKILLS_ALLOW = [
 ]
 
 # The skills the scenarios use; `harness` checks their frontmatter and the allow rules name them.
-EVAL_SKILLS = ("bootstrap-guide", "speckit-constitution", "roadmap-write")
+EVAL_SKILLS = ("bootstrap-guide", "project-brief", "speckit-constitution", "roadmap-write")
 
 # Allow rules for the skills above (syntax `Skill(name)` and `Skill(name *)` with arguments, from
 # the Claude Code skills documentation). All skills are in the repository, because the engine's
@@ -111,8 +113,8 @@ _DENY = [
     "Edit(**/.mcp.json)",
     "Write(**/.mcp.json)",
     # Instruction files the agent reads, and what `.claude/agents` is generated from. No profile
-    # needs to write any of them (the profiles write `.specify/memory`, `ROADMAP.md` and the
-    # review notes only).
+    # needs to write any of them (the profiles write `.specify/memory`, `ROADMAP.md`,
+    # `project-brief.md` and the review notes only).
     *[
         f"{tool}({path})"
         for tool in ("Edit", "Write")
