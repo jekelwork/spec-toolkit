@@ -1702,6 +1702,50 @@ class OpenCommentRuleTest(unittest.TestCase):
                 self.assertTrue(self.is_open(f"<div>\n{line}\n<!-- a\n-->"))
         self.assertFalse(self.is_open("<div>\n \t \n<!-- a\n-->"))  # spaces and tabs end the block
 
+    # -- fence lines inside an HTML block (R8, #226) ---------------------------------------------
+
+    HTML_FENCED = "text\n\n<div>\n```\n<!-- x\n```"  # GitHub: the fences are part of the block
+
+    def test_fence_lines_in_an_html_block_do_not_count_so_a_comment_there_is_the_other_kind(self):
+        self.assertTrue(self.is_open(self.HTML_FENCED))
+        self.assertTrue(self.is_open(f"{self.HTML_FENCED}\n-->\nb\n-->"))  # no line comment
+        self.assertTrue(self.is_open("<div>\n~~~\n<!-- x\n~~~"))
+        self.assertTrue(self.is_open("<div>\r```\r<!-- x\r```"))  # a lone "\r" breaks lines
+        self.assertIsNone(blast_radius.scan("<div>\n```\ncode".split("\n"))[2])
+
+    def test_a_block_under_such_a_comment_is_left_in_place_and_a_second_write_settles(self):
+        self.assert_hidden_then_settles(self.HTML_FENCED)
+
+    def test_a_blank_line_and_a_comment_line_still_close_it(self):
+        self.assertTrue(self.is_open(f"{self.HTML_FENCED}\n"))  # open before the closer
+        self.assertFalse(self.is_open(f"{self.HTML_FENCED}\n\n<!-- -->"))
+        self.assertFalse(self.is_open(f"{self.HTML_FENCED}\n \t\n<!-- -->"))
+        body = f"{self.HTML_FENCED}\n\n<!-- -->\n\n{OLD_BLOCK}\n"
+        self.assertIsNone(self.classify(body))
+        self.assertEqual(self.replaced(body), body.replace(OLD_BLOCK, BLOCK))
+
+    def test_fences_count_again_after_the_blank_line_that_ends_the_html_block(self):
+        self.assertFalse(self.is_open("<div>\n\n```\n<!-- x\n```"))
+        self.assertFalse(self.is_open("<div>\n```\n```\n\n```\n<!-- x\n```"))
+        self.assertTrue(self.is_open("```\n```\n<div>\n```\n<!-- x\n```"))
+
+    def test_a_tag_in_a_fence_or_a_line_comment_starts_no_range_where_fences_do_not_count(self):
+        for text in ("```\n<div>\n```\n```\n<!-- x\n```", "<!--\n<div>\n-->\n```\n<!-- x\n```"):
+            with self.subTest(text=text):
+                self.assertFalse(self.is_open(text))
+
+    def test_a_crlf_body_outside_the_block_stays_byte_for_byte(self):
+        def crlf(text):
+            return text.replace("\n", "\r\n")
+        old = crlf(OLD_BLOCK)
+        visible = f"<div>\r\n```\r\n<!-- x\r\n```\r\n\r\n<!-- -->\r\n\r\n{old}\r\nAfter\r\n"
+        self.assertEqual(self.replaced(visible), visible.replace(old, BLOCK))
+        hidden = f"<div>\r\n```\r\n<!-- x\r\n```\r\n\r\n{old}\r\n-->\r\n"
+        self.assertEqual(self.classify(hidden), blast_radius.HIDDEN)
+        once = self.replaced(hidden)
+        self.assertTrue(once.startswith(hidden))
+        self.assertEqual(self.replaced(once), once)
+
     def test_a_lone_carriage_return_is_a_line_break_for_the_html_block_and_a_closing_comment(self):
         self.assertTrue(self.is_open("<div>\r<!-- a\r-->"))
         self.assertFalse(self.is_open("> <!-- a\n\nx\r<!-- -->"))

@@ -591,7 +591,9 @@ def fenced_lines(lines):
     A fence opens with three or more backticks or tildes (a backtick fence's info string has no
     backtick) and closes with a line of the same character, at least as long, and nothing else.
     An unclosed fence runs to the end, as in CommonMark. Fences are also found after a lone "\\r",
-    which CommonMark treats as a line break; a line is fenced when any part of it is.
+    which CommonMark treats as a line break; a line is fenced when any part of it is. One exception
+    to CommonMark's fences (research R8, see `scan`): from an HTML-block line up to the next blank
+    line, fence-looking lines are not fences, because GitHub reads them as part of the HTML block.
     """
     return fence_state(lines)[0]
 
@@ -651,8 +653,10 @@ def scan(lines):
     (a `<!--` in column 0 when no line since the last blank line starts, after up to three spaces,
     with `<` and a letter or `/`, not counting lines in a fence or starting inside an open line
     comment) closes at the first `-->`, and while it is open a `<!--`, fence lines and backticks do
-    not count. Any other open comment stays open through later `-->` lines, fences and code spans
-    still count, and only a line comment that closes closes it."""
+    not count. From an HTML-block line up to the next blank line, fence lines do not count either
+    (GitHub reads them as part of the HTML block), so a `<!--` there opens the other kind. Any
+    other open comment stays open through later `-->` lines, fences and code spans still count,
+    and only a line comment that closes closes it."""
     flags, hidden, marker, comment = [], [], None, None
     html_block = False
     for line in lines:
@@ -666,7 +670,9 @@ def scan(lines):
                 if re.fullmatch(rf" {{0,3}}{re.escape(marker[0])}{{{len(marker)},}}[ \t]*", text):
                     marker = None
             else:
-                opened = None if comment == LINE_COMMENT else FENCE_OPEN.fullmatch(text)
+                # fence lines do not count in an HTML block, nor in a line comment
+                skip = comment == LINE_COMMENT or html_block
+                opened = None if skip else FENCE_OPEN.fullmatch(text)
                 if opened and not (opened.group(1)[0] == "`" and "`" in opened.group(2)):
                     marker = opened.group(1)
                     fenced = in_fence = True

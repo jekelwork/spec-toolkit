@@ -327,15 +327,18 @@ python3 scripts/blast_radius.py issue-block NUMBER [--route ROUTE] --files PATH[
   - The comment rule (research R8): the text is read line by line, left to right, with one comment
     state. Outside code fences and code spans, a `<!--` with no `-->` later on its line opens a
     comment, so the block's own provenance line and a mid-line `<!-- a -->` open nothing. A `<!--`
-    in column 0 (when no line since the last blank line is an HTML block line such as `<div>`; a tag
-    inside a fence or inside an open line comment does not count) closes at the first `-->`, and
-    while it is open it ignores fences, backticks and other `<!--`. Any other (indented, after `>`
-    or a list marker, after an HTML block line) stays open through later `-->` lines, and fences and
-    code spans still count. It closes only at a line comment outside fences and code spans, once
-    that comment's `-->` comes, such as a provenance line or a `<!-- -->` line; a `<!--` after an
-    HTML-block line (since the last blank line) does not close it. This errs toward one needless
-    extra block (a stray `<!--` in plain text counts as open). The `plan.md` Files-line lookup uses
-    the same fence rule.
+    in column 0 (when no line since the last blank line is an HTML-block line such as `<div>`; a
+    tag inside a fence or inside an open line comment does not count) closes at the first `-->`,
+    and while it is open it ignores fences, backticks and other `<!--`. Any other (indented, after
+    `>` or a list marker, after an HTML-block line) stays open through later `-->` lines, and fences
+    and code spans still count. From an HTML-block line up to the next blank line, fence lines do
+    not count (GitHub reads them as part of the HTML block), so a `<!--` there opens this kind too.
+    It closes only at a line comment outside fences and code spans, once that comment's `-->`
+    comes, such as a provenance line or a `<!-- -->` line; a `<!--` after an HTML-block line (since
+    the last blank line) does not close it. This errs toward one needless extra block (a stray
+    `<!--` in plain text counts as open). The rule does not model every HTML block GitHub
+    recognises, so in a body that mixes HTML blocks with code it may read a line differently and a
+    block can stay hidden after a write. The `plan.md` Files-line lookup uses the same fence rule.
 - An issue opened by someone who is not a bot, owner, member or collaborator is never written,
   whatever labels it carries (`--apply` exits `1`, writes nothing and prints nothing on stdout).
   Without `--apply` the block is printed, and the only note on stderr says `--apply` would not
