@@ -45,10 +45,11 @@ python3 scripts/blast_radius.py issue-block NUMBER [--route ROUTE] --files PATH[
   (without `--apply`: `... so a new block would be added.`). The exit code stays 0. The same holds
   for `plan-section`, with "section" for "block" and `FEATURE_DIR/plan.md` for `#NUMBER`.
 - A well-formed block under an HTML comment opened above it and still open at its heading (research
-  R8) is left in place the same way, and stderr says `The existing Blast radius block in #NUMBER
-  is hidden under an HTML comment left open above it, so it was left in place and a new block was
-  added.` (without `--apply`: `... so a new block would be added.`). The exit code stays 0. The
-  same holds for `plan-section`, as above.
+  R8 sets which `<!--` opens a comment and what closes it) is left in place the same way, and
+  stderr says `The existing Blast radius block in #NUMBER may be hidden under an HTML comment left
+  open above it, so it was left in place and a new block was added.` (without `--apply`:
+  `... so a new block would be added.`). The exit code stays 0. The same holds for
+  `plan-section`, as above.
 - With `--apply`, an issue whose author is not a bot or a repository insider (owner, member or
   collaborator), whatever labels it carries (research R4), is not written: the command exits 1 and
   says `#NUMBER was opened by someone outside the project, so its body was not changed. File a
