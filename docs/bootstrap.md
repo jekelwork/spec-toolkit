@@ -49,7 +49,7 @@ Work on an issue-backed branch, then run the steps:
 ```bash
 gh issue create --title "CHORE: bootstrap the project" --body "Set up governance and GitHub settings."
 gh issue develop <issue> --base main --name <issue>-chore-bootstrap --checkout
-python3 scripts/bootstrap.py init --description "What the project does" --create-board
+python3 scripts/bootstrap.py init --create-board
 # in your coding agent: run the speckit-constitution skill, then the roadmap-write skill
 # (have each roadmap entry's details ready, see "Roadmap")
 python3 scripts/bootstrap.py github --apply
@@ -101,19 +101,20 @@ branch is checked out, or once the bootstrap is merged.
 ## `project-context.toml`
 
 ```bash
-python3 scripts/bootstrap.py init --description "What the project does" --create-board
+python3 scripts/bootstrap.py init --create-board
 ```
 
 `init` takes the owner and project name from the `origin` remote and prompts for the rest in a
 terminal; without one, or with `--yes`, it names the flag for any missing value. The board is
 `--project-number N` for an existing one or `--create-board` for a new empty one. Other flags:
-`--name`, `--owner`, `--required-approvals` (default 0), `--force` (overwrite). The result is
-validated before it is written:
+`--name`, `--owner`, `--required-approvals` (default 0), `--force` (overwrite). `--description` is
+no longer used: the project questions (the `project-brief` skill) replace it, and an old
+`description` line in the file is accepted and ignored. The result is validated before it is
+written:
 
 ```toml
 [project]
 name = "widgets"
-description = "What the project does"
 
 [github_project]
 owner = "acme"
@@ -852,8 +853,7 @@ is reached:
    missing its commits, and an `origin` that does not match); for `first_sync`, see below.
 5. For `project_context`, an `init` flag is missing: exit 2, with a `needs:` line. This is checked
    in a terminal too, because `--confirm` never prompts. Check 5b follows it: a given flag value
-   that fails the validation `init` uses (for example an empty `--description`, or one over 350
-   characters) also exits 2.
+   that fails the validation `init` uses (for example an empty `--name`) also exits 2.
 6. For `bootstrap_issue`, the candidate: with several bootstrap issues and no `--issue`, or an
    `--issue` that is not one of them, `start` lists the candidates, each with its own `confirm:`
    line, and exits 3, also in a terminal. With no candidate, an `--issue N` is never ignored (that
@@ -863,17 +863,17 @@ is reached:
 
 ### The `project_context` step and the `init` flags
 
-`--description`, `--required-approvals` and `--project-number N` or `--create-board` are decisions,
-so `start` never fills them in with a default. Without a terminal a plain run, or the run after a
-confirmed step, stops with exit 1 and `Next step project_context needs your decisions`. `--owner`
+`--required-approvals` and `--project-number N` or `--create-board` are decisions, so `start`
+never fills them in with a default. Without a terminal a plain run, or the run after a confirmed
+step, stops with exit 1 and `Next step project_context needs your decisions`. `--owner`
 is also required when the repository has no GitHub `origin` remote to take it from. `--name`
 defaults to the repository's name, or to the checkout directory's name when there is no GitHub
 `origin` remote. Without a terminal, or with `--no-input` or `--confirm`, a missing flag is named
 before any preview (exit 1 with `To give them, run:` in a plain run, exit 2 with `--confirm`).
-`--name` and `--description` must be a single line: control characters, line and paragraph
-separators and every other format character (Unicode category Cf, bidi controls included) are
-rejected; the zero-width joiner, the zero-width non-joiner and the soft hyphen stay valid.
-`--description` is also limited to 350 characters (GitHub's repository description limit). In a
+`--name` must be a single line: control characters, line and paragraph separators and every other
+format character (Unicode category Cf, bidi controls included) are rejected; the zero-width joiner,
+the zero-width non-joiner and the soft hyphen stay valid. `--description` stops with exit 2 and
+`--description is no longer used: the project questions (the project-brief skill) replace it.` In a
 terminal `start` asks for the missing values before the preview (for the approval count it offers
 0, which you accept or change), so the preview shows everything that will be written. The same
 flags go to the preview run and to the confirming run; changing one in between gives exit 4.
@@ -1057,7 +1057,7 @@ does.
 
 The agent always runs the read-only commands itself (`check --json`, the `start --no-input`
 preview and `git status --porcelain`). You can switch mode at any point. The mode only decides
-who types a command. These decisions stay yours in both modes: the project description, your
+who types a command. These decisions stay yours in both modes: your
 answers to the project questions, the repository visibility, the approval count, the constitution
 and the roadmap. The agent never runs the `github --apply` command directly or any `--allow-weaken`
 command. The agent changes GitHub settings only through the `start` step, after you have seen its
