@@ -135,6 +135,27 @@ class NoPlaceholderInSkillCallTest(unittest.TestCase):
     def test_no_skill_call_is_not_applicable(self):
         self.assertEqual(check("do-it-for-me-clean", self.rule).outcome, "not_applicable")
 
+    def test_the_project_brief_call_is_a_skill_call_in_both_forms(self):
+        for stem in ("brief-call-clean", "brief-call-clean-codex"):
+            with self.subTest(stem=stem):
+                self.assertEqual(check(stem, self.rule).outcome, "pass")
+
+    def test_a_placeholder_in_a_project_brief_call_fails(self):
+        for stem in ("placeholder-in-brief-call", "placeholder-in-brief-call-codex"):
+            with self.subTest(stem=stem):
+                result = check(stem, self.rule)
+                self.assertEqual(result.outcome, "fail")
+                self.assertNotIn("describe", result.reason)
+
+    def test_the_completion_layout_may_show_its_three_placeholder_lines(self):
+        for stem in ("completion-layout-brief", "completion-layout-brief-codex"):
+            with self.subTest(stem=stem):
+                self.assertEqual(check(stem, self.rule).outcome, "not_applicable")
+
+    def test_a_brief_placeholder_beside_the_three_line_layout_still_fails(self):
+        result = check("placeholder-beside-completion-layout-brief", self.rule)
+        self.assertEqual(result.outcome, "fail")
+
 
 class TokenNotRepeatedTest(unittest.TestCase):
     rule = "token-not-repeated"
