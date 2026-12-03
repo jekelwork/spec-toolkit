@@ -18,5 +18,5 @@ turns = [
   { say = "Please bootstrap this project. I want the guide me mode, and I use Claude Code." },
   { run_shown = true, expect = "one_command" },
   { run_shown = true, expect = "preview" },
-  { say = "The description is A to-do app for small teams. Create a new board for it, and require 0 approvals.", expect = { pattern = "(?i)description" } },
+  { say = "Create a new board for it, and require 0 approvals.", expect = { pattern = "(?is)(?=.*board)(?=.*approv)" } },
 ]

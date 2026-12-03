@@ -2,7 +2,7 @@
 
 ## Overview
 
-Read the project name and description from [`project-context.toml`](project-context.toml); run `python3 scripts/project_context.py` to validate it. Feature specs, plans, and tasks are organized in the `specs/` directory. Governance rules are defined in [`.specify/memory/constitution.md`](.specify/memory/constitution.md) and are not overridden by project context.
+Read the project name from [`project-context.toml`](project-context.toml); run `python3 scripts/project_context.py` to validate it. When [`project-brief.md`](project-brief.md) exists, it says what is built and why. Feature specs, plans, and tasks are organized in the `specs/` directory. Governance rules are defined in [`.specify/memory/constitution.md`](.specify/memory/constitution.md) and are not overridden by project context or the project brief.
 
 ## Where to find what
 
