@@ -476,8 +476,8 @@ value was pasted into a chat, delete that message from the chat history if your 
 Anyone with write access can read repository secrets from a workflow they push. To narrow this, store
 the credentials as secrets of a GitHub Environment that is restricted to the default branch, and name
 that environment in the jobs that use them. Note that `sync-project-status` also has a trigger for
-pushes to phase branches, so its job would need to run from the default branch only (or skip board
-updates on phase branches) before it can use such an environment.
+pushes to Phase and spec-plan branches, so its job would need to run from the default branch only
+(or skip board updates on those branches) before it can use such an environment.
 
 ### Local fallback
 
@@ -536,7 +536,7 @@ skip board updates and still sync issues (`sync-project-status` skips entirely).
 | ---------------------------------------------------- | ----------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
 | `sync-roadmap-issues` (Epics, Planning, Phase 1)     | Push to `main` changing the roadmap or specs; daily; manual             | A push applies once the first sync has run; before that, and on daily runs, it only previews. Manual runs preview unless **Apply changes** is checked. |
 | `sync-phase-issues` (Phase issues from `tasks.md`)     | A merged PR to `main`; daily; manual (optional `feature` input)         | A merged PR that changes `tasks.md` applies. Daily runs preview unless `PHASE_SYNC_AUTO_APPLY` is `true`. Manual runs need **Apply**. |
-| `sync-project-status` (board Status of Phase issues) | Phase branch and PR events; issue close, reopen or label; daily; manual | Always applies; changes the Status of existing Phase issues and takes retired Phases off the board; it creates and closes no issues.  |
+| `sync-project-status` (board Status of Phases and Epics) | Phase or spec-plan branch and PR events; issue close, reopen or label; daily; manual | Always applies; changes the Status of existing Phase issues and Epics and takes retired Phases off the board; it creates and closes no issues. |
 
 - **Retired Phases leave the board.** A Phase removed from `tasks.md` is closed as not planned and
   its card is taken off the Project (removed again by any later run if it is still there); the

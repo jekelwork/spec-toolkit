@@ -468,7 +468,7 @@ class RoadmapIssueSyncTest(unittest.TestCase):
         self.assertEqual("Epic", epic["labels"][0])
         self.assertCountEqual(["Planning"], spec_plan["labels"])
         self.assertEqual(["Story"], phase1["labels"])
-        self.assertEqual("Phase 1: Kickoff — Planned Feature", phase1["title"])
+        self.assertEqual("900 · Phase 1: Kickoff — Planned Feature", phase1["title"])
         self.assertIn(
             roadmap_issues.roadmap_phase_marker("900", "phase-1"), phase1["body"]
         )
@@ -483,6 +483,32 @@ class RoadmapIssueSyncTest(unittest.TestCase):
                                      if "900" in i["body"] or "specs/900" in i["body"]]))
         self.assertEqual({self.find(roadmap_issues.roadmap_marker("901"))["number"]},
                          self.fake.blockers[epic["number"]])
+
+    def test_provisional_phase_title_starts_with_the_roadmap_id(self):
+        entry = {"id": "007", "title": "Board views"}
+
+        self.assertEqual(
+            "007 \u00b7 Phase 1: Kickoff \u2014 Board views",
+            roadmap_issues.provisional_phase_title(entry),
+        )
+
+    def test_open_provisional_phase_1_with_old_title_is_retitled_on_one_dry_run_line(self):
+        self.run_sync("--id", "900", "--apply")
+        phase1 = self.phase1()
+        phase1["title"] = "Phase 1: Kickoff \u2014 Planned Feature"
+
+        result, output = self.run_sync("--id", "900")
+
+        self.assertEqual(0, result)
+        line = (
+            f"[dry-run] update #{phase1['number']} (provisional Phase 1): "
+            "title \u2192 900 \u00b7 Phase 1: Kickoff \u2014 Planned Feature"
+        )
+        self.assertEqual(1, output.count(line))
+        self.assertEqual("Phase 1: Kickoff \u2014 Planned Feature", phase1["title"])
+
+        self.run_sync("--id", "900", "--apply")
+        self.assertEqual("900 \u00b7 Phase 1: Kickoff \u2014 Planned Feature", phase1["title"])
 
     def test_provisional_phase_1_body_describes_when_the_blocker_is_removed(self):
         self.run_sync("--apply")
@@ -753,7 +779,7 @@ class RoadmapIssueSyncTest(unittest.TestCase):
 
         self.assertEqual(3, len(self.fake.issues))
         self.assertEqual(original_phase1["number"], self.phase1("900", "renamed-feature")["number"])
-        self.assertEqual("Phase 1: Kickoff — Renamed Feature", original_phase1["title"])
+        self.assertEqual("900 · Phase 1: Kickoff — Renamed Feature", original_phase1["title"])
         self.assertIn(
             roadmap_issues.roadmap_phase_marker("900", "phase-1"), original_phase1["body"]
         )
@@ -1116,7 +1142,7 @@ class RoadmapIssueSyncTest(unittest.TestCase):
         self.assertEqual(0, result)
         self.assertIn("[dry-run] create Feature: 900 Planned Feature", output)
         self.assertIn("spec-plan planning issue for 900 a sub-issue", output)
-        self.assertIn("create Phase 1: Kickoff — Planned Feature", output)
+        self.assertIn("create 900 · Phase 1: Kickoff — Planned Feature", output)
         self.assertIn("provisional Phase 1 for 900 a sub-issue of its epic", output)
         self.assertIn("provisional Phase 1 for 900 blocked by its spec-plan issue", output)
         self.assertNotIn("tasks planning", output)
@@ -1441,7 +1467,7 @@ class RoadmapIssueSyncTest(unittest.TestCase):
 
         self.run_sync("--id", "900", "--apply")
 
-        self.assertEqual("Phase 1: Kickoff — Planned Feature", phase1["title"])
+        self.assertEqual("900 · Phase 1: Kickoff — Planned Feature", phase1["title"])
         self.assertIn("speckit-tasks", phase1["body"])
 
     def test_project_phase_1_planned_status_is_not_overwritten(self):

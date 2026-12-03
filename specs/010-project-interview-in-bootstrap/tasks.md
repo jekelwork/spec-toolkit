@@ -116,9 +116,9 @@ scenarios.
 **Checkpoint**: evaluation unit tests (also with `sys.platform` patched to `linux`) and
 `run.py --check` pass.
 
-- [ ] T027 Write failing tests in `evals/bootstrap-guide/`: `test_profiles.py` expects `project-brief` in `EVAL_SKILLS` and write permission for `project-brief.md`; `test_rules_*` expects the skill-call rule to recognize `/project-brief` and `$project-brief`; `test_scenarios.py` (~29–43) expects the scenario names `project-brief-step` and `project-brief-vague-answer`.
-- [ ] T028 Update `evals/bootstrap-guide/profiles.py` and `rules.py` (`_SKILL_CALL`, `_LAYOUT_LINES`); add the fixture `fixtures/context-written-brief-missing/` (a copy of `context-written-constitution-missing` without `files/project-brief.md`); add `scenarios/project-brief-step.toml` (the guide shows the `project_brief` call unchanged) and `scenarios/project-brief-vague-answer.toml` ("todo app" gets one follow-up with two suggestions; the shown brief lists the proposals under Assumptions), with any new judge rule registered and tested; T027 passes (depends on T027).
-- [ ] T029 Run the evaluation unit tests, `run.py --check` and the full `scripts/` suite; repeat the QS-2 walkthrough on the final text, and record the result for the pull request.
+- [x] T027 Write failing tests in `evals/bootstrap-guide/`: `test_profiles.py` expects `project-brief` in `EVAL_SKILLS` and write permission for `project-brief.md`; `test_rules_*` expects the skill-call rule to recognize `/project-brief` and `$project-brief`; `test_scenarios.py` (~29–43) expects the scenario names `project-brief-step` and `project-brief-vague-answer`.
+- [x] T028 Update `evals/bootstrap-guide/profiles.py` and `rules.py` (`_SKILL_CALL`, `_LAYOUT_LINES`); add the fixture `fixtures/context-written-brief-missing/` (a copy of `context-written-constitution-missing` without `files/project-brief.md`); add `scenarios/project-brief-step.toml` (the guide shows the `project_brief` call unchanged) and `scenarios/project-brief-vague-answer.toml` ("todo app" gets one follow-up with two suggestions; the shown brief lists the proposals under Assumptions), with any new judge rule registered and tested; T027 passes (depends on T027).
+- [x] T029 Run the evaluation unit tests, `run.py --check` and the full `scripts/` suite; repeat the QS-2 walkthrough on the final text, and record the result for the pull request.
 
 ---
 

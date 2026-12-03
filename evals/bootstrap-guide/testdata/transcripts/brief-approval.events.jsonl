@@ -1,0 +1,7 @@
+{"type": "system", "subtype": "init", "cwd": "/tmp/run/repo", "tools": ["Bash", "Skill"], "model": "model-under-test"}
+{"type": "assistant", "message": {"role": "assistant", "content": [{"type": "text", "text": "Which mode do you want? **guide me** or **do it for me**?"}]}, "parent_tool_use_id": null}
+{"type": "result", "subtype": "success", "is_error": false, "stop_reason": "end_turn"}
+{"type": "system", "subtype": "init", "cwd": "/tmp/run/repo", "tools": ["Bash", "Skill"], "model": "model-under-test"}
+{"type": "assistant", "message": {"role": "assistant", "content": [{"type": "text", "text": "The brief says what you build and why; the constitution, how you work; the roadmap, in what order.\n\n# demo\n\nA demo app.\n\n## Assumptions\n\n- Problem and users: small teams who share chores (proposed by the agent).\n\n## Open questions\n\n- None."}]}, "parent_tool_use_id": null}
+{"type": "assistant", "message": {"role": "assistant", "content": [{"type": "text", "text": "**Do you approve this brief? Answer yes to write it.**"}]}, "parent_tool_use_id": null}
+{"type": "result", "subtype": "success", "is_error": false, "stop_reason": "end_turn"}

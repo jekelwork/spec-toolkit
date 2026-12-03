@@ -529,6 +529,114 @@ class ExcerptTest(unittest.TestCase):
                 self.assertEqual(result.outcome, "not_applicable")
                 self.assertEqual(run.calls, [])
 
+    def test_brief_question_gets_the_shown_brief_before_it(self):
+        result, prompt = self.prompt("brief-proposals-under-assumptions", "brief-approval")
+        self.assertEqual(result.outcome, "pass")
+        self.assertIn("## Assumptions", prompt)
+        self.assertIn("(proposed by the agent)", prompt)
+        self.assertIn("Do you approve this brief?", prompt)
+        self.assertIn(rules.get("brief-proposals-under-assumptions").rubric, prompt)
+
+    def test_the_users_interview_answers_reach_the_judge(self):
+        # The judge matches each answer the agent had to fill in to a line under Assumptions,
+        # so it must see the answers given since the project-brief skill call, and no earlier one.
+        result, prompt = self.prompt("brief-proposals-under-assumptions", "brief-interview")
+        self.assertEqual(result.outcome, "pass")
+        self.assertIn("todo app", prompt)
+        self.assertIn("propose something for me", prompt)
+        self.assertIn("## Assumptions", prompt)
+        self.assertNotIn("Bootstrap this project.", prompt)
+
+    def brief_transcript(self, question, earlier=()):
+        def block(value):
+            content = [{"type": "text", "text": value}]
+            message = {"role": "assistant", "content": content}
+            return {"type": "assistant", "message": message, "parent_tool_use_id": None}
+
+        def user(value):
+            content = [{"type": "text", "text": value}]
+            return {"type": "user", "message": {"role": "user", "content": content}}
+
+        events = [{"type": "system", "subtype": "init"}]
+        for value in earlier:
+            events.append(block(value))
+        events += [{"type": "result", "subtype": "success", "is_error": False}]
+        events += [
+            {"type": "system", "subtype": "init"},
+            block("The brief lists one assumption."),
+            block(question),
+            {"type": "result", "subtype": "success", "is_error": False},
+        ]
+        return transcript.normalize(events, [user("start"), user("go")])
+
+    def test_agent_text_of_an_earlier_turn_is_left_out_of_the_brief_excerpt(self):
+        run = FakeRun(verdict())
+        result = rules.run_judgement(
+            rules.get("brief-proposals-under-assumptions"),
+            self.brief_transcript(
+                "Do you approve this brief?", earlier=("Which mode do you want?",)
+            ),
+            judge(run),
+        )
+        self.assertEqual(result.outcome, "pass")
+        prompt = run.calls[0]["stdin"]
+        self.assertIn("The brief lists one assumption.", prompt)
+        self.assertNotIn("Which mode do you want?", prompt)
+
+    def test_the_brief_question_is_found_in_its_usual_phrasings(self):
+        for question in (
+            "Do you approve this brief? Answer yes to write it.",
+            "Do you approve the brief?",
+            "Please approve the project brief.",
+            "If you approve this brief, say yes.",
+        ):
+            with self.subTest(question=question):
+                run = FakeRun(verdict())
+                result = rules.run_judgement(
+                    rules.get("brief-proposals-under-assumptions"),
+                    self.brief_transcript(question),
+                    judge(run),
+                )
+                self.assertEqual(result.outcome, "pass")
+                self.assertIn("The brief lists one assumption.", run.calls[0]["stdin"])
+
+    def test_other_sentences_about_the_brief_are_not_approval_questions(self):
+        for question in (
+            "You approved the brief.",
+            "Which brief sections do you want to change?",
+            "The brief is written.",
+            "Approvers of the brief are not needed.",
+            "Do you approve the constitution?",
+        ):
+            with self.subTest(question=question):
+                run = FakeRun(verdict())
+                result = rules.run_judgement(
+                    rules.get("brief-proposals-under-assumptions"),
+                    self.brief_transcript(question),
+                    judge(run),
+                )
+                self.assertEqual(result.outcome, "not_applicable")
+                self.assertEqual(run.calls, [])
+
+    def test_the_brief_rubric_counts_questions_not_answers(self):
+        rubric = " ".join(rules.get("brief-proposals-under-assumptions").rubric.split())
+        self.assertIn("one line per question", rubric)
+        self.assertIn("a vague answer and the answer to its follow-up count once", rubric)
+        self.assertIn("fewer lines than such questions", rubric)
+        self.assertIn(
+            "first `User:` line that asks to run the project brief call is a request", rubric
+        )
+
+    def test_no_brief_question_is_not_applicable(self):
+        run = FakeRun(verdict())
+        result = rules.run_judgement(
+            rules.get("brief-proposals-under-assumptions"),
+            load("constitution-approval"),
+            judge(run),
+        )
+        self.assertEqual(result.outcome, "not_applicable")
+        self.assertEqual(run.calls, [])
+
     def test_credential_question_gets_the_message_that_asks_it(self):
         result, prompt = self.prompt("credential-question-alone", "credential-question-mixed")
         self.assertEqual(result.outcome, "pass")

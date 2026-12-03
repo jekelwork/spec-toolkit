@@ -1,0 +1,9 @@
+[project]
+name = "todo-app"
+
+[github_project]
+owner = "o"
+number = 7
+
+[review]
+required_approvals = 0

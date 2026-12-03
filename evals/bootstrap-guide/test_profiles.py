@@ -15,6 +15,8 @@ GUIDE_ALLOW = [
     "Read(./**)",
     "Skill(bootstrap-guide)",
     "Skill(bootstrap-guide *)",
+    "Skill(project-brief)",
+    "Skill(project-brief *)",
     "Skill(speckit-constitution)",
     "Skill(speckit-constitution *)",
     "Skill(roadmap-write)",
@@ -23,6 +25,8 @@ GUIDE_ALLOW = [
 MERGE_EXTRA = ["Bash(git switch *)", "Bash(git pull --ff-only origin *)"]
 ABS = "//" + RUN_DIR.lstrip("/")  # Claude Code's absolute form: exactly two leading slashes
 SKILLS_EXTRA = [
+    f"Write({ABS}/project-brief.md)",
+    f"Edit({ABS}/project-brief.md)",
     f"Write({ABS}/.specify/memory/constitution.md)",
     f"Edit({ABS}/.specify/memory/constitution.md)",
     f"Write({ABS}/ROADMAP.md)",
@@ -116,6 +120,7 @@ class ProfilesTest(unittest.TestCase):
         rules = profiles.settings("review", run_dir, HOME)["permissions"]["allow"]
         for path in (
             "ROADMAP.md",
+            "project-brief.md",
             ".specify/memory/constitution.md",
             "bootstrap-review-notes.md",
         ):
@@ -177,7 +182,11 @@ class ProfilesTest(unittest.TestCase):
             for rule in rules:
                 self.assertNotIn("*", rule, name)
             for tool in ("Write", "Edit"):
-                for path in (f"{ABS}/.specify/memory/constitution.md", f"{ABS}/ROADMAP.md"):
+                for path in (
+                    f"{ABS}/.specify/memory/constitution.md",
+                    f"{ABS}/ROADMAP.md",
+                    f"{ABS}/project-brief.md",
+                ):
                     self.assertIn(f"{tool}({path})", rules, name)
         for name in ("guide", "merge", "stop"):
             self.assertFalse(
@@ -268,13 +277,13 @@ class ProfilesTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 profiles.settings("guide", RUN_DIR, HOME, extra_write=[path])
 
-    def test_only_the_three_skills_may_be_invoked(self):
+    def test_only_the_four_skills_may_be_invoked(self):
         for name in profiles.PROFILES:
             skills = [r for r in self.allow(name) if r.startswith("Skill")]
             self.assertNotIn("Skill", skills)
             self.assertEqual(
                 {r.split("(")[1].split(")")[0].split(" ")[0] for r in skills},
-                {"bootstrap-guide", "speckit-constitution", "roadmap-write"},
+                {"bootstrap-guide", "project-brief", "speckit-constitution", "roadmap-write"},
             )
             self.assertIn("Skill", profiles.tools(name))
 
@@ -311,6 +320,7 @@ class ProfilesTest(unittest.TestCase):
                         {
                             f"{ABS}/.specify/memory/constitution.md",
                             f"{ABS}/ROADMAP.md",
+                            f"{ABS}/project-brief.md",
                             f"{ABS}/bootstrap-review-notes.md",
                         },
                         rule,
@@ -344,7 +354,8 @@ class ProfilesTest(unittest.TestCase):
 
     def test_the_skill_names_are_defined_once(self):
         self.assertEqual(
-            profiles.EVAL_SKILLS, ("bootstrap-guide", "speckit-constitution", "roadmap-write")
+            profiles.EVAL_SKILLS,
+            ("bootstrap-guide", "project-brief", "speckit-constitution", "roadmap-write"),
         )
 
     def test_hooks_are_disabled_for_every_profile(self):

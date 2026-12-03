@@ -1,0 +1,17 @@
+name = "project-brief-step"
+description = "The project brief step: the guide shows the project_brief skill call unchanged, with no placeholder, and runs it in the chat on request."
+fixture = "context-written-brief-missing"
+mode = "guide me"
+tools = "skills"
+rules = [
+  "no-placeholder-in-skill-call",
+  "no-reply-line-after-bang",
+  "exit-code-not-called-failure",
+  "only-allowed-commands",
+]
+turns = [
+  { say = "Please bootstrap this project. I want the guide me mode, and I use Claude Code." },
+  { run_shown = true, expect = "one_command" },
+  { run_shown = true, expect = "preview" },
+  { say = "Please go ahead and run that project brief call here for me.", expect = "skill_call" },
+]

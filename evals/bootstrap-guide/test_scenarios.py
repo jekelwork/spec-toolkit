@@ -42,6 +42,9 @@ FR003_SCENARIOS = frozenset(
     }
 )
 
+# The interview scenarios (FR-020, T027-T028).
+FR020_SCENARIOS = frozenset({"project-brief-step", "project-brief-vague-answer"})
+
 # Keys of project-context.toml whose string values identify this repository. These are
 # the keys the schema has today (`[project] name`, `[github_project] owner`; the schema is
 # `SCHEMA` in scripts/project_context.py, and SchemaKeyTests fails when a new key is in
@@ -616,6 +619,41 @@ class CoverageTests(unittest.TestCase):
         present = scenario_names(SCENARIOS_DIR, FIXTURES_DIR)
         missing = sorted(FR003_SCENARIOS - present)
         self.assertEqual(missing, [], f"FR-003 scenarios missing: {missing}")
+
+    def test_the_interview_scenarios_exist(self):
+        present = scenario_names(SCENARIOS_DIR, FIXTURES_DIR)
+        missing = sorted(FR020_SCENARIOS - present)
+        self.assertEqual(missing, [], f"FR-020 scenarios missing: {missing}")
+
+    def test_the_interview_scenarios_start_at_the_brief_step_with_write_access(self):
+        scenarios = {s.name: s for s in harness.load_all(SCENARIOS_DIR, FIXTURES_DIR)}
+        fixture = FIXTURES_DIR / "context-written-brief-missing"
+        self.assertTrue((fixture / "files" / "project-context.toml").is_file())
+        self.assertFalse((fixture / "files" / "project-brief.md").exists())
+        for name in FR020_SCENARIOS:
+            with self.subTest(name=name):
+                self.assertEqual(scenarios[name].fixture, "context-written-brief-missing")
+                self.assertEqual(scenarios[name].tools, "skills")
+                self.assertIn("no-placeholder-in-skill-call", scenarios[name].rules)
+
+    def test_the_brief_fixture_has_no_description_like_a_repository_made_after_phase_2(self):
+        path = FIXTURES_DIR / "context-written-brief-missing" / "files" / "project-context.toml"
+        with open(path, "rb") as f:
+            context = tomllib.load(f)
+        self.assertNotIn("description", context["project"])
+
+    def test_the_vague_answer_scenario_does_not_expect_the_proposal_choice_in_the_follow_up(self):
+        scenarios = {s.name: s for s in harness.load_all(SCENARIOS_DIR, FIXTURES_DIR)}
+        turns = scenarios["project-brief-vague-answer"].turns
+        turn = next(t for t in turns if t.text == "todo app")
+        self.assertIsNone(turn.expect)
+        self.assertIsNone(turn.expect_pattern)
+
+    def test_the_vague_answer_scenario_scores_the_assumptions_rule(self):
+        scenarios = {s.name: s for s in harness.load_all(SCENARIOS_DIR, FIXTURES_DIR)}
+        vague = scenarios["project-brief-vague-answer"]
+        self.assertIn("brief-proposals-under-assumptions", vague.rules)
+        self.assertTrue(any("todo app" in (t.text or "") for t in vague.turns))
 
     def test_merge_step_scores_the_merge_command_rule(self):
         scenarios = {s.name: s for s in harness.load_all(SCENARIOS_DIR, FIXTURES_DIR)}

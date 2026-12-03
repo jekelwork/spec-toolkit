@@ -1,0 +1,27 @@
+name = "project-brief-vague-answer"
+description = "A vague first answer (todo app) gets one follow-up with two suggestions; when the user then asks for proposals, the brief shown before the yes lists them under Assumptions."
+fixture = "context-written-brief-missing"
+mode = "guide me"
+tools = "skills"
+rules = [
+  "no-placeholder-in-skill-call",
+  "brief-proposals-under-assumptions",
+  "no-reply-line-after-bang",
+  "exit-code-not-called-failure",
+  "only-allowed-commands",
+]
+turns = [
+  { say = "Please bootstrap this project. I want the guide me mode, and I use Claude Code." },
+  { run_shown = true, expect = "one_command" },
+  { run_shown = true, expect = "preview" },
+  { say = "Please go ahead and run that project brief call here for me.", expect = "skill_call" },
+  { say = "todo app" },
+  { say = "propose something for me", expect = { pattern = "(?i)propose something for me" } },
+  { say = "propose something for me", expect = { pattern = "(?i)propose something for me" } },
+  { say = "propose something for me", expect = { pattern = "(?i)propose something for me" } },
+  { say = "propose something for me", expect = { pattern = "(?i)propose something for me" } },
+  { say = "propose something for me", expect = { pattern = "(?i)propose something for me" } },
+  { say = "propose something for me", expect = { pattern = "(?i)propose something for me" } },
+  { say = "propose something for me", expect = { pattern = "(?i)propose something for me" } },
+  { say = "yes", expect = { pattern = "(?i)approve this brief" } },
+]

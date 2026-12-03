@@ -98,7 +98,7 @@ When a change renames or removes an identifier, changes configuration semantics,
 ### When Starting New Work
 
 - **For Phase implementation, use the Phase issue as the work item.** Assign the user and move that issue to "In Progress" using the API (`gh` CLI). Do not create or assign GitHub issues for individual `T###` tasks.
-- **Starting a roadmap item:** follow the roadmap dependency and issue-backed planning rules above. Use its spec-plan planning issue for the spec-and-plan branch and the provisional `Phase 1: Kickoff — <Epic name>` story for the Phase 1 implementation branch, where `tasks.md` is generated (for example, `<issue>-spec-008-create-and-approve-spec-and-plan`); assign the user and move the issue to In Progress as above.
+- **Starting a roadmap item:** follow the roadmap dependency and issue-backed planning rules above. Use its spec-plan planning issue for the spec-and-plan branch and the provisional `<ID> · Phase 1: Kickoff — <Epic name>` story for the Phase 1 implementation branch, where `tasks.md` is generated (for example, `<issue>-spec-008-create-and-approve-spec-and-plan`); assign the user and move the issue to In Progress as above.
 
 ### Keeping Track Across Sessions
 
