@@ -712,3 +712,81 @@ progress; see [docs/roadmap-format.md](docs/roadmap-format.md) for the format.
   Spec Kit is assessing an opt-in "Living" extension (github/spec-kit#4944) while its catalog
   already lists `archive`, `openspec` and `schedule` extensions. Deferred until upstream settles or
   the repository has about ten merged features.
+
+### 017 — PR blast radius report [status: planned]
+
+- **Description:** On each pull request, CI works out a blast radius from the pull request's actual
+  diff and posts it on the pull request, so the human reviewer can decide how carefully to review.
+- **Outcome:** Every pull request gets one CI-written comment, updated in place on each push, giving
+  a danger level (low, normal or high), the irreversible failures from `[blast_radius]` that the
+  changed files touch, the review profile, and the overlaps with other open work. The level is
+  computed by CI from the diff with the base branch's code and configuration, so nothing in the pull
+  request can lower it. A change to the risk configuration (`[blast_radius]` in
+  `project-context.toml`), to the workflow, or to the scripts and rules that compute the level is
+  always high.
+- **Scope (in):** A CI workflow that reads the pull request's changed files and line ranges from the
+  diff through the API and runs only base-branch code and configuration. It builds the report with
+  003's pieces: the irreversible-failure list with its `paths` globs, routes and profiles, the
+  collision comparison and the report format. The rules that map a diff to a level are kept in one
+  place and tested: a failure in reach, or a change to the files that set the level, is high; a
+  file whose line ranges the API leaves out counts as a whole-file change. The comment is written
+  only by the workflow and updated in place. The workflow is safe on pull requests from forks: no
+  secrets, and no pull request code runs with write permissions. Documentation for adopters.
+- **Scope (out):** blocking a merge or a check on the level (the report informs the reviewer);
+  auto-merge (018); the agent-declared blocks of 003 (issue body, `plan.md`); a coding agent or
+  model in CI; platforms other than GitHub.
+- **Depends on:** 003
+- **Notes:** Decided by the maintainer on 2026-12-02 while working on 003 Phase 2 (#200, #217). The
+  declared-file overlap warnings of 003 depend on files agents name up front, which are often wrong;
+  the diff is what actually changes, so this report is the main use of 003's failure list and
+  profiles. 017 needs only 003 Phases 1 and 2 (the report core, the failure list and the block). 003
+  Phases 3 and 4 are paused for a trial period (see #200), so the 003 Epic may stay open and
+  `roadmap-dependency.check` would then ask the maintainer to acknowledge it before 017 starts. A
+  fork pull request's `pull_request` run gets a read-only token and cannot comment, so the choice is
+  between `pull_request_target` running only base-branch code, as `pr-conventions.yml` does, and a
+  `pull_request` run that only triggers a separate `workflow_run` workflow, which reads the diff
+  through the API, computes the report with base-branch code and posts it; nothing the
+  `pull_request` run saves is trusted. Principle V asks for maintainer approval before fork pull
+  requests' workflows run, and `pull_request_target` runs are not held by that setting; clarify
+  and `security-auditor` decide how the rule applies. Open questions for clarify: the exact level
+  rules (a size threshold, which routes count as normal); how low, normal and high map to 003's
+  routes and profiles; whether the level is also set as a label or a check status; whether the
+  comment lists overlaps with open pull requests as well as issues and features.
+
+### 018 — Auto-merge for low blast radius pull requests [status: deferred]
+
+- **Description:** Let a pull request whose CI blast radius level is low merge without a human
+  review, so people review only normal and high pull requests.
+- **Outcome:** A low-level pull request opened by a repository insider (GitHub author association
+  `OWNER`, `MEMBER` or `COLLABORATOR`), with every required check passed and a recorded
+  `code-reviewer` review of its exact head commit, merges on its own; a normal or high one, or one
+  from anyone else, still waits for the human merge or approvals the constitution requires. Any
+  change that principle V sends to `security-auditor` (permissions, tokens, secrets, workflow
+  triggers) is never low.
+- **Scope (in):** A constitution amendment (see Notes) proposed through the constitution process.
+  The merge rule reads 017's CI level, never a value the author sets. Ruleset or approval
+  exceptions for adopters whose `[review] required_approvals` is above 0. Excluding outside
+  contributors. An audit trail on each auto-merged pull request. A way to turn it off per
+  repository. Documentation for adopters.
+- **Scope (out):** auto-merging normal or high pull requests; letting an agent approve or merge
+  outside this rule; changing how the level is computed (017).
+- **Depends on:** 013, 017
+- **Notes:** Decided by the maintainer on 2026-12-02 (#217). Constitution impact: principle VII and
+  the merge gates make the maintainer the one who merges after the gates pass, and for an adopter
+  with `required_approvals` above 0 every pull request needs that many independent human approvals.
+  Auto-merge removes that human step for low-level pull requests, so the constitution must change
+  first (and, once a second maintainer joins, the amendment needs their written approval). This
+  repository requires 0 approvals today, so here the change is mainly who merges. CI cannot see
+  today whether `code-reviewer` ran on the exact head: the review runs on the maintainer's machine,
+  and a status the user sets is a record, not proof (013). Entry 013's Phase 2 review status, set by
+  006's bot, is the planned way to record that review on the exact head; it is still a record, not
+  proof, so clarify decides whether it is enough. That is why 013 is a prerequisite here; if a
+  stronger way to prove the review turns up first, it can replace that prerequisite. GitHub rulesets
+  cannot waive required approvals per pull request. A bypass actor skips every rule of the ruleset,
+  required checks included, so the auto-merge automation would have to check them itself. Letting
+  `github-actions` approve needs a repository setting, and installing an approving App means
+  trusting it with merges; either puts the `protection-weakened` failure in reach. A merge made with
+  `GITHUB_TOKEN` starts no other workflows (the roadmap sync on a push to `main`, or the Phase and
+  status syncs on the closed pull request), so the merge needs the bot identity of 006 or an App
+  token. 013 lists auto-merge as out of scope; this entry is where it lives. Deferred until 017 has
+  rated at least 30 pull requests and none rated low was later judged to need a careful review.
