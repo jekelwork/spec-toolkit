@@ -303,8 +303,22 @@ def roadmap_phase_marker(roadmap_id, phase_key):
     return f"<!-- speckit-roadmap-phase: {roadmap_id}#{phase_key} -->"
 
 
+PHASE_TITLE_ID_SEPARATOR = " · "
+
+
+def phase_title(roadmap_id, number, name):
+    """`<ID> · Phase <N>: <name>`, or `Phase <N>: <name>` without a roadmap ID."""
+    prefix = f"{roadmap_id}{PHASE_TITLE_ID_SEPARATOR}" if roadmap_id else ""
+    return f"{prefix}Phase {number}: {name}"
+
+
+def strip_phase_title_id(title):
+    """The title without a leading `<ID> · ` (the form `phase_title` builds)."""
+    return re.sub(rf"^\d{{3}}{re.escape(PHASE_TITLE_ID_SEPARATOR)}", "", title)
+
+
 def provisional_phase_title(entry):
-    return f"Phase 1: Kickoff — {entry['title']}"
+    return phase_title(entry["id"], 1, f"Kickoff — {entry['title']}")
 
 
 def provisional_phase_body(entry, feature_path):

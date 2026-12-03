@@ -135,6 +135,7 @@ def parse_feature(path):
     phase_by_key = {}
     tasks = []
     current_phase = None
+    roadmap_id = roadmap_issues.roadmap_id_for_path(Path(path).parent)
 
     for line in lines:
         title_match = re.match(r"# Tasks:\s*(.+)", line)
@@ -147,7 +148,7 @@ def parse_feature(path):
             current_phase = {
                 "key": f"phase-{int(number)}",
                 "number": int(number),
-                "title": f"Phase {int(number)}: {name.strip()}",
+                "title": roadmap_issues.phase_title(roadmap_id, int(number), name.strip()),
                 "summary": [],
             }
             phases.append(current_phase)
@@ -655,7 +656,8 @@ def update_issue_content(api, issue, label, title, body, apply, allow_closed=Fal
     if issue["title"] == title and (issue["body"] or "").strip() == body.strip():
         return False
     if not apply:
-        dry_run(f"update #{issue['number']} ({label})")
+        suffix = f": title → {title}" if issue["title"] != title else ""
+        dry_run(f"update #{issue['number']} ({label}){suffix}")
         return True
     gh(
         "api",
@@ -687,14 +689,14 @@ def update_existing_issues(
             updated += update_issue_content(
                 api,
                 issue,
-                phase["title"],
+                issue["title"],
                 phase_title(phase),
                 phase_body(feature_path, feature, phase),
                 apply,
                 allow_closed=(
                     issue.get("state") == "closed"
                     and issue.get("state_reason") == "completed"
-                    and issue.get("title", "").startswith("Phase 1: Kickoff")
+                    and "Phase 1: Kickoff" in issue.get("title", "")
                 ),
             )
     return updated

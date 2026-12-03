@@ -491,8 +491,48 @@ class ValidateSpecBranchCommandTest(unittest.TestCase):
         self.assertIn("Only Spec Kit branches", result.stderr)
 
 
-if __name__ == "__main__":
-    unittest.main()
+class PhaseTitleFormsTest(unittest.TestCase):
+    """Both Phase title forms match their branch (specs/007 contracts/phase-titles.md)."""
+
+    NEW_TITLE = "007 \u00b7 Phase 1: Kickoff \u2014 X"
+
+    def test_new_form_title_matches_its_phase_number(self):
+        self.assertTrue(pr_conventions.phase_title_matches_number(self.NEW_TITLE, 1))
+
+    def test_old_form_title_still_matches(self):
+        self.assertTrue(
+            pr_conventions.phase_title_matches_number("Phase 2: Board views", 2)
+        )
+
+    def test_the_roadmap_id_is_never_read_as_a_phase_number(self):
+        self.assertFalse(
+            pr_conventions.phase_title_matches_number(
+                "002 \u00b7 Phase 1: Kickoff \u2014 X", 2
+            )
+        )
+
+    def test_a_title_without_the_colon_does_not_match(self):
+        self.assertFalse(
+            pr_conventions.phase_title_matches_number("007 \u00b7 Phase 1 Kickoff", 1)
+        )
+
+    def test_githubs_suggested_branch_for_a_new_form_title_validates(self):
+        metadata = pr_conventions.parse_branch("212-007-phase-1-kickoff-x")
+
+        self.assertEqual("phase", metadata.branch_type)
+        self.assertEqual(1, metadata.phase_number)
+        pr_conventions.validate_issue(metadata, self.NEW_TITLE, "OPEN")
+
+    def test_branch_for_the_old_form_title_validates(self):
+        metadata = pr_conventions.parse_branch("212-phase-2-board-views")
+
+        pr_conventions.validate_issue(metadata, "Phase 2: Board views", "OPEN")
+
+    def test_branch_for_another_phase_is_rejected_for_the_new_form_title(self):
+        metadata = pr_conventions.parse_branch("212-phase-2-board-views")
+
+        with self.assertRaises(pr_conventions.ConventionError):
+            pr_conventions.validate_issue(metadata, self.NEW_TITLE, "OPEN")
 
 
 class PhaseReferenceTest(unittest.TestCase):
@@ -550,3 +590,7 @@ class PhaseReferenceTest(unittest.TestCase):
 
         self.assertIn("steps.branch.outputs.branch-type == 'phase'", text)
         self.assertIn("--phase", text)
+
+
+if __name__ == "__main__":
+    unittest.main()
