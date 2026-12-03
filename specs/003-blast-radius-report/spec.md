@@ -98,12 +98,17 @@
   starts a line closes on a line containing `-->`; any other one stays open until a comment that
   starts a line is closed. A comment still open where a new block goes is closed with a blank line
   and a `<!-- -->` line. The rule errs toward adding a block, never toward hiding one (#220;
-  research R8 defines which `<!--` starts a line).
+  research R8 defines which `<!--` starts a line; limited by the #226 answer below).
 - Q: The constitution's merge gates record the reason for a rejected review finding in the pull
   request; what does a pull request record for a security finding the maintainer rejects? → A:
   For a security finding the merge gates require fixed, only that a security finding was rejected
   and that the maintainer holds the reason, with no details; the constitution is not changed
   (#220).
+- Q: How far should the comment rule model HTML blocks that hold code fences or code spans? → A:
+  Only as far as research R8 states; a body that mixes HTML blocks with code may be read differently
+  from how GitHub shows it, and a block in such a body can stay hidden after a write. This limit is
+  documented and accepted to keep the rule simple, since the command writes only to bodies owned by
+  bots and repository insiders and agent-written bodies rarely hold HTML blocks (#226).
 
 ## User Scenarios & Testing *(mandatory)*
 
@@ -262,6 +267,8 @@ Blast radius section in the documented format, without any change to Spec Kit-ge
   on GitHub.
 - A stray `<!--` in plain text that GitHub shows as text: it still counts as an open comment, so
   writing again may add a needless new block; it never hides one.
+- A body that mixes HTML blocks with code: the command may read it differently from how GitHub
+  shows it, and a block can stay hidden after a write (research R8).
 - A body that ends inside an open code fence or HTML comment: the fence or comment is closed before
   the new block, so the new block is still visible and the text before it is unchanged.
 - The issue body is edited by someone else after the command read it: the body is read again just
@@ -321,10 +328,12 @@ Blast radius section in the documented format, without any change to Spec Kit-ge
   holds a line the command does not write, or that sits under an HTML comment opened above it and
   not closed before it (research R8), MUST be left in place, with a new block added and a note
   saying which of the two it is (the first, when both hold); the new block MUST be visible, so a
-  code fence or HTML comment still open where it goes is closed first. A `<!--` outside code fences
-  and code spans that is not closed later on its line opens a comment; one at the very start of a
-  line, outside an HTML block, closes at the next `-->`, any other one only when such a line comment
-  is closed, and the command closes one with a blank line and a `<!-- -->` line (research R8). The
+  code fence or HTML comment still open where it goes is closed first. In a body that mixes HTML
+  blocks with code, which research R8 does not fully model, a block under an open comment may not
+  be detected and can stay hidden after a write. A `<!--` outside code fences and
+  code spans that is not closed later on its line opens a comment; one at the very start of a line,
+  outside an HTML block, closes at the next `-->`, any other one only when such a line comment is
+  closed, and the command closes one with a blank line and a `<!-- -->` line (research R8). The
   command MUST write nothing, and exit 1, for an issue whose author is not a bot or a repository
   insider, whatever labels the issue carries (research R4), saying to file a typed issue owned by
   the project that links to it. It MUST read the body again just before writing and, when the body
