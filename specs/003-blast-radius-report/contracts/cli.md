@@ -8,8 +8,8 @@ Nothing is written unless `--apply` is given.
 | Code | Meaning |
 | --- | --- |
 | 0 | Report produced (with or without overlaps). Overlaps never change the exit code. |
-| 1 | Usage or configuration error (unknown route, bad `[blast_radius]` section, file not found). |
-| 2 | Open items could not be read (`gh` missing or not authenticated, network or API error). The message says what could not be read; the output never says "no overlap". |
+| 1 | Usage or configuration error (unknown route, bad `[blast_radius]` section, file not found), or `issue-block --apply` on an issue opened by someone outside the project. |
+| 2 | Open items could not be read (`gh` missing or not authenticated, network or API error), `issue-block --apply` found the body changed or could not write it, or `plan-section --apply` could not write `plan.md`. The message says what failed; the output never says "no overlap". |
 
 ## `collisions`
 
@@ -44,6 +44,23 @@ python3 scripts/blast_radius.py issue-block NUMBER [--route ROUTE] --files PATH[
   #NUMBER has lines the command did not write, so it was left in place and a new block was added.`
   (without `--apply`: `... so a new block would be added.`). The exit code stays 0. The same holds
   for `plan-section`, with "section" for "block" and `FEATURE_DIR/plan.md` for `#NUMBER`.
+- A well-formed block under an HTML comment opened above it and still open at its heading (research
+  R8) is left in place the same way, and stderr says `The existing Blast radius block in #NUMBER
+  is hidden under an HTML comment left open above it, so it was left in place and a new block was
+  added.` (without `--apply`: `... so a new block would be added.`). The exit code stays 0. The
+  same holds for `plan-section`, as above.
+- With `--apply`, an issue whose author is not a bot or a repository insider (owner, member or
+  collaborator), whatever labels it carries (research R4), is not written: the command exits 1 and
+  says `#NUMBER was opened by someone outside the project, so its body was not changed. File a
+  typed issue owned by the project that links to #NUMBER, and write the block there.` Without
+  `--apply` the block is printed, stderr says `#NUMBER was opened by someone outside the project,
+  so --apply would not change it.` and the exit code is 0.
+- With `--apply`, the body is read again just before writing (research R8). If it changed, nothing
+  is written, the command exits 2 and says `#NUMBER changed after it was read, so nothing was
+  written. Run the command again.` If the write fails, the command exits 2 and says `Could not
+  write the Blast radius block to #NUMBER: <cause>`.
+- With `--apply`, the block is printed only after the write succeeded; on exit 1 or 2 nothing is
+  printed on stdout.
 - `--in-reach` adds irreversible failures by `name`; path-matched failures are always included.
 
 ## `plan-section`
@@ -56,8 +73,10 @@ python3 scripts/blast_radius.py plan-section FEATURE_DIR [--route ROUTE] --files
 - Item ID is `FEATURE_DIR`. `--files` is required: the section lists only the files the plan
   expects to change, which the hook's skill passes (reading the whole plan would invent
   collisions, R6).
-- Prints the section; with `--apply`, writes it into `FEATURE_DIR/plan.md` before
-  `## Complexity Tracking`, or at the end, replacing an existing section.
+- Prints the section; with `--apply`, writes it into `FEATURE_DIR/plan.md` before a
+  `## Complexity Tracking` heading outside code fences and HTML comments, or at the end, replacing
+  an existing section. If the write fails, `plan.md` is left unchanged, the command exits 2 and says
+  `Could not write the Blast radius section to FEATURE_DIR/plan.md: <cause>`.
 
 ## `recheck`
 
