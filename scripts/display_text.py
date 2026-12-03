@@ -14,7 +14,7 @@ import unicodedata
 # characters (bidi controls, zero-width characters, byte order mark), line/paragraph separators
 # and lone surrogates (which cannot even be encoded for output).
 OUTPUT_UNSAFE_CATEGORIES = frozenset({"Cc", "Cf", "Zl", "Zp", "Cs"})
-# Refused in values the bootstrap writes (project.name, project.description): control characters,
+# Refused in values the bootstrap writes (project.name): control characters,
 # line and paragraph separators and every format character (bidi controls, zero-width characters,
 # byte order mark, tag characters), except ZWJ (U+200D, emoji sequences), ZWNJ (U+200C) and soft
 # hyphen (U+00AD), which stay valid.

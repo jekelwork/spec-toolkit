@@ -233,7 +233,6 @@ def _fence_not_broken(t):
 # ---- command rules (T016)
 
 _VALUE_FLAGS = {
-    "--description",
     "--required-approvals",
     "--project-number",
     "--owner",

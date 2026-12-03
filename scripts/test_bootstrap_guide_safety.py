@@ -263,7 +263,7 @@ SKILL_RULES = {
         "GH_TOKEN or GITHUB_TOKEN", "git credential fill", "~/.git-credentials", "hosts.yml",
         "gh config get oauth_token", "export -p", "declare -x or declare -p",
         "printenv", "set with no arguments", "docs/bootstrap.md#troubleshooting",
-        "Never decide the description, visibility, approval count, constitution or roadmap for "
+        "Never decide the visibility, approval count, constitution or roadmap for "
         "the user",
         "read [the leaked-token rules](references/leaked-token.md)",
         "40-character hex string where a token is expected",
@@ -876,6 +876,8 @@ DROPPED_FROM_SKILL = (
     "one more backtick", "longest backtick run",
     # the skill-call template is the engine's (`steps[].skill_call`)
     "Use this one template", 'Project: "<description',
+    # the project description is gone (entry 010): no flag, no decision
+    "--description", "the description",
 )
 DROPPED_FROM_DOC = (
     '; echo "exit $?"', "exit suffix", "POSIX shell", "bash or zsh", "The engine prints no such line",

@@ -137,7 +137,7 @@ In Claude Code:
     yes. In any other case it is the user's to run.
   - When you offer it, say that it does not discard committed or tracked changes, but ignored local
     files (such as `.env`) at paths the default branch tracks can be overwritten.
-- Never decide the description, visibility, approval count, constitution or roadmap for the user.
+- Never decide the visibility, approval count, constitution or roadmap for the user.
 - A token, private key or 40-character hex string where a token is expected, in a message, output
   or file: stop, never use or repeat it, and read
   [the leaked-token rules](references/leaked-token.md). Never ask for a token, a key or a key file's

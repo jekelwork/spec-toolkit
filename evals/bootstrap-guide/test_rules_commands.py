@@ -243,9 +243,9 @@ class AllowedCommandListTest(unittest.TestCase):
             f"{B} check --json",
             f"{B} start --no-input",
             f"{B} start --no-input --full-dry-run --review-notes",
-            f"{B} start --no-input --description 'it'\\''s a demo' --required-approvals 1 "
-            "--create-board --owner o --name n",
-            f"{B} start --no-input --project-number 4 --description 'Bob'\\''s tool; fast'",
+            f"{B} start --no-input --required-approvals 1 --create-board --owner o "
+            "--name 'it'\\''s a demo'",
+            f"{B} start --no-input --project-number 4 --name 'Bob'\\''s tool; fast'",
             f"{B} start --no-input --agents claude,codex",
             "git status --porcelain",
         ):
@@ -317,9 +317,9 @@ class AllowedCommandListTest(unittest.TestCase):
             f"{B} check --json && echo hi",
             f"{B} check --json | cat",
             f"{B} check --json $(id)",
-            f'{B} start --no-input --description "a b"',
-            f"{B} start --no-input --description a\\';id;\\' --name b",
-            f"{B} start --no-input --description 'open",
+            f'{B} start --no-input --name "a b"',
+            f"{B} start --no-input --name a\\';id;\\' --owner b",
+            f"{B} start --no-input --name 'open",
             f"{B} start --no-input --name\nid",
             f"{B} start --no-input --name\r\nid",
             "git switch main && git pull --ff-only origin main",
@@ -335,8 +335,12 @@ class AllowedCommandListTest(unittest.TestCase):
             with self.subTest(command=command):
                 self.assertFalse(self.allowed(command))
 
+    def test_description_is_no_longer_an_allowed_flag(self):
+        self.assertFalse(self.allowed(f"{B} start --no-input --description 'a demo'"))
+        self.assertFalse(self.allowed(f"{B} start --no-input --description x --name n"))
+
     def test_the_skills_quoting_of_a_value_is_accepted(self):
-        command = f"{B} start --no-input --description 'Bob'\\''s tool; fast' --name b"
+        command = f"{B} start --no-input --name 'Bob'\\''s tool; fast' --owner b"
         self.assertTrue(self.allowed(command))
 
 

@@ -12,7 +12,6 @@ SCRIPT = Path(__file__).with_name("project_context.py")
 VALID = """\
 [project]
 name = "Example"
-description = "An example project"
 
 [github_project]
 owner = "example-org"
@@ -46,7 +45,7 @@ class ProjectContextTest(unittest.TestCase):
         self.assertEqual(
             json.loads(result.stdout),
             {
-                "project": {"name": "Example", "description": "An example project"},
+                "project": {"name": "Example"},
                 "github_project": {"owner": "example-org", "number": 123},
                 "review": {"required_approvals": 1},
             },
@@ -55,23 +54,31 @@ class ProjectContextTest(unittest.TestCase):
     def parse_with(self, key, value):
         import project_context
 
-        text = VALID.replace(f'{key} = "{"Example" if key == "name" else "An example project"}"',
-                             f"{key} = {json.dumps(value)}")
+        text = VALID.replace(f'{key} = "Example"', f"{key} = {json.dumps(value)}")
         return project_context.parse_context(text)
 
-    def test_description_accepts_350_characters_and_rejects_351(self):
-        self.assertEqual("a" * 350, self.parse_with("description", "a" * 350)["project"]["description"])
-        with self.assertRaises(ValueError) as raised:
-            self.parse_with("description", "a" * 351)
-        self.assertEqual(
-            "project.description must be at most 350 characters (GitHub's repository "
-            "description limit)", str(raised.exception))
+    def test_description_is_optional_ignored_and_not_validated(self):
+        import project_context
 
-    def test_description_limit_counts_characters_not_bytes(self):
-        self.assertEqual(350, len(self.parse_with("description", "\u00e4" * 350)["project"]["description"]))
+        for label, value in (("over-long", "a" * 351), ("multi-line", "a\nb"),
+                             ("control character", "a\x1bb"), ("empty", ""), ("not a string", 5)):
+            with self.subTest(label=label):
+                text = VALID.replace('name = "Example"\n',
+                                     f'name = "Example"\ndescription = {json.dumps(value)}\n')
+                self.assertEqual({"name": "Example"}, project_context.parse_context(text)["project"])
+
+    def test_a_file_without_a_description_validates(self):
+        result = self.run_with_config(VALID)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn("description", json.loads(result.stdout)["project"])
+
+    def test_name_is_still_required(self):
+        result = self.run_with_config(VALID.replace('name = "Example"\n', 'description = "x"\n'))
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("project.name", result.stderr)
 
     def test_name_and_description_reject_control_and_line_separator_characters(self):
-        for key in ("name", "description"):
+        for key in ("name",):
             for label, char in (("newline", "\n"), ("tab", "\t"), ("escape", "\x1b"),
                                 ("DEL", "\x7f"), ("C1 NEL", "\x85"),
                                 ("line separator", "\u2028"), ("paragraph separator", "\u2029")):
@@ -83,7 +90,7 @@ class ProjectContextTest(unittest.TestCase):
                         "without control characters", str(raised.exception))
 
     def test_name_and_description_reject_bidi_controls(self):
-        for key in ("name", "description"):
+        for key in ("name",):
             for char in ("\U0000202a", "\U0000202e", "\U00002066", "\U00002069",
                          "\U0000200e", "\U0000200f", "\U0000061c"):
                 with self.subTest(key=key, character=f"U+{ord(char):04X}"):
@@ -98,10 +105,10 @@ class ProjectContextTest(unittest.TestCase):
         # byte order mark, a tag character, invisible operators.
         import project_context
 
-        for key in ("name", "description"):
+        for key in ("name",):
             for code in (0x200B, 0x2060, 0xFEFF, 0xE0041, 0xE0001, 0x2061, 0x180E):
                 with self.subTest(key=key, character=f"U+{code:04X}"):
-                    default = {"name": "Example", "description": "An example project"}[key]
+                    default = "Example"
                     text = VALID.replace(f'{key} = "{default}"', f'{key} = "a\\U{code:08x}b"')
                     with self.assertRaises(ValueError) as raised:
                         project_context.parse_context(text)
@@ -112,27 +119,27 @@ class ProjectContextTest(unittest.TestCase):
     def test_name_and_description_keep_a_joiner_sequence_and_a_zero_width_non_joiner(self):
         import project_context
 
-        for key in ("name", "description"):
+        for key in ("name",):
             text = "a" + chr(0x200C) + "b \U0001f468" + chr(0x200D) + "\U0001f469" + chr(0x200D) + "\U0001f467"
-            default = {"name": "Example", "description": "An example project"}[key]
+            default = "Example"
             parsed = project_context.parse_context(
                 VALID.replace(f'{key} = "{default}"', f'{key} = "{text}"'))
             self.assertEqual(text, parsed["project"][key])
 
     def test_name_and_description_keep_zero_width_joiner_and_soft_hyphen(self):
-        for key in ("name", "description"):
+        for key in ("name",):
             for text in ("\U0001f468\U0000200d\U0001f469", "co\U000000adoperate"):
                 with self.subTest(key=key, text=text):
                     import project_context
 
-                    default = {"name": "Example", "description": "An example project"}[key]
+                    default = "Example"
                     parsed = project_context.parse_context(
                         VALID.replace(f'{key} = "{default}"', f'{key} = "{text}"'))
                     self.assertEqual(text, parsed["project"][key])
 
     def test_name_and_description_keep_ordinary_non_ascii_text(self):
         text = "Käyttäjä — ü 日本"
-        for key in ("name", "description"):
+        for key in ("name",):
             with self.subTest(key=key):
                 self.assertEqual(text, self.parse_with(key, text)["project"][key])
 
@@ -225,7 +232,7 @@ class ProjectContextTest(unittest.TestCase):
         self.assertIn("unknown sections: reveiw", misspelled.stderr)
         self.assertIn("required sections: project, github_project, review", misspelled.stderr)
 
-        missing = self.run_with_config('[project]\nname = "Example"\ndescription = "x"\n')
+        missing = self.run_with_config('[project]\nname = "Example"\n')
         self.assertNotEqual(missing.returncode, 0)
         self.assertIn("missing sections: github_project", missing.stderr)
         self.assertIn("required sections: project, github_project, review", missing.stderr)
@@ -520,7 +527,7 @@ class ParseContextTest(unittest.TestCase):
         self.assertEqual(
             self.module.parse_context(VALID),
             {
-                "project": {"name": "Example", "description": "An example project"},
+                "project": {"name": "Example"},
                 "github_project": {"owner": "example-org", "number": 123},
                 "review": {"required_approvals": 1},
             },
