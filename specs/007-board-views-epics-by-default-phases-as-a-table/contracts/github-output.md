@@ -16,10 +16,10 @@ Views: delete GitHub's default view View 1
 Note: drag the Epics view to the first tab of the board so the board opens on it.
 ```
 
-- Printed once, never counted as a change, never changing the exit code; not printed when the plan deletes GitHub's default view (then `Epics` becomes first).
+- Printed once, never counted as a change, never changing the exit code; `Epics` counts as first when it is the first tab once a planned delete of GitHub's default view is done.
 - A second note names a view the apply created without a built-in field, for example `Note: the Phases view was created without "Parent issue" grouping; add it in the view's settings.` It is known only during the apply, so it is printed after `Applied N change(s).`, next to the drag note.
 - When `Epics` exists and is not the first tab: in the notes block, in every mode (preview, `--apply`, `--check`).
-- When the apply creates `Epics` behind views it does not delete: after `Applied N change(s).` only (not in the preview, where `Epics` does not exist yet).
+- When the apply creates `Epics` behind another view by that rule (a view the apply does not delete, or `Phases` once GitHub's default view is deleted): after `Applied N change(s).` only (not in the preview, where `Epics` does not exist yet).
 - `start`: both notes are left out of the `github_settings` preview, so the confirm digest does not depend on them, and printed after `Done: github_settings: …`, after a blank line, through the same session list as the manual board line.
 
 ## Exit codes and `check`

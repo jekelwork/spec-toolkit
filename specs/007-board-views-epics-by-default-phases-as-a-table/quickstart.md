@@ -30,5 +30,6 @@ python3 scripts/agent_setup.py check
 | W11 | W5 | `python3 scripts/bootstrap.py check --json` | `github_settings` is `todo` and counts the view changes; no new field |
 | W12 | A bootstrap in the coding agent on a board like W8 | Follow the guide | `start` prints the drag note after `Done: github_settings: …`; the guide passes it on once and carries on (the missing-field note is covered by unit tests; it is hard to trigger on a live board) |
 | W13 | An organization-owned board, if one is available | W5 and W6 | Same results through the organization path; otherwise record that the organization path is untested |
+| W14 | A new board with a `Phases` view added by hand, so its tabs are GitHub's default view, `Phases` | `python3 scripts/bootstrap.py github`, then `--apply` | Preview: create Epics and delete GitHub's default view, no note; apply: tabs `Phases, Epics`, the drag note once after `Applied N change(s).` |
 
-Record the results of W1–W4 in the Phase 1 pull request and W5–W13 in the Phase 2 pull request.
+Record the results of W1–W4 in the Phase 1 pull request and W5–W14 in the Phase 2 pull request.

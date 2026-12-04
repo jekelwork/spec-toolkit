@@ -33,9 +33,11 @@ A view named `View 1` with table layout, an empty or null filter, and no sort, g
 | --- | --- | --- |
 | Only GitHub's default view (a fresh board) | create `Epics`, create `Phases`, delete GitHub's default view | none |
 | GitHub's default view and `Epics` (an apply that stopped halfway) | create `Phases`, delete GitHub's default view | none |
-| GitHub's default view, `Epics` and `Phases` (only the delete is left) | delete GitHub's default view | none |
+| GitHub's default view, `Epics` and `Phases`, `Epics` before `Phases` (only the delete is left) | delete GitHub's default view | none |
+| GitHub's default view, `Phases` and `Epics`, `Phases` before `Epics` | delete GitHub's default view | in every mode |
+| GitHub's default view and `Phases`, `Epics` missing | create `Epics`, delete GitHub's default view | after the apply only |
 | `Epics` and `Phases` present, `Epics` first | none | none |
 | `Epics` present but not first | create `Phases` if missing | in every mode |
 | Views of the adopter's own, `Epics` missing | create the missing ones | after the apply only |
 
-A plan line is a change: drift under `--check`, a `github_settings` to-do in `check`. A note is never a change and is printed once. The drag note is printed only when no delete of GitHub's default view is planned. When a built-in field is missing from a view the apply creates, one note names the view and the field (D7).
+A plan line is a change: drift under `--check`, a `github_settings` to-do in `check`. A note is never a change and is printed once. `Epics` counts as first when it is the first tab once a planned delete of GitHub's default view is done. When a built-in field is missing from a view the apply creates, one note names the view and the field (D7).
