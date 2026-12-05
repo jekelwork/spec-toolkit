@@ -277,7 +277,10 @@ class FakeGitHub:
         for index, arg in enumerate(args):
             if arg in ("-f", "-F"):
                 key, _, value = args[index + 1].partition("=")
-                fields[key] = typed(value) if arg == "-F" else value
+                if arg == "-F" and value.startswith("@"):  # gh reads the file as a string
+                    fields[key] = Path(value[1:]).read_bytes().decode("utf-8")
+                else:
+                    fields[key] = typed(value) if arg == "-F" else value
         return fields
 
     def _dispatch(self, args):

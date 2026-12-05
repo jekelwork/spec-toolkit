@@ -309,13 +309,17 @@ def unmatched_path_warnings(context, root=ROOT):
     if not failures:
         return []
     try:
-        listing = subprocess.run(["git", "ls-files"], cwd=root, capture_output=True, text=True,
+        # -z keeps every path as it is, not quoted. A path that is not UTF-8 is kept as escaped
+        # bytes: it is only matched against patterns, never printed.
+        listing = subprocess.run(["git", "ls-files", "-z"],
+                                 cwd=root, capture_output=True, encoding="utf-8",
+                                 errors="surrogateescape",
                                  stdin=subprocess.DEVNULL, check=False)
     except OSError:
         return []
     if listing.returncode != 0:
         return []
-    tracked = listing.stdout.splitlines()
+    tracked = [path for path in listing.stdout.split("\0") if path]
     return [
         f'Warning: blast_radius.irreversible_failures[{index}].paths: "{pattern}" '
         "matches no tracked file."

@@ -132,7 +132,7 @@ Posting rules:
 - One finding per comment. State the problem, why it matters, and a concrete fix. Mark nits as such, and keep the Critical / Required / Optional / Nit / FYI labels from the template.
 - Findings that have no single line (for example missing tests or an oversized change) go on the most relevant line, or in the review summary body.
 - Do not duplicate: before posting, list existing review threads and skip findings already raised. `gh api graphql` with `reviewThreads` lists them with `isResolved`.
-- Hold back findings that bear on security: do not post them as line comments or in the review summary body. Reviews and pull requests are public on a public repository, so report them only to the caller, in the closing summary, until their fix is merged on `main`.
+- Hold back findings that bear on security: do not post them as line comments or in the review summary body. Reviews and pull requests are public on a public repository, so report them only to the caller, in the closing summary, until their fix is merged on `main`. When unsure whether a finding bears on security, hold it back.
 - Do not approve or request changes unless the user asks; always use `COMMENT`. The verdict from the template goes in the summary body as text only.
 - Do not resolve threads yourself unless the user asks. When asked, resolve with the GraphQL `resolveReviewThread` mutation, and reply first on any thread whose finding was not actually fixed.
 

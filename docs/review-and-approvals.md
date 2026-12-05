@@ -50,10 +50,11 @@ the session), the agent fixes `code-reviewer` findings, within these limits
   ["Open decisions" comment](#keeping-the-open-decisions-comment) with a one-line reason, and to
   the pull request body when it opens; nothing is dismissed silently. A finding that bears on
   security goes only to the user, and stays out of issues and pull requests until its fix is merged
-  on `main` (see "Keeping Track Across Sessions" in `AGENTS.md`). A security finding that the
-  constitution's Merge Gates require fixed and the maintainer rejects is recorded in the pull
-  request only as rejected, with the reason held by the maintainer (see the exception in "Keeping
-  Track Across Sessions" in `AGENTS.md`). FYI findings are relayed as usual.
+  on `main` (see "Keeping Track Across Sessions" in `AGENTS.md`); when unsure whether a finding
+  bears on security, treat it as one. A security finding that the constitution's Merge Gates
+  require fixed and the maintainer rejects is recorded in the pull request only as rejected, with
+  the reason held by the maintainer (see the exception in "Keeping Track Across Sessions" in
+  `AGENTS.md`). FYI findings are relayed as usual.
 - A finding the agent believes is wrong is shown to the user with its reasoning; a Critical or
   Required one blocks the pull request until the user decides.
 - A round is one review of the diff: the first review, then each scoped re-review ("Re-reviewing

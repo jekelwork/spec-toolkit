@@ -860,19 +860,25 @@ paths = ["docs/**", "scripts/*.py", "gone/**"]
 class UnmatchedPathWarningTest(unittest.TestCase):
     """The plain validation mode warns about a pattern that matches no tracked file (T042)."""
 
+    # No global or system Git configuration: the tests do not depend on the developer's setup.
+    HERMETIC_GIT = {"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}
+
     def run_command(self, content, *args, tracked=("migrations/m.sql", "scripts/a.py"),
                     git=True, env=None):
+        git_env = {**os.environ, **self.HERMETIC_GIT}
+        env = git_env if env is None else env
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             config = root / "context.toml"
             config.write_text(content, encoding="utf-8")
             (root / "ROADMAP.md").write_text("# Roadmap\n", encoding="utf-8")
             if git:
-                subprocess.run(["git", "init", "-q", str(root)], check=True)
+                subprocess.run(["git", "init", "-q", str(root)], check=True, env=git_env)
                 for name in tracked:
                     (root / name).parent.mkdir(parents=True, exist_ok=True)
                     (root / name).write_text("x", encoding="utf-8")
-                subprocess.run(["git", "-C", str(root), "add", "-A", "--", *tracked], check=True)
+                subprocess.run(["git", "-C", str(root), "add", "-A", "--", *tracked],
+                               check=True, env=git_env)
             return subprocess.run(
                 [sys.executable, str(SCRIPT), "--config", str(config), "--root", str(root), *args],
                 capture_output=True, text=True, check=False, env=env)
@@ -886,6 +892,33 @@ class UnmatchedPathWarningTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stderr, self.warning(1, "docs/**") + self.warning(1, "gone/**"))
         self.assertIn("blast_radius", json.loads(result.stdout))
+
+    def test_a_pattern_matching_only_a_non_ascii_tracked_path_is_not_warned_about(self):
+        content = VALID + FAILURE.replace('"migrations/**"', '"donn\u00e9es/**"')
+        result = self.run_command(content, tracked=("donn\u00e9es/x.sql",))
+        self.assertEqual((result.returncode, result.stderr), (0, ""))
+
+    def test_a_tracked_path_that_is_not_utf8_does_not_crash_the_check(self):
+        from unittest import mock
+
+        import project_context
+
+        git_env = {**os.environ, **self.HERMETIC_GIT}
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            subprocess.run(["git", "init", "-q", str(root)], check=True, env=git_env)
+            blob = subprocess.run(["git", "-C", str(root), "hash-object", "-w", "--stdin"],
+                                  input=b"x", capture_output=True, check=True,
+                                  env=git_env).stdout.decode().strip()
+            subprocess.run(["git", "-C", str(root), "update-index", "--add", "--cacheinfo",
+                            f"100644,{blob},data/caf\xe9".encode("latin-1")],
+                           check=True, env=git_env)
+            context = {"blast_radius": {"irreversible_failures": [
+                {"paths": ["gone/**"], "outcome": "x"}]}}
+            with mock.patch.dict(os.environ, self.HERMETIC_GIT):
+                warnings = project_context.unmatched_path_warnings(context, root)
+        self.assertEqual(len(warnings), 1)
+        self.assertIn("gone/**", warnings[0])
 
     def test_matching_patterns_and_a_context_without_the_section_print_no_warning(self):
         self.assertEqual(self.run_command(VALID + FAILURE).stderr, "")

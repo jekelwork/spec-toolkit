@@ -338,7 +338,8 @@ python3 scripts/blast_radius.py issue-block NUMBER [--route ROUTE] --files PATH[
     the last blank line) does not close it. This errs toward one needless extra block (a stray
     `<!--` in plain text counts as open). The rule does not model every HTML block GitHub
     recognises, so in a body that mixes HTML blocks with code it may read a line differently and a
-    block can stay hidden after a write. The `plan.md` Files-line lookup uses the same fence rule.
+    block can stay hidden after a write; so can an unclosed `<details>` or `<pre>` at the end of a
+    body. The `plan.md` Files-line lookup uses the same fence rule.
 - An issue opened by someone who is not a bot, owner, member or collaborator is never written,
   whatever labels it carries (`--apply` exits `1`, writes nothing and prints nothing on stdout).
   Without `--apply` the block is printed, and the only note on stderr says `--apply` would not

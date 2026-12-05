@@ -2,6 +2,7 @@ import base64
 import contextlib
 import io
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -160,6 +161,27 @@ class CitationTest(unittest.TestCase):
     def test_bare_basename_counts_only_when_one_tracked_file_has_it(self):
         self.assertEqual(self.cite("fix tool.py"), [Citation("scripts/tool.py", None, None)])
         self.assertEqual(self.cite("update README.md"), [])
+
+    def test_a_non_ascii_tracked_path_is_listed_unquoted(self):
+        # No global or system Git configuration: the test does not depend on the developer's setup.
+        with patch.dict(os.environ, {"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}):
+            root, directory = make_repo({"donn\u00e9es/x.sql": "", "scripts/a.py": ""})
+            self.addCleanup(directory.cleanup)
+            tracked = blast_radius.tracked_files(root)
+        self.assertEqual(sorted(tracked), ["donn\u00e9es/x.sql", "scripts/a.py"])
+
+    def test_a_tracked_path_that_is_not_utf8_does_not_crash_the_listing(self):
+        with patch.dict(os.environ, {"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}):
+            root, directory = make_repo({"scripts/a.py": ""})
+            self.addCleanup(directory.cleanup)
+            blob = subprocess.run(["git", "-C", str(root), "hash-object", "-w", "--stdin"],
+                                  input=b"x", capture_output=True, check=True).stdout.decode().strip()
+            subprocess.run(["git", "-C", str(root), "update-index", "--add", "--cacheinfo",
+                            f"100644,{blob},data/caf\xe9".encode("latin-1")], check=True)
+            tracked = blast_radius.tracked_files(root)
+        self.assertIn("scripts/a.py", tracked)
+        self.assertEqual(len(tracked), 2)
+        self.assertIn("data/caf\ufffd", tracked)  # replaced, so printable: no lone surrogate
 
     def test_a_token_without_a_slash_is_a_basename_even_when_a_root_file_has_the_name(self):
         root, directory = make_repo({"README.md": "", "docs/README.md": "", "scripts/tool.py": ""})
@@ -545,7 +567,7 @@ class ReadItemsTest(unittest.TestCase):
         real_run = blast_radius.run
         with patch.object(blast_radius, "run", side_effect=real_run) as spy:
             blast_radius.read_items(API, self.root)
-        listings = [c for c in spy.call_args_list if c.args[:2] == ("git", "ls-files")]
+        listings = [c for c in spy.call_args_list if "ls-files" in c.args]
         self.assertEqual(len(listings), 1)
 
 
@@ -815,7 +837,7 @@ class CollisionsTest(unittest.TestCase):
         self.issue(1, "`scripts/a.py`")
         with patch.object(blast_radius, "run", side_effect=blast_radius.run) as spy:
             self.collisions("--draft", self.write_draft("`scripts/a.py`"), "--as", "55")
-        self.assertEqual(sum(c.args[:2] == ("git", "ls-files") for c in spy.call_args_list), 1)
+        self.assertEqual(sum("ls-files" in c.args for c in spy.call_args_list), 1)
 
     def test_no_command_and_half_a_draft_give_plain_usage_messages(self):
         out, err = io.StringIO(), io.StringIO()
@@ -1793,7 +1815,8 @@ class IssueBlockTest(unittest.TestCase):
         return code, out.getvalue(), err.getvalue()
 
     def edits(self):
-        return [call for call in self.fake.calls if call[:2] == ("issue", "edit")]
+        return [call for call in self.fake.calls
+                if call[:1] == ("api",) and call[1:3] == ("-X", "PATCH")]
 
     def test_without_apply_the_block_is_printed_and_nothing_is_written(self):
         self.issue(5, "Plan")
@@ -1821,11 +1844,30 @@ class IssueBlockTest(unittest.TestCase):
         code, out, _ = self.run_block("--apply")
         self.assertEqual(code, 0)
         self.assertEqual(len(self.edits()), 1)
-        self.assertEqual(self.edits()[0][:3], ("issue", "edit", "5"))
-        self.assertEqual(self.edits()[0][3], "--body-file")
+        self.assertEqual(self.edits()[0][:4], ("api", "-X", "PATCH", f"{API}/issues/5"))
+        self.assertEqual(self.edits()[0][4], "-F")
+        self.assertTrue(self.edits()[0][5].startswith("body=@"))
         self.assertTrue(self.fake.issues[5]["body"].startswith("Plan\n\n## Blast radius\n"))
         self.assertTrue(self.fake.issues[5]["body"].rstrip().endswith(
             "<!-- blast-radius: route=docs profile=default compared=0 -->"))
+
+    def test_the_write_targets_the_same_repository_path_as_the_reads(self):
+        self.issue(5, "Plan\n")
+        self.run_block("--apply")
+        issue_paths = {call[-1] for call in self.fake.calls
+                       if call[:1] == ("api",) and call[-1].endswith("/issues/5")}
+        self.assertEqual(issue_paths, {f"{API}/issues/5"})
+        self.assertEqual(len(self.edits()), 1)
+        self.assertEqual(self.edits()[0][3], f"{API}/issues/5")
+        self.assertNotIn(("issue", "edit"), [call[:2] for call in self.fake.calls])
+
+    def test_a_body_that_looks_like_a_number_or_a_keyword_is_written_as_a_string(self):
+        for text in ("123", "true", "null"):
+            with self.subTest(text=text):
+                self.fake.issues.clear()
+                self.issue(5, text)
+                blast_radius.write_issue_body(API, "5", text)
+                self.assertEqual(self.fake.issues[5]["body"], text)
 
     def test_applying_twice_leaves_exactly_one_block(self):
         self.issue(5, "Plan\n")
@@ -1867,7 +1909,7 @@ class IssueBlockTest(unittest.TestCase):
 
     def test_a_failed_write_does_not_claim_the_block_was_added(self):
         self.issue(5, self.hand_edited_body())
-        self.fake.fail_on = lambda args: args[:2] == ("issue", "edit")
+        self.fake.fail_on = lambda args: args[1:3] == ("-X", "PATCH")
         code, _, err = self.run_block("--apply")
         self.assertEqual(code, 2)
         self.assertNotIn("was added", err)
@@ -1978,7 +2020,7 @@ class IssueBlockTest(unittest.TestCase):
 
     def test_a_failed_write_exits_2_with_the_cause_and_prints_nothing_on_stdout(self):
         self.issue(5, "Plan")
-        self.fake.fail_on = lambda args: args[:2] == ("issue", "edit")
+        self.fake.fail_on = lambda args: args[1:3] == ("-X", "PATCH")
         code, out, err = self.run_block("--apply")
         self.assertEqual(code, 2)
         self.assertEqual(out, "")
@@ -2019,8 +2061,8 @@ class IssueBlockTest(unittest.TestCase):
         self.issue(5, "$(touch /tmp/x) `id` ; \"quoted\"")
         self.run_block("--apply")
         edit = self.edits()[0]
-        self.assertFalse(Path(edit[4]).exists())
-        self.assertEqual(len(edit), 5)
+        self.assertFalse(Path(edit[5].removeprefix("body=@")).exists())
+        self.assertEqual(len(edit), 6)
         self.assertFalse(any("$(touch" in str(part) for part in edit))
 
     def test_the_body_is_read_after_the_open_items(self):
@@ -2031,7 +2073,7 @@ class IssueBlockTest(unittest.TestCase):
         body = next(i for i, call in enumerate(reads) if call[-1].endswith("/issues/5"))
         self.assertLess(listing, body)
         self.assertLess(body, next(i for i, call in enumerate(self.fake.calls)
-                                   if call[:2] == ("issue", "edit")))
+                                   if call[1:3] == ("-X", "PATCH")))
 
     def test_a_closed_issue_is_still_found_when_the_body_is_read_last(self):
         self.issue(5, "Plan", state="closed")
@@ -2044,13 +2086,13 @@ class IssueBlockTest(unittest.TestCase):
         self.issue(5, "Plan")
         code, out, _ = self.run_block("--apply", number="005")
         self.assertEqual(code, 0)
-        self.assertEqual(self.edits()[0][:3], ("issue", "edit", "5"))
+        self.assertEqual(self.edits()[0][3], f"{API}/issues/5")
         self.assertIn("Wrote the Blast radius block to #5.", out)
 
     def test_a_failed_write_is_not_a_read_error_and_still_exits_2(self):
         self.assertFalse(issubclass(blast_radius.WriteError, blast_radius.ReadError))
         self.issue(5, "Plan")
-        self.fake.fail_on = lambda args: args[:2] == ("issue", "edit")
+        self.fake.fail_on = lambda args: args[1:3] == ("-X", "PATCH")
         code, _, err = self.run_block("--apply")
         self.assertEqual(code, 2)
         self.assertTrue(err.startswith("Error: Could not write the Blast radius block to #5: "))
@@ -2087,11 +2129,11 @@ class IssueBlockTest(unittest.TestCase):
 
     def test_the_body_file_is_removed_when_the_write_fails(self):
         self.issue(5, "Plan")
-        self.fake.fail_on = lambda args: args[:2] == ("issue", "edit")
+        self.fake.fail_on = lambda args: args[1:3] == ("-X", "PATCH")
         code, _, err = self.run_block("--apply")
         self.assertEqual(code, 2)
         self.assertIn("#5", err)
-        self.assertFalse(Path(self.edits()[0][4]).exists())
+        self.assertFalse(Path(self.edits()[0][5].removeprefix("body=@")).exists())
 
     def test_a_failure_in_reach_names_it_and_escalates(self):
         self.issue(5, "Plan")

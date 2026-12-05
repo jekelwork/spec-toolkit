@@ -20,7 +20,9 @@ only:
   the user's decision: ask these together in one multi-select question.
 - Name dropped findings and FYI findings only by their count in the chat, and write them, one line
   each with `file:line` where there is one, under `## Review notes` to `bootstrap-review-notes.md` at
-  the repository root (Git ignores it), the only file you write outside the skills.
+  the repository root (Git ignores it), the only file you write outside the skills. A finding that
+  bears on security is the exception: it goes only to the user, never into the notes file or the
+  pull request body.
 - `security-auditor` findings are not covered by this exception (fix Critical and High, relay the
   others as usual). The relay rule applies again after the bootstrap.
 

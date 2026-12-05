@@ -35,9 +35,9 @@ class WriteError(Exception):
     """Something could not be written to GitHub."""
 
 
-def run(*command, cwd=ROOT):
+def run(*command, cwd=ROOT, errors="strict"):
     """Run a command and return the result without raising. The one place git is called."""
-    return subprocess.run(command, cwd=cwd, capture_output=True, text=True,
+    return subprocess.run(command, cwd=cwd, capture_output=True, encoding="utf-8", errors=errors,
                           stdin=subprocess.DEVNULL, check=False)
 
 
@@ -63,10 +63,13 @@ TOKEN = re.compile(r"[\w./-]+(?::(\d{1,9})(?:-(\d{1,9}))?(?!\d|-\d))?")
 
 
 def tracked_files(root=ROOT):
-    result = run("git", "ls-files", cwd=root)
+    # -z keeps a non-ASCII path as it is, not as an escaped, quoted string. A path that is not
+    # UTF-8 gets replacement characters ("replace", not "surrogateescape"): paths are printed in
+    # reports, and a lone surrogate would crash the printing.
+    result = run("git", "ls-files", "-z", cwd=root, errors="replace")
     if result.returncode != 0:
         raise ReadError(f"git ls-files failed: {result.stderr.strip()}")
-    return result.stdout.splitlines()
+    return [path for path in result.stdout.split("\0") if path]
 
 
 def resolve_path(token, tracked, basenames):
@@ -876,13 +879,16 @@ def read_open_issue(api, number):
     return OpenIssue(body if isinstance(body, str) else "", insider)
 
 
-def write_issue_body(number, body):
-    """Write `body` with `gh issue edit --body-file`; the temporary file is always removed."""
+def write_issue_body(api, number, body):
+    """Write `body` through the API path the reads use (`gh issue edit` follows `GH_REPO`, while
+    the repository name comes from `gh repo view`); the temporary file is always removed.
+    `-F body=@file` sends the file's text as a string, never as a number, `true` or `null`."""
     handle = tempfile.NamedTemporaryFile("wb", suffix=".md", delete=False)
     try:
         with handle:
             handle.write(body.encode("utf-8"))
-        result = gh("issue", "edit", str(number), "--body-file", handle.name, check=False)
+        result = gh("api", "-X", "PATCH", f"{api}/issues/{number}", "-F", f"body=@{handle.name}",
+                    check=False)
     finally:
         Path(handle.name).unlink(missing_ok=True)
     if result.returncode != 0:
@@ -927,7 +933,7 @@ def issue_block(args, root, api):
         if read_open_issue(api, item_id[1:]).body != body:
             raise WriteError(f"{item_id} changed after it was read, so nothing was written. "
                              "Run the command again.")
-        write_issue_body(item_id[1:], replace_block(body, block))
+        write_issue_body(api, item_id[1:], replace_block(body, block))
         print(block)  # only after the write succeeded
         notes("was added")
         print(f"Wrote the Blast radius block to {item_id}.")
