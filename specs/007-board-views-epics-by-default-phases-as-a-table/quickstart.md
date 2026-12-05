@@ -25,7 +25,7 @@ python3 scripts/agent_setup.py check
 | W6 | W5 | `python3 scripts/bootstrap.py github --apply` | Board opens on `Epics` (columns by Status, Epics in roadmap order); `Phases` is grouped by parent Epic |
 | W7 | W6 | `python3 scripts/bootstrap.py github --check` | Exit 0, no `Views:` line, no note |
 | W8 | A board with one view of its own named `Mine` | `python3 scripts/bootstrap.py github`, then `--apply` | Preview: two create lines, no note; apply: `Epics` and `Phases` created, `Mine` untouched, the note once after `Applied N change(s).` |
-| W9 | W8 after dragging `Epics` first | `python3 scripts/bootstrap.py github --check` | Exit 0, no note |
+| W9 | W8 after dragging `Epics` first | `python3 scripts/bootstrap.py github --check` | Exit 0, no note (the tab position is not read; the note is never printed for an existing `Epics`) |
 | W10 | A board with a `Phases` board view of its own | `python3 scripts/bootstrap.py github` | No line for `Phases`; only `Epics` is created if missing |
 | W11 | W5 | `python3 scripts/bootstrap.py check --json` | `github_settings` is `todo` and counts the view changes; no new field |
 | W12 | A bootstrap in the coding agent on a board like W8 | Follow the guide | `start` prints the drag note after `Done: github_settings: …`; the guide passes it on once and carries on (the missing-field note is covered by unit tests; it is hard to trigger on a live board) |
