@@ -362,6 +362,14 @@ class InitWithoutDescriptionTest(BootstrapTestCase):
                     bootstrap.main(argv, root=self.root)
                 self.assertNotIn("description", out.getvalue().lower())
 
+    def test_the_github_texts_name_the_views(self):
+        wanted = "labels, board, views, branch ruleset and fork PR approval"
+        out = io.StringIO()
+        with self.assertRaises(SystemExit), contextlib.redirect_stdout(out):
+            bootstrap.main(["--help"], root=self.root)
+        self.assertIn(wanted, " ".join(out.getvalue().split()))
+        self.assertIn("labels, board, views, ruleset, fork PR approval", bootstrap.__doc__)
+
     def test_no_description_prompt_is_asked(self):
         code = self.init(tty=True, answers=["", "", "4", ""])
         self.assertEqual(code, 0, self.err)

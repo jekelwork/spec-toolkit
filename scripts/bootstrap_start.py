@@ -1257,6 +1257,12 @@ class GitHubSettingsAction(StepAction):
             plan_out=plans.append)
         return code, lines, plans[0]
 
+    @staticmethod
+    def _note_lines(plan):
+        """The printed lines of the board view notes: the drag note, and the notes the apply adds."""
+        return {_printable(f"Note: {note}")
+                for note in (bootstrap_github.DRAG_NOTE, *plan.after_notes)}
+
     def preview(self, env, step, candidate=None):
         try:
             _, lines, plan = self._github(env, apply=False)
@@ -1268,8 +1274,11 @@ class GitHubSettingsAction(StepAction):
         # the manual step follows the apply, never the preview (research D18), the board
         # credential is told once, after `Done: github_settings` (research D19), and the auto-add
         # line is left out so the preview and the confirm digest match even if its state changes
+        # (both view notes are told after `Done: github_settings`, so the digest ignores them)
+        notes = self._note_lines(plan)
         shown = [line for line in lines
-                 if not line.startswith((MANUAL_STEP, CREDENTIAL_LINE, WORKFLOW_LINE))]
+                 if not line.startswith((MANUAL_STEP, CREDENTIAL_LINE, WORKFLOW_LINE))
+                 and line not in notes]
         while shown and shown[-1] == "":
             shown.pop()
         return shown
@@ -1281,11 +1290,16 @@ class GitHubSettingsAction(StepAction):
         elif count:
             env.progress(f"Applying {count} GitHub {'setting' if count == 1 else 'settings'}…")
         try:
-            _, lines, _ = self._github(env, apply=True)
+            _, lines, plan = self._github(env, apply=True)
         except ValueError as error:  # the message names the failed area and, for a ruleset
             raise StepFailed(f"{GITHUB_SETTINGS} failed: {error}", EXIT_ERROR) from error
         applied = [line.rstrip(".") for line in lines if line.startswith("Applied ")]
-        env.session[MANUAL_LINES] = [line for line in lines if line.startswith(MANUAL_STEP)]
+        # the view notes come first, each once (the drag note can be in the notes block and after
+        # the apply), then the manual line, as `github` prints them
+        notes = self._note_lines(plan)
+        shown = list(dict.fromkeys(line for line in lines if line in notes))
+        env.session[MANUAL_LINES] = shown + [
+            line for line in lines if line.startswith(MANUAL_STEP)]
         # only an off or unlisted workflow is a to-do; "on" and "could not be read" are not
         env.session[WORKFLOW_TODO] = [line for line in lines if line.startswith(WORKFLOW_LINE)
                                       and bootstrap_github.AUTO_ADD_TODO in line]

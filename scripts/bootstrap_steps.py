@@ -670,7 +670,7 @@ def detect_github_settings(root, run, repo, ctx, warning):
                           "python3 scripts/bootstrap.py github --allow-weaken",
                           SETTINGS_DOC))
     return make_step("github_settings", "done",
-                     "GitHub settings match (labels, board, ruleset, fork approval)",
+                     "GitHub settings match (labels, board, views, ruleset, fork approval)",
                      details=details)
 
 
