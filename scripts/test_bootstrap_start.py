@@ -2634,19 +2634,25 @@ class GitHubSettingsActionTest(unittest.TestCase):
         view = test_bootstrap_github.FakeGitHub.view
         self.github.board["views"] = [view(name, "BOARD_LAYOUT") for name in names]
 
-    def test_the_drag_note_is_left_out_of_the_preview_and_the_digest(self):
-        plain_digest, plain = self.preview()
+    def test_the_drag_note_is_not_in_the_preview(self):
+        self.with_views("Mine")
+        self.assertNotIn("Note: drag", self.github_output())
+
+        _, env = self.preview()
+
+        self.assertNotIn("Note: drag", output(env))
+
+    def test_an_existing_epics_gets_no_drag_note_in_the_preview_or_after_done(self):
         self.with_views("Mine", "Epics", "Phases")
-        self.assertIn(self.DRAG, self.github_output())  # the plan has the note ...
+        digest, preview = self.preview()
 
-        digest, env = self.preview()
+        code, env = self.confirm(digest)
 
-        self.assertNotIn("Note: drag", output(env))  # ... the preview does not
-        self.assertEqual(plain_digest, digest)
-        self.assertEqual(output(plain), output(env))
+        self.assertEqual(0, code, problems(env))
+        self.assertNotIn("Note: drag", output(preview) + output(env))
 
     def test_the_drag_note_follows_done_after_a_blank_line_once(self):
-        self.with_views("Mine", "Epics", "Phases")
+        self.with_views("Mine")
         digest, _ = self.preview()
 
         code, env = self.confirm(digest)
@@ -2698,7 +2704,7 @@ class GitHubSettingsActionTest(unittest.TestCase):
         self.assertEqual(1, output(env).count("Note: the Epics view"))
 
     def test_notes_do_not_leak_into_the_next_run_of_the_session(self):
-        self.with_views("Mine", "Epics", "Phases")
+        self.with_views("Mine")
         digest, _ = self.preview()
         _, first = self.confirm(digest)
         self.assertEqual(1, output(first).count("Note: drag"))

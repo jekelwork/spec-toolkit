@@ -1259,9 +1259,8 @@ class GitHubSettingsAction(StepAction):
 
     @staticmethod
     def _note_lines(plan):
-        """The printed lines of the board view notes: the drag note, and the notes the apply adds."""
-        return {_printable(f"Note: {note}")
-                for note in (bootstrap_github.DRAG_NOTE, *plan.after_notes)}
+        """The printed lines of the notes the apply adds (the drag note and missing-field notes)."""
+        return {_printable(f"Note: {note}") for note in plan.after_notes}
 
     def preview(self, env, step, candidate=None):
         try:
@@ -1274,11 +1273,9 @@ class GitHubSettingsAction(StepAction):
         # the manual step follows the apply, never the preview (research D18), the board
         # credential is told once, after `Done: github_settings` (research D19), and the auto-add
         # line is left out so the preview and the confirm digest match even if its state changes
-        # (both view notes are told after `Done: github_settings`, so the digest ignores them)
-        notes = self._note_lines(plan)
+        # (the view notes come only from an apply, and are told after `Done: github_settings`)
         shown = [line for line in lines
-                 if not line.startswith((MANUAL_STEP, CREDENTIAL_LINE, WORKFLOW_LINE))
-                 and line not in notes]
+                 if not line.startswith((MANUAL_STEP, CREDENTIAL_LINE, WORKFLOW_LINE))]
         while shown and shown[-1] == "":
             shown.pop()
         return shown
@@ -1294,8 +1291,7 @@ class GitHubSettingsAction(StepAction):
         except ValueError as error:  # the message names the failed area and, for a ruleset
             raise StepFailed(f"{GITHUB_SETTINGS} failed: {error}", EXIT_ERROR) from error
         applied = [line.rstrip(".") for line in lines if line.startswith("Applied ")]
-        # the view notes come first, each once (the drag note can be in the notes block and after
-        # the apply), then the manual line, as `github` prints them
+        # the view notes come first, each once, then the manual line, as `github` prints them
         notes = self._note_lines(plan)
         shown = list(dict.fromkeys(line for line in lines if line in notes))
         env.session[MANUAL_LINES] = shown + [

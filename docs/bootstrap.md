@@ -243,8 +243,9 @@ It reads `project-context.toml` (run `init` first). Exit codes: 0 done or nothin
   A view is recognised by its name (case is ignored): an existing `Epics` or `Phases` is never changed
   or duplicated, whatever its settings. GitHub's default view `View 1` is deleted when the board has
   it untouched (a table with no filter, sort or grouping) and every other view is `Epics` or `Phases`,
-  so only `Epics` and `Phases` remain (`Epics` first, unless `Phases` came before it; then the drag
-  note says so). No other view is renamed, changed or deleted.
+  so only `Epics` and `Phases` remain (`Epics` first, unless `Phases` is before it; when the apply
+  created `Epics` behind `Phases`, the drag note says so). No other view is renamed, changed or
+  deleted.
 - **Ruleset** `Default branch protection`: no deletion or force pushes, a pull request with
   `required_approvals` approvals, and the required checks. An existing ruleset keeps its other
   settings. With 2 or more approvals, stale approvals are dismissed when new commits are pushed.
@@ -266,13 +267,13 @@ opening the bootstrap pull request: the ruleset then applies to that pull reques
 approvals you need a second person to approve it.
 
 The command prints two notes about views. They are never changes and never make `--check` fail.
-When `Epics` exists but is not the first tab (it counts as first when it is the first tab once a
-planned delete of `View 1` is done), the note asks you to drag it to the first tab so the board opens
-on it. After an apply that creates a view without a column or setting the board did not return, a
-note names the view and what is missing; add it in the view's settings. When `Epics` already exists,
-the drag note is printed with the other notes in every mode (preview, `--apply`, `--check`); notes
-about a view the apply creates are printed after `Applied N change(s).`. `start` leaves them out of
-its preview and prints them after `Done: github_settings: …`.
+After an apply that creates `Epics` while another view stays before it (a view the apply does not
+delete), the first note asks you to drag `Epics` to the first tab so the board opens on it. GitHub
+does not show the order of a board's tabs, so an `Epics` that already exists never gets this note.
+After an apply that creates a view without a column or setting the board did not return, a second
+note names the view and what is missing; add it in the view's settings. Both are printed after
+`Applied N change(s).`. `start` leaves them out of its preview and prints them after
+`Done: github_settings: …`.
 
 If GitHub refuses a view call (for example the token lacks the `project` scope: run
 `gh auth refresh -s project`), the command fails naming the views, after the other settings are made.

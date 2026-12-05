@@ -1622,17 +1622,19 @@ class ViewStatesTest(ViewsTestCase):
             self.assertNotIn("Note: drag", out)
         self.assertEqual([], run.writes)
 
-    def test_epics_not_first_gets_the_note_in_every_mode_and_phases_is_created_if_missing(self):
+    def test_an_existing_epics_never_gets_the_note_and_phases_is_created_if_missing(self):
+        # The API lists views in creation order, not tab order, so the tab position of an
+        # existing Epics cannot be read: no note in any mode.
         mine = view("Mine", "BOARD_LAYOUT", "is:open")
         for mode in ((), ("--check",), ("--apply",)):
             run = self.synced([mine, view("Epics", "BOARD_LAYOUT")])
             _, out, _ = self.github(run, *mode)
             self.assertEqual([CREATE_PHASES], self.view_lines(out), mode)
-            self.assertEqual(1, out.count(DRAG_NOTE), mode)
+            self.assertNotIn("Note: drag", out, mode)
             run = self.synced([mine, view("Epics", "BOARD_LAYOUT"), view("Phases")])
             _, out, _ = self.github(run, *mode)
             self.assertEqual([], self.view_lines(out), mode)
-            self.assertEqual(1, out.count(DRAG_NOTE), mode)
+            self.assertNotIn("Note: drag", out, mode)
 
     def test_adopter_views_without_epics_get_the_creates_and_the_note_only_after_the_apply(self):
         mine = view("Mine", "BOARD_LAYOUT", "is:open")
@@ -1656,19 +1658,13 @@ class ViewStatesTest(ViewsTestCase):
         self.assertEqual(1, out.count(DRAG_NOTE))
         self.assertGreater(out.index(DRAG_NOTE), out.index("Applied 2 change(s)."))
 
-    def test_an_existing_epics_behind_another_view_gets_the_note_despite_the_planned_delete(self):
-        # Epics counts as first when it is the first tab once the planned delete is done.
+    def test_an_existing_epics_gets_no_note_even_with_another_view_before_it(self):
         for mode in ((), ("--check",), ("--apply",)):
             run = self.synced([default_view, view("Phases"), view("Epics", "BOARD_LAYOUT")])
             code, out, _ = self.github(run, *mode)
             self.assertEqual([DELETE_DEFAULT], self.view_lines(out), mode)
-            self.assertEqual(1, out.count(DRAG_NOTE), mode)
+            self.assertNotIn("Note: drag", out, mode)
             self.assertEqual(1 if mode == ("--check",) else 0, code, mode)
-        for views in ([default_view, view("Epics", "BOARD_LAYOUT"), view("Phases")],
-                      [default_view, view("Epics", "BOARD_LAYOUT")]):
-            run = self.synced(views)
-            _, out, _ = self.github(run)
-            self.assertNotIn("Note: drag", out)
 
     def test_the_note_is_never_printed_when_the_apply_leaves_epics_first(self):
         boards = [[default_view], [default_view, view("Epics", "BOARD_LAYOUT")]]
@@ -1929,7 +1925,7 @@ class ViewsRunTest(ViewsTestCase):
                          self.body(run, "Epics")["visible_fields"])
         self.assertNotIn("Note: the Phases view", out)
 
-    def test_check_fails_for_a_views_line_and_passes_for_the_note_alone(self):
+    def test_check_fails_for_a_views_line_and_passes_when_only_the_views_order_differs(self):
         run = self.synced([view("Mine", "BOARD_LAYOUT"), view("Epics", "BOARD_LAYOUT")])
         code, out, _ = self.github(run, "--check")
         self.assertEqual(1, code)
@@ -1938,7 +1934,7 @@ class ViewsRunTest(ViewsTestCase):
                            view("Phases")])
         code, out, _ = self.github(run, "--check")
         self.assertEqual(0, code)
-        self.assertEqual(1, out.count(DRAG_NOTE))
+        self.assertNotIn("Note: drag", out)
 
     def test_check_no_board_reads_no_views(self):
         run = self.synced([default_view])

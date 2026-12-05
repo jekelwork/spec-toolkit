@@ -417,7 +417,7 @@ def plan_views(project, owner_type, owner, number, run):
     """The `Views` area: create the missing toolkit views, then delete GitHub's default view.
 
     A view counts as present by its name alone (ignoring case) and is never changed. The default
-    view is deleted only when every other view is a toolkit view, so `Epics` becomes the first tab.
+    view is deleted only when every other view is a toolkit view, so only the toolkit views remain.
     """
     plan = Plan()
     nodes = (project.get("views") or {}).get("nodes")
@@ -455,13 +455,10 @@ def plan_views(project, owner_type, owner, number, run):
     if delete:
         plan.add("Views", f"delete GitHub's default view {DEFAULT_VIEW_NAME}",
                  lambda: graphql(run, DELETE_VIEW, {"input": {"viewId": default["id"]}}))
-    # Epics counts as first when it is the first tab once the planned delete is done.
+    # The API lists views in creation order, not tab order, so the tab of an existing Epics cannot
+    # be read and it never gets the note. A created Epics goes last, behind the views that stay.
     remaining = [view for view in views if not (delete and view is default)]
-    if "epics" in present:
-        if remaining[0]["name"].casefold() != "epics":
-            plan.notes.append(DRAG_NOTE)
-    elif any(spec.name == "Epics" for spec in missing) and remaining:
-        # The created Epics goes last, behind the remaining views.
+    if remaining and any(spec.name == "Epics" for spec in missing):
         plan.after_notes.append(DRAG_NOTE)
     return plan
 
