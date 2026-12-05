@@ -235,6 +235,16 @@ It reads `project-context.toml` (run `init` first). Exit codes: 0 done or nothin
 - **Labels:** the toolkit's issue and override labels, created or updated.
 - **Board:** the `Status` options (`Backlog`, `Planned`, `In progress`, `In review`, `Done`), the
   `Roadmap order` field and the repository link. A fresh board's `Todo` and `In Progress` are renamed.
+- **Board views:** two views, created last so a refused view call cannot stop the other settings. They
+  keep each Done column separate: `Epics`, a board with columns by `Status`, cards sorted by
+  `Roadmap order`, filtered by `label:Epic`, showing Title, Assignees and Sub-issues progress; and
+  `Phases`, a table filtered by `label:Story` and grouped by Parent issue, showing Title, Assignees,
+  Status and Linked pull requests.
+  A view is recognised by its name (case is ignored): an existing `Epics` or `Phases` is never changed
+  or duplicated, whatever its settings. GitHub's default view `View 1` is deleted when the board has
+  it untouched (a table with no filter, sort or grouping) and every other view is `Epics` or `Phases`,
+  so only `Epics` and `Phases` remain (`Epics` first, unless `Phases` came before it; then the drag
+  note says so). No other view is renamed, changed or deleted.
 - **Ruleset** `Default branch protection`: no deletion or force pushes, a pull request with
   `required_approvals` approvals, and the required checks. An existing ruleset keeps its other
   settings. With 2 or more approvals, stale approvals are dismissed when new commits are pushed.
@@ -254,6 +264,30 @@ Details are in [scripts/README.md](../scripts/README.md#bootstrappy). It only re
 variables (a missing board credential is a warning, not drift). Run `github --apply` **before**
 opening the bootstrap pull request: the ruleset then applies to that pull request, so with 1 or more
 approvals you need a second person to approve it.
+
+The command prints two notes about views. They are never changes and never make `--check` fail.
+When `Epics` exists but is not the first tab (it counts as first when it is the first tab once a
+planned delete of `View 1` is done), the note asks you to drag it to the first tab so the board opens
+on it. After an apply that creates a view without a column or setting the board did not return, a
+note names the view and what is missing; add it in the view's settings. When `Epics` already exists,
+the drag note is printed with the other notes in every mode (preview, `--apply`, `--check`); notes
+about a view the apply creates are printed after `Applied N change(s).`. `start` leaves them out of
+its preview and prints them after `Done: github_settings: …`.
+
+If GitHub refuses a view call (for example the token lacks the `project` scope: run
+`gh auth refresh -s project`), the command fails naming the views, after the other settings are made.
+After `gh auth refresh -s project`, running `github --apply` again is usually enough: it creates only
+what is missing. Otherwise create the views by hand in the board's UI:
+
+1. `Epics`: add a view, choose **Board**, name it `Epics`. In its settings set the filter to
+   `label:Epic`, group columns by `Status` (the default for a board), sort by `Roadmap order`, and show
+   Sub-issues progress and Assignees on the cards.
+2. `Phases`: add a view, choose **Table**, name it `Phases`. Set the filter to `label:Story`, group by
+   `Parent issue`, and show Title, Assignees, Status and Linked pull requests.
+3. Drag `Epics` to the first tab and delete `View 1`. An untouched `View 1` is deleted by the next
+   `github --apply` anyway.
+
+Run `python3 scripts/bootstrap.py github --check` again: it reports no `Views:` line.
 
 One board setting cannot be changed through the API: open the board's **Workflows**, enable "Pull
 request linked to issue" and set Status to `In review`. The command prints this as a manual step

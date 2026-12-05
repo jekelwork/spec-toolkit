@@ -430,6 +430,16 @@ class SkillReferenceTest(unittest.TestCase):
         self.assertTrue(check_commands(board + "`python3 scripts/bootstrap.py made-up`",
                                        self.options))
 
+    def test_board_settings_passes_on_the_view_notes_once(self):
+        # FR-013: the guide passes on each `Note:` printed after `Done: github_settings: …`
+        # (the drag note and the missing-field note) once and does not block on them
+        board = " ".join(section_of(
+            (SKILL.parent / "references" / "board.md").read_text(), r"^board settings$").split())
+        for part in ("Pass on, once, each `Note:`", "`Done: github_settings: …`",
+                     "drag the Epics view", "a view created without a field",
+                     "do not wait for them"):
+            self.assertIn(part, board)
+
     def test_skill_uses_each_kind_of_reference(self):
         # an extraction that finds nothing would pass every check above
         self.assertTrue(COMMAND.findall(self.text), "no python3 scripts/ command found")

@@ -138,7 +138,7 @@ raw values and escaped once, where they are printed. A line feed inside a quoted
 a `\uXXXX` escape (`\UXXXXXXXX` above U+FFFF).
 
 `github` (code in `bootstrap_github.py`) previews by default, one line per change grouped as
-Labels, Board, Ruleset and Actions; `--apply` makes them and `--check` changes nothing and exits 1 on drift.
+Labels, Board, Ruleset, Actions and Views; `--apply` makes them and `--check` changes nothing and exits 1 on drift.
 `--allow-weaken` lets `--apply` lower the approval count or turn off last-push approval of an existing ruleset; without it those changes only print a `Warning:`. Stale-review dismissal is never turned off: it is turned on with 2 or more approvals and otherwise left as it is. A `Note:` is printed when the existing ruleset has `bypass_actors`, because anyone or any App listed there can merge around the review requirement.
 Exit codes: 0 nothing left to do or applied, 1 drift under `--check`, 2 error. Secrets and
 variables are only reported, never set. All `gh` calls go through one injectable runner; the tests
@@ -156,6 +156,7 @@ use a fake and never reach GitHub. What it manages:
   ones follow; a board that already has all five is never reordered. A board that does not exist is
   an error (create one with `gh project create --owner <owner> --title <name>`, both shell-quoted
   as needed, and set `github_project.number`); so is a `Roadmap order` field of another type.
+- **Views** (the board's views, planned and made last so a refused view call cannot stop the other areas): `Epics` (board layout, filter `label:Epic`, columns by `Status`, cards sorted by `Roadmap order`, showing Title, Assignees and Sub-issues progress) and `Phases` (table layout, filter `label:Story`, grouped by Parent issue, showing Title, Assignees, Status and Linked pull requests), created through the REST views endpoint (`users/<owner>/projectsV2/<number>/views` or `orgs/…`). A view is recognised by its name, ignoring case; an existing one is never changed or duplicated. GitHub's default view `View 1` (table, no filter, sort or grouping) is deleted, after the missing views are created, only when every other view is `Epics` or `Phases`. Two notes are never changes: drag `Epics` to the first tab (when it exists and is not first, counting a planned delete of `View 1` as done; after an apply that created it behind another view, printed after `Applied N change(s).`), and one naming a view created without a column or setting the board did not return. A refused view call is an error naming the views, with a `gh auth refresh -s project` hint when the scope is missing; the manual steps are in [docs/bootstrap.md](../docs/bootstrap.md#github-settings).
 - **Actions** fork pull request workflow approval (`GET`/`PUT repos/{owner}/{repo}/actions/permissions/fork-pr-contributor-approval`): raised to `all_external_contributors` (preview line `Actions: fork PR approval first_time_contributors → all_external_contributors`). It is never lowered: a policy that is already that, or one this tool does not know, is left alone (an unknown one prints a `Note:`). Private repositories have no such policy (GitHub answers 422); they are skipped with a `Note:`. Reading or writing it needs repository admin rights; a 403 or 404 on a public repository says so.
 - **Ruleset** `Default branch protection` on the default branch, created when no repository ruleset
   has that name: active, no branch deletion, no force pushes, a pull request with
@@ -636,9 +637,11 @@ python3 scripts/sync-project-status.py --all --project-owner example-org --proje
   fork PRs are ignored.
   The token action defaults to the current repository; configure the App installation
   to grant access to that repository and the target organization's Project.
-- Configure two Project views so their Done lanes stay separate: Features filtered
-  by `label:Epic`, and Phases filtered by `label:Story`. Planning issues and Tasks
-  are not included. Hide the `Planned` column in the Phases view.
+- The two Project views that keep the Done lanes separate (`Epics` filtered by
+  `label:Epic`, `Phases` filtered by `label:Story`) are created by
+  `python3 scripts/bootstrap.py github --apply`; see the `github` section above and
+  [docs/bootstrap.md](../docs/bootstrap.md#github-settings) for the manual steps.
+  Planning issues and Tasks are not included.
 - **Review status convention:** `In review` means an open PR exists for the Phase,
   not necessarily that its author has marked it ready for review. A draft PR from the Phase branch
   (`Part of #<phase>`, or one that closes it) moves the Phase to `In review`;
