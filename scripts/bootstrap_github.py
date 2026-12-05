@@ -1,8 +1,10 @@
 """The `bootstrap.py github` subcommand: preview, apply or check the GitHub settings.
 
-It manages labels, the Projects v2 board (Status options, `Roadmap order`, repository link) and
-the default-branch ruleset, and only reports on secrets and variables. Every `gh` call goes
-through the injected `run`, so tests never reach GitHub.
+It manages labels, the Projects v2 board (Status options, `Roadmap order`, repository link), the
+default-branch ruleset and the board's `Epics` and `Phases` views (created when missing, never
+changed; GitHub's untouched default view is deleted once only toolkit views are left), and only
+reports on secrets and variables. Every `gh` call goes through the injected `run`, so tests never
+reach GitHub.
 """
 
 import copy
@@ -46,7 +48,9 @@ STATUS_OPTIONS = (
     ("Backlog", "GRAY"), ("Planned", "BLUE"), ("In progress", "YELLOW"),
     ("In review", "PURPLE"), ("Done", "GREEN"),
 )
-AREAS = ("Labels", "Board", "Ruleset", "Actions")
+# The order the areas are applied in: the views come last, so a refused view call never stops the
+# other settings.
+AREAS = ("Labels", "Board", "Ruleset", "Actions", "Views")
 ORDER_FIELD = "Roadmap order"
 RULESET_NAME = "Default branch protection"
 GITHUB_ACTIONS_APP_ID = 15368
@@ -81,10 +85,18 @@ query($login: String!, $number: Int!) {
         repositories(first: 100) { nodes { nameWithOwner } }
         fields(first: 50) {
           nodes {
-            ... on ProjectV2Field { id name dataType }
+            ... on ProjectV2Field { id databaseId name dataType }
             ... on ProjectV2SingleSelectField {
-              id name dataType options { id name color description }
+              id databaseId name dataType options { id name color description }
             }
+          }
+        }
+        views(first: 50) {
+          nodes {
+            id name layout filter
+            sortByFields(first: 1) { totalCount }
+            groupByFields(first: 1) { totalCount }
+            verticalGroupByFields(first: 1) { totalCount }
           }
         }
       }
@@ -129,17 +141,52 @@ mutation($input: LinkProjectV2ToRepositoryInput!) {
   linkProjectV2ToRepository(input: $input) { repository { id } }
 }
 """
+DELETE_VIEW = """
+mutation($input: DeleteProjectV2ViewInput!) {
+  deleteProjectV2View(input: $input) { clientMutationId }
+}
+"""
+DEFAULT_VIEW_NAME = "View 1"  # the view a new board starts with
+DRAG_NOTE = "drag the Epics view to the first tab of the board so the board opens on it."
+
+
+class ViewSpec(NamedTuple):
+    """A toolkit view: the settings are field names, resolved to ids when the view is created."""
+    name: str
+    layout: str  # the REST value: board or table
+    filter: str
+    summary: str  # the plan line, after "create view <name> "
+    visible: tuple
+    group: str | None = None  # `group_by` (table) or `vertical_group_by` (board) field
+    sort: str | None = None  # sorted ascending
+
+
+VIEWS = (
+    ViewSpec("Epics", "board", "label:Epic", "(board, Epics by roadmap order)",
+             ("Title", "Assignees", "Sub-issues progress"), group="Status", sort=ORDER_FIELD),
+    ViewSpec("Phases", "table", "label:Story", "(table, Phase issues grouped by parent Epic)",
+             ("Title", "Assignees", "Status", "Linked pull requests"), group="Parent issue"),
+)
+
+
+class Notes(list):
+    """What an action returns when it has notes for after the apply (`apply_plan` collects them)."""
 
 
 class Plan:
     """Planned changes: one printed line each (grouped by area), the calls that make them, and
     notes (information that is not a change and never counts as drift). Warnings are weakening
-    changes that were refused without --allow-weaken: never applied, but drift under --check."""
+    changes that were refused without --allow-weaken: never applied, but drift under --check.
+
+    `after_notes` are notes printed only after an apply: some are known only while it runs (an
+    action returns them as `Notes`, which `apply_plan` adds), the others only make sense once the
+    apply has made its changes."""
 
     def __init__(self):
         self.lines = []
         self.actions = []  # (area, callable)
         self.notes = []
+        self.after_notes = []
         self.warnings = []
 
     def add(self, area, text, action=None):
@@ -152,6 +199,7 @@ class Plan:
         self.actions += other.actions
         self.notes += other.notes
         self.warnings += other.warnings
+        self.after_notes += other.after_notes
 
 
 def gh_json(run, argv, body=None, cwd=None):
@@ -238,13 +286,15 @@ def option_input(option):
 
 
 def load_board(owner, number, name, run):
+    """(project, owner type): the board with its fields and views, and `User` or `Organization`."""
     try:
         data = graphql(run, BOARD_QUERY, {"login": owner, "number": number})
     except CommandError as error:
         if "Could not resolve" not in str(error):
             raise ValueError(f"cannot read the board: {error}{scope_hint(error)}") from error
         data = {}
-    project = ((data.get("data") or {}).get("repositoryOwner") or {}).get("projectV2")
+    repository_owner = (data.get("data") or {}).get("repositoryOwner") or {}
+    project = repository_owner.get("projectV2")
     if not project:
         # The message is escaped where it is printed, and a printed command is never escaped (an
         # escaped one would not run as shown): a name with an unsafe character or a backslash
@@ -257,7 +307,7 @@ def load_board(owner, number, name, run):
             f"no GitHub Project #{number} found for {owner}; create one with {command} and "
             "set github_project.number in project-context.toml to its number"
         )
-    return project
+    return project, repository_owner.get("__typename")
 
 
 def load_board_workflows(run, owner, number):
@@ -335,8 +385,89 @@ def plan_status_options(status, plan, run):
             "singleSelectOptions": managed + [option_input(o) for o in unmanaged]}})))
 
 
+def is_default_view(view):
+    """GitHub's default view: `View 1`, table layout, no filter, sort or grouping."""
+    return (view.get("name") == DEFAULT_VIEW_NAME and view.get("layout") == "TABLE_LAYOUT"
+            and not view.get("filter")
+            and all(((view.get(key) or {}).get("totalCount") or 0) == 0 for key in (
+                "sortByFields", "groupByFields", "verticalGroupByFields")))
+
+
+def view_body(spec, field_ids, notes):
+    """The REST body for a view. A field the board does not return is left out, with a note."""
+    def found(field, how):
+        if field in field_ids:
+            return True
+        notes.append(f"the {spec.name} view was created without {how % field}; "
+                     "add it in the view's settings.")
+        return False
+
+    body = {"name": spec.name, "layout": spec.layout, "filter": spec.filter,
+            "visible_fields": [field_ids[f] for f in spec.visible
+                               if found(f, 'the "%s" column')]}
+    if spec.sort and found(spec.sort, '"%s" sorting'):
+        body["sort_by"] = [[field_ids[spec.sort], "asc"]]
+    if spec.group and found(spec.group, '"%s" grouping'):
+        body["group_by" if spec.layout == "table" else "vertical_group_by"] = [
+            field_ids[spec.group]]
+    return body
+
+
+def plan_views(project, owner_type, owner, number, run):
+    """The `Views` area: create the missing toolkit views, then delete GitHub's default view.
+
+    A view counts as present by its name alone (ignoring case) and is never changed. The default
+    view is deleted only when every other view is a toolkit view, so `Epics` becomes the first tab.
+    """
+    plan = Plan()
+    nodes = (project.get("views") or {}).get("nodes")
+    if not isinstance(nodes, list):
+        raise ValueError("the board's views were not returned")
+    views = [view for view in nodes if view]
+    present = {view["name"].casefold() for view in views}
+    toolkit = {spec.name.casefold() for spec in VIEWS}
+    missing = [spec for spec in VIEWS if spec.name.casefold() not in present]
+    default = next((view for view in views if is_default_view(view)), None)
+    delete = default is not None and all(
+        view is default or view["name"].casefold() in toolkit for view in views)
+    if owner_type not in ("User", "Organization"):
+        raise ValueError(
+            f"the board owner type is {owner_type or 'missing'}; expected User or Organization")
+    path = f"{'users' if owner_type == 'User' else 'orgs'}/{owner}/projectsV2/{number}/views"
+    field_ids = {}
+
+    def read_field_ids():
+        # The Board area may have created Status or Roadmap order in this apply: read them again.
+        if not field_ids:
+            fields = load_board(owner, number, "", run)[0]["fields"]["nodes"]
+            field_ids.update({f["name"]: f["databaseId"] for f in fields
+                              if f and f.get("name") and f.get("databaseId") is not None})
+
+    def create(spec):
+        read_field_ids()
+        notes = Notes()
+        gh_json(run, ["gh", "api", "-X", "POST", path], body=view_body(spec, field_ids, notes))
+        return notes
+
+    for spec in missing:
+        plan.add("Views", f"create view {spec.name} {spec.summary}",
+                 lambda spec=spec: create(spec))
+    if delete:
+        plan.add("Views", f"delete GitHub's default view {DEFAULT_VIEW_NAME}",
+                 lambda: graphql(run, DELETE_VIEW, {"input": {"viewId": default["id"]}}))
+    # Epics counts as first when it is the first tab once the planned delete is done.
+    remaining = [view for view in views if not (delete and view is default)]
+    if "epics" in present:
+        if remaining[0]["name"].casefold() != "epics":
+            plan.notes.append(DRAG_NOTE)
+    elif any(spec.name == "Epics" for spec in missing) and remaining:
+        # The created Epics goes last, behind the remaining views.
+        plan.after_notes.append(DRAG_NOTE)
+    return plan
+
+
 def plan_board(repo, owner, number, name, run):
-    project = load_board(owner, number, name, run)
+    project, owner_type = load_board(owner, number, name, run)
     plan = Plan()
     fields = {f["name"]: f for f in project["fields"]["nodes"] if f and f.get("name")}
     status = fields.get("Status")
@@ -368,6 +499,7 @@ def plan_board(repo, owner, number, name, run):
                 "projectId": project["id"], "repositoryId": data["data"]["repository"]["id"]}})
 
         plan.add("Board", f"link to {repo}", link)
+    plan.extend(plan_views(project, owner_type, owner, number, run))
     return plan, project["url"]
 
 
@@ -686,25 +818,30 @@ def read_credential_secrets(repo, run):
 def apply_plan(plan):
     """Apply area by area; on failure say which areas were applied and which one failed."""
     applied = []
+    collected = []  # notes the actions returned; a failure still passes them on
     for area in AREAS:
         actions = [action for action_area, action in plan.actions if action_area == area]
         try:
             for action in actions:
-                action()
+                result = action()
+                if isinstance(result, Notes):  # an action reports notes by returning Notes
+                    plan.after_notes += result
+                    collected += result
         except (CommandError, ValueError) as error:
             done = ", ".join(applied) or "nothing"
-            hint = scope_hint(error) if area == "Board" else ""
+            hint = scope_hint(error) if area in ("Board", "Views") else ""
+            notes = "." + "".join(f" Note: {note}" for note in collected) if collected else ""
             raise ValueError(
                 f"Applied completely: {done}; failed: {area}: {error}{hint}"
                 " (a failed area may be partly applied; fix the cause and run the command again:"
-                " it only changes what still differs)"
+                f" it only changes what still differs){notes}"
             ) from error
         if actions:
             applied.append(area)
 
 
 def plan_settings(repo, context, run, allow_weaken=False, with_board=True):
-    """Plan labels, board, ruleset and fork approval; return (plan, board url). Reads only.
+    """Plan labels, board, views, ruleset and fork approval; return (plan, board url). Reads only.
 
     `with_board=False` (`--check --no-board`) makes no board call; the board url is then None."""
     project_context.validate_repository_owner(context, repo.split("/", 1)[0])
@@ -779,7 +916,7 @@ def run_github(args, root, run, remote_default, out=print, hint=True, plan_out=N
         emit(warning)
     if not plan.lines and not plan.warnings:
         emit("Nothing to change: labels, ruleset and fork PR approval match." if no_board
-             else "Nothing to change: labels, board, ruleset and fork PR approval match.")
+             else "Nothing to change: labels, board, views, ruleset and fork PR approval match.")
     for note in plan.notes:
         emit(f"Note: {note}")
     if no_board:
@@ -809,6 +946,8 @@ def run_github(args, root, run, remote_default, out=print, hint=True, plan_out=N
     if plan.lines:
         emit("")
         emit(f"Applied {len(plan.lines)} change(s).")
+    for note in plan.after_notes:
+        emit(f"Note: {note}")
     emit("")
     emit(manual)
     return 0

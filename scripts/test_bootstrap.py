@@ -1290,7 +1290,7 @@ class HumanCommandsUnchangedTest(test_bootstrap_check.CheckTestCase):
         self.assertIn("Ruleset: create Default branch protection (required approvals 1)",
                       outputs["github"])
         self.assertIn("Applied 14 change(s).", outputs["--apply"])
-        self.assertIn("Nothing to change: labels, board, ruleset and fork PR approval match.",
+        self.assertIn("Nothing to change: labels, board, views, ruleset and fork PR approval match.",
                       outputs["--check"])
 
     def test_github_without_a_project_context_exits_2_on_stderr(self):
