@@ -90,9 +90,9 @@ pull request; existing `check --json` format tests pass unchanged.
 
 ### Phase 2 wrap-up
 
-- [ ] T020 Run the full `scripts/` suite, the offline evaluation tests, `python3 scripts/agent_setup.py check`, `python3 scripts/check_roadmap.py` and Prettier; confirm every new test was seen failing first; record the results for the Phase pull request (depends on T017, T018).
-- [ ] T021 Run W5–W14 of quickstart.md on a scratch board (and an organization board if one is available, else record W13 as untested), and record each scenario's starting state, input and result in the Phase pull request (depends on T020).
-- [ ] T022 Check neutrality of the Phase 2 diff's published files (constitution VI) and record it for the pull request (depends on T021).
+- [x] T020 Run the full `scripts/` suite, the offline evaluation tests, `python3 scripts/agent_setup.py check`, `python3 scripts/check_roadmap.py` and Prettier; confirm every new test was seen failing first; record the results for the Phase pull request (depends on T017, T018).
+- [x] T021 Run W5–W14 of quickstart.md on a scratch board (and an organization board if one is available, else record W13 as untested), and record each scenario's starting state, input and result in the Phase pull request (depends on T020).
+- [x] T022 Check neutrality of the Phase 2 diff's published files (constitution VI) and record it for the pull request (depends on T021).
 
 ---
 

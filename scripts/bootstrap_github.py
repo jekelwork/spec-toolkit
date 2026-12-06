@@ -178,9 +178,8 @@ class Plan:
     notes (information that is not a change and never counts as drift). Warnings are weakening
     changes that were refused without --allow-weaken: never applied, but drift under --check.
 
-    `after_notes` are notes printed only after an apply: some are known only while it runs (an
-    action returns them as `Notes`, which `apply_plan` adds), the others only make sense once the
-    apply has made its changes."""
+    `after_notes` are notes printed only after an apply. An action adds one by returning `Notes`,
+    which `apply_plan` collects."""
 
     def __init__(self):
         self.lines = []
@@ -413,7 +412,7 @@ def view_body(spec, field_ids, notes):
     return body
 
 
-def plan_views(project, owner_type, owner, number, run):
+def plan_views(project, owner_type, owner, number, name, run):
     """The `Views` area: create the missing toolkit views, then delete GitHub's default view.
 
     A view counts as present by its name alone (ignoring case) and is never changed. The default
@@ -430,22 +429,26 @@ def plan_views(project, owner_type, owner, number, run):
     default = next((view for view in views if is_default_view(view)), None)
     delete = default is not None and all(
         view is default or view["name"].casefold() in toolkit for view in views)
-    if owner_type not in ("User", "Organization"):
-        raise ValueError(
-            f"the board owner type is {owner_type or 'missing'}; expected User or Organization")
-    path = f"{'users' if owner_type == 'User' else 'orgs'}/{owner}/projectsV2/{number}/views"
+    # The API lists views in creation order, not tab order, so the tab of an existing Epics cannot
+    # be read and it never gets the note. A created Epics goes last, behind the views that stay.
+    remaining = [view for view in views if not (delete and view is default)]
+    drag = bool(remaining)
     field_ids = {}
 
     def read_field_ids():
         # The Board area may have created Status or Roadmap order in this apply: read them again.
         if not field_ids:
-            fields = load_board(owner, number, "", run)[0]["fields"]["nodes"]
+            fields = load_board(owner, number, name, run)[0]["fields"]["nodes"]
             field_ids.update({f["name"]: f["databaseId"] for f in fields
                               if f and f.get("name") and f.get("databaseId") is not None})
 
     def create(spec):
+        if owner_type not in ("User", "Organization"):
+            raise ValueError(
+                f"the board owner type is {owner_type or 'missing'}; expected User or Organization")
+        path = f"{'users' if owner_type == 'User' else 'orgs'}/{owner}/projectsV2/{number}/views"
         read_field_ids()
-        notes = Notes()
+        notes = Notes([DRAG_NOTE] if drag and spec.name == "Epics" else [])
         gh_json(run, ["gh", "api", "-X", "POST", path], body=view_body(spec, field_ids, notes))
         return notes
 
@@ -455,11 +458,6 @@ def plan_views(project, owner_type, owner, number, run):
     if delete:
         plan.add("Views", f"delete GitHub's default view {DEFAULT_VIEW_NAME}",
                  lambda: graphql(run, DELETE_VIEW, {"input": {"viewId": default["id"]}}))
-    # The API lists views in creation order, not tab order, so the tab of an existing Epics cannot
-    # be read and it never gets the note. A created Epics goes last, behind the views that stay.
-    remaining = [view for view in views if not (delete and view is default)]
-    if remaining and any(spec.name == "Epics" for spec in missing):
-        plan.after_notes.append(DRAG_NOTE)
     return plan
 
 
@@ -496,7 +494,7 @@ def plan_board(repo, owner, number, name, run):
                 "projectId": project["id"], "repositoryId": data["data"]["repository"]["id"]}})
 
         plan.add("Board", f"link to {repo}", link)
-    plan.extend(plan_views(project, owner_type, owner, number, run))
+    plan.extend(plan_views(project, owner_type, owner, number, name, run))
     return plan, project["url"]
 
 

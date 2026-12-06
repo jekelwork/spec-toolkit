@@ -105,7 +105,8 @@ class FakeGitHub:
         self.view_events = []  # ("create", name) and ("delete", name), in call order
         self.view_requests = []  # (path, body) of every REST view create, in order
         self.deleted_views = []  # the id of every view deleted through GraphQL
-        self.view_create_error = None  # a message that makes every view create fail
+        self.view_create_error = None  # a message that makes every view create fail ...
+        self.view_create_only = None  # ... or only the create of the view with this name
         self.board = None
         if board:
             options = status_options
@@ -305,7 +306,7 @@ class FakeGitHub:
         kind = "users" if self.owner_type == "User" else "orgs"
         if path != f"{kind}/acme/projectsV2/3/views":
             raise bootstrap.CommandError(f"gh: Not Found (HTTP 404): {path}")
-        if self.view_create_error:
+        if self.view_create_error and self.view_create_only in (None, body["name"]):
             raise bootstrap.CommandError(self.view_create_error)
         self.view_requests.append((path, body))
         self.view_events.append(("create", body["name"]))
@@ -1847,6 +1848,23 @@ class ViewsRunTest(ViewsTestCase):
                       "add it in the view's settings.", err)
         self.assertEqual(["View 1", "Epics", "Phases"], self.names(run))
 
+    def test_the_drag_note_survives_a_failure_after_epics_was_created(self):
+        run = self.synced([view("Mine")])
+        run.view_create_error = "Validation Failed (HTTP 422)"
+        run.view_create_only = "Phases"
+        code, _, err = self.github(run, "--apply")
+        self.assertEqual(2, code)
+        self.assertIn("failed: Views: ", err)
+        self.assertEqual(["Mine", "Epics"], self.names(run))
+        self.assertEqual(1, err.count(DRAG_NOTE))
+
+    def test_the_drag_note_survives_a_failed_delete_after_epics_was_created(self):
+        run = self.synced([default_view, view("Phases")])
+        run.fail_mutation = "deleteProjectV2View"
+        code, _, err = self.github(run, "--apply")
+        self.assertEqual(2, code)
+        self.assertEqual(1, err.count(DRAG_NOTE))
+
     def test_a_board_reply_without_views_is_an_error(self):
         run = FakeGitHub()
         run.views_missing = True
@@ -1857,6 +1875,7 @@ class ViewsRunTest(ViewsTestCase):
 
     def test_an_owner_that_is_neither_user_nor_organization_is_an_error(self):
         run = FakeGitHub(owner_type="Bot")
+        run.board["views"] = [default_view]
         code, _, err = self.github(run, "--apply")
         self.assertEqual(2, code)
         self.assertIn("the board owner type is Bot; expected User or Organization", err)
@@ -1864,6 +1883,7 @@ class ViewsRunTest(ViewsTestCase):
 
     def test_a_missing_owner_type_is_named_as_missing(self):
         run = FakeGitHub(owner_type=None)
+        run.board["views"] = [default_view]
         code, _, err = self.github(run, "--apply")
         self.assertEqual(2, code)
         self.assertIn("the board owner type is missing; expected User or Organization", err)

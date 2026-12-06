@@ -235,17 +235,15 @@ It reads `project-context.toml` (run `init` first). Exit codes: 0 done or nothin
 - **Labels:** the toolkit's issue and override labels, created or updated.
 - **Board:** the `Status` options (`Backlog`, `Planned`, `In progress`, `In review`, `Done`), the
   `Roadmap order` field and the repository link. A fresh board's `Todo` and `In Progress` are renamed.
-- **Board views:** two views, created last so a refused view call cannot stop the other settings. They
-  keep each Done column separate: `Epics`, a board with columns by `Status`, cards sorted by
-  `Roadmap order`, filtered by `label:Epic`, showing Title, Assignees and Sub-issues progress; and
-  `Phases`, a table filtered by `label:Story` and grouped by Parent issue, showing Title, Assignees,
-  Status and Linked pull requests.
+- **Board views:** two views, created last so a refused view call cannot stop the other settings.
+  They keep Epics and Phases from being mixed in one Done column: `Epics`, a board with columns by
+  `Status`, cards sorted by `Roadmap order`, filtered by `label:Epic`, showing Title, Assignees and
+  Sub-issues progress; and `Phases`, a table filtered by `label:Story` and grouped by Parent issue,
+  showing Title, Assignees, Status and Linked pull requests.
   A view is recognised by its name (case is ignored): an existing `Epics` or `Phases` is never changed
   or duplicated, whatever its settings. GitHub's default view `View 1` is deleted when the board has
   it untouched (a table with no filter, sort or grouping) and every other view is `Epics` or `Phases`,
-  so only `Epics` and `Phases` remain (`Epics` first, unless `Phases` is before it; when the apply
-  created `Epics` behind `Phases`, the drag note says so). No other view is renamed, changed or
-  deleted.
+  so only `Epics` and `Phases` remain. No other view is renamed, changed or deleted.
 - **Ruleset** `Default branch protection`: no deletion or force pushes, a pull request with
   `required_approvals` approvals, and the required checks. An existing ruleset keeps its other
   settings. With 2 or more approvals, stale approvals are dismissed when new commits are pushed.
