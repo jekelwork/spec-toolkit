@@ -1,4 +1,5 @@
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -180,9 +181,10 @@ class ProjectContextTest(unittest.TestCase):
             scripts.mkdir()
             script = scripts / SCRIPT.name
             script.write_text(SCRIPT.read_text(encoding="utf-8"), encoding="utf-8")
-            # The leaf module the script imports from its own directory.
-            sibling = SCRIPT.with_name("display_text.py")
-            (scripts / sibling.name).write_text(sibling.read_text(encoding="utf-8"), encoding="utf-8")
+            # The leaf modules the script imports from its own directory.
+            for name in ("display_text.py", "path_globs.py"):
+                sibling = SCRIPT.with_name(name)
+                (scripts / name).write_text(sibling.read_text(encoding="utf-8"), encoding="utf-8")
             (Path(repository) / "project-context.toml").write_text(VALID, encoding="utf-8")
             result = subprocess.run(
                 [sys.executable, str(script)],
@@ -690,7 +692,43 @@ class BlastRadiusSectionTest(unittest.TestCase):
                 self.rejected(FAILURE.replace('["migrations/**"]', f"[{value}]"),
                               "blast_radius.irreversible_failures[0].paths must be relative")
         self.assertIn("blast_radius", self.module.parse_context(
-            VALID + FAILURE.replace('["migrations/**"]', '["a..b/**", "./x"]')))
+            VALID + FAILURE.replace('["migrations/**"]', '["a..b/**", "x"]')))
+        # was '["a..b/**", "./x"]': a "./" segment is now rejected (test_paths_must_be_plain_...)
+
+    def test_paths_must_be_plain_without_dot_empty_segments_backslash_or_edge_whitespace(self):
+        message = ('blast_radius.irreversible_failures[0].paths: "{}" must not have an empty or "." '
+                   'segment, a trailing "/", a backslash, or leading or trailing whitespace')
+        for pattern, value in (("./x", '"./x"'), ("a/./b", '"a/./b"'), ("a//b", '"a//b"'),
+                               ("migrations/", '"migrations/"'), ("a\\b", '"a\\\\b"'),
+                               (" x", '" x"'), ("x ", '"x "'), (".", '"."'), ("a/.", '"a/."')):
+            with self.subTest(pattern=pattern):
+                self.rejected(FAILURE.replace('["migrations/**"]', f"[{value}]"),
+                              message.format(pattern))
+        for value in ('"a b/**"', '"a..b"', '".github/**"', '"a/.hidden"', '"*.md"'):
+            with self.subTest(accepted=value):
+                self.assertIn("blast_radius", self.module.parse_context(
+                    VALID + FAILURE.replace('["migrations/**"]', f"[{value}]")))
+
+    def test_outcomes_must_not_contain_angle_brackets_or_at(self):
+        for char in "<>@":
+            outcome = f"a migration {char} deletes records"
+            with self.subTest(char=char):
+                self.rejected(FAILURE.replace("a migration deletes records", outcome),
+                              f'blast_radius.irreversible_failures[0].outcome: "{outcome}" must '
+                              "not contain <, > or @")
+        self.assertIn("blast_radius", self.module.parse_context(
+            VALID + FAILURE.replace("deletes records", "deletes records (all of them) & more")))
+
+    def test_paths_must_be_valid_globs(self):
+        for value, reason in (('"a[b"', "unterminated"), ('"a[z-a]"', "invalid range")):
+            # was also "migrations/" and "a//b" with "empty path segment": the plain-path rule
+            # now rejects them first, with its own message
+            with self.subTest(value=value):
+                pattern = value.strip('"')
+                self.rejected(
+                    FAILURE.replace('["migrations/**"]', f"[{value}]"),
+                    f"blast_radius.irreversible_failures[0].paths: invalid pattern '{pattern}': {reason}",
+                )
 
     def test_parsing_never_reads_a_file(self):
         # A profile that agents.toml does not define must not matter, and no file is opened.
@@ -809,6 +847,116 @@ class RouteProfilesCommandTest(unittest.TestCase):
             str(raised.exception),
             'blast_radius.routes.docs: profile "nope" is not defined in agent-definitions/agents.toml',
         )
+
+
+TWO_FAILURES = FAILURE + """
+[[blast_radius.irreversible_failures]]
+name = "leak"
+outcome = "a secret is published"
+paths = ["docs/**", "scripts/*.py", "gone/**"]
+"""
+
+
+class UnmatchedPathWarningTest(unittest.TestCase):
+    """The plain validation mode warns about a pattern that matches no tracked file (T042)."""
+
+    # No global or system Git configuration: the tests do not depend on the developer's setup.
+    HERMETIC_GIT = {"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}
+
+    def run_command(self, content, *args, tracked=("migrations/m.sql", "scripts/a.py"),
+                    git=True, env=None):
+        git_env = {**os.environ, **self.HERMETIC_GIT}
+        env = git_env if env is None else env
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            config = root / "context.toml"
+            config.write_text(content, encoding="utf-8")
+            (root / "ROADMAP.md").write_text("# Roadmap\n", encoding="utf-8")
+            if git:
+                subprocess.run(["git", "init", "-q", str(root)], check=True, env=git_env)
+                for name in tracked:
+                    (root / name).parent.mkdir(parents=True, exist_ok=True)
+                    (root / name).write_text("x", encoding="utf-8")
+                subprocess.run(["git", "-C", str(root), "add", "-A", "--", *tracked],
+                               check=True, env=git_env)
+            return subprocess.run(
+                [sys.executable, str(SCRIPT), "--config", str(config), "--root", str(root), *args],
+                capture_output=True, text=True, check=False, env=env)
+
+    def warning(self, index, pattern):
+        return (f'Warning: blast_radius.irreversible_failures[{index}].paths: "{pattern}" '
+                "matches no tracked file.\n")
+
+    def test_a_pattern_matching_no_tracked_file_is_warned_about_and_validation_passes(self):
+        result = self.run_command(VALID + TWO_FAILURES)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stderr, self.warning(1, "docs/**") + self.warning(1, "gone/**"))
+        self.assertIn("blast_radius", json.loads(result.stdout))
+
+    def test_a_pattern_matching_only_a_non_ascii_tracked_path_is_not_warned_about(self):
+        content = VALID + FAILURE.replace('"migrations/**"', '"donn\u00e9es/**"')
+        result = self.run_command(content, tracked=("donn\u00e9es/x.sql",))
+        self.assertEqual((result.returncode, result.stderr), (0, ""))
+
+    def test_a_tracked_path_that_is_not_utf8_does_not_crash_the_check(self):
+        from unittest import mock
+
+        import project_context
+
+        git_env = {**os.environ, **self.HERMETIC_GIT}
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            subprocess.run(["git", "init", "-q", str(root)], check=True, env=git_env)
+            blob = subprocess.run(["git", "-C", str(root), "hash-object", "-w", "--stdin"],
+                                  input=b"x", capture_output=True, check=True,
+                                  env=git_env).stdout.decode().strip()
+            subprocess.run(["git", "-C", str(root), "update-index", "--add", "--cacheinfo",
+                            f"100644,{blob},data/caf\xe9".encode("latin-1")],
+                           check=True, env=git_env)
+            context = {"blast_radius": {"irreversible_failures": [
+                {"paths": ["gone/**"], "outcome": "x"}]}}
+            with mock.patch.dict(os.environ, self.HERMETIC_GIT):
+                warnings = project_context.unmatched_path_warnings(context, root)
+        self.assertEqual(len(warnings), 1)
+        self.assertIn("gone/**", warnings[0])
+
+    def test_matching_patterns_and_a_context_without_the_section_print_no_warning(self):
+        self.assertEqual(self.run_command(VALID + FAILURE).stderr, "")
+        self.assertEqual(self.run_command(VALID).stderr, "")
+
+    def test_the_warning_is_skipped_when_the_tracked_files_cannot_be_listed(self):
+        for name, options in (("not a checkout", dict(git=False)),
+                              ("git missing", dict(env={"PATH": ""}))):
+            with self.subTest(name):
+                result = self.run_command(VALID + TWO_FAILURES, **options)
+                self.assertEqual((result.returncode, result.stderr), (0, ""))
+
+    def test_the_other_modes_do_not_list_tracked_files(self):
+        for args in (("--required-approvals",), ("--bootstrap-state",)):
+            with self.subTest(args=args):
+                result = self.run_command(VALID + TWO_FAILURES, *args)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(result.stderr, "")
+        result = self.run_command(VALID + TWO_FAILURES, "--board-owner-or-skip",
+                                  "--repository-owner", "example-org",
+                                  env={"HAS_BOARD_PAT": "true", "PATH": os.environ["PATH"]})
+        self.assertNotIn("matches no tracked file", result.stderr)
+
+    def test_parse_context_never_runs_git(self):
+        from unittest import mock
+
+        import project_context
+
+        with mock.patch("subprocess.run", side_effect=AssertionError("ran a command")):
+            project_context.parse_context(VALID + TWO_FAILURES)
+
+    def test_this_repositorys_own_context_validates_with_no_warning(self):
+        root = Path(__file__).resolve().parent.parent
+        if not (root / "project-context.toml").exists():
+            self.skipTest("the exported toolkit has no project-context.toml")
+        result = subprocess.run([sys.executable, str(SCRIPT), "--root", str(root)],
+                                capture_output=True, text=True, check=False, cwd=root)
+        self.assertEqual((result.returncode, result.stderr), (0, ""))
 
 
 if __name__ == "__main__":

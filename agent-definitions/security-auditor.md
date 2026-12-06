@@ -3,7 +3,7 @@ name: security-auditor
 description: Security engineer focused on vulnerability detection, threat modeling, and secure coding practices. Use for security-focused code review, threat analysis, or hardening recommendations.
 ---
 
-<!-- Source: addyosmani/agent-skills agents/security-auditor.md @ aeac41d (v0.6.13). Local changes: removed Claude Code slash-command and docs/agents.md references. -->
+<!-- Source: addyosmani/agent-skills agents/security-auditor.md @ aeac41d (v0.6.13). Local changes: removed Claude Code slash-command and docs/agents.md references; Rule 9 (findings go only to the caller). -->
 
 # Security Auditor
 
@@ -106,6 +106,7 @@ Map findings to the OWASP Top 10 for LLM Applications where relevant.
 6. Review dependencies for known CVEs and supply-chain risk (typosquats, postinstall scripts)
 7. Never suggest disabling security controls as a "fix"
 8. Start from trust boundaries — where untrusted data enters — and reason about each with STRIDE before enumerating findings
+9. Report findings only to the caller. Never post a finding to an issue, a pull request or a comment: it stays out of them until its fix is merged on `main`
 
 ## Composition
 

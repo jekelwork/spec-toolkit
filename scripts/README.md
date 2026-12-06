@@ -137,6 +137,10 @@ raw values and escaped once, where they are printed. A line feed inside a quoted
 `gh` or git is shown as U+23CE (⏎), so the value stays on its line. `toml_string` writes every unsafe character as
 a `\uXXXX` escape (`\UXXXXXXXX` above U+FFFF).
 
+`path_globs.py` (standard library only) matches a path against a glob such as `migrations/**`. The
+rules are written at the top of the file. `project_context.py` uses it to check the `paths` of
+`[blast_radius]` failures and `blast_radius.py` to match files against them.
+
 `github` (code in `bootstrap_github.py`) previews by default, one line per change grouped as
 Labels, Board, Ruleset, Actions and Views; `--apply` makes them and `--check` changes nothing and exits 1 on drift.
 `--allow-weaken` lets `--apply` lower the approval count or turn off last-push approval of an existing ruleset; without it those changes only print a `Warning:`. Stale-review dismissal is never turned off: it is turned on with 2 or more approvals and otherwise left as it is. A `Note:` is printed when the existing ruleset has `bypass_actors`, because anyone or any App listed there can merge around the review requirement.
@@ -197,6 +201,16 @@ The optional `[blast_radius]` section is shown in the example file. Leaving it o
 `python3 scripts/project_context.py` also checks that each route's profile exists in
 `agent-definitions/agents.toml`.
 
+An `irreversible_failures` path pattern must not have an empty or `.` segment (so no `./README.md`:
+write `README.md`), a trailing `/`, a backslash, or leading or trailing whitespace, and an outcome
+must not contain `<`, `>` or `@` (they would break the Blast radius block in an issue). Plain
+validation (`python3 scripts/project_context.py`, with no other mode) also prints
+`Warning: blast_radius.irreversible_failures[<i>].paths: "<pattern>" matches no tracked file.` on
+stderr for a pattern that matches nothing in `git ls-files`, so a typo does not silently switch a
+failure off. The warning never fails validation, and it is skipped when the tracked files cannot
+be listed (not a Git checkout, or `git` missing). Parsing the file and the other modes do not list
+files.
+
 Update the project name when reusing the agent instructions, and
 set the GitHub Projects owner and number to the intended board. The
 [`project-context.example.toml`](../project-context.example.toml) file provides
@@ -252,14 +266,14 @@ constitution or existing review and workflow gates.
 
 ## blast_radius.py
 
-Shows which open work touches the same files, so you can decide whether to start in parallel.
-It reads open issues with `gh` and tracked files with `git`, and changes nothing. It looks at open
-`CHORE:`, `CI:`, `DOCS:`, `FIX:`, `REFACTOR:` and `TEST:` issues and at features with an open
-Phase. A file counts when a text names it, for example `scripts/tool.py`, `scripts/tool.py:10` or
-`scripts/tool.py:10-20`. A name without a folder, such as `tool.py`, counts only when one file in
-the repository has that name; write `./README.md` to name the file in the root when that name is not
-unique. Issues from outside contributors are skipped. Overlaps never block
-anything.
+Shows which open work touches the same files, so you can decide whether to start in parallel. It
+reads open issues with `gh` and tracked files with `git`. `collisions` changes nothing;
+`issue-block` writes an issue body only with `--apply`. It looks at open `CHORE:`, `CI:`, `DOCS:`,
+`FIX:`, `REFACTOR:` and `TEST:` issues and at features with an open Phase. A file counts when a text
+names it, for example `scripts/tool.py`, `scripts/tool.py:10` or `scripts/tool.py:10-20`. A name
+without a folder, such as `tool.py`, counts only when one file in the repository has that name;
+write `./README.md` to name the file in the root when that name is not unique. Issues from outside
+contributors are skipped. Overlaps never block anything.
 
 ```bash
 python3 scripts/blast_radius.py collisions [--item ID] [--draft FILE --as ID]
@@ -287,6 +301,71 @@ Exit codes: `0` report printed (with or without overlaps), `1` bad option, missi
 `[blast_radius]` section in `project-context.toml` or a missing or broken
 `agent-definitions/agents.toml` when routes are set, `2` the open items could not be read (is `gh`
 logged in?). On `2` the script never says `No overlap.`
+
+### issue-block
+
+Builds the Blast radius block of a typed issue: the files it expects to change, the route and its
+profile, the irreversible failures in reach, and the overlaps with other open work. The issue is
+compared as a draft that names the given files.
+
+```bash
+python3 scripts/blast_radius.py issue-block NUMBER [--route ROUTE] --files PATH[:N[-M]] ... \
+    [--in-reach NAME ...] [--contract-change] [--apply]
+```
+
+- `--route ROUTE`: a route of `[blast_radius.routes]`. Required when the project sets a route table;
+  without one, leave it out.
+- `--files PATH[:N[-M]] ...`: the files the issue expects to change, each exactly one tracked file,
+  optionally with lines. An entry that is not one tracked file exits `1` and names it. A range wider
+  than 40 lines is cited as the whole file, and a note on stderr says so. A file in the root is
+  written as `./NAME`, so the block reads back as the same file.
+- `--in-reach NAME ...`: add irreversible failures from the project's list by name. Failures whose
+  paths match the files are always included.
+- `--contract-change`: the work changes a shared contract.
+- `--apply`: write the block into the issue body, replacing an earlier block and leaving the rest of
+  the body unchanged. Where the new block goes, a code fence left open at the end is closed first,
+  then an HTML comment left open, with a blank line and a `<!-- -->` line, so the block is visible.
+  Without `--apply` the block is only printed (a dry run). A block that has lines the command did
+  not write, or that may sit under an HTML comment left open above it, is left in place, a new
+  block is added at the end, and a note on stderr says so (the exit code stays `0`). The note is
+  "has lines the command did not write" for the first case and "may be hidden under an HTML comment
+  left open above it" for the second; when both hold, the first is the one shown. Without `--apply`
+  the note says a new block "would be added".
+  - The comment rule (research R8): the text is read line by line, left to right, with one comment
+    state. Outside code fences and code spans, a `<!--` with no `-->` later on its line opens a
+    comment, so the block's own provenance line and a mid-line `<!-- a -->` open nothing. A `<!--`
+    in column 0 (when no line since the last blank line is an HTML-block line such as `<div>`; a
+    tag inside a fence or inside an open line comment does not count) closes at the first `-->`,
+    and while it is open it ignores fences, backticks and other `<!--`. Any other (indented, after
+    `>` or a list marker, after an HTML-block line) stays open through later `-->` lines, and fences
+    and code spans still count. From an HTML-block line up to the next blank line, fence lines do
+    not count (GitHub reads them as part of the HTML block), so a `<!--` there opens this kind too.
+    It closes only at a line comment outside fences and code spans, once that comment's `-->`
+    comes, such as a provenance line or a `<!-- -->` line; a `<!--` after an HTML-block line (since
+    the last blank line) does not close it. This errs toward one needless extra block (a stray
+    `<!--` in plain text counts as open). The rule does not model every HTML block GitHub
+    recognises, so in a body that mixes HTML blocks with code it may read a line differently and a
+    block can stay hidden after a write; so can an unclosed `<details>` or `<pre>` at the end of a
+    body. The `plan.md` Files-line lookup uses the same fence rule.
+- An issue opened by someone who is not a bot, owner, member or collaborator is never written,
+  whatever labels it carries (`--apply` exits `1`, writes nothing and prints nothing on stdout).
+  Without `--apply` the block is printed, and the only note on stderr says `--apply` would not
+  change it (not that a block "would be added").
+  File a typed issue owned by the project that links to it, and write the block there.
+
+The write reads the body, replaces the block and writes the whole body back. The body is read once
+more just before writing: if it changed since the first read, nothing is written and the command
+exits `2` and asks you to run it again, so an edit made by someone else in the meantime is not
+lost. A small window remains between that second read and the write, in which an edit would still
+be overwritten. With `--apply` the block is printed only after the write succeeded; a failed write
+exits `2` with `Could not write the Blast radius block to #NUMBER: <cause>`, and stdout stays empty
+on exit `1` and `2`.
+
+Exit codes: `0` block printed (and written with `--apply`), `1` bad option, a file that is not one
+tracked file, a bad `[blast_radius]` section, a missing or broken `agent-definitions/agents.toml`
+(when routes are set), an issue that is closed or missing (or a pull request number), or `--apply`
+on an issue opened by someone outside the project, `2` the issue or the open items could not be
+read, the body changed after it was read, or the body could not be written.
 
 ## Repositories created from the template
 
