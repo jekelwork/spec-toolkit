@@ -1,6 +1,6 @@
 """Blast radius report: finds work in flight that touches the same files as a piece of work.
 
-The functions here are the collision core behind the `collisions` command. The `issue-block`,
+The functions here are the collision core behind the `collisions` and `issue-block` commands. The
 `plan-section` and `recheck` commands will be added on top of them. Standard library only.
 """
 
@@ -11,9 +11,11 @@ from pathlib import Path
 import re
 import subprocess
 import sys
+import tempfile
 from typing import NamedTuple
 from urllib.parse import quote
 
+import path_globs
 import project_context
 import roadmap_issues
 
@@ -29,9 +31,13 @@ class ReadError(Exception):
     """Something could not be read; the report must not say "No overlap"."""
 
 
-def run(*command, cwd=ROOT):
+class WriteError(Exception):
+    """Something could not be written to GitHub."""
+
+
+def run(*command, cwd=ROOT, errors="strict"):
     """Run a command and return the result without raising. The one place git is called."""
-    return subprocess.run(command, cwd=cwd, capture_output=True, text=True,
+    return subprocess.run(command, cwd=cwd, capture_output=True, encoding="utf-8", errors=errors,
                           stdin=subprocess.DEVNULL, check=False)
 
 
@@ -57,10 +63,13 @@ TOKEN = re.compile(r"[\w./-]+(?::(\d{1,9})(?:-(\d{1,9}))?(?!\d|-\d))?")
 
 
 def tracked_files(root=ROOT):
-    result = run("git", "ls-files", cwd=root)
+    # -z keeps a non-ASCII path as it is, not as an escaped, quoted string. A path that is not
+    # UTF-8 gets replacement characters ("replace", not "surrogateescape"): paths are printed in
+    # reports, and a lone surrogate would crash the printing.
+    result = run("git", "ls-files", "-z", cwd=root, errors="replace")
     if result.returncode != 0:
         raise ReadError(f"git ls-files failed: {result.stderr.strip()}")
-    return result.stdout.splitlines()
+    return [path for path in result.stdout.split("\0") if path]
 
 
 def resolve_path(token, tracked, basenames):
@@ -103,15 +112,25 @@ def extract_citations(text, tracked):
 def blast_radius_files_line(text):
     """The `Files:` bullet (with its indented continuation lines) of a `## Blast radius` section.
 
-    Returns None when the text has no such section, and "" when the section has no `Files:` line.
+    The section is the last one, bounded as in research R8 (`block_bounds`). Without such a pair
+    the last `## Blast radius` heading outside code fences starts it and the next `## ` heading
+    ends it. Returns None when the text has no such section, and "" when the section has no
+    `Files:` line.
     """
-    lines = text.splitlines()
-    start = next((i for i, line in enumerate(lines) if line.strip() == "## Blast radius"), None)
-    if start is None:
-        return None
+    lines = text.split("\n")
+    bounds = block_bounds(lines)
+    if bounds:
+        start, stop = bounds
+    else:
+        fenced = fenced_lines(lines)
+        starts = [i for i, line in enumerate(lines)
+                  if not fenced[i] and HEADING.fullmatch(line.rstrip("\r"))]
+        if not starts:
+            return None
+        start, stop = starts[-1], len(lines)
     collected = []
-    for line in lines[start + 1:]:
-        if line.startswith("## "):
+    for line in (line.rstrip("\r") for line in lines[start + 1:stop]):
+        if re.match(r" {0,3}## ", line):
             break
         if collected and line.startswith((" ", "\t")) and line.strip():
             collected.append(line)
@@ -366,6 +385,12 @@ def in_id_order(overlap):
     return overlap._replace(items=overlap.items[::-1], evidence=overlap.evidence[::-1])
 
 
+def shown(path):
+    """A path as written in a report. A root file gets `./`, because a bare name counts only when
+    exactly one tracked file has it (research R6), so it would not read back to the same file."""
+    return path if "/" in path else f"./{path}"
+
+
 def overlap_line(overlap, me=None):
     """One overlap as a line. With `me`, only the other item is named, with its own range."""
     overlap = in_id_order(overlap)
@@ -376,9 +401,9 @@ def overlap_line(overlap, me=None):
     else:
         who, verb = " and ".join(overlap.items), "change"
         ranges = list(overlap.evidence)
-    place = f"{LABELS[overlap.cls]} `{overlap.path}`"
+    place = f"{LABELS[overlap.cls]} `{shown(overlap.path)}`"
     if overlap.cls != SAME_FILE:
-        place = f"{LABELS[overlap.cls]} in `{overlap.path}` ({' and '.join(map(span, ranges))})"
+        place = f"{LABELS[overlap.cls]} in `{shown(overlap.path)}` ({' and '.join(map(span, ranges))})"
     return f"{who} {verb} {place}: {ADVICE[overlap.cls]}"
 
 
@@ -387,10 +412,365 @@ def sorted_overlaps(overlaps):
     return sorted(overlaps, key=lambda o: (CLASSES.index(o.cls), *map(item_sort_key, o.items)))
 
 
-def counts_line(counts):
-    return (f"Compared {counts.typed_issues} issues and {counts.features} features in progress "
+def counts_text(counts):
+    return (f"{counts.typed_issues} issues and {counts.features} features in progress "
             f"({counts.without_citations} name no files; "
-            f"skipped {counts.skipped_untrusted} from outside contributors).")
+            f"skipped {counts.skipped_untrusted} from outside contributors)")
+
+
+def counts_line(counts):
+    return f"Compared {counts_text(counts)}."
+
+
+# -- the report ---------------------------------------------------------------------------------
+
+DEFAULT_PROFILE = "default"
+ESCALATED_PROFILE = "critical-review"
+
+
+class Failure(NamedTuple):
+    name: str
+    outcome: str
+    paths: list
+
+
+class BlastConfig(NamedTuple):
+    routes: dict  # route name -> profile name; empty: no route table set
+    failures: list  # of Failure; empty: no list set
+
+
+class Report(NamedTuple):
+    item: str
+    files: list  # Citations
+    route: str  # "none" when no route table is set
+    profile: str  # the route's, or `critical-review` when escalated
+    in_reach: list | None  # Failures in reach; None when no list is set
+    contract_change: bool
+    overlaps: list  # overlaps that involve `item`
+    counts: Counts
+
+    @property
+    def escalated(self):
+        return bool(self.in_reach) or self.contract_change
+
+
+def blast_config(context):
+    """The routes and irreversible failures of a parsed `project-context.toml` (both optional)."""
+    section = context.get("blast_radius", {})
+    failures = [Failure(f["name"], f["outcome"], list(f["paths"]))
+                for f in section.get("irreversible_failures", [])]
+    return BlastConfig(dict(section.get("routes", {})), failures)
+
+
+def load_blast_config(root):
+    """The validated configuration of the repository at `root`, read once.
+
+    A repository without a project context has nothing set. A file that cannot be read, a bad
+    `[blast_radius]` section or a route whose profile `agents.toml` does not define is a
+    `UsageError` (exit 1) naming the problem.
+    """
+    try:
+        context = project_context.load_context(Path(root) / "project-context.toml")
+    except FileNotFoundError:
+        return BlastConfig({}, [])
+    except (OSError, ValueError) as error:  # ValueError includes TOML errors
+        reason = error.strerror if isinstance(error, OSError) and error.strerror else error
+        raise UsageError(f"project-context.toml: {reason}") from None
+    try:
+        project_context.check_route_profiles(context, root)
+    except project_context.AgentsFileError as error:
+        raise UsageError(str(error)) from None
+    except ValueError as error:
+        raise UsageError(f"project-context.toml: {error}") from None
+    return blast_config(context)
+
+
+def failures_in_reach(config, files, names):
+    """Failures a cited file matches, plus those named by `names`, in configuration order."""
+    known = {failure.name for failure in config.failures}
+    for name in names:
+        if name not in known:
+            raise UsageError(f"--in-reach {name}: not an irreversible failure in project-context.toml"
+                             if known else
+                             f"--in-reach {name}: project-context.toml sets no irreversible failures")
+    return [failure for failure in config.failures
+            if failure.name in names
+            or any(path_globs.matches(pattern, citation.path)
+                   for pattern in failure.paths for citation in files)]
+
+
+def choose_route(config, route):
+    """The route and its profile; no table means `none` and `default`."""
+    if not config.routes:
+        if route:
+            raise UsageError(f"--route {route}: project-context.toml sets no route table")
+        return "none", DEFAULT_PROFILE
+    if not route:
+        raise UsageError(f"--route is required; choose one of: {', '.join(config.routes)}")
+    if route not in config.routes:
+        raise UsageError(f"--route {route}: not a configured route; choose one of: "
+                         f"{', '.join(config.routes)}")
+    return route, config.routes[route]
+
+
+def build_report(item_id, files, items, skipped, config, route=None, in_reach=(),
+                 contract_change=False):
+    """The report for `item_id` with `files` as a draft of it, compared with the open `items`."""
+    route, profile = choose_route(config, route)
+    # Look the names up even when no list is set, so `--in-reach` is an error then, not ignored.
+    reach = failures_in_reach(config, files, set(in_reach))
+    if not config.failures:
+        reach = None  # no list set: not the same as none in reach
+    draft = WorkItem(item_id, "draft", list(files), "draft")
+    items = with_draft(items, draft)
+    counts = count_items([item for item in items if item.kind != "draft"], skipped)
+    report = Report(item_id, list(files), route, profile, reach, contract_change,
+                    sorted_overlaps(o for o in find_overlaps(items) if item_id in o.items),
+                    counts)
+    if report.escalated:
+        report = report._replace(profile=ESCALATED_PROFILE)
+    return report
+
+
+ESCALATION = ("needs a `## Plan` section in this issue and a `critical-review` review "
+              "before the branch starts.")
+
+
+def cited(citation):
+    if citation.start is None:
+        return f"`{shown(citation.path)}`"
+    return f"`{shown(citation.path)}:{span(citation)}`"
+
+
+def provenance_line(report):
+    return (f"<!-- blast-radius: route={report.route} profile={report.profile} "
+            f"compared={report.counts.compared} -->")
+
+
+def sentence(text):
+    """The text as a sentence: a full stop unless it already ends in one, `!` or `?`."""
+    return text if text.endswith((".", "!", "?")) else f"{text}."
+
+
+def render_block(report):
+    """The `## Blast radius` block of a typed issue's body, ending with the provenance line."""
+    if report.in_reach is None:
+        reach = ["- Irreversible failures: no list set."]
+    elif report.in_reach:
+        reach = [f"- Irreversible failure in reach: {failure.name} — {sentence(failure.outcome)}"
+                 for failure in report.in_reach]
+    else:
+        reach = ["- Irreversible failures: none in reach."]
+    if report.escalated:
+        reason = "shared contract changes; " if report.contract_change else ""
+        reach.append(f"- Escalated: {reason}{ESCALATION}")
+    overlaps = "; ".join(overlap_line(o, report.item) for o in report.overlaps) or "none"
+    files = ", ".join(map(cited, report.files)) or "none"
+    return "\n".join([
+        "## Blast radius",
+        "",
+        *reach,
+        f"- Files: {files}",
+        f"- Route: {report.route} · profile: {report.profile}",
+        f"- Overlaps: {overlaps}",
+        f"- Compared: {counts_text(report.counts)}",
+        "",
+        provenance_line(report),
+    ])
+
+
+# -- finding and replacing the block in a body ---------------------------------------------------
+
+HEADING = re.compile(r" {0,3}## Blast radius[ \t]*")
+PROVENANCE = re.compile(
+    r" {0,3}<!-- blast-radius: route=\S+ profile=\S+ compared=\d+ -->[ \t]*"
+)
+FENCE_OPEN = re.compile(r" {0,3}(`{3,}|~{3,})(.*)")
+
+
+def fenced_lines(lines):
+    """For each line, whether it is part of a fenced code block (fence lines included).
+
+    A fence opens with three or more backticks or tildes (a backtick fence's info string has no
+    backtick) and closes with a line of the same character, at least as long, and nothing else.
+    An unclosed fence runs to the end, as in CommonMark. Fences are also found after a lone "\\r",
+    which CommonMark treats as a line break; a line is fenced when any part of it is. One exception
+    to CommonMark's fences (research R8, see `scan`): from an HTML-block line up to the next blank
+    line, fence-looking lines are not fences, because GitHub reads them as part of the HTML block.
+    """
+    return fence_state(lines)[0]
+
+
+def fence_state(lines):
+    """`fenced_lines` and the fence marker still open after the last line (None when closed)."""
+    flags, _, marker, _ = scan(lines)
+    return flags, marker
+
+
+HTML_BLOCK_LINE = re.compile(r" {0,3}</?[A-Za-z]")
+BACKTICK_RUN = re.compile(r"`+")
+LINE_COMMENT = "line"  # a comment opened by a line comment; any other open comment is OTHER_COMMENT
+OTHER_COMMENT = "other"
+
+
+def scan_text(text, comment, html_block):
+    """Read one line from left to right with the comment state `comment` (None, `LINE_COMMENT` or
+    `OTHER_COMMENT`) and return the state at its end (research R8). Fences are not handled here."""
+    i = 0
+    while i < len(text):
+        if comment == LINE_COMMENT:
+            end = text.find("-->", i)
+            if end < 0:
+                return comment
+            comment, i = None, end + 3
+            continue
+        if text[i] == "`":
+            run = BACKTICK_RUN.match(text, i).group()
+            i += len(run)
+            for later in BACKTICK_RUN.finditer(text, i):
+                if len(later.group()) == len(run):  # a code span: its text opens nothing
+                    i = later.end()
+                    break
+            continue
+        if text.startswith("<!--", i):
+            is_line_comment = i == 0 and not html_block
+            if comment == OTHER_COMMENT and not is_line_comment:
+                i += 4
+                continue
+            end = text.find("-->", i + 2)  # so `<!-->` and `<!--->` close on their own line
+            if end >= 0:  # closed on its own line: it opens nothing, and a line comment closes
+                comment, i = None, end + 3
+            else:
+                return LINE_COMMENT if is_line_comment else OTHER_COMMENT
+            continue
+        i += 1
+    return comment
+
+
+def scan(lines):
+    """`(fenced, hidden, marker, comment)` for the lines: whether each line is part of a fenced code
+    block, whether an HTML comment was open when each line began, the fence marker still open after
+    the last line (None when closed), and whether a comment is still open there. The rule is
+    research R8: one comment state, no nesting, each line read left to right. Outside code fences
+    and code spans, a `<!--` not followed by `-->` later on its line opens a comment. A line comment
+    (a `<!--` in column 0 when no line since the last blank line starts, after up to three spaces,
+    with `<` and a letter or `/`, not counting lines in a fence or starting inside an open line
+    comment) closes at the first `-->`, and while it is open a `<!--`, fence lines and backticks do
+    not count. From an HTML-block line up to the next blank line, fence lines do not count either
+    (GitHub reads them as part of the HTML block), so a `<!--` there opens the other kind. Any
+    other open comment stays open through later `-->` lines, fences and code spans still count,
+    and only a line comment that closes closes it."""
+    flags, hidden, marker, comment = [], [], None, None
+    html_block = False
+    for line in lines:
+        fenced = False
+        hidden.append(comment is not None)
+        # A lone carriage return is a line break too (CommonMark), so each part is a line.
+        for text in line.rstrip("\r").split("\r"):
+            in_line_comment, in_fence = comment == LINE_COMMENT, False
+            if comment != LINE_COMMENT and marker is not None:
+                fenced = in_fence = True
+                if re.fullmatch(rf" {{0,3}}{re.escape(marker[0])}{{{len(marker)},}}[ \t]*", text):
+                    marker = None
+            else:
+                # fence lines do not count in an HTML block, nor in a line comment
+                skip = comment == LINE_COMMENT or html_block
+                opened = None if skip else FENCE_OPEN.fullmatch(text)
+                if opened and not (opened.group(1)[0] == "`" and "`" in opened.group(2)):
+                    marker = opened.group(1)
+                    fenced = in_fence = True
+                else:
+                    comment = scan_text(text, comment, html_block)
+            if not text.strip(" \t"):  # only spaces and tabs make a line blank (CommonMark)
+                html_block = False
+            elif not (in_fence or in_line_comment) and HTML_BLOCK_LINE.match(text):
+                html_block = True
+        flags.append(fenced)
+    return flags, hidden, marker, comment is not None
+
+
+ISSUE_BLOCK_OPENINGS = (
+    "- Irreversible failure in reach: ", "- Irreversible failures: ", "- Escalated: ",
+    "- Files: ", "- Route: ", "- Overlaps: ", "- Compared: ",
+)  # contracts/report-format.md "Line openings", issue-body block. The plan.md section (T035) adds
+# the opening `Irreversible failure in reach: ` and the exact whole lines (not prefixes)
+# `No irreversible failure is in reach.` and `No irreversible-failure list is set.`
+
+
+def block_bounds(lines):
+    """The (first, last) line numbers of the heading and provenance line that bound the block:
+    the last provenance line outside code fences and the nearest `## Blast radius` heading outside
+    code fences before it. None when there is no such pair. The region may not be well formed."""
+    fenced = fenced_lines(lines)
+    outside = [i for i, line in enumerate(lines) if not fenced[i]]
+    ends = [i for i in outside if PROVENANCE.fullmatch(lines[i].rstrip("\r"))]
+    if not ends:
+        return None
+    end = ends[-1]
+    starts = [i for i in outside if i < end and HEADING.fullmatch(lines[i].rstrip("\r"))]
+    return (starts[-1], end) if starts else None
+
+
+def well_formed(lines, bounds, openings=ISSUE_BLOCK_OPENINGS):
+    """Whether every line between the heading and the provenance line is blank or opens like a
+    line the script writes. A lone carriage return inside a line is a line break, so such a line
+    holds text the script did not write."""
+    first, last = bounds
+    return all("\r" not in line.rstrip("\r") and (not line.strip() or line.startswith(openings))
+               for line in lines[first + 1:last])
+
+
+NOT_WELL_FORMED = "not well formed"
+HIDDEN = "hidden"
+
+
+def classify_block(lines):
+    """`(bounds, reason)`: the heading and provenance line that bound the block (None when there
+    is no such pair) and why the region between them is left in place: `None` when the script may
+    replace it, `NOT_WELL_FORMED` when it has lines the script did not write, or `HIDDEN` when it
+    is well formed but an HTML comment is still open at its heading, so GitHub hides it (a visible
+    new block is added, and the next run replaces that one). A block that is both is
+    `NOT_WELL_FORMED`. Both `replace_block` and the note of `issue_block` read this, so they
+    cannot disagree."""
+    bounds = block_bounds(lines)
+    if not bounds:
+        return None, None
+    if not well_formed(lines, bounds):
+        return bounds, NOT_WELL_FORMED
+    return bounds, HIDDEN if scan(lines)[1][bounds[0]] else None
+
+
+def comment_is_open(lines):
+    """Whether the lines end inside an HTML comment (`scan`)."""
+    return scan(lines)[3]
+
+
+def replace_block(body, block):
+    """`body` with its Blast radius block replaced by `block`, or `block` appended.
+
+    Only the lines from the heading to the provenance line are replaced, and only when they are
+    well formed; everything else is kept byte for byte, and a region that is not well formed is
+    left in place with the new block appended. Lines are split on "\\n" only, so the kept text
+    is exact; a lone "\\r", which a renderer also treats as a line break, makes a line fenced or
+    not well formed (`fence_state`, `well_formed`) and so is never replaced.
+    """
+    lines = body.split("\n")
+    bounds, reason = classify_block(lines)
+    if bounds and reason is None:
+        first, last = bounds
+        carriage_return = "\r" if lines[last].endswith("\r") else ""  # the line end is not the block's
+        return "\n".join(lines[:first] + [block + carriage_return] + lines[last + 1:])
+    if not body:
+        return block
+    marker = fence_state(lines)[1]
+    if marker:  # the body ends inside a code fence: close it, so the block is not part of it
+        body += ("" if body.endswith("\n") else "\n") + marker + "\n"
+    if comment_is_open(body.split("\n")):  # likewise an open HTML comment, which would hide it
+        # the closing form of research R8: a blank line, then a `<!-- -->` line
+        body += ("" if body.endswith("\n") else "\n") + "\n<!-- -->\n"
+    blank_line = re.search(r"\n\r?\n\Z", body)
+    separator = "" if blank_line else "\n" if body.endswith("\n") else "\n\n"
+    return f"{body}{separator}{block}"
 
 
 # -- the collisions command ---------------------------------------------------------------------
@@ -408,28 +788,12 @@ class Parser(argparse.ArgumentParser):
 def normalize_id(value):
     """`123` and `#123` name issue 123; `specs/<dir>` names a feature."""
     value = value.strip()
-    if re.fullmatch(r"#?\d+", value):
-        return f"#{value.lstrip('#')}"
+    number = re.fullmatch(r"#?0*(\d{1,9})", value)  # no leading zeros; a bounded length
+    if number:
+        return f"#{number.group(1)}"
     if value.startswith("specs/") and len(value.rstrip("/")) > len("specs/"):
         return value.rstrip("/")
     raise UsageError(f"{value!r} is not an issue number or a feature directory such as specs/001-name")
-
-
-def check_configuration(root):
-    """Stop on a bad `[blast_radius]` section. A repository without the file has nothing to check."""
-    try:
-        context = project_context.load_context(Path(root) / "project-context.toml")
-    except FileNotFoundError:
-        return
-    except (OSError, ValueError) as error:  # ValueError includes TOML errors
-        reason = error.strerror if isinstance(error, OSError) and error.strerror else error
-        raise UsageError(f"project-context.toml: {reason}") from None
-    try:
-        project_context.check_route_profiles(context, root)
-    except project_context.AgentsFileError as error:
-        raise UsageError(str(error)) from None
-    except ValueError as error:
-        raise UsageError(f"project-context.toml: {error}") from None
 
 
 def repository_api():
@@ -459,7 +823,7 @@ def collisions(args, root, api):
         except OSError as error:
             raise UsageError(f"cannot read draft file {path}: {error.strerror or error}") from None
         draft = WorkItem(draft_id, "draft", plan_citations(text, tracked), "draft file")
-    check_configuration(root)
+    load_blast_config(root)  # stops on a bad section; the collisions need nothing from it
     items, counts = read_items(api or repository_api(), root, tracked)
     if draft:
         items = with_draft(items, draft)
@@ -483,6 +847,121 @@ def report_lines(items, counts, item_id):
     return [NOTHING_COMPARED if counts.nothing_compared else "No overlap."]
 
 
+# -- the issue-block command --------------------------------------------------------------------
+
+
+def parse_files(entries, tracked):
+    """The citations of `--files` entries. Each must be exactly one tracked file, optionally with a
+    line range, so the block never lists a file the report would ignore."""
+    citations = {}
+    for entry in entries:
+        token = TOKEN.fullmatch(entry)
+        found = extract_citations(entry, tracked) if token else []
+        if len(found) != 1:
+            raise UsageError(f"--files {entry!r}: not exactly one tracked file "
+                             "(write PATH, PATH:N or PATH:N-M)")
+        if found[0].start is None and token.group(1) is not None:
+            print(f"Note: {entry} is wider than {WHOLE_FILE_RANGE} lines, so it is cited as the "
+                  "whole file.", file=sys.stderr)
+        citations[found[0]] = None
+    return list(citations)  # only exact duplicates are dropped, as when an issue body is read
+
+
+class OpenIssue(NamedTuple):
+    body: str
+    insider: bool  # opened by a bot or a repository insider; labels do not count (research R4)
+
+
+def read_open_issue(api, number):
+    """The `OpenIssue` `number`. A missing, closed or pull request number is a usage error;
+    anything that cannot be read is a `ReadError`."""
+    result = gh("api", f"{api}/issues/{number}", check=False)
+    if result.returncode != 0:
+        if NOT_FOUND.search(result.stderr):
+            raise UsageError(f"#{number} is not an issue in this repository")
+        raise ReadError(f"could not read #{number}: {result.stderr.strip()}")
+    try:
+        issue = json.loads(result.stdout)
+        state, body = issue["state"], issue.get("body") or ""
+    except (ValueError, KeyError, TypeError):
+        raise ReadError(f"could not read #{number}: GitHub's answer was not understood") from None
+    if "pull_request" in issue:
+        raise UsageError(f"#{number} is a pull request, not an issue")
+    if state != "open":
+        raise UsageError(f"#{number} is not open")
+    login = (issue.get("user") or {}).get("login") or ""
+    insider = (login.endswith("[bot]")
+               or issue.get("author_association") in roadmap_issues.TRUSTED_ASSOCIATIONS)
+    return OpenIssue(body if isinstance(body, str) else "", insider)
+
+
+def write_issue_body(api, number, body):
+    """Write `body` through the API path the reads use (`gh issue edit` follows `GH_REPO`, while
+    the repository name comes from `gh repo view`); the temporary file is always removed.
+    `-F body=@file` sends the file's text as a string, never as a number, `true` or `null`."""
+    handle = tempfile.NamedTemporaryFile("wb", suffix=".md", delete=False)
+    try:
+        with handle:
+            handle.write(body.encode("utf-8"))
+        result = gh("api", "-X", "PATCH", f"{api}/issues/{number}", "-F", f"body=@{handle.name}",
+                    check=False)
+    finally:
+        Path(handle.name).unlink(missing_ok=True)
+    if result.returncode != 0:
+        raise WriteError(f"Could not write the Blast radius block to #{number}: "
+                         f"{result.stderr.strip()}")
+
+
+def issue_block(args, root, api):
+    item_id = normalize_id(args.number)
+    if not item_id.startswith("#"):
+        raise UsageError(f"{args.number!r} is not an issue number")
+    config = load_blast_config(root)
+    tracked = tracked_files(root)
+    files = parse_files(args.files, tracked)
+    # Check the options before anything is read from GitHub.
+    build_report(item_id, files, [], 0, config, args.route, args.in_reach, args.contract_change)
+    api = api or repository_api()
+    items, counts = read_items(api, root, tracked)
+    issue = read_open_issue(api, item_id[1:])  # last, so the read-modify-write window is short
+    body = issue.body
+    if args.apply and not issue.insider:
+        raise UsageError(f"{item_id} was opened by someone outside the project, so its body was "
+                         f"not changed. File a typed issue owned by the project that links to "
+                         f"{item_id}, and write the block there.")
+    report = build_report(item_id, files, items, counts.skipped_untrusted, config, args.route,
+                          args.in_reach, args.contract_change)
+    block = render_block(report)
+    reason = classify_block(body.split("\n"))[1]
+
+    def notes(outcome):
+        if reason == NOT_WELL_FORMED:
+            print(f"The existing Blast radius block in {item_id} has lines the command did not "
+                  f"write, so it was left in place and a new block {outcome}.", file=sys.stderr)
+        elif reason == HIDDEN:
+            print(f"The existing Blast radius block in {item_id} may be hidden under an HTML comment "
+                  f"left open above it, so it was left in place and a new block {outcome}.",
+                  file=sys.stderr)
+
+    if args.apply:
+        # Read again just before writing, so an edit made since the first read is not lost; only
+        # the moment between this read and the write is left open.
+        if read_open_issue(api, item_id[1:]).body != body:
+            raise WriteError(f"{item_id} changed after it was read, so nothing was written. "
+                             "Run the command again.")
+        write_issue_body(api, item_id[1:], replace_block(body, block))
+        print(block)  # only after the write succeeded
+        notes("was added")
+        print(f"Wrote the Blast radius block to {item_id}.")
+    else:
+        print(block)
+        if issue.insider:
+            notes("would be added")
+        else:  # --apply would write nothing, so no note about what it would add
+            print(f"{item_id} was opened by someone outside the project, so --apply would not "
+                  "change it.", file=sys.stderr)
+
+
 def build_parser():
     parser = Parser(description="Blast radius report.")
     commands = parser.add_subparsers(dest="command", parser_class=Parser)
@@ -491,6 +970,16 @@ def build_parser():
     sub.add_argument("--as", dest="as_id", metavar="ID",
                      help="what the draft is: an issue number or a feature directory")
     sub.add_argument("--item", metavar="ID", help="show only overlaps that involve this item")
+    block = commands.add_parser("issue-block", help="write the Blast radius block into an issue")
+    block.add_argument("number", metavar="NUMBER", help="the issue number")
+    block.add_argument("--route", metavar="ROUTE", help="a route of the route table")
+    block.add_argument("--files", metavar="PATH[:N[-M]]", nargs="+", required=True,
+                       help="the files the issue expects to change")
+    block.add_argument("--in-reach", metavar="NAME", nargs="+", action="extend", default=[],
+                       help="irreversible failures that are in reach, by name")
+    block.add_argument("--contract-change", action="store_true",
+                       help="the work changes a shared contract")
+    block.add_argument("--apply", action="store_true", help="write the block into the issue")
     return parser
 
 
@@ -502,13 +991,16 @@ def main(argv=None, root=ROOT, api=None):
             print("Error: name a command, for example: collisions", file=sys.stderr)
             print(parser.format_usage(), file=sys.stderr, end="")
             return 1
-        if bool(args.draft) != bool(args.as_id):
-            raise UsageError("--draft and --as must be used together")
-        collisions(args, root, api)
+        if args.command == "issue-block":
+            issue_block(args, root, api)
+        else:
+            if bool(args.draft) != bool(args.as_id):
+                raise UsageError("--draft and --as must be used together")
+            collisions(args, root, api)
     except UsageError as error:
         print(f"Error: {error}", file=sys.stderr)
         return 1
-    except ReadError as error:
+    except (ReadError, WriteError) as error:
         print(f"Error: {error}", file=sys.stderr)
         return 2
     except Exception as error:  # never show a traceback to the user

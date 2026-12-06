@@ -1305,6 +1305,20 @@ class EvalsExcludedTest(ExportCase):
         self.assertEqual(leaked, [".github/workflows/evals.yml"])
 
 
+class SharedGlobModuleTest(unittest.TestCase):
+    """The glob functions moved to path_globs.py; the export keeps their names and its errors."""
+
+    def test_export_toolkit_keeps_the_names_of_the_moved_functions(self):
+        import path_globs
+
+        for name in ("compile_pattern", "segment_matches", "matches"):
+            self.assertIs(getattr(export_toolkit, name), getattr(path_globs, name))
+
+    def test_a_bad_manifest_pattern_is_still_an_export_error(self):
+        with self.assertRaisesRegex(export_toolkit.ExportError, "invalid pattern"):
+            export_toolkit.parse_manifest('include = ["a[b"]\nexclude = []\n', "test")
+
+
 class GovernanceFilesExcludedTest(unittest.TestCase):
     """The template stays uninitialized: the repository's own governance files, including a
     root `project-brief.md`, are never exported (research D13)."""

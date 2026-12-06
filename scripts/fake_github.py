@@ -78,6 +78,9 @@ class FakeGitHub:
         self.branches = []
         self.calls = []
         self.fail_on = None
+        # When set, called with the arguments of every call before it is answered, so a test can
+        # change the state between two reads (an edit made by someone else in the meantime).
+        self.before_call = None
         # When set, every call fails like a `gh` that is not logged in.
         self.unauthenticated = False
         # Branches linked to an issue (GraphQL `linkedBranches`): issue number -> branch names.
@@ -188,6 +191,8 @@ class FakeGitHub:
     # -- gh entry point ------------------------------------------------------------
     def __call__(self, *args, check=True):
         self.calls.append(tuple(args))
+        if self.before_call:
+            self.before_call(args)
         if self.unauthenticated:
             return self._result(1, stderr="gh: To get started with GitHub CLI, please run: "
                                           "gh auth login", check=check, args=args)
@@ -272,7 +277,10 @@ class FakeGitHub:
         for index, arg in enumerate(args):
             if arg in ("-f", "-F"):
                 key, _, value = args[index + 1].partition("=")
-                fields[key] = typed(value) if arg == "-F" else value
+                if arg == "-F" and value.startswith("@"):  # gh reads the file as a string
+                    fields[key] = Path(value[1:]).read_bytes().decode("utf-8")
+                else:
+                    fields[key] = typed(value) if arg == "-F" else value
         return fields
 
     def _dispatch(self, args):
@@ -498,6 +506,11 @@ class FakeGitHub:
             self.comments.setdefault(number, []).append(fields["body"])
             return self._emit(args, {"id": len(self.comments[number]), "body": fields["body"]})
         if rest == "" and method == "GET":
+            if number not in self.issues and number in self.pull_requests:
+                return self._emit(args, self.raw_pull_request(self.pull_requests[number]))
+            if number not in self.issues:
+                return self._result(1, stderr="gh: Not Found (HTTP 404)", args=args,
+                                    check=self._check)
             return self._emit(args, self.raw_issue(self.issues[number]))
         if rest == "" and method == "PATCH":
             issue = self.issues[number]

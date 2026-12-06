@@ -519,9 +519,10 @@ credential is configured.
   request body. The agent writes them, one line each under `## Review notes`, to
   `bootstrap-review-notes.md` at the repository root (Git ignores it), the only file the agent
   writes outside the skills, and passes `--review-notes` to the `pull_request` preview and its
-  confirming command. With none of them there is no notes file and no `--review-notes`. A
-  constitution amended before this pull request keeps version 1.0.0, because no earlier version was
-  ever committed. After the bootstrap, every finding is relayed to you again. The rule is in
+  confirming command. With none of them there is no notes file and no `--review-notes`. A finding
+  that bears on security is never listed there: it goes only to you. A constitution amended before
+  this pull request keeps version 1.0.0, because no earlier version was ever committed. After the
+  bootstrap, every finding is relayed to you again. The rule is in
   [review-and-approvals.md](review-and-approvals.md#bootstrap-review-exception).
 - **Code owners:** the toolkit ships no CODEOWNERS file. If you want code-owner reviews, add one and
   turn on "Require review from Code Owners" in the ruleset yourself; `bootstrap.py github` does not
