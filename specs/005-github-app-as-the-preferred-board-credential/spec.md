@@ -71,6 +71,13 @@ maintainer's delegation (simplicity and bootstrap UX first):
 - The guide's owner question counts as the step's confirmation when the user stays, so the user
   answers one question, not two (FR-002).
 
+### Phase 1 review 2026-12-06
+
+- Q: In which order are the leaked App key steps done? → A: Generate a new key, delete the leaked
+  key right away, then set the secret again with the new key (FR-011). This keeps the time the
+  leaked key works as short as possible; board sync fails until the secret is set. It matches
+  today's docs. (Agent decision under the maintainer's delegation.)
+
 ## User Scenarios & Testing *(mandatory)*
 
 ### User Story 1 - Choose the owner and the credential knowingly (Priority: P1)
@@ -170,7 +177,7 @@ table.
    reach a personal-account board).
 3. **Given** an organization-owned repository with both credentials set, **When** `check` or
    `github` runs, **Then** it reports that the App is used and the token is unused, and says to
-   delete the secret and revoke the token.
+   revoke the token and then delete the secret.
 4. **Given** a personal-account repository with the App secrets set (with or without the token),
    **When** `check` runs, **Then** it warns that the App cannot reach a personal-account board,
    that the App secrets take precedence over the token, and that deleting the App secrets restores
@@ -215,8 +222,9 @@ reference; every fact of today's token guidance is still present, after the App 
 - A private repository in a free organization: organization secrets may not reach it, so the
   secrets are set per repository; and rulesets and required reviews are not available for private
   repositories on GitHub Free. Both are stated at the owner decision.
-- The private key leaks: the docs say how to generate a new key on the App's page, set the secret
-  again and then delete the leaked key (GitHub keeps at least one key per App), in the same place as the token's leak guidance.
+- The private key leaks: the docs say how to generate a new key on the App's page, delete the
+  leaked key right away and then set the secret again (FR-011), in the same place as the token's
+  leak guidance.
 - The adopter pastes the key, its contents or its path into the agent session: the guide follows the
   existing leaked-credential rules and treats the key as leaked.
 
@@ -286,8 +294,8 @@ reference; every fact of today's token guidance is still present, after the App 
   `bootstrap.py github` MUST report which credential is in use (App, classic token, both with the
   App used, incomplete App, none) and MUST recommend the App when a personal token is set where the
   App can be used. The step stays non-blocking. The recommendation is confirmed only from secret
-  names; values are never read. When the App replaces the token, the text MUST say to delete the
-  secret and revoke the token on GitHub. On a personal account with the App secrets set, it MUST
+  names; values are never read. When the App replaces the token, the text MUST say to revoke the
+  token on GitHub and then delete the secret. On a personal account with the App secrets set, it MUST
   warn that board sync fails and that deleting the App secrets restores the token.
 - **FR-010**: The Board credentials section of `docs/bootstrap.md` MUST be reordered: the App path
   first, then the classic token as the documented fallback, with a security comparison of the two
@@ -296,8 +304,9 @@ reference; every fact of today's token guidance is still present, after the App 
   Issues read every repository it is installed on).
   Nothing of today's token guidance may be lost.
 - **FR-011**: The leaked-credential guidance MUST cover the App's private key: generate a new key on
-  the App's settings page, set the secret again in a separate terminal, then delete the leaked key
-  (GitHub keeps at least one key per App).
+  the App's settings page, delete the leaked key right away (GitHub keeps at least one key per App,
+  so the new one must exist first), then set the secret again with the new key in a separate
+  terminal; board sync fails until the secret is set.
 - **FR-012**: The `bootstrap-guide` skill's credential guidance MUST present the App as the
   preferred credential and the token as the fallback, with the choice asked as before (optional
   step, "Set up a credential now" or "Skip and continue"), and MUST keep every existing safety rule
