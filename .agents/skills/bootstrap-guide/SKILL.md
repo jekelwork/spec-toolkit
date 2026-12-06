@@ -180,8 +180,9 @@ In Claude Code:
      [Acting on a step](#acting-on-a-step). For `project_context` (`steps[].needs_decision` is
      `true`), first read [the decision rules](references/decisions.md) and collect the init flags
      from the user; when its preview shows the note about a personal account, ask
-     [the owner question](references/board.md#the-owner-question) with it. When `details.candidates` of the `bootstrap_issue` step lists more than one
-     issue, read them too, before the preview.
+     [the owner question](references/board.md#the-owner-question) with it. When
+     `details.candidates` of the `bootstrap_issue` step lists more than one issue, read them too,
+     before the preview.
    - `steps[].actor` is `user` or `user_web`, or an engine step is not `performable`: the user acts
      or resolves it. For `project_brief`, `constitution` and `roadmap`, first read
      [the decision rules](references/decisions.md). Show `title`, `action.text` and, if not `null`,

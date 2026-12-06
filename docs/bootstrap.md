@@ -55,7 +55,9 @@ python3 scripts/bootstrap.py init --create-board
 # in your coding agent: run the speckit-constitution skill, then the roadmap-write skill
 # (have each roadmap entry's details ready, see "Roadmap")
 python3 scripts/bootstrap.py github --apply
-gh secret set PROJECT_BOARD_TOKEN       # optional: enables board sync (a classic token, for a personal account); on an organization use the GitHub App, see "Board credentials"
+# optional: enables board sync (a classic token, for a personal account; on an organization
+# use the GitHub App, see "Board credentials")
+gh secret set PROJECT_BOARD_TOKEN
 python3 scripts/bootstrap.py            # everything should be ✓ (or – for optional parts)
 git add -A && git commit -m "CHORE: bootstrap the project" && git push -u origin HEAD
 gh pr create --fill
@@ -109,13 +111,15 @@ Danger Zone, Transfer ownership. Local clones keep working through GitHub's redi
 at the new address with `git remote set-url origin <new url>`. A board that already exists under
 your personal account does not move; see [Move to an organization later](#move-to-an-organization-later).
 When `start` reaches the `project_context` step, which creates the board, and a personal account
-owns the repository, it asks once whether to stay or to move first; either answer lets the
-bootstrap go on.
+owns the repository, it asks once whether to stay or to move first; it is a choice, not a
+blocker.
 
 GitHub Free has two limits. Organization secrets may not reach private repositories, so set the
 secrets per repository there. Rulesets and required reviews need a public repository on GitHub
-Free (see [Prerequisites](#prerequisites)). The App's key secret is set with a command that needs a
-terminal of macOS, Linux, WSL or Git Bash; in PowerShell, set it on GitHub's secrets page.
+Free (see [Prerequisites](#prerequisites)).
+
+The App's key secret is set with a command that needs a macOS, Linux, WSL or Git Bash terminal; in
+PowerShell, set it on GitHub's secrets page.
 
 ## Bootstrap issue
 
@@ -380,8 +384,8 @@ For the App, the step's `action.command` is the same kind of command for `PROJEC
 (paste the Client ID shown on the App's page), and `action.key_command` is
 `gh secret set PROJECT_BOARD_APP_PRIVATE_KEY -R <owner>/<repo> < `, which ends there on purpose: add
 the downloaded key file's path (drag the file into the terminal). A key is several lines, so it is
-read from the file and not typed at a prompt. The command works in a macOS, Linux, WSL or Git Bash terminal; in PowerShell, or
-without a terminal, set the secret on GitHub's secrets page. `check` lists it in `commands.user_only`,
+read from the file and not typed at a prompt. The command works in a macOS, Linux, WSL or Git Bash
+terminal; in PowerShell, or without a terminal, set the secret on GitHub's secrets page. `check` lists it in `commands.user_only`,
 and a coding agent never completes or runs it.
 
 All credentials the toolkit can use:
@@ -431,6 +435,9 @@ One App serves the whole organization. For a second repository, add it to the ex
 secrets limited to selected repositories, when your plan lets them reach the repository; otherwise
 set them per repository, with a newly generated key.
 
+Everyone who can push to any repository that holds the key can use it for all of them, so use a
+separate App when repositories have different collaborators or hold private issues.
+
 The App needs only repository permission Issues: read and organization permission Projects: write
 (GitHub also always grants Metadata: read), because the workflows read the repository with
 `GITHUB_TOKEN`. Both secrets are needed: with only
@@ -450,8 +457,8 @@ Create your own classic PAT with `project`, plus `repo` (private repository) or 
 requires `github_project.owner` to be the repository owner. A classic PAT is not limited to one
 repository: `repo` gives read and write on every repository you can access, private ones included,
 with your own rights. Rotate the token before it lapses. The PAT is never printed and is passed to
-scripts only through the environment. Teams relying on required reviews should follow the note
-below.
+scripts only through the environment. Teams relying on required reviews should read
+[Teams relying on required reviews](#the-ruleset-check-token-and-what-a-leak-exposes).
 
 GitHub Apps and fine-grained PATs cannot write to Projects owned by a personal account (which the
 board sync workflows need) or read a private one (per GitHub's documentation; not tested live). A
@@ -467,9 +474,9 @@ deleting the App secrets restores board sync with the token.
 
 ### Switch from the token to the App
 
-On an organization, set the App up as above, then delete the secret and revoke the token:
-`gh secret delete PROJECT_BOARD_TOKEN -R <owner>/<repo>`, then on GitHub: Settings, Developer
-settings, Personal access tokens, and delete the token. Deleting the secret alone does not revoke
+On an organization, set the App up as above, then revoke the token on GitHub (Settings, Developer
+settings, Personal access tokens), then delete the PROJECT_BOARD_TOKEN secret:
+`gh secret delete PROJECT_BOARD_TOKEN -R <owner>/<repo>`. Deleting the secret alone does not revoke
 the token, which stays valid until it expires. With both set, the App is used and `check` says the
 token is unused.
 
@@ -485,8 +492,8 @@ project at it:
 3. After it merges, run `python3 scripts/bootstrap.py github --apply`, which sets up the new board's
    fields and views (it never creates a board itself).
 
-Then set up the App as above and, once it works, delete the classic token's secret and revoke the
-token.
+Then set up the App as above and, once it works, revoke the classic token on GitHub (Settings, Developer
+settings, Personal access tokens), then delete the PROJECT_BOARD_TOKEN secret.
 
 ### The ruleset check token, and what a leak exposes
 
@@ -533,8 +540,9 @@ acceptable.
 
 **Teams relying on required reviews.** If `[review] required_approvals` is 1 or more and several
 people can push, you should not store a personal token: a leaked one could approve pull requests as
-that person. You should use the GitHub App instead, or a dedicated machine account added to the
-Project with Write access and with read access to the repository (none for a public one).
+that person. On an organization, use the GitHub App instead. On a personal account, where an App
+cannot reach the board, use a dedicated machine account added to the Project with Write access and
+with read access to the repository (none for a public one).
 `bootstrap.py check` prints a hint when it sees this combination.
 
 What each credential can do if it leaks:
@@ -583,10 +591,10 @@ personal access token (`ghp_` or `github_pat_`):
 Other cases:
 
 - **The App's private key** (`PROJECT_BOARD_APP_PRIVATE_KEY`): generate a new key in the App's
-  settings, set the secret again with it in a separate terminal window (not the agent's shell or
-  `!`) or on the Actions secrets page, then delete the leaked key (GitHub requires an App to keep at
-  least one private key, so the new one has to exist first). Delete the new key file once the secret
-  is set. The
+  settings, delete the leaked key right away (GitHub keeps at least one key per App, so the new one
+  must exist first), then set the secret again with the new key in a separate terminal window (not
+  the agent's shell or `!`) or on the Actions secrets page; board sync fails until the secret is
+  set. Delete the new key file once the secret is set. The
   `PROJECT_STATUS_APP_ID` secret holds an identifier, not a credential, and needs no change.
   Installation tokens already made with the old key stay valid until they expire, within an hour.
 - **Tokens that start with `ghs_`, `ghu_` or `ghr_`** come from a GitHub App. A `ghs_` installation
@@ -832,8 +840,9 @@ carries only errors (a failed step, a usage error, a failed sync). After it perf
 prints `Done: <step>: <result>.`. After `Done: github_settings: …` and the manual board line it
 prints the optional `board_credential` step once, with its link to
 [Board credentials](#board-credentials), when the credential is not done; when a GitHub App is
-recommended it also prints the App registration link and the two secret commands. It does not print it
-again on later runs, and not when `github_settings` was done earlier (for example by hand with
+recommended and no App secret is set it also prints the App registration link, the App ID secret
+command and `Key secret: <key command> (add the downloaded key file's path at the end)`. It does
+not print it again on later runs, and not when `github_settings` was done earlier (for example by hand with
 `github --apply`); `check` still reports it, and the `github_settings` preview leaves its line out
 (`github` itself still prints it). When bootstrap is complete, the last line, after a blank line,
 is `BOOTSTRAP IS COMPLETE` or `BOOTSTRAP IS COMPLETE; MANUAL SETTINGS REMAIN (SEE ABOVE)`; it is

@@ -1944,6 +1944,18 @@ class ProjectContextActionTest(unittest.TestCase):
         self.assertEqual(1, len([call for call in run.calls
                                  if call[:3] == ("gh", "api", "users/acme")]))
 
+    def test_the_owner_kind_cache_ignores_the_case_of_the_owner(self):
+        run = self.run_for({("gh", "api", "users/Acme"): "User\n",
+                            ("gh", "api", "users/acme"): "User\n"})
+        env = make_env(root=self.root, run=run)
+
+        first = bootstrap_start._owner_type(env, "Acme")
+        second = bootstrap_start._owner_type(env, "acme")
+
+        self.assertEqual(("User", "User"), (first, second))
+        self.assertEqual(1, len([call for call in run.calls if call[:2] == ("gh", "api")
+                                 and call[2].lower() == "users/acme"]))
+
     def test_the_note_is_not_part_of_the_digest(self):
         _, with_note = self.start(arguments(no_input=True, **self.NEW_BOARD), run=self.owner_run())
         _, without = self.start(arguments(no_input=True, **self.NEW_BOARD),
@@ -3036,7 +3048,7 @@ class GitHubSettingsActionTest(unittest.TestCase):
         self.assertIn(self.CREDENTIAL_DOC, lines[note + 1])
         self.assertEqual(
             [f"App registration link: {self.APP_LINK}", f"App ID secret: {self.SET_ID}",
-             f"Key secret: {self.SET_KEY}<path to the downloaded key file>"],
+             f"Key secret: {self.SET_KEY} (add the downloaded key file's path at the end)"],
             lines[note + 2:note + 5])
 
     def test_the_other_credential_notes_have_no_link_or_secret_commands(self):
@@ -5601,6 +5613,31 @@ class FirstSyncActionTest(unittest.TestCase):
                 _, env = self.preview(SyncRun(extra={("gh", "secret", "list"): answer}))
 
                 self.assertNotIn("Board changes are not previewed", output(env))
+
+    APP_SECRETS_ANSWER = json.dumps(
+        [{"name": name} for name in bootstrap_github.APP_SECRETS])
+
+    def test_a_personal_account_with_the_app_secrets_skips_the_board_and_says_why(self):
+        run = SyncRun(extra={("gh", "secret", "list"): self.APP_SECRETS_ANSWER,
+                             ("gh", "api", "users/acme"): "User\n"})
+
+        _, env = self.preview(run)
+
+        self.assertEqual([(*SYNC_ARGV, "--skip-project")], run.dry_runs())
+        self.assertIn("Board changes are not previewed: Board credential: GitHub App "
+                      "configured, but it cannot reach", output(env))
+
+    def test_an_organization_with_a_token_previews_the_board_and_reads_the_owner_once(self):
+        token = '[{"name": "%s"}]' % bootstrap_github.TOKEN_SECRET
+        run = SyncRun(extra={("gh", "secret", "list"): token,
+                             ("gh", "api", "users/acme"): "Organization\n"})
+
+        _, env = self.preview(run)
+
+        self.assertEqual([SYNC_ARGV], run.dry_runs())
+        self.assertNotIn("Board changes are not previewed", output(env))
+        self.assertEqual(1, len([call for call in run.calls
+                                 if call[:3] == ("gh", "api", "users/acme")]))
 
     ORIGIN = ("git", "config", "--get", "remote.origin.url")
 

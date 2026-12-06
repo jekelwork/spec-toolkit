@@ -28,7 +28,7 @@ python3 -m unittest scripts.test_bootstrap scripts.test_bootstrap_github scripts
 The steps are a valid `project-context.toml`, the project brief (`project-brief.md`, written by the
 `project-brief` skill), the constitution, a valid `ROADMAP.md`, the GitHub
 settings (the `github --check` logic; skipped with a note without `gh`, when `gh` is not logged in
-or before `project-context.toml` is valid), the board credential (optional; it reports the credential in use, recommends the GitHub App where the repository owner is an organization and says why a classic token is needed on a personal account; a non-failing hint appears when reviews are required and only `PROJECT_BOARD_TOKEN` is set), and the agent files
+or before `project-context.toml` is valid), the board credential (optional; it reports the credential in use, recommends the GitHub App where the repository owner is an organization and says why a classic token is needed on a personal account; a non-failing hint appears when reviews are required and only `PROJECT_BOARD_TOKEN` is set; the plain-text report also shows the note that the token is unused when the App is set too, and on an unknown owner with no secrets a hint that the App is the safer choice on an organization; the titles of a personal account never say "organization secrets not checked", because it has no organization secrets), and the agent files
 of the selected tools, compared by content like `agent_setup.py sync` does. It writes nothing
 locally or on GitHub.
 
@@ -61,7 +61,9 @@ is carried in the confirming command, and the digest covers the full dry run eit
 files do not stop `bootstrap_issue`; a changed tracked file does (commit, stash or revert it).
 The optional board credential note is printed once, after `Done: github_settings: …`, and not when
 `github_settings` was done earlier (`check` still reports it); the `github_settings` preview leaves
-that line out, while `github` itself still prints it. Without a terminal, missing `init` flags at
+that line out, while `github` itself still prints it. For an organization with no credential it
+also prints the App registration link, the App ID secret command and
+`Key secret: <key command> (add the downloaded key file's path at the end)`. Without a terminal, missing `init` flags at
 `project_context` exit 1 with `Next step project_context needs your decisions` (exit 2 with
 `--confirm`). `--guided`, which needs `--confirm`, does only the confirmed step and ends with
 `Done. Go back to your coding agent.`; the coding agent adds it to the commands it shows you.

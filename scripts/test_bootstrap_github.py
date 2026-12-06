@@ -1571,7 +1571,7 @@ APP_LINK = ("https://github.com/organizations/acme/settings/apps/new?name=widget
 RECOMMENDED = (f"Recommended: a GitHub App for this organization board: {APP_LINK} "
                "(see docs/bootstrap.md#board-credentials)")
 UNUSED_TOKEN = ("Note: PROJECT_BOARD_TOKEN is unused (the GitHub App is used); "
-                "delete the secret and revoke the token")
+                "revoke the token, then delete the secret")
 APP_ON_PERSONAL = ("Warning: a GitHub App cannot reach a board owned by a personal account, and "
                    "its secrets take precedence over PROJECT_BOARD_TOKEN, so board sync fails; "
                    "delete the App secrets (see docs/bootstrap.md#board-credentials)")
@@ -1587,6 +1587,14 @@ class OwnerTypeTest(unittest.TestCase):
     def test_it_returns_organization(self):
         self.assertEqual(
             "Organization", bootstrap_github.read_owner_type("acme", FakeGitHub()))
+
+    def test_a_login_that_is_not_a_valid_owner_is_unknown_without_calling_gh(self):
+        for owner in ("", "-acme", "ac me", "acme/widgets", "../user", "a" * 40, "acme\n"):
+            with self.subTest(owner=owner):
+                run = FakeGitHub()
+
+                self.assertIsNone(bootstrap_github.read_owner_type(owner, run))
+                self.assertEqual([], run.calls)
 
     def test_a_failed_call_or_another_value_is_unknown(self):
         failing = FakeGitHub()

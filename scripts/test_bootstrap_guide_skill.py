@@ -601,7 +601,7 @@ BOARD_NAMES = ("`details.owner_type`", "`details.recommended`", "`details.app_re
                "`action.key_command`", "docs/bootstrap.md#choose-the-owner",
                "docs/bootstrap.md#board-credentials")
 DOC_DETAILS = {"owner_type", "recommended", "app_registration_url"}
-KEY_STEPS = ("generate a new key", "set the secret again", "delete the leaked key")
+KEY_STEPS = ("generate a new key", "delete the leaked key", "set the secret again")
 
 
 def check_credential_guide(board_text, doc_text):
@@ -636,7 +636,7 @@ def check_credential_docs(doc_text):
     flat = " ".join(bullet.split())
     positions = [flat.find(step) for step in KEY_STEPS]
     if -1 in positions or positions != sorted(positions):
-        errors.append("the App key steps are not in the order new key, set secret, delete leaked")
+        errors.append("the App key steps are not in the order new key, delete leaked, set secret")
     return errors
 
 
@@ -674,8 +674,8 @@ class CredentialReferenceTest(unittest.TestCase):
                       check_credential_docs(doc + "\nRoadmap entry 005 may replace it.\n"))
         for a, b in (KEY_STEPS[:2], KEY_STEPS[1:]):
             swapped = doc.replace(a, "@@").replace(b, a).replace("@@", b)
-            self.assertIn("the App key steps are not in the order new key, set secret, delete "
-                          "leaked", check_credential_docs(swapped))
+            self.assertIn("the App key steps are not in the order new key, delete leaked, set "
+                          "secret", check_credential_docs(swapped))
 
 
 class GuardTest(unittest.TestCase):

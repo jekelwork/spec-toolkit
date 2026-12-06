@@ -447,7 +447,13 @@ SKILL_RULES = {
         "`details.recommended`", "`details.app_registration_url`", "`action.key_command`",
         "Only select repositories", "this repository to its installation",
         "never complete or run `action.key_command`", "delete the key file",
-        "the fallback", "dragging the file into the terminal", "PowerShell"),
+        "the fallback", "dragging the file into the terminal", "PowerShell",
+        # review fixes: the switch from the token, the App on a personal-account board, no owner
+        # question without the note
+        "revoke the token on GitHub", "then delete the `PROJECT_BOARD_TOKEN` secret",
+        "confirm the revocation with the user in the same message",
+        "show the delete command from `action.command` first",
+        "board sync fails until the App secrets are deleted"),
     "leaked-token": (
         r"^if a token is pasted into the chat$",
         # FR-022: stop, never use, leaked, revoke and replace outside the chat
@@ -456,7 +462,8 @@ SKILL_RULES = {
         "40-character hexadecimal", "in the user's message, a command's output or a file",
         "For a file, tell the user where it was found", "outside the chat",
         "revoke the token", "private key", "create a new token", "set it again as a secret",
-        "generate a new key, set the secret again, then delete the leaked key",
+        "generate a new key, delete the leaked key right away", "then set the secret again",
+        "board sync fails until the secret is set",
         "it does not go into a board secret", "If it was pasted into the chat",
         "delete the message", "for a board secret, that the new secret is set",
         "docs/bootstrap.md#" + REVOKE_ANCHOR),
@@ -810,7 +817,8 @@ DOC_RULES = {
         "`board_credential` step's action", "so a terminal in another repository cannot set the secret there",
         # entry 005: the key command, the key file, the switch from the token
         "`action.key_command`", "Only select repositories", "delete the downloaded key file",
-        "delete the secret and revoke the token"),
+        "revoke the token on GitHub", "then delete the PROJECT_BOARD_TOKEN secret",
+        "can use it for all of them", "use a separate App"),
     ("Board credentials", "Revoke and replace a leaked token"): (
         "outside the chat", "For a personal access token (`ghp_` or `github_pat_`):",
         "Revoke it:", "Fine-grained tokens",
@@ -819,7 +827,8 @@ DOC_RULES = {
         "in a separate terminal window", "not the agent's shell or `!`",
         "gh secret set PROJECT_BOARD_TOKEN", "`gh secret list`",
         "PROJECT_BOARD_APP_PRIVATE_KEY", "generate a new key", "set the secret again",
-        "delete the leaked key",
+        "delete the leaked key", "right away", "must exist first",
+        "board sync fails until the secret is set",
         "stay valid until they expire", "`ghs_`", "Rotating the App's private key",
         "does not revoke one already issued", "Authorized OAuth Apps",
         "revokes every token it issued for your account", "revoke that token as in step 1",
@@ -923,6 +932,7 @@ OWNER_RULE = (
     "do not ask again",
     "git remote set-url",
     "Never move the repository yourself",
+    "the owner kind could not be read",
 )
 
 

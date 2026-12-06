@@ -48,8 +48,8 @@ The "stay" answer is the yes for the `project_context` step, because the preview
 note: do not ask again, and go on as [Acting on a step](../SKILL.md#acting-on-a-step) says. After
 "move", run nothing: the user moves the repository on GitHub, points `origin` at the new address
 with git remote set-url, and you run `start` again. Never move the repository yourself. Do not ask
-when the preview has no such note (an organization owns the repository, or a board number was
-given).
+when the preview has no such note (an organization owns the repository, a board number was
+given, or the owner kind could not be read).
 
 ## Board token
 
@@ -58,9 +58,9 @@ carry on. Ask the credential question on its own, as a choice, when the engine f
 (the note `start` prints after `Done: github_settings: …`, or `check --json` when `github_settings`
 was done earlier; not before). Use your agent's structured-question tool, when it has one, with the
 options "Set up a credential now" or "Skip and continue". Then describe the next step only after
-the answer; do not put the next step, the pull request or its review in the same message. If the user wants board sync, explain which
-credential fits from [Board credentials](../../../../docs/bootstrap.md#board-credentials). The
-step's `details.owner_type` and `details.recommended` say which: `app` for an organization, `token`
+the answer; do not put the next step, the pull request or its review in the same message. If the
+user wants board sync, explain which credential fits from
+[Board credentials](../../../../docs/bootstrap.md#board-credentials). The step's `details.owner_type` and `details.recommended` say which: `app` for an organization, `token`
 for a personal account, where a GitHub App cannot work.
 
 - The GitHub App is preferred on an organization. The user opens `details.app_registration_url`
@@ -71,11 +71,18 @@ for a personal account, where a GitHub App cannot work.
 - The App needs the secrets `PROJECT_BOARD_APP_PRIVATE_KEY` together with `PROJECT_STATUS_APP_ID`
   (an identifier, but still set by the user). The step's `action.command` sets the App ID, and
   `action.key_command` sets the key: it ends where the user adds the downloaded key file's path (by
-  dragging the file into the terminal). It works in a macOS, Linux, WSL or Git Bash terminal; in PowerShell, or without a
-  terminal, the user sets the secrets on GitHub's page. Show both commands and never complete or run
-  `action.key_command`.
+  dragging the file into the terminal). It works in a macOS, Linux, WSL or Git Bash terminal; in
+  PowerShell, or without a terminal, the user sets the secrets on GitHub's page. Show both commands
+  and never complete or run `action.key_command`.
 - After the check shows both secret names, tell the user once to delete the key file and empty the
   trash. The user can generate a new key on the App's page whenever one is needed.
+- To switch an organization from the token to the App, tell the user to revoke the token on GitHub
+  (Settings, Developer settings, Personal access tokens), then delete the `PROJECT_BOARD_TOKEN`
+  secret. When you show the delete command, confirm the revocation with the user in the same
+  message.
+- When the step shows that the App cannot reach a personal-account board (`details.recommended` is
+  `token` and App secrets are listed), show the delete command from `action.command` first and say
+  that board sync fails until the App secrets are deleted.
 - The classic token (the secret `PROJECT_BOARD_TOKEN`) is the fallback, and the only option on a
   personal account. It needs the scopes `project`, plus `repo` for a
   private repository or `public_repo` for a public one, and a set expiry.

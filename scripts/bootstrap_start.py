@@ -1019,12 +1019,13 @@ INIT_FIELDS = ("name", "owner", "project_number", "create_board",
                "required_approvals")
 
 
-OWNER_TYPE = "owner_type"  # `Env.session` key: (owner, kind) of the one owner-kind read per run
+OWNER_TYPE = "owner_type"  # `Env.session` key: (owner, kind) of the last owner-kind read
 
 
 def _owner_type(env, owner):
-    """`Organization`, `User` or None (unknown) for `owner`, read once per run (data-model.md)."""
-    if env.session.get(OWNER_TYPE, (None,))[0] != owner:
+    """`Organization`, `User` or None (unknown) for `owner`, read once per owner and run, so
+    the project_context preview and the first sync's dry run share one read (data-model.md)."""
+    if (env.session.get(OWNER_TYPE, (None,))[0] or "").lower() != owner.lower():
         env.session[OWNER_TYPE] = (owner, bootstrap_github.read_owner_type(owner, env.run))
     return env.session[OWNER_TYPE][1]
 
@@ -1366,7 +1367,8 @@ class GitHubSettingsAction(StepAction):
         if found.get("command"):
             lines.append(f"App ID secret: {found['command']}")
         if found.get("key_command"):
-            lines.append(f"Key secret: {found['key_command']}<path to the downloaded key file>")
+            lines.append(f"Key secret: {found['key_command']} "
+                         "(add the downloaded key file's path at the end)")
         return lines
 
 
@@ -1914,8 +1916,11 @@ class FirstSyncAction(StepAction):
             env.repo(), env.run, owner_type=_owner_type(env, env.repo().split("/", 1)[0]))
         skip = credential.state != "done"
         argv = SYNC_COMMAND + (["--skip-project"] if skip else [])
+        details = getattr(credential, "details", None) or {}
+        app_on_personal = (details.get("owner_type") == "User"
+                           and set(bootstrap_github.APP_SECRETS) <= set(details.get("secrets", ())))
         note = (f"Board changes are not previewed: {_printable(credential.title)}"
-                if credential.state == "not_checked" else None)
+                if credential.state == "not_checked" or app_on_personal else None)
         try:
             if env.run_captured is None:
                 try:

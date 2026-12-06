@@ -4073,8 +4073,10 @@ APP_TEXT = ("Create the board's GitHub App from the link in details, or, if your
             "already has it, add this repository to its installation. Then set its two secrets "
             "in a separate terminal: the App ID command below, and the key command with the "
             "downloaded key file's path added at the end.")
-REVOKE = ("delete the PROJECT_BOARD_TOKEN secret and revoke the token on GitHub (Settings, "
-          "Developer settings, Personal access tokens)")
+REVOKE = ("revoke the token on GitHub (Settings, Developer settings, Personal access tokens), "
+          "then delete the PROJECT_BOARD_TOKEN secret")
+UNKNOWN_HINT = ("On an organization, a GitHub App is the safer choice (see the doc link); the "
+                "classic token is for a personal account.")
 SET_APP_ID = "gh secret set PROJECT_STATUS_APP_ID -R acme/widgets"
 SET_KEY = "gh secret set PROJECT_BOARD_APP_PRIVATE_KEY -R acme/widgets < "
 USER_TEXT = ("Add a classic token to sync the board; it is skipped until then. A GitHub App "
@@ -4205,6 +4207,48 @@ class OwnerAwareBoardCredentialTest(unittest.TestCase):
                 self.assertFalse(step.action and "key_command" in step.action)
         self.assertEqual("gh secret set PROJECT_BOARD_TOKEN -R acme/widgets",
                          self.detect([], None).action["command"])
+
+    def test_an_unknown_owner_with_no_secrets_adds_the_organization_hint_only(self):
+        step = self.detect([], None)
+
+        self.assertEqual("Add a board credential to sync the board; it is skipped until then. "
+                         + UNKNOWN_HINT, step.action["text"])
+        self.assertEqual({"secrets": []}, step.details)
+        self.assertEqual("gh secret set PROJECT_BOARD_TOKEN -R acme/widgets",
+                         step.action["command"])
+        for secrets in ([TOKEN], [APP_ID], [APP_ID, APP_KEY]):
+            with self.subTest(secrets=secrets):
+                step = self.detect(secrets, None)
+                self.assertFalse(step.action and UNKNOWN_HINT in step.action["text"])
+
+    def test_personal_account_titles_never_carry_the_organization_qualifier(self):
+        for secrets in ([], [APP_ID], [APP_ID, TOKEN], [APP_ID, APP_KEY]):
+            with self.subTest(secrets=secrets):
+                run = secret_world(secrets)
+                run.rules[2] = (run.rules[2][0], gh_error("HTTP 403: forbidden"))
+
+                step = bootstrap_steps.detect_board_credential(
+                    REPO, run, owner_type="User", project_name="widgets")
+
+                self.assertNotIn("organization secrets not checked", step.title)
+
+    def test_a_lone_app_secret_is_listed_next_to_the_token(self):
+        for owner_type in ("Organization", None):
+            with self.subTest(owner_type=owner_type):
+                step = self.detect([APP_ID, TOKEN], owner_type)
+
+                self.assertEqual([APP_ID, TOKEN], step.details["secrets"])
+
+    def test_personal_account_with_a_lone_app_secret_and_the_token_still_deletes_the_secret(self):
+        step = self.detect([APP_ID, TOKEN], "User")
+
+        self.assert_step(
+            step, "optional",
+            f"Board credential: only {APP_ID} is set, and a GitHub App cannot reach a board "
+            "owned by a personal account",
+            "Delete it; use a classic token for this board.",
+            f"gh secret delete {APP_ID} -R acme/widgets")
+        self.assertEqual([APP_ID, TOKEN], step.details["secrets"])
 
     def test_the_unread_organization_qualifier_is_kept_in_the_optional_titles(self):
         run = secret_world(["UNRELATED"])

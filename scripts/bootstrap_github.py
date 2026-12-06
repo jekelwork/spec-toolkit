@@ -10,6 +10,7 @@ reach GitHub.
 import copy
 import json
 import os
+import re
 import shlex
 import tempfile
 import urllib.parse
@@ -735,8 +736,14 @@ def organization_names(repo, kind, run):
         return None
 
 
+OWNER_LOGIN = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})")
+
+
 def read_owner_type(owner, run):
-    """`Organization` or `User` for a login (data-model.md "Owner kind"); None when unknown."""
+    """`Organization` or `User` for a login (data-model.md "Owner kind"); None when unknown,
+    and for anything that is not a GitHub login, without calling gh."""
+    if not OWNER_LOGIN.fullmatch(owner or ""):
+        return None
     try:
         kind = run(["gh", "api", f"users/{owner}", "--jq", ".type"]).strip()
     except CommandError:
@@ -770,7 +777,7 @@ def credential_advice(kind, app, names, owner_type, repo, project_name):
                 f"(see {CREDENTIALS_GUIDE})")
     if owner_type == "Organization" and kind == "app" and TOKEN_SECRET in names:
         return (f"Note: {TOKEN_SECRET} is unused (the GitHub App is used); "
-                "delete the secret and revoke the token")
+                "revoke the token, then delete the secret")
     if owner_type == "User" and kind == "app":
         return (f"Warning: a GitHub App cannot reach a board owned by a personal account, and its "
                 f"secrets take precedence over {TOKEN_SECRET}, so board sync fails; "

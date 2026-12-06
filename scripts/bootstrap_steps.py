@@ -691,8 +691,10 @@ APP_SETUP = ("Create the board's GitHub App from the link in details, or, if you
              "already has it, add this repository to its installation. Then set its two secrets "
              "in a separate terminal: the App ID command below, and the key command with the "
              "downloaded key file's path added at the end.")
-REVOKE_TOKEN = (f"delete the {bootstrap_github.TOKEN_SECRET} secret and revoke the token on GitHub "
-                "(Settings, Developer settings, Personal access tokens)")
+REVOKE_TOKEN = ("revoke the token on GitHub (Settings, Developer settings, Personal access "
+                f"tokens), then delete the {bootstrap_github.TOKEN_SECRET} secret")
+UNKNOWN_OWNER_HINT = ("On an organization, a GitHub App is the safer choice (see the doc link); "
+                      "the classic token is for a personal account.")
 APP_ON_PERSONAL = "a GitHub App cannot reach a board owned by a personal account"
 
 
@@ -712,7 +714,9 @@ def detect_board_credential(repo, run, owner_type=None, project_name=""):
             f"({bootstrap_check.first_line(found.error)})",
             action=action("Fix the cause, then run the check again.",
                           "python3 scripts/bootstrap.py check", CREDENTIALS_DOC))
-    unchecked = "" if found.organization_checked else "organization secrets not checked"
+    # a personal account has no organization secrets, so it never carries this qualifier
+    unchecked = ("" if found.organization_checked or owner_type == "User"
+                 else "organization secrets not checked")
     note = f" ({unchecked})" if unchecked else ""
     kind, apps = bootstrap_github.classify_credential(found.names)
     token = bootstrap_github.TOKEN_SECRET
@@ -724,8 +728,7 @@ def detect_board_credential(repo, run, owner_type=None, project_name=""):
         return f"gh secret delete {name} -R {quoted}"
 
     if kind == "app":
-        secrets = [*bootstrap_github.APP_SECRETS, *([token] if token in found.names else [])]
-        details = {"secrets": secrets, **owner_details}
+        details = {"secrets": list(found.names), **owner_details}
         if owner_type == "User":
             return make_step(
                 "board_credential", "optional",
@@ -749,7 +752,7 @@ def detect_board_credential(repo, run, owner_type=None, project_name=""):
                          details=details)
     app_setup = owner_type == "Organization" and not apps
     if app_setup:
-        details = {"secrets": [token] if kind == "token" else [], **owner_details,
+        details = {"secrets": list(found.names), **owner_details,
                    "app_registration_url": bootstrap_github.app_registration_url(
                        repo.split("/", 1)[0], project_name, repo)}
         app_action = action(
@@ -768,35 +771,37 @@ def detect_board_credential(repo, run, owner_type=None, project_name=""):
         return make_step(
             "board_credential", "optional", f"Board credential not configured ({qualifier})",
             action=app_action, details=details)
+    if apps and owner_type == "User":  # a leftover App secret, whether or not the token is set
+        present = apps[0]
+        return make_step(
+            "board_credential", "optional",
+            f"Board credential: only {present} is set, and {APP_ON_PERSONAL}{note}",
+            action=action("Delete it; use a classic token for this board.",
+                          delete(present), CREDENTIALS_DOC),
+            details={"secrets": list(found.names), **owner_details})
     if kind == "token":
         return make_step(
             "board_credential", "done", f"Board credential: {token} configured",
-            details={"secrets": [token], **owner_details})
+            details={"secrets": list(found.names), **owner_details})
     if apps:
         present = apps[0]
-        if owner_type == "User":
-            return make_step(
-                "board_credential", "optional",
-                f"Board credential: only {present} is set, and {APP_ON_PERSONAL}{note}",
-                action=action("Delete it; use a classic token for this board.",
-                              delete(present), CREDENTIALS_DOC),
-                details={"secrets": [present], **owner_details})
         missing = next(name for name in bootstrap_github.APP_SECRETS if name != present)
         return make_step(
             "board_credential", "optional",
             f"Board credential incomplete: only {present} is set{note}",
             action=action(f"Add {missing}, or remove {present}; board sync is skipped until the "
                           "credential is complete.", None, CREDENTIALS_DOC),
-            details={"secrets": [present], **owner_details})
+            details={"secrets": list(found.names), **owner_details})
     qualifier = f"optional; {unchecked}" if unchecked else "optional"
     text = ("Add a classic token to sync the board; it is skipped until then. "
             "A GitHub App cannot reach a board owned by a personal account."
             if owner_type == "User" else
-            "Add a board credential to sync the board; it is skipped until then.")
+            "Add a board credential to sync the board; it is skipped until then."
+            + (f" {UNKNOWN_OWNER_HINT}" if owner_type is None else ""))
     return make_step(
         "board_credential", "optional", f"Board credential not configured ({qualifier})",
         action=action(text, f"gh secret set {token} -R {quoted}", CREDENTIALS_DOC),
-        details={"secrets": [], **owner_details})
+        details={"secrets": list(found.names), **owner_details})
 
 
 def _board_context(root, ctx):
