@@ -13,7 +13,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import bootstrap  # noqa: E402
 import bootstrap_check  # noqa: E402
 from display_text_testing import raw_unsafe  # noqa: E402
-from test_bootstrap_github import CONTEXT, FakeGitHub  # noqa: E402
+from test_bootstrap_github import (  # noqa: E402
+    APP_ON_PERSONAL, CONTEXT, RECOMMENDED, FakeGitHub)
 
 ROADMAP = (
     "## Planned Specs\n\n### 900 — Example  [status: planned]\n"
@@ -282,6 +283,50 @@ class CredentialStepTest(CheckTestCase):
             secrets=("PROJECT_STATUS_APP_ID", "PROJECT_BOARD_APP_PRIVATE_KEY"))
         self.check(run)
         self.assertIn("✓", self.line("oard credential"))
+
+    def test_an_organization_without_a_credential_shows_the_recommendation_as_the_note(self):
+        self.write()
+
+        self.assertEqual(0, self.check(self.configured_github(secrets=())))
+
+        lines = self.out.splitlines()
+        index = next(i for i, line in enumerate(lines) if "oard credential" in line)
+        self.assertIn(RECOMMENDED, [line.strip() for line in lines[index + 1:index + 3]])
+
+    def test_an_organization_with_a_token_keeps_the_title_and_shows_the_recommendation(self):
+        self.write(approvals=0)
+
+        self.assertEqual(0, self.check(self.configured_github()))
+
+        self.assertIn("✓ 6. Board credential: PROJECT_BOARD_TOKEN configured", self.out)
+        self.assertEqual(1, self.out.count(RECOMMENDED))
+
+    def test_the_recommendation_comes_with_the_required_reviews_hint(self):
+        self.write(approvals=1)
+
+        self.check(self.configured_github())
+
+        self.assertIn(RECOMMENDED, self.out)
+        self.assertIn(self.HINT, self.out)
+
+    def test_an_organization_with_the_app_shows_no_recommendation(self):
+        self.write()
+
+        self.check(self.configured_github(
+            secrets=("PROJECT_STATUS_APP_ID", "PROJECT_BOARD_APP_PRIVATE_KEY")))
+
+        self.assertNotIn("Recommended:", self.out)
+
+    def test_a_personal_account_with_the_app_shows_the_warning_and_still_passes(self):
+        self.write()
+        run = self.configured_github(
+            secrets=("PROJECT_STATUS_APP_ID", "PROJECT_BOARD_APP_PRIVATE_KEY"))
+        run.owner_type = "User"
+
+        self.assertEqual(0, self.check(run))
+
+        self.assertIn(APP_ON_PERSONAL, self.out)
+        self.assertNotIn("Recommended:", self.out)
 
     HINT = "consider a machine account or the GitHub App"
 

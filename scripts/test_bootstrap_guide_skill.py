@@ -59,7 +59,7 @@ SNAKE = re.compile(r"^[a-z]+(?:_[a-z]+)+$")
 STEP_FIELD = re.compile(r"^steps\[\]\.([a-z_]+)$")
 DETAILS_KEY = re.compile(r"^details\.([a-z_]+)$")
 ACTION_MEMBER = re.compile(r"^action\.([a-z_]+)$")
-ACTION_MEMBERS = {"text", "command", "doc"}  # contracts/check-json.md, data-model.md
+ACTION_MEMBERS = {"text", "command", "key_command", "doc"}  # contracts/check-json.md, entry 005
 FORMAT_VERSION = re.compile(r"format version (\d+)", re.I)
 CONFIRM_VALUE = re.compile(r"--confirm[ =]([^\s;]+)")
 # FR-016: the shell suffix the engine's `--report-exit` replaced; the skill holds it no more
@@ -592,6 +592,90 @@ class BriefTextsTest(unittest.TestCase):
         self.assertTrue(check_brief_in_completion(
             self.completion.replace("the project brief, the constitution and the roadmap can be",
                                     "the constitution and the roadmap can be")))
+
+
+BOARD = REFERENCES / "board.md"
+# What the guide's credential reference names (entry 005, FR-007, FR-008, FR-012): the engine's
+# fields and the docs it links; the safety test checks the rules about the key.
+BOARD_NAMES = ("`details.owner_type`", "`details.recommended`", "`details.app_registration_url`",
+               "`action.key_command`", "docs/bootstrap.md#choose-the-owner",
+               "docs/bootstrap.md#board-credentials")
+DOC_DETAILS = {"owner_type", "recommended", "app_registration_url"}
+KEY_STEPS = ("generate a new key", "set the secret again", "delete the leaked key")
+
+
+def check_credential_guide(board_text, doc_text):
+    """The guide's board reference names the App fields and links the owner and credential docs;
+    every name and anchor exists in the docs and the engine's field names are documented."""
+    errors = [f"board.md lacks {n}" for n in BOARD_NAMES if n not in board_text]
+    errors += check_anchors(board_text, doc_anchors(doc_text))
+    errors += check_names(board_text, known_names(doc_text))
+    return errors
+
+
+def check_credential_docs(doc_text):
+    """`docs/bootstrap.md`: the owner section, the field names, the key leak order, no mention of
+    this repository's roadmap (constitution VI)."""
+    errors = []
+    create = doc_section(doc_text, "Create the repository from the template")
+    if "### Choose the owner\n" not in create:
+        errors.append("no ### Choose the owner under Create the repository from the template")
+    names = known_names(doc_text)
+    errors += [f"details key {k} is not documented" for k in sorted(DOC_DETAILS - names["details"])]
+    action = next((line for line in doc_section(doc_text, DOC_SECTION).splitlines()
+                   if line.startswith("| `action`")), "")
+    if "key_command" not in action:
+        errors.append("the action field does not name key_command")
+    if "key_command" not in subsection(doc_section(doc_text, DOC_SECTION), "Commands fields"):
+        errors.append("commands.user_only does not name key_command")
+    if re.search(r"(?i)roadmap entry\s+0*5\b", doc_text):
+        errors.append("docs/bootstrap.md mentions roadmap entry 005")
+    leak = subsection(doc_section(doc_text, "Board credentials"),
+                      "Revoke and replace a leaked token")
+    bullet = next((b for b in leak.split("\n- ") if "PROJECT_BOARD_APP_PRIVATE_KEY" in b), "")
+    flat = " ".join(bullet.split())
+    positions = [flat.find(step) for step in KEY_STEPS]
+    if -1 in positions or positions != sorted(positions):
+        errors.append("the App key steps are not in the order new key, set secret, delete leaked")
+    return errors
+
+
+class CredentialReferenceTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.board = BOARD.read_text()
+        cls.doc = DOC.read_text()
+
+    def test_the_board_reference_names_the_app_fields_and_links_the_docs(self):
+        self.assertEqual([], check_credential_guide(self.board, self.doc))
+
+    def test_the_docs_hold_the_owner_section_fields_and_key_leak_order(self):
+        self.assertEqual([], check_credential_docs(self.doc))
+
+    def test_each_name_is_guarded(self):
+        for name in BOARD_NAMES:
+            self.assertIn(f"board.md lacks {name}",
+                          check_credential_guide(self.board.replace(name, "x"), self.doc), name)
+        self.assertTrue(check_credential_guide(
+            self.board + "\ndocs/bootstrap.md#made-up", self.doc))
+        self.assertTrue(check_credential_guide(self.board + "\n`details.made_up`", self.doc))
+
+    def test_each_doc_rule_is_guarded(self):
+        doc = self.doc
+        self.assertIn("no ### Choose the owner under Create the repository from the template",
+                      check_credential_docs(doc.replace("### Choose the owner\n", "### Other\n")))
+        self.assertIn("details key app_registration_url is not documented",
+                      check_credential_docs(doc.replace("`app_registration_url`:", "`other`:")))
+        self.assertIn("the action field does not name key_command",
+                      check_credential_docs(re.sub(
+                          r"(?m)^(\| `action`.*)$",
+                          lambda m: m.group(1).replace("key_command", "kc"), doc)))
+        self.assertIn("docs/bootstrap.md mentions roadmap entry 005",
+                      check_credential_docs(doc + "\nRoadmap entry 005 may replace it.\n"))
+        for a, b in (KEY_STEPS[:2], KEY_STEPS[1:]):
+            swapped = doc.replace(a, "@@").replace(b, a).replace("@@", b)
+            self.assertIn("the App key steps are not in the order new key, set secret, delete "
+                          "leaked", check_credential_docs(swapped))
 
 
 class GuardTest(unittest.TestCase):

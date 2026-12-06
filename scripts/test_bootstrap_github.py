@@ -78,6 +78,7 @@ class FakeGitHub:
         self.writes = []
         self.labels = {}
         self.owner_type = owner_type
+        self.owner_type_error = False  # True: `gh api users/<owner>` fails
         self.secrets = []
         self.variables = []
         self.rulesets = []
@@ -332,6 +333,10 @@ class FakeGitHub:
             return self.org_listing("secrets", self.org_secrets)
         if route.endswith("/actions/organization-variables"):
             return self.org_listing("variables", self.org_variables)
+        if route.startswith("users/") and "--jq" in argv:  # the owner kind: `gh api users/<owner>`
+            if self.owner_type_error:
+                raise bootstrap.CommandError("gh: Not Found (HTTP 404)")
+            return f"{self.owner_type}\n"
         if route == f"repos/{REPO}":
             return "true" if self.private else "false"
         if route.endswith("/actions/permissions/fork-pr-contributor-approval"):
@@ -1555,6 +1560,170 @@ class CredentialsTest(GitHubTestCase):
             if call[:2] == ["gh", "secret"]:
                 self.assertEqual(call[2], "list")
                 self.assertIn("name", call[call.index("--json") + 1])
+
+
+APP_ID = "PROJECT_STATUS_APP_ID"
+APP_KEY = "PROJECT_BOARD_APP_PRIVATE_KEY"
+TOKEN = "PROJECT_BOARD_TOKEN"
+APP_LINK = ("https://github.com/organizations/acme/settings/apps/new?name=widgets%20board"
+            "&url=https://github.com/acme/widgets&public=false&webhook_active=false"
+            "&issues=read&organization_projects=write")
+RECOMMENDED = (f"Recommended: a GitHub App for this organization board: {APP_LINK} "
+               "(see docs/bootstrap.md#board-credentials)")
+UNUSED_TOKEN = ("Note: PROJECT_BOARD_TOKEN is unused (the GitHub App is used); "
+                "delete the secret and revoke the token")
+APP_ON_PERSONAL = ("Warning: a GitHub App cannot reach a board owned by a personal account, and "
+                   "its secrets take precedence over PROJECT_BOARD_TOKEN, so board sync fails; "
+                   "delete the App secrets (see docs/bootstrap.md#board-credentials)")
+
+
+class OwnerTypeTest(unittest.TestCase):
+    def test_it_reads_the_owner_kind_with_one_gh_api_call(self):
+        run = FakeGitHub(owner_type="User")
+
+        self.assertEqual("User", bootstrap_github.read_owner_type("acme", run))
+        self.assertEqual([["gh", "api", "users/acme", "--jq", ".type"]], run.calls)
+
+    def test_it_returns_organization(self):
+        self.assertEqual(
+            "Organization", bootstrap_github.read_owner_type("acme", FakeGitHub()))
+
+    def test_a_failed_call_or_another_value_is_unknown(self):
+        failing = FakeGitHub()
+        failing.owner_type_error = True
+        self.assertIsNone(bootstrap_github.read_owner_type("acme", failing))
+        self.assertIsNone(bootstrap_github.read_owner_type("acme", FakeGitHub(owner_type="Bot")))
+        self.assertIsNone(bootstrap_github.read_owner_type("acme", lambda argv, cwd=None: ""))
+
+
+class AppNameTest(unittest.TestCase):
+    def test_it_appends_board_to_the_project_name(self):
+        self.assertEqual("widgets board", bootstrap_github.app_name("widgets"))
+
+    def test_other_characters_are_removed_and_the_result_is_trimmed(self):
+        self.assertEqual("My app_1-x board", bootstrap_github.app_name("  My app_1-x!\u00e9/ "))
+
+    def test_it_is_cut_to_28_characters_before_board_is_appended(self):
+        name = bootstrap_github.app_name("a" * 40)
+
+        self.assertEqual("a" * 28 + " board", name)
+        self.assertEqual(34, len(name))
+
+    def test_the_cut_is_trimmed_before_board_is_appended(self):
+        self.assertEqual("a" * 27 + " board", bootstrap_github.app_name("a" * 27 + " bbb"))
+
+    def test_nothing_left_gives_board(self):
+        self.assertEqual("board", bootstrap_github.app_name("\u00e9!?"))
+        self.assertEqual("board", bootstrap_github.app_name(""))
+
+
+class AppRegistrationUrlTest(unittest.TestCase):
+    def test_the_link_has_exactly_the_documented_form(self):
+        self.assertEqual(
+            APP_LINK, bootstrap_github.app_registration_url("acme", "widgets", REPO))
+
+    def test_every_value_is_url_encoded_and_metadata_is_not_asked_for(self):
+        link = bootstrap_github.app_registration_url("a b", "a b", "a b/c&d#e")
+
+        self.assertTrue(link.startswith("https://github.com/organizations/a%20b/settings/"), link)
+        self.assertIn("name=a%20b%20board&url=https://github.com/a%20b/c%26d%23e&public=", link)
+        self.assertNotIn("metadata", link)
+
+
+class OwnerAwareCredentialLinesTest(GitHubTestCase):
+    def lines(self, owner_type, secrets, project_name="widgets"):
+        run = FakeGitHub()
+        run.secrets = list(secrets)
+        return bootstrap_github.report_credentials(REPO, run, owner_type, project_name)
+
+    def test_organization_with_none_or_a_token_gets_the_recommendation_after_the_credential(self):
+        for secrets in ([], [TOKEN]):
+            with self.subTest(secrets=secrets):
+                lines = self.lines("Organization", secrets)
+
+                index = next(i for i, line in enumerate(lines)
+                             if line.startswith("Board credential:"))
+                self.assertEqual(RECOMMENDED, lines[index + 1])
+                self.assertEqual(1, sum(line.startswith("Recommended:") for line in lines))
+
+    def test_organization_with_the_app_has_no_extra_line(self):
+        lines = self.lines("Organization", [APP_ID, APP_KEY])
+
+        self.assertEqual(["Board credential: GitHub App configured"], lines)
+
+    def test_organization_with_both_notes_that_the_token_is_unused(self):
+        lines = self.lines("Organization", [APP_ID, APP_KEY, TOKEN])
+
+        self.assertEqual(["Board credential: GitHub App configured", UNUSED_TOKEN], lines)
+
+    def test_a_personal_account_with_the_app_or_both_gets_the_warning(self):
+        for secrets in ([APP_ID, APP_KEY], [APP_ID, APP_KEY, TOKEN]):
+            with self.subTest(secrets=secrets):
+                lines = self.lines("User", secrets)
+
+                self.assertEqual("Board credential: GitHub App configured", lines[0])
+                self.assertEqual(APP_ON_PERSONAL, lines[1])
+
+    def test_a_personal_account_with_none_or_a_token_has_no_extra_line(self):
+        self.assertEqual(1, len(self.lines("User", [])))
+        self.assertEqual(["Board credential: PROJECT_BOARD_TOKEN configured"],
+                         self.lines("User", [TOKEN]))
+
+    def test_an_unknown_owner_kind_adds_nothing(self):
+        for secrets in ([], [TOKEN], [APP_ID, APP_KEY], [APP_ID, APP_KEY, TOKEN]):
+            with self.subTest(secrets=secrets):
+                lines = self.lines(None, secrets)
+
+                self.assertEqual(1, sum(line.startswith("Board credential:") for line in lines))
+                self.assertFalse(any(line.startswith(("Recommended:", "Warning:", "Note:"))
+                                     for line in lines), lines)
+
+    def test_one_app_secret_gets_no_recommendation(self):
+        lines = self.lines("Organization", [APP_ID])
+
+        self.assertFalse(any(line.startswith("Recommended:") for line in lines), lines)
+
+    def test_an_unreadable_secret_list_gets_no_recommendation(self):
+        run = FakeGitHub()
+
+        def failing(argv, cwd=None):
+            if list(argv)[:3] == ["gh", "secret", "list"]:
+                raise bootstrap.CommandError("HTTP 403: forbidden")
+            return run(argv, cwd=cwd)
+
+        lines = bootstrap_github.report_credentials(REPO, failing, "Organization", "widgets")
+
+        self.assertFalse(any(line.startswith("Recommended:") for line in lines), lines)
+
+    def test_run_github_prints_the_line_with_the_boards_owner_kind_and_reads_it_once(self):
+        run = FakeGitHub(owner_type="Organization")
+
+        code, out, _ = self.github(run)
+
+        self.assertEqual(0, code)
+        self.assertIn(RECOMMENDED, out.splitlines())
+        self.assertFalse(any(call[:3] == ["gh", "api", "users/acme"] for call in run.calls),
+                         "the board query's __typename is the owner kind")
+
+    def test_run_github_warns_for_a_personal_board_with_the_app(self):
+        run = FakeGitHub(owner_type="User")
+        run.secrets = [APP_ID, APP_KEY]
+
+        _, out, _ = self.github(run)
+
+        self.assertIn(APP_ON_PERSONAL, out.splitlines())
+
+    def test_check_exit_codes_are_unchanged_by_the_new_lines(self):
+        for owner_type, secrets in (("Organization", []), ("Organization", [APP_ID, APP_KEY, TOKEN]),
+                                    ("User", [APP_ID, APP_KEY])):
+            with self.subTest(owner_type=owner_type, secrets=secrets):
+                run = FakeGitHub(owner_type=owner_type)
+                run.secrets = secrets
+                self.github(run, "--apply")
+
+                code, _, _ = self.github(run, "--check")
+
+                self.assertEqual(0, code)
 
 
 CREATE_EPICS = "Views: create view Epics (board, Epics by roadmap order)"

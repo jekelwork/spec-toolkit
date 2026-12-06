@@ -246,8 +246,11 @@ SKILL_RULES = {
         "Interactive login commands", "gh auth refresh -s project",
         "are the user's to run in their own terminal, in either mode",
         # security audit T136: the secret-setting command is only the user's
-        "gh secret set (including the `board_credential` step's `action.command`) is a command "
-        "only the user runs, in their own terminal, never run by you and never shown with `!`",
+        "gh secret set (including the `board_credential` step's `action.command` and "
+        "`action.key_command`) is a command only the user runs, in their own terminal, never run "
+        "by you and never shown with `!`",
+        # entry 005: the key command ends where the user adds the key file's path
+        "never complete or run `action.key_command`",
         # the bans
         "`python3 scripts/bootstrap.py github --apply`", "`--allow-weaken`",
         # security audit M1: nothing on GitHub beyond `start`
@@ -438,7 +441,13 @@ SKILL_RULES = {
         "This reason is a rule for you, not text for the user",
         # confirmed from secret names only
         "details.secrets", "when the engine can read them", "gh secret list", "--org",
-        "cross-check", "never read", "is `done`"),
+        "cross-check", "never read", "is `done`",
+        # entry 005 (FR-007, FR-008, FR-008a, FR-012): the App first, from the pre-filled link;
+        # the user sets both secrets and deletes the key file; the guide never handles the key
+        "`details.recommended`", "`details.app_registration_url`", "`action.key_command`",
+        "Only select repositories", "this repository to its installation",
+        "never complete or run `action.key_command`", "delete the key file",
+        "the fallback", "dragging the file into the terminal", "PowerShell"),
     "leaked-token": (
         r"^if a token is pasted into the chat$",
         # FR-022: stop, never use, leaked, revoke and replace outside the chat
@@ -447,6 +456,7 @@ SKILL_RULES = {
         "40-character hexadecimal", "in the user's message, a command's output or a file",
         "For a file, tell the user where it was found", "outside the chat",
         "revoke the token", "private key", "create a new token", "set it again as a secret",
+        "generate a new key, set the secret again, then delete the leaked key",
         "it does not go into a board secret", "If it was pasted into the chat",
         "delete the message", "for a board secret, that the new secret is set",
         "docs/bootstrap.md#" + REVOKE_ANCHOR),
@@ -694,7 +704,7 @@ DOC_RULES = {
         "**Nothing has changed yet.**", "**If you approve, run this:**",
         "in the same message", "running that command is your approval, with no separate yes",
         "No reply line follows a command run with `!`",
-        "`gh secret set` command comes from `check`",
+        "`gh secret set` commands come from `check`",
         "every question that waits for you, every reply line and every safety warning is in bold",
         "describes steps in plain words",
         "A preview that only appeared in tool output has not been shown",
@@ -797,7 +807,10 @@ DOC_RULES = {
         "with no body option or input redirection",
         # FR-021: the engine supplies the command, with the repository named
         "`gh secret set PROJECT_BOARD_TOKEN -R <owner>/<repo>`",
-        "`board_credential` step's action", "so a terminal in another repository cannot set the secret there"),
+        "`board_credential` step's action", "so a terminal in another repository cannot set the secret there",
+        # entry 005: the key command, the key file, the switch from the token
+        "`action.key_command`", "Only select repositories", "delete the downloaded key file",
+        "delete the secret and revoke the token"),
     ("Board credentials", "Revoke and replace a leaked token"): (
         "outside the chat", "For a personal access token (`ghp_` or `github_pat_`):",
         "Revoke it:", "Fine-grained tokens",
@@ -805,7 +818,8 @@ DOC_RULES = {
         "Otherwise replace it wherever it was used", "For the board token, set it again",
         "in a separate terminal window", "not the agent's shell or `!`",
         "gh secret set PROJECT_BOARD_TOKEN", "`gh secret list`",
-        "PROJECT_BOARD_APP_PRIVATE_KEY", "delete the leaked one right away",
+        "PROJECT_BOARD_APP_PRIVATE_KEY", "generate a new key", "set the secret again",
+        "delete the leaked key",
         "stay valid until they expire", "`ghs_`", "Rotating the App's private key",
         "does not revoke one already issued", "Authorized OAuth Apps",
         "revokes every token it issued for your account", "revoke that token as in step 1",
@@ -896,6 +910,35 @@ def check_dropped_rules(text, doc_text):
     return errors
 
 
+# Entry 005 (FR-002, FR-005): the guide turns the `project_context` owner note into one question
+# with two options; "stay" is the yes for the step. It lives in `references/board.md`, in its own
+# section, and is guarded here like the rules above.
+OWNER_RULE = (
+    r"^the owner question$",
+    "one choice with two options",
+    '"Stay on my personal account and create the board"',
+    '"Move to an organization first"',
+    "docs/bootstrap.md#choose-the-owner",
+    'The "stay" answer is the yes for the `project_context` step',
+    "do not ask again",
+    "git remote set-url",
+    "Never move the repository yourself",
+)
+
+
+def check_owner_rule(board_text):
+    pattern, *needles = OWNER_RULE
+    section = section_of(board_text, pattern)
+    if section is None:
+        return [f"no section matching {pattern!r}"]
+    flat = squash(section)
+    return [f"section {pattern!r} lacks {n!r}" for n in needles if squash(n) not in flat]
+
+
+def board_text(skill_dir=SKILL.parent):
+    return (Path(skill_dir) / "references" / "board.md").read_text(encoding="utf-8")
+
+
 def check_safety(text, doc_text):
     return (check_no_secret_reads(text) + check_prohibition_sentences(text)
             + check_doc_rules(doc_text)
@@ -913,6 +956,9 @@ class SkillSafetyTest(unittest.TestCase):
 
     def test_every_rule_is_stated_in_its_mapped_file(self):
         self.assertEqual([], check_skill_rules())
+
+    def test_the_owner_question_is_stated_in_the_board_reference(self):
+        self.assertEqual([], check_owner_rule(board_text()))
 
     def test_review_exception_is_stated_where_the_pull_request_rules_live(self):
         self.assertEqual([], check_review_exception(review_texts()))
@@ -1034,6 +1080,26 @@ class SafetyGuardTest(unittest.TestCase):
                     broken = remove_phrase(text, needle)
                     self.assertIn(f"section {pattern!r} lacks {needle!r}",
                                   check_rule(rule, broken))
+
+    def test_the_owner_question_rule_is_guarded(self):
+        pattern, *needles = OWNER_RULE
+        self.assertIn(f"no section matching {pattern!r}", check_owner_rule("## Other\n\nx\n"))
+        for needle in needles:
+            with self.subTest(needle=needle):
+                broken = remove_phrase(board_text(), needle)
+                self.assertIn(f"section {pattern!r} lacks {needle!r}", check_owner_rule(broken))
+
+    def test_the_guide_never_handles_the_key(self):
+        # the guide never asks for the key, its contents or its path, and never completes or
+        # runs the key command; a copy that tells the agent to do so must fail the lint
+        for bad in ("gh secret set PROJECT_BOARD_APP_PRIVATE_KEY -R owner/repo < key.pem",
+                    "gh secret set PROJECT_BOARD_APP_PRIVATE_KEY < key.pem",
+                    "cat key.pem", "cat ~/Downloads/app.private-key.pem"):
+            self.assertTrue(check_no_secret_reads(self.broken(f"Run `{bad}`.")), bad)
+        self.assertTrue(check_prohibition_sentences(
+            self.broken("Complete action.key_command with the path and run gh secret set.")))
+        self.assertEqual([], check_no_secret_reads(self.text))
+        self.assertEqual([], check_prohibition_sentences(self.text))
 
     def test_every_rule_has_one_mapped_file(self):
         self.assertEqual(set(SKILL_RULES), set(BOOTSTRAP_GUIDE_RULE_FILES))

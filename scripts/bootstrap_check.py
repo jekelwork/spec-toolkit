@@ -131,7 +131,8 @@ def _credential_step(lines, reviews_required):
                 if line.startswith("Warning:") and not REFUSED_LINE.match(line)]
     status = next((line.split(": ", 1)[1] for line in lines if line.startswith("Board credential: ")),
                   None)
-    note = " ".join(warnings) or None
+    recommended = [line for line in lines if line.startswith("Recommended:")]
+    note = " ".join(warnings + recommended) or None
     if status is None:
         return Step(SKIP, "Board credential not checked (optional)", note=note)
     if status.startswith("not configured"):

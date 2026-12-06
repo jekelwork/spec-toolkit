@@ -1019,6 +1019,30 @@ INIT_FIELDS = ("name", "owner", "project_number", "create_board",
                "required_approvals")
 
 
+OWNER_TYPE = "owner_type"  # `Env.session` key: (owner, kind) of the one owner-kind read per run
+
+
+def _owner_type(env, owner):
+    """`Organization`, `User` or None (unknown) for `owner`, read once per run (data-model.md)."""
+    if env.session.get(OWNER_TYPE, (None,))[0] != owner:
+        env.session[OWNER_TYPE] = (owner, bootstrap_github.read_owner_type(owner, env.run))
+    return env.session[OWNER_TYPE][1]
+
+
+def _owner_note(owner):
+    """The note shown when a new board will belong to a personal account (research D3)."""
+    return [
+        f"Note: {_printable(owner)} is a personal account, so the new board will belong to it "
+        "too. The safer board",
+        "credential, a GitHub App, works only with a board owned by an organization (a free one "
+        "is enough).",
+        "To use it, answer no, move the repository to an organization and run start again (see",
+        "docs/bootstrap.md#choose-the-owner). To stay on your personal account, confirm; you "
+        "will use a",
+        "classic token for the board later.",
+    ]
+
+
 class ProjectContextAction(StepAction):
     """Write a missing `project-context.toml` with the existing `init` (never `--force`).
 
@@ -1165,7 +1189,14 @@ class ProjectContextAction(StepAction):
         warning = (step.get("details") or {}).get("ruleset_warning")
         if warning:
             lines.append(f"Ruleset warning: {_printable(warning)}")
-        return lines
+        shown = PreviewLines(lines)
+        if values["create_board"] and values["owner"] is not None and (
+                _owner_type(env, values["owner"]) == "User"):
+            # the note is advice, not what is written: the digest leaves it out, so an owner-kind
+            # read that differs at the confirmation never causes exit 4 (research D3)
+            shown += _owner_note(values["owner"])
+            shown.digest_lines = lines
+        return shown
 
     def perform(self, env, step, candidate=None):
         values = self._resolved(env)
@@ -1214,6 +1245,9 @@ def _same_context(local, remote):
 
 MANUAL_STEP = "Manual step"  # the prefix of the `github` line for the board workflow
 CREDENTIAL_LINE = "Board credential:"  # the `github` line `start` leaves out of the preview
+# the owner-aware credential lines, likewise: the owner kind may differ at the confirmation
+OWNER_CREDENTIAL_LINES = ("Recommended:", "Note: PROJECT_BOARD_TOKEN is unused",
+                          "Warning: a GitHub App cannot reach")
 WORKFLOW_LINE = "Board workflow"  # likewise: its state may change between preview and confirm
 MANUAL_LINES = "manual_lines"  # `Env.session` key: view notes and manual lines, for after_done
 WORKFLOW_TODO = "board_workflow_todo"  # `Env.session` key: the workflow line, if a to-do
@@ -1275,7 +1309,8 @@ class GitHubSettingsAction(StepAction):
         # line is left out so the preview and the confirm digest match even if its state changes
         # (the view notes come only from an apply, and are told after `Done: github_settings`)
         shown = [line for line in lines
-                 if not line.startswith((MANUAL_STEP, CREDENTIAL_LINE, WORKFLOW_LINE))]
+                 if not line.startswith((MANUAL_STEP, CREDENTIAL_LINE, WORKFLOW_LINE,
+                                         *OWNER_CREDENTIAL_LINES))]
         while shown and shown[-1] == "":
             shown.pop()
         return shown
@@ -1316,6 +1351,22 @@ class GitHubSettingsAction(StepAction):
             doc = (credential.get("action") or {}).get("doc")
             if doc:
                 lines.append(f"  See {_printable(doc)}")
+            lines.extend(self._app_setup_lines(credential))
+        return lines
+
+    @staticmethod
+    def _app_setup_lines(credential):
+        """The registration link and the two secret commands, for an organization without a
+        credential only (contracts/credential-output.md); the key command is never completed."""
+        link = (credential.get("details") or {}).get("app_registration_url")
+        found = credential.get("action") or {}
+        if not link or credential["state"] == "done":
+            return []
+        lines = [f"App registration link: {_printable(link)}"]
+        if found.get("command"):
+            lines.append(f"App ID secret: {found['command']}")
+        if found.get("key_command"):
+            lines.append(f"Key secret: {found['key_command']}<path to the downloaded key file>")
         return lines
 
 
@@ -1859,7 +1910,8 @@ class FirstSyncAction(StepAction):
     def _dry_run(self, env):
         """(exit code, stdout lines, stderr lines, argv, board note) of the sync's dry run,
         raw (the caller escapes the lines where it prints them); only the note is escaped already. The note says why the board is not covered when its credential is unreadable."""
-        credential = bootstrap_steps.detect_board_credential(env.repo(), env.run)
+        credential = bootstrap_steps.detect_board_credential(
+            env.repo(), env.run, owner_type=_owner_type(env, env.repo().split("/", 1)[0]))
         skip = credential.state != "done"
         argv = SYNC_COMMAND + (["--skip-project"] if skip else [])
         note = (f"Board changes are not previewed: {_printable(credential.title)}"

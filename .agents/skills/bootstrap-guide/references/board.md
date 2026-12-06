@@ -31,6 +31,26 @@ Pass on, once, each `Note:` the engine prints after `Done: github_settings: …`
 views (drag the Epics view to the first tab, or a view created without a field), and do not wait for
 them.
 
+## The owner question
+
+When the `project_context` preview of `start` shows the note that the owner is a personal account,
+the user decides before the board exists. Show the preview as usual, then ask this in place of the
+usual approval question: one choice with two options, in your agent's structured-question tool when
+it has one.
+
+- "Stay on my personal account and create the board": a GitHub App cannot reach such a board, so
+  the user will use a classic token later.
+- "Move to an organization first": a free organization needs no company or registration.
+
+Explain it briefly from [Choose the owner](../../../../docs/bootstrap.md#choose-the-owner).
+
+The "stay" answer is the yes for the `project_context` step, because the preview was shown with the
+note: do not ask again, and go on as [Acting on a step](../SKILL.md#acting-on-a-step) says. After
+"move", run nothing: the user moves the repository on GitHub, points `origin` at the new address
+with git remote set-url, and you run `start` again. Never move the repository yourself. Do not ask
+when the preview has no such note (an organization owns the repository, or a board number was
+given).
+
 ## Board token
 
 The `board_credential` step is optional; the bootstrap works without it, so offer to skip it and
@@ -39,12 +59,26 @@ carry on. Ask the credential question on its own, as a choice, when the engine f
 was done earlier; not before). Use your agent's structured-question tool, when it has one, with the
 options "Set up a credential now" or "Skip and continue". Then describe the next step only after
 the answer; do not put the next step, the pull request or its review in the same message. If the user wants board sync, explain which
-credential fits from [Board credentials](../../../../docs/bootstrap.md#board-credentials).
+credential fits from [Board credentials](../../../../docs/bootstrap.md#board-credentials). The
+step's `details.owner_type` and `details.recommended` say which: `app` for an organization, `token`
+for a personal account, where a GitHub App cannot work.
 
-- The classic token (the secret `PROJECT_BOARD_TOKEN`) needs the scopes `project`, plus `repo` for a
-  private repository or `public_repo` for a public one, and a set expiry.
+- The GitHub App is preferred on an organization. The user opens `details.app_registration_url`
+  (the form is filled in; the name can be changed when it is taken), creates the App, generates the
+  private key on the App's page and downloads it in the browser, and installs the App with "Only
+  select repositories", this repository. When the organization already has the App from another
+  repository, the user does not create a second one but adds this repository to its installation.
 - The App needs the secrets `PROJECT_BOARD_APP_PRIVATE_KEY` together with `PROJECT_STATUS_APP_ID`
-  (an identifier, but still set by the user).
+  (an identifier, but still set by the user). The step's `action.command` sets the App ID, and
+  `action.key_command` sets the key: it ends where the user adds the downloaded key file's path (by
+  dragging the file into the terminal). It works in a macOS, Linux, WSL or Git Bash terminal; in PowerShell, or without a
+  terminal, the user sets the secrets on GitHub's page. Show both commands and never complete or run
+  `action.key_command`.
+- After the check shows both secret names, tell the user once to delete the key file and empty the
+  trash. The user can generate a new key on the App's page whenever one is needed.
+- The classic token (the secret `PROJECT_BOARD_TOKEN`) is the fallback, and the only option on a
+  personal account. It needs the scopes `project`, plus `repo` for a
+  private repository or `public_repo` for a public one, and a set expiry.
 - The user creates the credential and must set every one of these secrets themselves, in a separate
   terminal window or on the repository's Settings → Secrets and variables → Actions page (or the
   organization's secrets page) on GitHub's web page.
@@ -55,8 +89,8 @@ credential fits from [Board credentials](../../../../docs/bootstrap.md#board-cre
   prefix that runs it there such as Claude Code's `!`, because the prompting form (`gh secret set
   PROJECT_BOARD_TOKEN` with no body option or input redirection) reads empty input without a
   terminal and sets an empty secret, which the check then reports as configured.
-- Never ask for a value or the path of a key file, never open, read or list a key file, and never
-  run gh secret set yourself.
+- Never ask for a value, the key's contents or the path of a key file, never open, read or list a
+  key file, and never run gh secret set yourself.
 
 Confirm only from secret names. Run `check --json` again and read `details.secrets`: it covers
 organization-level secrets when the engine can read them (the step's summary says so when it cannot)

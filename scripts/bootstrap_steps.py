@@ -152,12 +152,20 @@ UNSAFE_COMMAND_NOTE = ("The command is left out: it contains characters that can
                        "safely, so work it out by hand after checking the names involved.")
 
 
-def action(text, command=None, doc=None):
+def action(text, command=None, doc=None, key_command=None):
     """A step's action. A command is never escaped (an escaped one would not run as shown): one
-    with an output-unsafe character is dropped and `text` says why."""
+    with an output-unsafe character is dropped and `text` says why.
+
+    `key_command` is a command the user completes with a file path (contracts/credential-output.md);
+    it is handled like `command`, and it is in the action only when there is one."""
     if command is not None and display_text.has_unsafe(command):
         text, command = f"{text} {UNSAFE_COMMAND_NOTE}", None
-    return {"text": text, "command": command, "doc": doc}
+    if key_command is not None and display_text.has_unsafe(key_command):
+        text, key_command = f"{text} {UNSAFE_COMMAND_NOTE}", None
+    result = {"text": text, "command": command, "doc": doc}
+    if key_command is not None:
+        result["key_command"] = key_command
+    return result
 
 
 def _escaped(value):
@@ -176,7 +184,8 @@ def escape_report(report):
     """A copy of the `check --json` report with the text a guide agent would echo escaped once:
     each step's `title`, its action's `text`, every string in its `details` and in its
     `skill_call`, and `default_branch`. Commands (an action's `command`, and the top-level
-    `commands`, which `_listed` already keeps to safe entries), documentation links, ids and states
+    `commands`, which `_listed` already keeps to safe entries), an action's `key_command`,
+    documentation links, ids and states
     are left alone; the format version does not change (only unsafe characters, and backslashes, are
     shown differently). The report `start` reads is not escaped: it escapes where it prints."""
     escaped = dict(report)
@@ -678,11 +687,22 @@ CREDENTIALS_DOC = bootstrap_github.CREDENTIALS_GUIDE
 WORKFLOW_PR_LINKED = "Pull request linked to issue"
 
 
-def detect_board_credential(repo, run):
+APP_SETUP = ("Create the board's GitHub App from the link in details, or, if your organization "
+             "already has it, add this repository to its installation. Then set its two secrets "
+             "in a separate terminal: the App ID command below, and the key command with the "
+             "downloaded key file's path added at the end.")
+REVOKE_TOKEN = (f"delete the {bootstrap_github.TOKEN_SECRET} secret and revoke the token on GitHub "
+                "(Settings, Developer settings, Personal access tokens)")
+APP_ON_PERSONAL = "a GitHub App cannot reach a board owned by a personal account"
+
+
+def detect_board_credential(repo, run, owner_type=None, project_name=""):
     """Which board credential is configured, from secret names only (FR-008, research D6).
 
     Non-blocking: not configured is `optional`. Values are never read, and `details.secrets`
-    lists only the names of the toolkit's own credential secrets.
+    lists only the names of the toolkit's own credential secrets. `owner_type` (`Organization`,
+    `User`, or None when unread) makes it recommend the GitHub App where one can work (research
+    D4, contracts/credential-output.md); unread keeps today's text.
     """
     found = bootstrap_github.read_credential_secrets(repo, run)
     if found.error:
@@ -695,30 +715,88 @@ def detect_board_credential(repo, run):
     unchecked = "" if found.organization_checked else "organization secrets not checked"
     note = f" ({unchecked})" if unchecked else ""
     kind, apps = bootstrap_github.classify_credential(found.names)
+    token = bootstrap_github.TOKEN_SECRET
+    quoted = shlex.quote(repo)
+    owner_details = ({"owner_type": owner_type, "recommended": "app" if owner_type ==
+                      "Organization" else "token"} if owner_type else {})
+
+    def delete(name):
+        return f"gh secret delete {name} -R {quoted}"
+
     if kind == "app":
+        secrets = [*bootstrap_github.APP_SECRETS, *([token] if token in found.names else [])]
+        details = {"secrets": secrets, **owner_details}
+        if owner_type == "User":
+            return make_step(
+                "board_credential", "optional",
+                f"Board credential: GitHub App configured, but it cannot reach a board owned by "
+                f"a personal account{note}",
+                action=action(
+                    "Board sync fails while the App secrets are set, because they take "
+                    "precedence over a token. Delete both: the command below, then the same for "
+                    f"{bootstrap_github.APP_SECRETS[0]}. Then use a classic token, or move the "
+                    "repository and board to an organization.",
+                    delete(bootstrap_github.APP_SECRETS[1]), CREDENTIALS_DOC),
+                details=details)
+        if owner_type == "Organization" and token in found.names:
+            return make_step(
+                "board_credential", "done",
+                f"Board credential: GitHub App configured; {token} is unused",
+                action=action(f"The GitHub App is used. {REVOKE_TOKEN[0].upper()}{REVOKE_TOKEN[1:]}.",
+                              delete(token), CREDENTIALS_DOC),
+                details=details)
         return make_step("board_credential", "done", "Board credential: GitHub App configured",
-                         details={"secrets": list(bootstrap_github.APP_SECRETS)})
+                         details=details)
+    app_setup = owner_type == "Organization" and not apps
+    if app_setup:
+        details = {"secrets": [token] if kind == "token" else [], **owner_details,
+                   "app_registration_url": bootstrap_github.app_registration_url(
+                       repo.split("/", 1)[0], project_name, repo)}
+        app_action = action(
+            APP_SETUP if kind == "none" else
+            "Optional: switch to a GitHub App (short-lived tokens, not tied to your personal "
+            f"account). {APP_SETUP} Then {REVOKE_TOKEN}.",
+            f"gh secret set {bootstrap_github.APP_SECRETS[0]} -R {quoted}", CREDENTIALS_DOC,
+            key_command=f"gh secret set {bootstrap_github.APP_SECRETS[1]} -R {quoted} < ")
+        if kind == "token":
+            return make_step(
+                "board_credential", "done",
+                f"Board credential: {token} configured; a GitHub App is recommended",
+                action=app_action, details=details)
+        qualifier = "optional; a GitHub App is recommended"
+        qualifier += f"; {unchecked}" if unchecked else ""
+        return make_step(
+            "board_credential", "optional", f"Board credential not configured ({qualifier})",
+            action=app_action, details=details)
     if kind == "token":
         return make_step(
-            "board_credential", "done",
-            f"Board credential: {bootstrap_github.TOKEN_SECRET} configured",
-            details={"secrets": [bootstrap_github.TOKEN_SECRET]})
+            "board_credential", "done", f"Board credential: {token} configured",
+            details={"secrets": [token], **owner_details})
     if apps:
         present = apps[0]
+        if owner_type == "User":
+            return make_step(
+                "board_credential", "optional",
+                f"Board credential: only {present} is set, and {APP_ON_PERSONAL}{note}",
+                action=action("Delete it; use a classic token for this board.",
+                              delete(present), CREDENTIALS_DOC),
+                details={"secrets": [present], **owner_details})
         missing = next(name for name in bootstrap_github.APP_SECRETS if name != present)
         return make_step(
             "board_credential", "optional",
             f"Board credential incomplete: only {present} is set{note}",
             action=action(f"Add {missing}, or remove {present}; board sync is skipped until the "
                           "credential is complete.", None, CREDENTIALS_DOC),
-            details={"secrets": [present]})
+            details={"secrets": [present], **owner_details})
     qualifier = f"optional; {unchecked}" if unchecked else "optional"
+    text = ("Add a classic token to sync the board; it is skipped until then. "
+            "A GitHub App cannot reach a board owned by a personal account."
+            if owner_type == "User" else
+            "Add a board credential to sync the board; it is skipped until then.")
     return make_step(
         "board_credential", "optional", f"Board credential not configured ({qualifier})",
-        action=action("Add a board credential to sync the board; it is skipped until then.",
-                      f"gh secret set {bootstrap_github.TOKEN_SECRET} -R {shlex.quote(repo)}",
-                      CREDENTIALS_DOC),
-        details={"secrets": []})
+        action=action(text, f"gh secret set {token} -R {quoted}", CREDENTIALS_DOC),
+        details={"secrets": [], **owner_details})
 
 
 def _board_context(root, ctx):
@@ -731,6 +809,14 @@ def _board_context(root, ctx):
     if not path.is_file():
         raise ValueError("project-context.toml is missing")
     return project_context.load_context(path)
+
+
+def _project_name(root, ctx):
+    """`[project] name` for the App's suggested name; empty when the context cannot be read."""
+    try:
+        return _board_context(root, ctx)["project"]["name"]
+    except (ValueError, OSError, KeyError):
+        return ""
 
 
 WORKFLOW_AUTO_ADD = bootstrap_github.AUTO_ADD_WORKFLOW
@@ -1445,11 +1531,15 @@ def commands_report(steps, next_step, default_branch):
     for step in steps:
         command = (step.action or {}).get("command")
         listed = _listed(command) if command else None
-        if listed is None:
-            continue
-        target = agent if _agent_may_run(command, default_branch) else user
-        if listed not in target:
-            target.append(listed)
+        if listed is not None:
+            target = agent if _agent_may_run(command, default_branch) else user
+            if listed not in target:
+                target.append(listed)
+        # the key command is completed by the user with a file path: never the agent's
+        key_command = (step.action or {}).get("key_command")
+        listed_key = _listed(key_command) if key_command else None
+        if listed_key is not None and listed_key not in user:
+            user.append(listed_key)
     flag = PREVIEW_FLAGS.get(next_step)
     return {
         "read_only": list(READ_ONLY_COMMANDS),
@@ -1499,8 +1589,12 @@ def build_report(root, run, remote_default, push_remote_default=None):
             return _not_checked(step_id, reason, doc, fix, _unchecked_details(step_id))
         return _guarded(step_id, detect, doc)
 
-    credential = needing_repo("board_credential", CREDENTIALS_DOC,
-                              lambda: detect_board_credential(repo, run))
+    # the owner kind is read once per report (research D4); an unreadable one is None
+    owner_type = bootstrap_github.read_owner_type(repo.split("/", 1)[0], run) if repo else None
+    credential = needing_repo(
+        "board_credential", CREDENTIALS_DOC,
+        lambda: detect_board_credential(repo, run, owner_type=owner_type,
+                                        project_name=_project_name(root, ctx)))
     found = {
         "prerequisites": prerequisites,
         "bootstrap_issue": needing_repo(

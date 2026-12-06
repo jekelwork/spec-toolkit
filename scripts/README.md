@@ -28,7 +28,7 @@ python3 -m unittest scripts.test_bootstrap scripts.test_bootstrap_github scripts
 The steps are a valid `project-context.toml`, the project brief (`project-brief.md`, written by the
 `project-brief` skill), the constitution, a valid `ROADMAP.md`, the GitHub
 settings (the `github --check` logic; skipped with a note without `gh`, when `gh` is not logged in
-or before `project-context.toml` is valid), the board credential (optional; a non-failing hint appears when reviews are required and only `PROJECT_BOARD_TOKEN` is set), and the agent files
+or before `project-context.toml` is valid), the board credential (optional; it reports the credential in use, recommends the GitHub App where the repository owner is an organization and says why a classic token is needed on a personal account; a non-failing hint appears when reviews are required and only `PROJECT_BOARD_TOKEN` is set), and the agent files
 of the selected tools, compared by content like `agent_setup.py sync` does. It writes nothing
 locally or on GitHub.
 
@@ -76,8 +76,12 @@ issue reference or issue URL (with or without a colon, `www.github.com` or angle
 the match. In `check --json`, the `merge`
 step's waiting action carries the command `git switch <default> && git pull --ff-only origin
 <default>`, and the not-configured `board_credential` action carries
-`gh secret set PROJECT_BOARD_TOKEN -R <owner>/<repo>`; the guide skill shows these and never
-builds them.
+`gh secret set PROJECT_BOARD_TOKEN -R <owner>/<repo>` on a personal account. On an organization it
+recommends the GitHub App instead: `details.app_registration_url` is the pre-filled registration
+link, `action.command` sets `PROJECT_STATUS_APP_ID` and `action.key_command` (listed in
+`commands.user_only`) is `gh secret set PROJECT_BOARD_APP_PRIVATE_KEY -R <owner>/<repo> < `, where
+the user adds the downloaded key file's path. The guide skill shows these and never builds,
+completes or runs them.
 
 `--agents <tool>,…` (`claude`, `copilot`, `codex`) gives your choice of coding agents without
 asking: `start` saves it as `agent-setup.tools` in the local Git config, generates those agents'
