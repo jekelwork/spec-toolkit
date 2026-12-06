@@ -56,20 +56,21 @@
   `github` reuses the `__typename` its board query already returns (`load_board`), and `check`
   makes the one `gh api users/<owner>` call. The plain-text `check` builds its credential line by
   parsing the `github --check` lines (`bootstrap_check._credential_step`), so it learns the new
-  `Recommended:` and `Warning:` lines too. `start`'s `github_settings` preview leaves the new lines
+  `Recommended:`, `Warning:` and unused-token `Note:` lines too. `start`'s `github_settings` preview leaves the new lines
   out of the preview and its digest, like the `Board credential:` line today, so an owner-kind read
   that changes between preview and confirmation never causes exit 4.
 
   | Owner        | Secrets set     | State      | Recommendation                                             |
   | ------------ | --------------- | ---------- | ---------------------------------------------------------- |
   | Organization | none            | `optional` | the App (create it, or add this repository to the organization's App): link and secret commands |
-  | Organization | token only      | `done`     | switch to the App, then delete the secret and revoke the token |
+  | Organization | token only      | `done`     | switch to the App, then revoke the token and delete the secret |
   | Organization | App             | `done`     | none                                                       |
-  | Organization | both            | `done`     | the App is used: delete the token secret and revoke the token |
+  | Organization | both            | `done`     | the App is used: revoke the token, then delete its secret |
   | User         | none            | `optional` | the classic token command, with "an App cannot reach a personal-account board" |
   | User         | token           | `done`     | none                                                       |
   | User         | App, or both    | `optional` | warn: the App cannot reach the board and wins over the token; delete the App secrets and use the token |
-  | unknown      | any             | as today   | as today (no recommendation)                               |
+  | unknown      | none            | as today   | as today, plus a one-sentence hint that an organization should use the App (no `recommended` key) |
+  | unknown      | any other       | as today   | as today (no recommendation)                               |
   | Organization or unknown | one App secret | `optional` | as today: name the missing secret              |
   | User         | one App secret  | `optional` | delete the leftover App secret; use the token              |
 
@@ -111,7 +112,9 @@
   to every repository); its secrets are set as organization secrets limited to selected
   repositories when the plan allows it for that repository, else per repository with a newly
   generated key. Because `check` cannot see whether the App exists, its App advice always offers
-  both: create the App, or add this repository to the organization's existing App.
+  both: create the App, or add this repository to the organization's existing App. The docs say
+  that everyone who can push to any repository holding the key can use it for all of them, so
+  repositories with different collaborators, or with private issues, get separate Apps.
 - **Rationale**: clarify answer; the workflows read only the secret.
 
 ## D7. Docs and guide
@@ -121,8 +124,8 @@
   organization explanation of FR-003); the Board credentials section reordered (App first, a short
   comparison table stating the App's organization-wide Projects scope, then the token);
   "Organization board (GitHub App)" rewritten around the link; leaked-credential guidance for the
-  App key (new key first, then delete the leaked one); switching from the token (delete the secret
-  and revoke the token); a "Move to an organization later" subsection (transfer,
+  App key (new key first, then delete the leaked one); switching from the token (revoke the token,
+  then delete the secret); a "Move to an organization later" subsection (transfer,
   `git remote set-url`, `gh project create` under the organization, `github_project.owner` and
   `number` changed in a reviewed pull request, then `github --apply`). The machine-readable status
   tables, `scripts/README.md` (the `bootstrap.py` credential output), `docs/spec-workflow.md` (which

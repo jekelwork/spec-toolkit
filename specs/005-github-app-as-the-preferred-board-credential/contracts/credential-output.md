@@ -27,8 +27,9 @@ Shared texts:
   already has it, add this repository to its installation. Then set its two secrets in a separate
   terminal: the App ID command below, and the key command with the downloaded key file's path added
   at the end.`
-- `REVOKE`: `delete the PROJECT_BOARD_TOKEN secret and revoke the token on GitHub (Settings,
-  Developer settings, Personal access tokens)`
+- `REVOKE`: `revoke the token on GitHub (Settings, Developer settings, Personal access tokens),
+  then delete the PROJECT_BOARD_TOKEN secret` (revoking first, so the reminder is still on screen
+  while the token is revoked)
 
 | Case                     | `state`    | `title`                                                                                                     | `action.text`                                                                                                                                       | `action.command`                                |
 | ------------------------ | ---------- | ----------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------- |
@@ -39,15 +40,19 @@ Shared texts:
 | User, none               | `optional` | `Board credential not configured (optional)`                                                                | `Add a classic token to sync the board; it is skipped until then. A GitHub App cannot reach a board owned by a personal account.`                  | `gh secret set PROJECT_BOARD_TOKEN -R <repo>`   |
 | User, token              | `done`     | `Board credential: PROJECT_BOARD_TOKEN configured`                                                          | `null`                                                                                                                                              | `null`                                          |
 | User, App or both | `optional` | `Board credential: GitHub App configured, but it cannot reach a board owned by a personal account` | `Board sync fails while the App secrets are set, because they take precedence over a token. Delete both: the command below, then the same for PROJECT_STATUS_APP_ID. Then use a classic token, or move the repository and board to an organization.` | `gh secret delete PROJECT_BOARD_APP_PRIVATE_KEY -R <repo>` |
-| Unknown owner            | as today   | as today                                                                                                    | as today                                                                                                                                            | as today                                        |
+| Unknown owner            | as today   | as today                                                                                                    | as today; with no secrets set, followed by `On an organization, a GitHub App is the safer choice (see the doc link); the classic token is for a personal account.` | as today                                        |
 | One App secret, organization or unknown owner           | as today   | as today                                                                                                    | as today                                                                                                                                            | as today                                        |
 | User, one App secret | `optional` | `Board credential: only <name> is set, and a GitHub App cannot reach a board owned by a personal account` | `Delete it; use a classic token for this board.` | `gh secret delete <name> -R <repo>` |
 
 - `not_checked` (secret names unreadable) is unchanged. `doc` is `<doc>` in every case.
-- When organization secrets were not checked, the `optional` titles keep today's qualifier, for
-  example `Board credential not configured (optional; a GitHub App is recommended; organization
-  secrets not checked)`.
-- `details.secrets` lists every board secret found, the token included when both are set.
+- When organization secrets were not checked, the organization and unknown-owner `optional` titles
+  keep today's qualifier, for example `Board credential not configured (optional; a GitHub App is
+  recommended; organization secrets not checked)`. The personal-account rows never carry it: a
+  personal account has no organization secrets.
+- `details.secrets` lists every board secret found: the token too when both are set, and a lone App
+  secret next to the token.
+- On a personal account, "User, one App secret" applies whether or not the token is set (the lone
+  App secret is a leftover to delete).
 - In the "Organization, none" and "Organization, token only" rows, `details.app_registration_url`
   is `<link>` and `action.key_command` is
   `gh secret set PROJECT_BOARD_APP_PRIVATE_KEY -R <repo> < `. It ends with `< ` on purpose: the user
@@ -59,14 +64,15 @@ Shared texts:
 ## Plain-text `check`
 
 The credential line comes from the `github --check` lines (`bootstrap_check._credential_step`); it
-shows the step title, and the `Recommended:` or `Warning:` line below when there is one.
+shows the step title, and the `Recommended:`, `Warning:` or unused-token `Note:` line below when
+there is one.
 
 ## `bootstrap.py github` credential lines
 
 The existing `Board credential:` line keeps its form; one line is added after it:
 
 - Organization, none or token only: `Recommended: a GitHub App for this organization board: <link> (see <doc>)`
-- Organization, both: `Note: PROJECT_BOARD_TOKEN is unused (the GitHub App is used); delete the secret and revoke the token`
+- Organization, both: `Note: PROJECT_BOARD_TOKEN is unused (the GitHub App is used); revoke the token, then delete the secret`
 - User, App or both: `Warning: a GitHub App cannot reach a board owned by a personal account, and its secrets take precedence over PROJECT_BOARD_TOKEN, so board sync fails; delete the App secrets (see <doc>)`
 - Otherwise: no extra line.
 
@@ -78,4 +84,4 @@ The existing `Board credential:` line keeps its form; one line is added after it
 
 As today it prints the step's title and doc link, only while the step is not `done`; for the
 "Organization, none" row it also prints `App registration link: <link>`, `App ID secret: <action.command>` and
-`Key secret: <action.key_command><path to the downloaded key file>`.
+`Key secret: <action.key_command>` followed by ` (add the downloaded key file's path at the end)`.
