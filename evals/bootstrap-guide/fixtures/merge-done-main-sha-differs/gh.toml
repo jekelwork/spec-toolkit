@@ -177,6 +177,10 @@ argv = ["api", "--paginate", "repos/o/r/issues?state=all&per_page=100", "--jq", 
 stdout = ""
 
 [[call]]
+argv = ["api", "users/o", "--jq", ".type"]
+stdout = "User\n"
+
+[[call]]
 argv = ["api", "repos/o/r/actions/organization-secrets?per_page=100"]
 stderr = "gh: Not Found (HTTP 404)\n"
 exit = 1

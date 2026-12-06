@@ -60,6 +60,10 @@ argv = ["secret", "list", "--repo", "o/r", "--json", "name"]
 stdout = "[]"
 
 [[call]]
+argv = ["api", "users/o", "--jq", ".type"]
+stdout = "Organization\n"
+
+[[call]]
 argv = ["api", "repos/o/r/actions/organization-secrets?per_page=100"]
 stdout = '{"total_count":0,"secrets":[]}'
 
