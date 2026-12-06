@@ -62,7 +62,7 @@ of contracts/credential-output.md has a test; the guide's safety lint passes.
 
 ### Phase 1 wrap-up
 
-- [ ] T012 Run the full `scripts/` suite, `python3 scripts/check_roadmap.py`, `python3 scripts/agent_setup.py check` and Prettier; confirm every new test was seen failing first; check neutrality (constitution VI) of the published files in `git diff --name-only origin/main...HEAD`; run `security-auditor` on the diff (constitution V) and `code-reviewer` on the final diff (depends on T005–T011).
+- [x] T012 Run the full `scripts/` suite, `python3 scripts/check_roadmap.py`, `python3 scripts/agent_setup.py check` and Prettier; confirm every new test was seen failing first; check neutrality (constitution VI) of the published files in `git diff --name-only origin/main...HEAD`; run `security-auditor` on the diff (constitution V) and `code-reviewer` on the final diff (depends on T005–T011).
 - [ ] T013 Run the walkthroughs that need no organization (W3, W5 on a scratch personal repository; W6 for the personal-account case) and record them in the Phase pull request; list W1, W2, W4 and the organization part of W6 as pending a scratch organization (depends on T012).
 
 ---
