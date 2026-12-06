@@ -27,6 +27,10 @@ that "Pull request linked to issue" sets Status to `In review`. The engine print
 settings are applied, so raise this check only after the GitHub settings are applied. Name the board
 workflow check once, not again at the merge step or in the completion summary.
 
+Pass on, once, each `Note:` the engine prints after `Done: github_settings: …` about the board's
+views (drag the Epics view to the first tab, or a view created without a field), and do not wait for
+them.
+
 ## Board token
 
 The `board_credential` step is optional; the bootstrap works without it, so offer to skip it and

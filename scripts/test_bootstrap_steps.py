@@ -1275,6 +1275,28 @@ class GitHubSettingsTest(LocalFilesTestCase):
 
         self.assertIn("fork approval", self.detect(run).title)
 
+    def test_a_missing_toolkit_view_is_a_todo_and_its_line_is_counted_in_the_title(self):
+        run = SettingsGitHub()
+        self.apply(run)
+        self.assertEqual("done", self.detect(run).state)
+        run.board["views"] = [FakeGitHub.view("View 1")]  # a board with only GitHub's default view
+
+        step = self.detect(run)
+
+        self.assertEqual(("todo", True), (step.state, step.performable))
+        self.assertEqual("GitHub settings differ (3 change(s))", step.title)  # 2 creates, 1 delete
+        self.assertEqual([], run.writes)
+
+    def test_the_done_title_names_the_views(self):
+        run = SettingsGitHub()
+        self.apply(run)
+
+        step = self.detect(run)
+
+        self.assertEqual("done", step.state)
+        self.assertEqual(
+            "GitHub settings match (labels, board, views, ruleset, fork approval)", step.title)
+
     def test_unloadable_context_is_not_checked_with_the_first_line(self):
         self.write("project-context.toml", "[project]\nname = 'x'\n")
 
@@ -2948,7 +2970,7 @@ class SetUpRepositoryRun(ReadingRun):
 class RealDetectorsTest(unittest.TestCase):
     """build_report with every real detector: a wiring mistake must not hide as not_checked."""
 
-    def test_a_set_up_repository_has_no_not_checked_step(self):
+    def set_up_root(self):
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
         root = Path(directory.name)
@@ -2963,7 +2985,31 @@ class RealDetectorsTest(unittest.TestCase):
             patcher = mock.patch.object(bootstrap_check.agent_setup, target, return_value=value)
             patcher.start()
             self.addCleanup(patcher.stop)
+        return root
 
+    def test_the_views_add_no_field_to_the_check_json_and_keep_the_format_version(self):
+        root, run = self.set_up_root(), SetUpRepositoryRun()
+        with mock.patch("sys.stdout"):
+            self.assertEqual(0, bootstrap.main(["github", "--apply"], root=root, run=run,
+                                               is_tty=False))
+        run.board["views"] = [FakeGitHub.view("View 1")]  # the only drift: the views
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            bootstrap.main(["check", "--json"], root=root, run=run, is_tty=False)
+
+        document = json.loads(out.getvalue(), strict=True)
+
+        settings = next(s for s in document["steps"] if s["id"] == "github_settings")
+        self.assertEqual("todo", settings["state"])
+        self.assertEqual("GitHub settings differ (3 change(s))", settings["title"])
+        self.assertEqual(
+            ["id", "title", "state", "blocking", "actor", "needs_decision", "needs_confirmation",
+             "performable", "bypasses_review", "action", "details", "skill_call"], list(settings))
+        self.assertEqual(2, document["format_version"])
+        self.assertEqual(2, bootstrap_steps.FORMAT_VERSION)
+
+    def test_a_set_up_repository_has_no_not_checked_step(self):
+        root = self.set_up_root()
         report = bootstrap_steps.build_report(root, SetUpRepositoryRun(), lambda: None)
 
         self.assertEqual(list(IDS), [step["id"] for step in report["steps"]])

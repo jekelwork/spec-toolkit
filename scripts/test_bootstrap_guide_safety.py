@@ -408,7 +408,10 @@ SKILL_RULES = {
         "Ask for the Status check yourself only on `done`", "already ends with this reminder",
         "do not repeat it", "check that the first sets Status to In review",
         # the `board_workflows` instruction waits for the applied settings (no `In review` yet)
-        "once, after the GitHub settings are applied"),
+        "once, after the GitHub settings are applied",
+        # FR-013: both view notes are passed on once, and the guide does not block on them
+        "Pass on, once, each `Note:` the engine prints after `Done: github_settings: …`",
+        "drag the Epics view", "a view created without a field", "do not wait for them"),
     "board-token": (
         r"^board token$",
         # FR-021: the classic token's scopes, the offer to skip, the user sets every secret

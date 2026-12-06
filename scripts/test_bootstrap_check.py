@@ -186,6 +186,8 @@ class StateTest(CheckTestCase):
         self.assertNotIn("✗", self.out)
         self.assertIn("✓", self.line("GitHub settings"))
         self.assertIn("✓", self.line("oard credential"))
+        self.assertIn("GitHub settings match (labels, board, views, ruleset, fork approval)",
+                      self.line("GitHub settings"))
         self.assertIn("If you have not done so yet:", self.out)
         self.assertIn("Start your first feature", self.out)
         self.assertIn("speckit-specify", self.out)
@@ -215,6 +217,15 @@ class GitHubStepTest(CheckTestCase):
         self.assertEqual(self.check(github), 1)
         self.assertIn("✗", self.line("GitHub settings"))
         self.assertIn("(1 change(s))", self.line("GitHub settings"))
+
+    def test_a_missing_view_is_drift_and_its_lines_are_counted(self):
+        self.write()
+        github = self.configured_github()
+        github.board["views"] = [FakeGitHub.view("View 1")]
+
+        self.assertEqual(self.check(github), 1)
+        self.assertIn("✗", self.line("GitHub settings"))
+        self.assertIn("(3 change(s))", self.line("GitHub settings"))  # 2 creates, 1 delete
 
     def test_gh_missing_skips_with_a_note(self):
         self.write()

@@ -2624,6 +2624,95 @@ class GitHubSettingsActionTest(unittest.TestCase):
         self.assertTrue(lines[2].startswith("Manual step (the API cannot read or set it)"))
         self.assertEqual(GUIDED_DONE, lines[-1])
 
+    DRAG = "Note: drag the Epics view to the first tab of the board so the board opens on it."
+    MISSING_FIELD = ('Note: the Epics view was created without the "Sub-issues progress" column; '
+                     "add it in the view's settings.")
+
+    def with_views(self, *names):
+        """Replace the fake board's views with views of these names (no Views change planned
+        when both toolkit views are there)."""
+        view = test_bootstrap_github.FakeGitHub.view
+        self.github.board["views"] = [view(name, "BOARD_LAYOUT") for name in names]
+
+    def test_the_drag_note_is_not_in_the_preview(self):
+        self.with_views("Mine")
+        self.assertNotIn("Note: drag", self.github_output())
+
+        _, env = self.preview()
+
+        self.assertNotIn("Note: drag", output(env))
+
+    def test_an_existing_epics_gets_no_drag_note_in_the_preview_or_after_done(self):
+        self.with_views("Mine", "Epics", "Phases")
+        digest, preview = self.preview()
+
+        code, env = self.confirm(digest)
+
+        self.assertEqual(0, code, problems(env))
+        self.assertNotIn("Note: drag", output(preview) + output(env))
+
+    def test_the_drag_note_follows_done_after_a_blank_line_once(self):
+        self.with_views("Mine")
+        digest, _ = self.preview()
+
+        code, env = self.confirm(digest)
+
+        self.assertEqual(0, code, problems(env))
+        lines = output(env).splitlines()
+        self.assertEqual(1, lines.count(self.DRAG), lines)
+        self.assertEqual(1, output(env).count("Note: drag"))
+        self.assertRegex(lines[0], r"^Done: github_settings: ")
+        self.assertEqual("", lines[1])
+        note = lines.index(self.DRAG)
+        self.assertEqual("", lines[note - 1])
+        self.assertGreater(note, 0)
+        self.assertTrue(any(line.startswith("Manual step") for line in lines[note:]))
+
+    def test_the_note_of_an_epics_the_apply_created_behind_another_view_is_printed_once(self):
+        self.with_views("Mine")
+        digest, preview = self.preview()
+        self.assertNotIn("Note: drag", output(preview))
+        self.assertIn("Views: create view Epics", output(preview))
+
+        code, env = self.confirm(digest)
+
+        self.assertEqual(0, code, problems(env))
+        lines = output(env).splitlines()
+        self.assertEqual(1, lines.count(self.DRAG), lines)
+        self.assertRegex(lines[0], r"^Done: github_settings: ")
+        self.assertEqual("", lines[lines.index(self.DRAG) - 1])
+        self.assertEqual("", lines[1])
+
+    def test_the_missing_field_note_follows_done_with_the_manual_line_and_not_the_preview(self):
+        self.github.add_builtin_fields()
+        self.github.board["fields"] = [
+            f for f in self.github.board["fields"] if f["name"] != "Sub-issues progress"]
+        self.github.board["views"] = [test_bootstrap_github.default_view]
+        digest, preview = self.preview()
+        self.assertNotIn("created without", output(preview))
+
+        code, env = self.confirm(digest)
+
+        self.assertEqual(0, code, problems(env))
+        lines = output(env).splitlines()
+        self.assertEqual(1, lines.count(self.MISSING_FIELD), lines)
+        note = lines.index(self.MISSING_FIELD)
+        self.assertRegex(lines[0], r"^Done: github_settings: ")
+        self.assertEqual("", lines[note - 1])
+        self.assertLess(0, note)
+        self.assertTrue(any(line.startswith("Manual step") for line in lines))
+        self.assertEqual(1, output(env).count("Note: the Epics view"))
+
+    def test_notes_do_not_leak_into_the_next_run_of_the_session(self):
+        self.with_views("Mine")
+        digest, _ = self.preview()
+        _, first = self.confirm(digest)
+        self.assertEqual(1, output(first).count("Note: drag"))
+        action = bootstrap_start.ACTIONS[GITHUB_SETTINGS]
+        env = make_env(root=self.root, run=self.run)
+
+        self.assertEqual([], action.after_done(env, step(GITHUB_SETTINGS)))
+
     CREDENTIAL_TITLE = (
         "Board credential not configured (optional; organization secrets not checked)")
     CREDENTIAL_DOC = "docs/bootstrap.md#board-credentials"

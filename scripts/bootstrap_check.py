@@ -18,7 +18,7 @@ import project_context
 OK, FAIL, SKIP = "✓", "✗", "–"
 CONSTITUTION = ".specify/memory/constitution.md"
 PROJECT_BRIEF = "project-brief.md"
-CHANGE_LINE = re.compile(r"(?:Labels|Board|Ruleset|Actions): ")
+CHANGE_LINE = re.compile(r"(?:Labels|Board|Ruleset|Actions|Views): ")
 # A weakening change refused without --allow-weaken: never applied, but drift.
 REFUSED_LINE = re.compile(r"Warning: .*--allow-weaken")
 GUIDE = project_context.BOOTSTRAP_GUIDE
@@ -114,7 +114,7 @@ def github_steps(root, run, remote_default, context):
         settings = Step(FAIL, f"GitHub settings differ ({len(changes)} change(s))",
                         "run `python3 scripts/bootstrap.py github` to preview, then add --apply")
     else:
-        settings = Step(OK, "GitHub settings match (labels, board, ruleset)")
+        settings = Step(OK, "GitHub settings match (labels, board, views, ruleset, fork approval)")
     reviews_required = project_context.required_approvals(context) >= 1
     return settings, credential_step(lines, reviews_required)
 

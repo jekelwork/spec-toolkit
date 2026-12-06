@@ -1215,7 +1215,7 @@ def _same_context(local, remote):
 MANUAL_STEP = "Manual step"  # the prefix of the `github` line for the board workflow
 CREDENTIAL_LINE = "Board credential:"  # the `github` line `start` leaves out of the preview
 WORKFLOW_LINE = "Board workflow"  # likewise: its state may change between preview and confirm
-MANUAL_LINES = "manual_lines"  # `Env.session` key: those lines, kept for `after_done`
+MANUAL_LINES = "manual_lines"  # `Env.session` key: view notes and manual lines, for after_done
 WORKFLOW_TODO = "board_workflow_todo"  # `Env.session` key: the workflow line, if a to-do
 CREDENTIAL_NOTE = "board_credential_note"  # `Env.session` key: the credential step, if not done
 
@@ -1257,6 +1257,11 @@ class GitHubSettingsAction(StepAction):
             plan_out=plans.append)
         return code, lines, plans[0]
 
+    @staticmethod
+    def _note_lines(plan):
+        """The printed lines of the notes the apply adds (the drag note and missing-field notes)."""
+        return {_printable(f"Note: {note}") for note in plan.after_notes}
+
     def preview(self, env, step, candidate=None):
         try:
             _, lines, plan = self._github(env, apply=False)
@@ -1268,6 +1273,7 @@ class GitHubSettingsAction(StepAction):
         # the manual step follows the apply, never the preview (research D18), the board
         # credential is told once, after `Done: github_settings` (research D19), and the auto-add
         # line is left out so the preview and the confirm digest match even if its state changes
+        # (the view notes come only from an apply, and are told after `Done: github_settings`)
         shown = [line for line in lines
                  if not line.startswith((MANUAL_STEP, CREDENTIAL_LINE, WORKFLOW_LINE))]
         while shown and shown[-1] == "":
@@ -1281,20 +1287,24 @@ class GitHubSettingsAction(StepAction):
         elif count:
             env.progress(f"Applying {count} GitHub {'setting' if count == 1 else 'settings'}…")
         try:
-            _, lines, _ = self._github(env, apply=True)
+            _, lines, plan = self._github(env, apply=True)
         except ValueError as error:  # the message names the failed area and, for a ruleset
             raise StepFailed(f"{GITHUB_SETTINGS} failed: {error}", EXIT_ERROR) from error
         applied = [line.rstrip(".") for line in lines if line.startswith("Applied ")]
-        env.session[MANUAL_LINES] = [line for line in lines if line.startswith(MANUAL_STEP)]
+        # the view notes come first, each once, then the manual line, as `github` prints them
+        notes = self._note_lines(plan)
+        note_lines = list(dict.fromkeys(line for line in lines if line in notes))
+        env.session[MANUAL_LINES] = note_lines + [
+            line for line in lines if line.startswith(MANUAL_STEP)]
         # only an off or unlisted workflow is a to-do; "on" and "could not be read" are not
         env.session[WORKFLOW_TODO] = [line for line in lines if line.startswith(WORKFLOW_LINE)
                                       and bootstrap_github.AUTO_ADD_TODO in line]
         return "; ".join(applied) if applied else "Nothing to change"
 
     def after_done(self, env, step):
-        """The manual board line, the auto-add to-do, then the credential note, each after a blank
-        line: `start` prints the optional credential here, once, and not as its own step (research
-        D19)."""
+        """The view notes and the manual board line (the notes first), the auto-add to-do, then the
+        credential note, each after a blank line: `start` prints the optional credential here, once,
+        and not as its own step (research D19)."""
         lines = []
         for manual in env.session.pop(MANUAL_LINES, []):
             lines.extend(["", manual])
