@@ -34,8 +34,8 @@ A view named `View 1` with table layout, an empty or null filter, and no sort, g
 | Only GitHub's default view (a fresh board) | create `Epics`, create `Phases`, delete GitHub's default view | none |
 | GitHub's default view and `Epics` (an apply that stopped halfway) | create `Phases`, delete GitHub's default view | none |
 | GitHub's default view, `Epics` and `Phases` (only the delete is left) | delete GitHub's default view | none |
-| `Epics` and `Phases` present, `Epics` first | none | none |
-| `Epics` present but not first | create `Phases` if missing | in every mode |
+| GitHub's default view and `Phases`, `Epics` missing | create `Epics`, delete GitHub's default view | after the apply only |
+| `Epics` present, in any tab position, and no delete planned | create `Phases` if missing | none |
 | Views of the adopter's own, `Epics` missing | create the missing ones | after the apply only |
 
-A plan line is a change: drift under `--check`, a `github_settings` to-do in `check`. A note is never a change and is printed once. The drag note is printed only when no delete of GitHub's default view is planned. When a built-in field is missing from a view the apply creates, one note names the view and the field (D7).
+A plan line is a change: drift under `--check`, a `github_settings` to-do in `check`. A note is never a change and is printed once. The drag note is printed only after an apply that created `Epics` while another view stays before it; the API lists views in creation order and does not show the tab order, so an `Epics` that already exists never gets the note. When a built-in field is missing from a view the apply creates, one note names the view and the field (D7).
