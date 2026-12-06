@@ -34,7 +34,9 @@ action. It changes nothing, so run it whenever you are unsure.
 
 ## Quick start
 
-Create your repository from the template and clone it:
+First decide who owns the repository, an organization or your personal account: the board credential
+depends on it, see [Choose the owner](#choose-the-owner). Then create your repository from the
+template and clone it:
 
 ```bash
 # --public makes your code, specs and roadmap visible to everyone. Rulesets need a public
@@ -53,7 +55,9 @@ python3 scripts/bootstrap.py init --create-board
 # in your coding agent: run the speckit-constitution skill, then the roadmap-write skill
 # (have each roadmap entry's details ready, see "Roadmap")
 python3 scripts/bootstrap.py github --apply
-gh secret set PROJECT_BOARD_TOKEN       # optional: enables board sync; or the App secrets, see "Board credentials"
+# optional: enables board sync (a classic token, for a personal account; on an organization
+# use the GitHub App, see "Board credentials")
+gh secret set PROJECT_BOARD_TOKEN
 python3 scripts/bootstrap.py            # everything should be ✓ (or – for optional parts)
 git add -A && git commit -m "CHORE: bootstrap the project" && git push -u origin HEAD
 gh pr create --fill
@@ -84,6 +88,38 @@ and commits on untrusted branches. Older clones may still have the removed `post
 `post-merge` and `post-rewrite` hooks, which run the checked-out branch's `lefthook.yml`: remove them
 with `rm -f .git/hooks/post-checkout .git/hooks/post-merge .git/hooks/post-rewrite`
 (`python3 scripts/agent_setup.py check` fails locally and prints this command while they exist).
+
+### Choose the owner
+
+Decide this before you create the repository: the board belongs to the repository's owner, and a
+board owned by a personal account does not move when the repository does. The toolkit's preferred
+board credential is a GitHub App, which uses short-lived tokens and is not tied to your personal
+account. A GitHub App cannot reach a board owned by a personal account, so the App needs an
+organization to own the repository and the board. You have two choices:
+
+- **An organization (recommended).** Create the repository there and use the GitHub App.
+- **Your personal account.** Create the repository there and use a classic token, the supported
+  fallback (see [Board credentials](#board-credentials)). Nothing pushes you back to the App.
+
+A free organization is enough. A private person can create one in a few minutes, with no company and
+no registration: on GitHub, open your profile picture, choose Your organizations, then New
+organization, pick the Free plan, name it and finish. The organization owns the repository and the
+board, and you stay its owner with full rights. Then use it as `<owner>` in the quick start.
+
+If the repository already exists under your personal account, transfer it: repository Settings,
+Danger Zone, Transfer ownership. Local clones keep working through GitHub's redirect, but point them
+at the new address with `git remote set-url origin <new url>`. A board that already exists under
+your personal account does not move; see [Move to an organization later](#move-to-an-organization-later).
+When `start` reaches the `project_context` step, which creates the board, and a personal account
+owns the repository, it asks once whether to stay or to move first; it is a choice, not a
+blocker.
+
+GitHub Free has two limits. Organization secrets may not reach private repositories, so set the
+secrets per repository there. Rulesets and required reviews need a public repository on GitHub
+Free (see [Prerequisites](#prerequisites)).
+
+The App's key secret is set with a command that needs a macOS, Linux, WSL or Git Bash terminal; in
+PowerShell, set it on GitHub's secrets page.
 
 ## Bootstrap issue
 
@@ -323,7 +359,9 @@ added all at once: each is added only when it is next updated.
 No token is required. The workflows that update the GitHub Project board (`sync-roadmap-issues`,
 `sync-phase-issues`, `sync-project-status`) work without a board credential: board sync is skipped with
 a notice and issues are still synced. To enable board sync, configure one of the two credentials
-below. Issue writes always use the workflow's own `GITHUB_TOKEN`; the board credential is used only
+below: a GitHub App is preferred when an organization owns the repository, and a classic token is
+the fallback and the only option for a personal account (see [Choose the owner](#choose-the-owner)).
+Issue writes always use the workflow's own `GITHUB_TOKEN`; the board credential is used only
 for the board. The board owner (`github_project.owner`) must match the repository owner for both
 credentials (case-insensitive). On GitHub Free, organization secrets may not be available to
 private repositories; repository secrets always work.
@@ -342,6 +380,14 @@ For the classic token, `check` supplies the command in the `board_credential` st
 another repository cannot set the secret there. The coding agent shows that command and never
 builds it itself.
 
+For the App, the step's `action.command` is the same kind of command for `PROJECT_STATUS_APP_ID`
+(paste the Client ID shown on the App's page), and `action.key_command` is
+`gh secret set PROJECT_BOARD_APP_PRIVATE_KEY -R <owner>/<repo> < `, which ends there on purpose: add
+the downloaded key file's path (drag the file into the terminal). A key is several lines, so it is
+read from the file and not typed at a prompt. The command works in a macOS, Linux, WSL or Git Bash
+terminal; in PowerShell, or without a terminal, set the secret on GitHub's secrets page. `check` lists it in `commands.user_only`,
+and a coding agent never completes or runs it.
+
 All credentials the toolkit can use:
 
 | Secret                                                              | Used by                        | Credential and scopes                                                       |
@@ -349,6 +395,70 @@ All credentials the toolkit can use:
 | `PROJECT_STATUS_APP_ID`, `PROJECT_BOARD_APP_PRIVATE_KEY` (optional) | The three board sync workflows | GitHub App: Issues read, organization Projects write                        |
 | `PROJECT_BOARD_TOKEN` (optional)                                    | The three board sync workflows | Classic PAT: `project`, plus `repo` (`public_repo` for a public repository) |
 | `RULESET_CHECK_TOKEN` (optional)                                    | The `Ruleset check` workflow   | Fine-grained PAT, see below                                                 |
+
+### GitHub App or classic token
+
+| | GitHub App (organization board) | Classic token |
+| --- | --- | --- |
+| Acts as | The App, not a person | You, with your own rights |
+| Lifetime | Installation tokens last up to an hour; the private key stays until you delete it | Until you revoke it or it expires |
+| Reach | Organization Projects: write covers every Project of the organization; Issues: read covers every repository the App is installed on (choose "Only select repositories"); each token is scoped to this repository by name | Every Project and repository your account can reach, within its scopes (`repo` is read and write) |
+| If it leaks | Whoever holds the key can make tokens with the App's two permissions, on everything it is installed on, until you delete the key | An attacker acts as you on everything its scopes reach until you revoke it |
+| Works for | An organization-owned repository and board | Any owner; the only option for a personal account |
+
+If both credentials are set, the GitHub App is used. The App is the safer choice and the one the
+toolkit recommends where it works; the token stays supported.
+
+### Organization board (GitHub App)
+
+Use this when an organization owns the repository and the board. The `check` report gives you the
+registration link in `details.app_registration_url`, with the App's name and its permissions
+already filled in, and the two secret commands described above. It reads secret names only, never
+their values.
+
+1. Open the link and create the App. The suggested name is based on your project; App names are
+   unique on GitHub, so change it if it is taken. The form asks for repository Issues: read and
+   organization Projects: write and nothing else, with no webhook.
+2. On the App's page, generate a private key. Your browser downloads it; do not open it or share it.
+3. Install the App on your organization with "Only select repositories" and choose this repository.
+   "All repositories" would widen Issues: read to every repository of the organization. The token is
+   requested for the repository by name, so the repository must be in the installation.
+4. In a separate terminal window, set the two secrets with the commands from `check` (the App ID,
+   then the key with the key file's path added), or on the repository's Settings → Secrets and
+   variables → Actions page.
+5. Run `python3 scripts/bootstrap.py check` and see that the credential is configured, then delete
+   the downloaded key file and empty the trash. The workflows read the key only from the secret. A
+   new key can be generated on the App's page whenever one is needed.
+
+One App serves the whole organization. For a second repository, add it to the existing installation
+("Only select repositories") instead of creating another App. Set the secrets as organization
+secrets limited to selected repositories, when your plan lets them reach the repository; otherwise
+set them per repository, with a newly generated key.
+
+Everyone who can push to any repository that holds the key can use it for all of them, so use a
+separate App when repositories have different collaborators or hold private issues.
+
+The App needs only repository permission Issues: read and organization permission Projects: write
+(GitHub also always grants Metadata: read), because the workflows read the repository with
+`GITHUB_TOKEN`. Both secrets are needed: with only
+one, the workflows do not use the App and silently fall back to `PROJECT_BOARD_TOKEN` or skip board
+sync (`bootstrap.py github` warns). Tokens are scoped to this repository by name, taken from
+`GITHUB_REPOSITORY` (a scheduled run has no event repository), so a scheduled run does not get a
+token for every repository of the installation.
+
+### Personal-account board (classic token)
+
+```bash
+gh secret set PROJECT_BOARD_TOKEN   # paste the token when prompted
+```
+
+Create your own classic PAT with `project`, plus `repo` (private repository) or `public_repo`
+(public one), and set an expiry. The board stays owned by the repository owner, because the code
+requires `github_project.owner` to be the repository owner. A classic PAT is not limited to one
+repository: `repo` gives read and write on every repository you can access, private ones included,
+with your own rights. Rotate the token before it lapses. The PAT is never printed and is passed to
+scripts only through the environment. Teams relying on required reviews should read
+[Teams relying on required reviews](#the-ruleset-check-token-and-what-a-leak-exposes).
 
 GitHub Apps and fine-grained PATs cannot write to Projects owned by a personal account (which the
 board sync workflows need) or read a private one (per GitHub's documentation; not tested live). A
@@ -358,7 +468,34 @@ for a private repository, `public_repo` for a public one. Classic scopes cannot 
 reading: `repo` grants read and write, and `public_repo` grants write to public repositories. The classic PAT needs no other scope: `read:org` is not
 required for a personal-account board.
 A fine-grained PAT with the organization's Projects permission also works for an organization
-board, but the App is preferred. If both credentials are set, the GitHub App is used.
+board, but the App is preferred. If a personal-account repository has the App secrets set, they
+take precedence over the token and cannot reach the board, so board sync fails; `check` warns, and
+deleting the App secrets restores board sync with the token.
+
+### Switch from the token to the App
+
+On an organization, set the App up as above, then revoke the token on GitHub (Settings, Developer
+settings, Personal access tokens), then delete the PROJECT_BOARD_TOKEN secret:
+`gh secret delete PROJECT_BOARD_TOKEN -R <owner>/<repo>`. Deleting the secret alone does not revoke
+the token, which stays valid until it expires. With both set, the App is used and `check` says the
+token is unused.
+
+### Move to an organization later
+
+A board owned by your personal account does not move with the repository, so after a transfer
+(see [Choose the owner](#choose-the-owner)) create a new board under the organization and point the
+project at it:
+
+1. `gh project create --owner <org> --title <name>`.
+2. Change `github_project.owner` and `github_project.number` in `project-context.toml`, in a
+   reviewed pull request.
+3. After it merges, run `python3 scripts/bootstrap.py github --apply`, which sets up the new board's
+   fields and views (it never creates a board itself).
+
+Then set up the App as above and, once it works, revoke the classic token on GitHub (Settings, Developer
+settings, Personal access tokens), then delete the PROJECT_BOARD_TOKEN secret.
+
+### The ruleset check token, and what a leak exposes
 
 `RULESET_CHECK_TOKEN` is separate from the board credentials. The `Ruleset check` workflow
 ([ci-and-conventions.md](ci-and-conventions.md#github-workflows)) passes it as `GH_TOKEN` to
@@ -381,8 +518,7 @@ without them it prints `Warning: cannot read secret names` and `Warning: cannot 
 names`, which do not change the exit code). The workflow does neither. A classic PAT has no read-only
 repository scope (`repo` is write-capable on every repository its owner can reach), so do not use one
 here. Give the fine-grained token an expiry; when it expires the check fails with exit 2 until you
-replace it. Roadmap entry 005 (GitHub App as the preferred board credential) may replace this token
-later.
+replace it.
 
 The check runs only for pushes and for pull requests from this repository that Dependabot did not
 open; fork and Dependabot pull requests are skipped by an explicit condition, with a notice. It also
@@ -404,8 +540,9 @@ acceptable.
 
 **Teams relying on required reviews.** If `[review] required_approvals` is 1 or more and several
 people can push, you should not store a personal token: a leaked one could approve pull requests as
-that person. You should use the GitHub App instead, or a dedicated machine account added to the
-Project with Write access and with read access to the repository (none for a public one).
+that person. On an organization, use the GitHub App instead. On a personal account, where an App
+cannot reach the board, use a dedicated machine account added to the Project with Write access and
+with read access to the repository (none for a public one).
 `bootstrap.py check` prints a hint when it sees this combination.
 
 What each credential can do if it leaks:
@@ -418,41 +555,13 @@ What each credential can do if it leaks:
   token can also act as you elsewhere, including submitting reviews; a machine
   account without write access to the repository cannot push, and its reviews do not count for the
   ruleset.
+- **The App's private key** (`PROJECT_BOARD_APP_PRIVATE_KEY`): whoever holds it can make
+  installation tokens with the App's two permissions (Issues: read on every repository the App is
+  installed on, Projects: write on every Project of the organization) until the key is deleted.
+  Each token lasts up to an hour. It cannot push code or act as a person.
 - **`RULESET_CHECK_TOKEN`** (fine-grained, this repository only, read-only): reads this
   repository's settings, rulesets and issues; it cannot push, approve or change anything.
 - **`GITHUB_TOKEN`:** the permissions each workflow declares, for the length of the run.
-
-### Organization board (GitHub App)
-
-Set it up once per organization; the two secrets can be organization-level secrets. Install the App
-on every repository that uses it ("All repositories", or add each new repository to the
-installation), because the token is requested for the repository by name.
-
-```bash
-gh secret set PROJECT_STATUS_APP_ID --body "<client id or app id>"
-gh secret set PROJECT_BOARD_APP_PRIVATE_KEY < path/to/private-key.pem
-```
-
-The App needs only repository permission Issues: read and organization permission Projects: write,
-because the workflows read the repository with `GITHUB_TOKEN`. Both secrets are needed: with only
-one, the workflows do not use the App and silently fall back to `PROJECT_BOARD_TOKEN` or skip board
-sync (`bootstrap.py github` warns). Tokens are scoped to this repository by name, taken from
-`GITHUB_REPOSITORY` (a scheduled run has no event repository), so a scheduled run does not get a
-token for every repository of the installation.
-
-### Personal-account board, or the simple path (classic PAT)
-
-```bash
-gh secret set PROJECT_BOARD_TOKEN   # paste the token when prompted
-```
-
-Create your own classic PAT with `project`, plus `repo` (private repository) or `public_repo`
-(public one), and set an expiry. The board stays owned by the repository owner, because the code
-requires `github_project.owner` to be the repository owner. A classic PAT is not limited to one
-repository: `repo` gives read and write on every repository you can access, private ones included,
-with your own rights. Rotate the token before it lapses. The PAT is never printed and is passed to
-scripts only through the environment. Teams relying on required reviews should follow the note
-above.
 
 ### Revoke and replace a leaked token
 
@@ -481,10 +590,11 @@ personal access token (`ghp_` or `github_pat_`):
 
 Other cases:
 
-- **The App's private key** (`PROJECT_BOARD_APP_PRIVATE_KEY`): GitHub requires an App to keep at
-  least one private key, so generate a new key in the App's settings, delete the leaked one right
-  away, then set the secret again in a separate terminal window (not the agent's shell or `!`) or on
-  the Actions secrets page. The
+- **The App's private key** (`PROJECT_BOARD_APP_PRIVATE_KEY`): generate a new key in the App's
+  settings, delete the leaked key right away (GitHub keeps at least one key per App, so the new one
+  must exist first), then set the secret again with the new key in a separate terminal window (not
+  the agent's shell or `!`) or on the Actions secrets page; board sync fails until the secret is
+  set. Delete the new key file once the secret is set. The
   `PROJECT_STATUS_APP_ID` secret holds an identifier, not a credential, and needs no change.
   Installation tokens already made with the old key stay valid until they expire, within an hour.
 - **Tokens that start with `ghs_`, `ghu_` or `ghr_`** come from a GitHub App. A `ghs_` installation
@@ -729,8 +839,10 @@ error goes to stdout, so a successful run never shows red in a tool that colours
 carries only errors (a failed step, a usage error, a failed sync). After it performs a step it
 prints `Done: <step>: <result>.`. After `Done: github_settings: …` and the manual board line it
 prints the optional `board_credential` step once, with its link to
-[Board credentials](#board-credentials), when the credential is not done. It does not print it
-again on later runs, and not when `github_settings` was done earlier (for example by hand with
+[Board credentials](#board-credentials), when the credential is not done; when a GitHub App is
+recommended and no App secret is set it also prints the App registration link, the App ID secret
+command and `Key secret: <key command> (add the downloaded key file's path at the end)`. It does
+not print it again on later runs, and not when `github_settings` was done earlier (for example by hand with
 `github --apply`); `check` still reports it, and the `github_settings` preview leaves its line out
 (`github` itself still prints it). When bootstrap is complete, the last line, after a blank line,
 is `BOOTSTRAP IS COMPLETE` or `BOOTSTRAP IS COMPLETE; MANUAL SETTINGS REMAIN (SEE ABOVE)`; it is
@@ -912,6 +1024,13 @@ terminal `start` asks for the missing values before the preview (for the approva
 0, which you accept or change), so the preview shows everything that will be written. The same
 flags go to the preview run and to the confirming run; changing one in between gives exit 4.
 
+When the step will create a board and a personal account owns the repository, the preview adds a
+note before the confirmation: the new board will belong to that account, and a GitHub App cannot
+reach it. To use the App, answer no, move the repository to an organization (see
+[Choose the owner](#choose-the-owner)) and run `start` again; to stay, confirm and use a classic
+token later. The note is not part of the preview's digest, and it is left out when an organization
+owns the repository, when you gave `--project-number`, or when the owner's kind cannot be read.
+
 ### Which repository `start` uses
 
 The repository is the one `gh repo view` reports in the checkout, else the `origin` remote. `start`
@@ -1076,8 +1195,8 @@ and every safety warning is in bold. In Claude Code it shows a `python3 scripts/
 prefix, which runs it in this session and puts its output in the chat; other agents show the plain
 command for your terminal. Interactive commands such as `gh auth login`, `gh auth refresh` and
 `gh secret set` are never shown with `!`: they need a terminal of their own (for `gh secret set`,
-see [Board credentials](#board-credentials)). The `gh secret set` command comes from `check`, as
-the `board_credential` step's action, and the command to run after merging comes from the `merge`
+see [Board credentials](#board-credentials)). The `gh secret set` commands come from `check`, as
+the `board_credential` step's `action.command` and `action.key_command`, and the command to run after merging comes from the `merge`
 step's action; the agent shows them and never builds them itself. The agent passes `--report-exit`
 on every `bootstrap.py` command it runs and keeps it on the commands it shows you (see
 [Terminal, `--no-input` and exit codes](#terminal---no-input-and-exit-codes)). It takes the
@@ -1288,7 +1407,7 @@ A shortened report: a real one always lists all 12 steps.
 | `needs_confirmation` | `true` when a caller must get the user's explicit yes before acting on the step.                   |
 | `performable`        | `true` when `start --confirm` can do the step now. `start --confirm` acts only on `next_step`, and only when that step has `needs_confirmation: true` and `performable: true`; a caller asks for a yes only then. Other steps may show `performable: true` while an earlier blocking step is `next_step`. |
 | `bypasses_review`    | `true` when the step changes something without a pull request review.                              |
-| `action`             | `null`, or `{text, command, doc}`: what to do, a command to run as is from the repository root (or `null`, never with a secret), and the documentation anchor. |
+| `action`             | `null`, or `{text, command, doc}`, plus `key_command` on `board_credential` when a GitHub App is recommended: what to do, a command to run as is from the repository root (or `null`, never with a secret), and the documentation anchor. `key_command` is the command for the App's private key; it ends with `< ` on purpose, so you add the key file's path yourself, and it is never run as is. |
 | `details`            | Step-specific facts, see the last table. It never contains a secret value.                         |
 | `skill_call`         | `null`, or on `project_brief`, `constitution` and `roadmap` the complete skill call as `{slash, dollar}`: `slash` for Claude Code and Copilot, `dollar` for Codex. On `constitution` it holds the approval count and the section list; no call holds a placeholder, and it is present whether or not the step is done. It never holds project text: it tells the skills to read the name from `project-context.toml` and the answers from `project-brief.md` themselves. It is `null` on every other step and while `project-context.toml` is not valid. |
 
@@ -1307,7 +1426,7 @@ Commands are never escaped. The `--confirm` command that a preview prints after
 | `agents_prefix`   | The start of the command that saves the coding agents you use; a coding agent appends a comma-separated subset of `agents_values`. |
 | `agents_values`   | The coding agent names `claude`, `copilot` and `codex`.                                              |
 | `preview_flags`   | Flags a coding agent may add to the `start` preview and its confirming run: `--full-dry-run` when the next step is `first_sync` and you want the whole dry run, `--review-notes` when it is `pull_request` and you want review notes; empty otherwise. |
-| `user_only`       | Every other `action.command` is yours to run, such as `git restore`, `git pull`, `gh secret set` and `gh auth login`. |
+| `user_only`       | Every other `action.command` is yours to run, such as `git restore`, `git pull`, `gh secret set` and `gh auth login`, and so is every `action.key_command`. |
 
 ### Steps and details keys
 
@@ -1323,7 +1442,7 @@ The steps are in report order. A `details` key is present only when it applies: 
 | `constitution`     | `required_approvals`: the approval count to give the constitution skill, or `null` when `project-context.toml` cannot be read. |
 | `roadmap`          | none                                                                                                 |
 | `github_settings`  | `ruleset_warning`: a note when the ruleset could not be read as expected.                            |
-| `board_credential` | `secrets`: the names of the board secrets that exist, never their values.                            |
+| `board_credential` | `secrets`: the names of the board secrets that exist, never their values. `owner_type`: `Organization` or `User`, absent when it could not be read. `recommended`: `app` or `token`, absent when unknown. `app_registration_url`: GitHub's pre-filled App registration link, present when the App is recommended and not configured. |
 | `board_workflows`  | `workflows`: the three workflow names ("Pull request linked to issue", "Auto-add sub-issues to project", "Auto-add to project") to `true`, `false` or `null` (not readable); `not_listed`: the workflows the board's list does not contain (only "Auto-add to project" can appear; `[]` otherwise), and such a workflow is `null` in `workflows`. |
 | `pull_request`     | `pull_request`: `{number, branch}` of the open one; `earlier_pull_request`: `{number, state}` of an earlier one, `state` being `merged` or `closed`. |
 | `merge`            | `pull_request`: `{number, branch}` of the open one; `failing_checks`: the names of failing checks.   |

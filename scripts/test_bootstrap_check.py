@@ -13,7 +13,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import bootstrap  # noqa: E402
 import bootstrap_check  # noqa: E402
 from display_text_testing import raw_unsafe  # noqa: E402
-from test_bootstrap_github import CONTEXT, FakeGitHub  # noqa: E402
+from test_bootstrap_github import (  # noqa: E402
+    APP_ON_PERSONAL, CONTEXT, RECOMMENDED, FakeGitHub)
 
 ROADMAP = (
     "## Planned Specs\n\n### 900 — Example  [status: planned]\n"
@@ -283,7 +284,53 @@ class CredentialStepTest(CheckTestCase):
         self.check(run)
         self.assertIn("✓", self.line("oard credential"))
 
-    HINT = "consider a machine account or the GitHub App"
+    def test_an_organization_without_a_credential_shows_the_recommendation_as_the_note(self):
+        self.write()
+
+        self.assertEqual(0, self.check(self.configured_github(secrets=())))
+
+        lines = self.out.splitlines()
+        index = next(i for i, line in enumerate(lines) if "oard credential" in line)
+        self.assertIn(RECOMMENDED, [line.strip() for line in lines[index + 1:index + 3]])
+
+    def test_an_organization_with_a_token_keeps_the_title_and_shows_the_recommendation(self):
+        self.write(approvals=0)
+
+        self.assertEqual(0, self.check(self.configured_github()))
+
+        self.assertIn("✓ 6. Board credential: PROJECT_BOARD_TOKEN configured", self.out)
+        self.assertEqual(1, self.out.count(RECOMMENDED))
+
+    def test_the_recommendation_comes_with_the_required_reviews_hint(self):
+        self.write(approvals=1)
+
+        self.check(self.configured_github())
+
+        self.assertIn(RECOMMENDED, self.out)
+        self.assertIn(self.HINT, self.out)
+
+    def test_an_organization_with_the_app_shows_no_recommendation(self):
+        self.write()
+
+        self.check(self.configured_github(
+            secrets=("PROJECT_STATUS_APP_ID", "PROJECT_BOARD_APP_PRIVATE_KEY")))
+
+        self.assertNotIn("Recommended:", self.out)
+
+    def test_a_personal_account_with_the_app_shows_the_warning_and_still_passes(self):
+        self.write()
+        run = self.configured_github(
+            secrets=("PROJECT_STATUS_APP_ID", "PROJECT_BOARD_APP_PRIVATE_KEY"))
+        run.owner_type = "User"
+
+        self.assertEqual(0, self.check(run))
+
+        self.assertIn(APP_ON_PERSONAL, self.out)
+        self.assertNotIn("Recommended:", self.out)
+
+    HINT = "consider a dedicated machine account or the GitHub App"
+    MACHINE_ONLY = "consider a dedicated machine account"
+    UNUSED = "Note: PROJECT_BOARD_TOKEN is unused (the GitHub App is used); revoke the token"
 
     def test_pat_with_required_reviews_shows_a_hint_and_keeps_the_exit_code(self):
         self.write(approvals=1)
@@ -292,6 +339,34 @@ class CredentialStepTest(CheckTestCase):
         self.assertIn(self.HINT, hint)
         self.assertIn("docs/bootstrap.md#board-credentials", hint)
         self.assertIn("✓", self.line("oard credential"))
+
+    def test_a_personal_account_hint_names_only_the_machine_account(self):
+        self.write(approvals=1)
+        run = self.configured_github()
+        run.owner_type = "User"
+
+        self.assertEqual(self.check(run), 0)
+
+        hint = self.line("Hint:")
+        self.assertIn(self.MACHINE_ONLY, hint)
+        self.assertNotIn("GitHub App", hint)
+
+    def test_the_hint_names_the_app_only_when_it_is_recommended(self):
+        self.write(approvals=1)
+
+        self.check(self.configured_github())
+
+        self.assertIn("Recommended:", self.out)
+        self.assertIn(self.HINT, self.line("Hint:"))
+
+    def test_the_unused_token_note_is_shown_under_the_credential_line(self):
+        self.write()
+
+        self.assertEqual(0, self.check(self.configured_github(secrets=(
+            "PROJECT_STATUS_APP_ID", "PROJECT_BOARD_APP_PRIVATE_KEY", "PROJECT_BOARD_TOKEN"))))
+
+        self.assertIn("Board credential: GitHub App configured", self.out)
+        self.assertIn(self.UNUSED, self.out)
 
     def test_missing_review_section_is_an_error(self):
         self.write()

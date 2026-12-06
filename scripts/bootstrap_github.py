@@ -10,8 +10,10 @@ reach GitHub.
 import copy
 import json
 import os
+import re
 import shlex
 import tempfile
+import urllib.parse
 from typing import NamedTuple
 
 import display_text
@@ -187,6 +189,7 @@ class Plan:
         self.notes = []
         self.after_notes = []
         self.warnings = []
+        self.owner_type = None  # `User` or `Organization`, read with the board; None when not read
 
     def add(self, area, text, action=None):
         self.lines.append((area, text))
@@ -198,6 +201,7 @@ class Plan:
         self.actions += other.actions
         self.notes += other.notes
         self.warnings += other.warnings
+        self.owner_type = self.owner_type or other.owner_type
         self.after_notes += other.after_notes
 
 
@@ -495,6 +499,7 @@ def plan_board(repo, owner, number, name, run):
 
         plan.add("Board", f"link to {repo}", link)
     plan.extend(plan_views(project, owner_type, owner, number, name, run))
+    plan.owner_type = owner_type
     return plan, project["url"]
 
 
@@ -731,8 +736,59 @@ def organization_names(repo, kind, run):
         return None
 
 
-def report_credentials(repo, run):
-    """Information and warnings only; nothing here is a change and values are never read."""
+OWNER_LOGIN = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})")
+
+
+def read_owner_type(owner, run):
+    """`Organization` or `User` for a login (data-model.md "Owner kind"); None when unknown,
+    and for anything that is not a GitHub login, without calling gh."""
+    if not OWNER_LOGIN.fullmatch(owner or ""):
+        return None
+    try:
+        kind = run(["gh", "api", f"users/{owner}", "--jq", ".type"]).strip()
+    except CommandError:
+        return None
+    return kind if kind in ("Organization", "User") else None
+
+
+def app_name(project_name):
+    """The suggested GitHub App name: `<project name> board` (research D2)."""
+    allowed = "".join(c for c in project_name
+                      if (c.isascii() and c.isalnum()) or c in " -_")
+    return f"{allowed.strip()[:28].strip()} board".strip()
+
+
+def app_registration_url(org, project_name, repo):
+    """GitHub's pre-filled "register a GitHub App" link for an organization (research D1).
+
+    The link carries no secret; the user edits every value on the form before creating the App."""
+    quote = urllib.parse.quote
+    return (f"https://github.com/organizations/{quote(org, safe='')}/settings/apps/new"
+            f"?name={quote(app_name(project_name), safe='')}"
+            f"&url={quote(f'https://github.com/{repo}', safe=':/')}"
+            "&public=false&webhook_active=false&issues=read&organization_projects=write")
+
+
+def credential_advice(kind, app, names, owner_type, repo, project_name):
+    """The one extra `github` line for a credential state and owner kind, or None (research D4)."""
+    if owner_type == "Organization" and kind in ("none", "token") and not app:
+        link = app_registration_url(repo.split("/", 1)[0], project_name, repo)
+        return (f"Recommended: a GitHub App for this organization board: {link} "
+                f"(see {CREDENTIALS_GUIDE})")
+    if owner_type == "Organization" and kind == "app" and TOKEN_SECRET in names:
+        return (f"Note: {TOKEN_SECRET} is unused (the GitHub App is used); "
+                "revoke the token, then delete the secret")
+    if owner_type == "User" and kind == "app":
+        return (f"Warning: a GitHub App cannot reach a board owned by a personal account, and its "
+                f"secrets take precedence over {TOKEN_SECRET}, so board sync fails; "
+                f"delete the App secrets (see {CREDENTIALS_GUIDE})")
+    return None
+
+
+def report_credentials(repo, run, owner_type=None, project_name=""):
+    """Information and warnings only; nothing here is a change and values are never read.
+
+    `owner_type` (`Organization`, `User` or None when unknown) adds the one owner-aware line."""
     lines = []
     found = read_credential_secrets(repo, run)
     organization_unchecked = found.error is None and not found.organization_checked
@@ -762,6 +818,9 @@ def report_credentials(repo, run):
         else:
             lines.append("Board credential: not configured; board sync is skipped until it is "
                          f"(see {CREDENTIALS_GUIDE})")
+        advice = credential_advice(kind, app, found.names, owner_type, repo, project_name)
+        if advice:
+            lines.append(advice)
         if app and len(app) < len(APP_SECRETS):
             lines.append(f"Warning: only {app[0]} is set; the GitHub App needs both "
                          f"{' and '.join(APP_SECRETS)} (see {CREDENTIALS_GUIDE})")
@@ -927,7 +986,8 @@ def run_github(args, root, run, remote_default, out=print, hint=True, plan_out=N
         emit(manual)
     board = context["github_project"]
     emit(auto_add_line(load_board_workflows(run, board["owner"], board["number"]), board_url))
-    for line in report_credentials(repo, run):
+    owner_type = plan.owner_type or read_owner_type(repo.split("/", 1)[0], run)
+    for line in report_credentials(repo, run, owner_type, context["project"]["name"]):
         emit(line)
 
     if args.check:
