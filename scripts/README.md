@@ -259,14 +259,14 @@ constitution or existing review and workflow gates.
 
 ## blast_radius.py
 
-Shows which open work touches the same files, so you can decide whether to start in parallel.
-It reads open issues with `gh` and tracked files with `git`, and changes nothing. It looks at open
-`CHORE:`, `CI:`, `DOCS:`, `FIX:`, `REFACTOR:` and `TEST:` issues and at features with an open
-Phase. A file counts when a text names it, for example `scripts/tool.py`, `scripts/tool.py:10` or
-`scripts/tool.py:10-20`. A name without a folder, such as `tool.py`, counts only when one file in
-the repository has that name; write `./README.md` to name the file in the root when that name is not
-unique. Issues from outside contributors are skipped. Overlaps never block
-anything.
+Shows which open work touches the same files, so you can decide whether to start in parallel. It
+reads open issues with `gh` and tracked files with `git`. `collisions` changes nothing;
+`issue-block` writes an issue body only with `--apply`. It looks at open `CHORE:`, `CI:`, `DOCS:`,
+`FIX:`, `REFACTOR:` and `TEST:` issues and at features with an open Phase. A file counts when a text
+names it, for example `scripts/tool.py`, `scripts/tool.py:10` or `scripts/tool.py:10-20`. A name
+without a folder, such as `tool.py`, counts only when one file in the repository has that name;
+write `./README.md` to name the file in the root when that name is not unique. Issues from outside
+contributors are skipped. Overlaps never block anything.
 
 ```bash
 python3 scripts/blast_radius.py collisions [--item ID] [--draft FILE --as ID]

@@ -1,6 +1,6 @@
 """Blast radius report: finds work in flight that touches the same files as a piece of work.
 
-The functions here are the collision core behind the `collisions` command. The `issue-block`,
+The functions here are the collision core behind the `collisions` and `issue-block` commands. The
 `plan-section` and `recheck` commands will be added on top of them. Standard library only.
 """
 
@@ -831,6 +831,22 @@ def collisions(args, root, api):
     print("\n".join(report_lines(items, counts, item_id) + [counts_line(counts)]))
 
 
+def report_lines(items, counts, item_id):
+    """The overlap lines, or one line saying why there is nothing to report."""
+    if item_id:
+        wanted = next((item for item in items if item.id == item_id), None)
+        if wanted is None:
+            return [f"{item_id} is not an open issue or feature in progress."]
+        if not wanted.citations:
+            return [f"Nothing compared: {item_id} names no file in this repository."]
+    overlaps = sorted_overlaps(find_overlaps(items))
+    if item_id:
+        overlaps = [o for o in overlaps if item_id in o.items]
+    if overlaps:
+        return [overlap_line(o) for o in overlaps]
+    return [NOTHING_COMPARED if counts.nothing_compared else "No overlap."]
+
+
 # -- the issue-block command --------------------------------------------------------------------
 
 
@@ -944,22 +960,6 @@ def issue_block(args, root, api):
         else:  # --apply would write nothing, so no note about what it would add
             print(f"{item_id} was opened by someone outside the project, so --apply would not "
                   "change it.", file=sys.stderr)
-
-
-def report_lines(items, counts, item_id):
-    """The overlap lines, or one line saying why there is nothing to report."""
-    if item_id:
-        wanted = next((item for item in items if item.id == item_id), None)
-        if wanted is None:
-            return [f"{item_id} is not an open issue or feature in progress."]
-        if not wanted.citations:
-            return [f"Nothing compared: {item_id} names no file in this repository."]
-    overlaps = sorted_overlaps(find_overlaps(items))
-    if item_id:
-        overlaps = [o for o in overlaps if item_id in o.items]
-    if overlaps:
-        return [overlap_line(o) for o in overlaps]
-    return [NOTHING_COMPARED if counts.nothing_compared else "No overlap."]
 
 
 def build_parser():

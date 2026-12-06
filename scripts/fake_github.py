@@ -296,9 +296,6 @@ class FakeGitHub:
             return self._result(stdout=f"https://github.com/{OWNER}/{REPO}/issues/{number}\n")
         if args[:2] == ["issue", "edit"]:
             issue = self.issues[int(args[2])]
-            if "--body-file" in args:
-                # Read at call time, like gh: a missing file fails the call.
-                issue["body"] = Path(self._option(args, "--body-file")).read_bytes().decode("utf-8")
             if "--add-assignee" in args:
                 issue["assignees"].append(self._option(args, "--add-assignee"))
             for name in self._options(args, "--add-label"):

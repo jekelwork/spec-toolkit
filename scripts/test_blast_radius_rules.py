@@ -6,7 +6,7 @@ AGENTS.md is prose that agents follow, so the two rules must not be dropped or r
   reach from the project's list, not from the type prefix, and escalating to `critical-review`
   when unsure;
 - the escalation rule: work with an irreversible failure in reach, or a shared-contract change,
-  gets a full plan and a review by an agent on the `critical-review` profile before its branch
+  gets a plan and a review by an agent on the `critical-review` profile before its branch
   starts, with the review's result posted on the issue saying only that the review ran, its
   verdict and the findings that do not bear on security;
 - what the agent does on `issue-block` exit 1 and exit 2 (part of the filing rule);
@@ -134,6 +134,14 @@ SECURITY_GUARDS = (
     ("docs-bootstrap", "docs/review-and-approvals.md", r"^Bootstrap review exception$", (
         "A finding that bears on security is never listed in the review notes or the pull request "
         "body: it goes only to the user",
+    )),
+    ("bootstrap-review-skill", ".agents/skills/bootstrap-guide/references/bootstrap-review.md",
+     r"^The bootstrap review$", (
+        "A finding that bears on security is the exception: it goes only to the user, never into "
+        "the notes file or the pull request body.",
+    )),
+    ("docs-bootstrap-notes", "docs/bootstrap.md", r"^One bootstrap pull request$", (
+        "A finding that bears on security is never listed there: it goes only to you.",
     )),
     ("code-reviewer", "agent-definitions/code-reviewer.md", r"^PR Mode$", (
         "Hold back findings that bear on security: do not post them as line comments or in the "
