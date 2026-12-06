@@ -360,6 +360,34 @@ tracked file, a bad `[blast_radius]` section, a missing or broken `agent-definit
 on an issue opened by someone outside the project, `2` the issue or the open items could not be
 read, the body changed after it was read, or the body could not be written.
 
+### recheck
+
+Shows the overlaps of one item as warnings, for a branch that is about to start or has just started.
+It only reads; it never writes and never blocks.
+
+```bash
+python3 scripts/blast_radius.py recheck (--feature FEATURE_DIR | --issue NUMBER)
+```
+
+- `--feature FEATURE_DIR`: a feature such as `specs/<dir>`. The files come from its `tasks.md` and
+  `plan.md` in your working tree (from `plan.md` only the `Files:` line of its Blast radius section,
+  or the whole text when it has none), and replace the feature's open item.
+- `--issue NUMBER`: the files come from the issue's current body.
+
+Each overlap is printed as `Warning: <overlap line>`, then the counts line; `No overlap.` when there
+is none. Exactly one of the two options is required.
+
+Exit codes: `0` printed (with or without overlaps), `1` bad option, a feature folder that does
+not exist, a feature folder or its `tasks.md` or `plan.md` that lies outside the repository, an
+issue that is closed, missing, a pull request or a Phase issue (use `--feature` for that one),
+`2` the recheck could not run (is `gh` logged in?): it prints
+`Blast radius recheck could not run: <cause>` on stdout, never `No overlap.`, and callers report it
+as a warning and carry on.
+
+`roadmap-dependency-check` runs `recheck --feature` after its dependency result, and an agent runs
+`recheck --issue` right after creating a typed-issue branch (see `AGENTS.md`). Neither is a Git
+hook, and neither blocks.
+
 ## Repositories created from the template
 
 A new project is created from the

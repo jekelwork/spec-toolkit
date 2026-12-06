@@ -113,6 +113,12 @@ guard reads `scripts/roadmap_status.py --id NNN --json`, not plan statuses or bo
 A narrower milestone requires
 verified evidence. Invalid, stale, or ambiguous dependency data stops work and
 cannot be overridden.
+After the dependency result, the skill also runs
+`python3 scripts/blast_radius.py recheck --feature <feature dir>` and
+shows other open work that touches the same files as a warning. The
+warning is never a blocker and needs no acknowledgement; if the recheck
+could not run, the skill says so and the check goes on
+([usage](../scripts/README.md#recheck)).
 If the skill is unavailable after updating the repository, reload or restart
 the agent session and confirm it is available before starting work; do not
 skip the guard.

@@ -33,6 +33,8 @@ AGENTS = ROOT / "AGENTS.md"
 README_ANCHOR = "scripts/README.md#issue-block"
 SECTION = "Implementing Tasks from tasks.md"
 FILING_LEAD = "An agent filing a typed issue writes its Blast radius block with the command."
+RECHECK_LEAD = "After creating a typed-issue branch, recheck for colliding open work."
+RECHECK_ANCHOR = "scripts/README.md#recheck"
 ESCALATION_LEAD = "Escalate work that can cause an irreversible failure or changes a shared contract."
 
 # rule -> the phrases that make it up
@@ -74,6 +76,17 @@ RULES = {
         "For a shared-contract change, first suggest a roadmap entry (see the **Roadmap.** rule in "
         "[Non-Negotiable Guidance](#non-negotiable-guidance))",
         "if the user keeps the typed issue, it gets the `## Plan` section",
+    ),
+    "recheck": (
+        RECHECK_LEAD,
+        "Right after creating the branch, run `python3 scripts/blast_radius.py recheck --issue <number>`",
+        RECHECK_ANCHOR,
+        "show the overlaps it prints as a warning",
+        "It never blocks the branch or asks the user to acknowledge anything",
+        "if it exits 1, fix the issue number and run it again; if it still exits 1, show the "
+        "message and continue",
+        "if it exits 2 (\"recheck could not run\"), say so and continue",
+        "There is no Git hook and no branch-creating script for this: the agent runs it",
     ),
 }
 
@@ -181,7 +194,8 @@ def bullet(text, lead):
 
 def check_rules(text):
     errors = []
-    for name, lead in (("filing", FILING_LEAD), ("escalation", ESCALATION_LEAD)):
+    for name, lead in (("filing", FILING_LEAD), ("escalation", ESCALATION_LEAD),
+                       ("recheck", RECHECK_LEAD)):
         flat = squash(bullet(text, lead))
         if not flat:
             errors.append(f"AGENTS.md has no {name} bullet that starts with {lead!r}")
@@ -218,6 +232,21 @@ class BlastRadiusRulesTest(unittest.TestCase):
         start = next(n for n, lead in enumerate(items) if lead.startswith("Do not invent"))
         self.assertEqual(FILING_LEAD, items[start + 1])
         self.assertEqual(ESCALATION_LEAD, items[start + 2])
+
+    def test_the_recheck_rule_follows_the_branch_creation_rule(self):
+        items = [i.split("**")[1] for i in re.split(r"\n(?=- )", section(self.text))
+                 if i.startswith("- **")]
+        start = next(n for n, lead in enumerate(items) if lead.startswith("Create linked branches"))
+        self.assertEqual(RECHECK_LEAD, items[start + 1])
+
+    def test_the_recheck_command_exists_as_the_rule_writes_it(self):
+        args = blast_radius.build_parser().parse_args(["recheck", "--issue", "5"])
+        self.assertEqual(("recheck", "5", None), (args.command, args.issue, args.feature))
+
+    def test_the_recheck_anchor_exists(self):
+        path, _, anchor = RECHECK_ANCHOR.partition("#")
+        readme = (ROOT / path).read_text(encoding="utf-8")
+        self.assertIn(anchor, doc_anchors(readme))
 
     def test_every_phrase_is_guarded(self):
         for name, phrases in RULES.items():
@@ -262,7 +291,7 @@ class BlastRadiusRulesTest(unittest.TestCase):
         self.assertNotIn("full plan", bullet(self.text, ESCALATION_LEAD))
 
     def test_a_missing_rule_is_reported(self):
-        for lead in (FILING_LEAD, ESCALATION_LEAD):
+        for lead in (FILING_LEAD, ESCALATION_LEAD, RECHECK_LEAD):
             broken = remove_phrase(self.text, f"- **{lead}**")
             self.assertTrue(check_rules(broken), lead)
 

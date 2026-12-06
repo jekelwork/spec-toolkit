@@ -125,3 +125,19 @@ it does not bypass other hooks, spec/plan/task merge ordering, human approval,
 independent review, issue-backed branches, or commit approval. Report a
 mandatory hook as `ran (override)` only after acknowledgement and recheck. A
 pending blocker is not a successful hook, and invalid data is never overridden.
+
+## Collision recheck
+
+After the dependency result, run the collision recheck from the repository
+root, with the feature directory of the entry (for example
+`specs/008-example-feature`):
+
+```bash
+python3 scripts/blast_radius.py recheck --feature <feature dir>
+```
+
+Show its output to the user as a warning. It is not a prerequisite. Never add
+it to the blocker set and never ask for an acknowledgement because of it. If it
+exits 1, fix the feature directory and run it again; if it still exits 1, show
+the message and continue. If it exits 2, report "recheck could not run" with
+its message and continue; it does not stop the check.
