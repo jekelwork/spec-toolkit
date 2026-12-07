@@ -185,7 +185,7 @@ each rule removed.
 
 ### Phase 3 wrap-up
 
-- [ ] T034 Run every check of the Toolkit workflow's Repository tools job locally (constitution IV); run quickstart scenario 5: `recheck --feature specs/003-blast-radius-report` on this repository, then on a scratch pilot repository create a typed issue's branch the documented way and follow the `AGENTS.md` rule, so `recheck --issue <n>` runs right after the branch is created and shows its overlaps as a warning; then run a recheck with an invalid `GH_TOKEN` (exit 2, "could not run", no "No overlap"); record each run's input and result for the Phase pull request (depends on T033).
+- [x] T034 Run every check of the Toolkit workflow's Repository tools job locally (constitution IV); run quickstart scenario 5: `recheck --feature specs/003-blast-radius-report` on this repository, then on a scratch pilot repository create a typed issue's branch the documented way and follow the `AGENTS.md` rule, so `recheck --issue <n>` runs right after the branch is created and shows its overlaps as a warning; then run a recheck with an invalid `GH_TOKEN` (exit 2, "could not run", no "No overlap"); record each run's input and result for the Phase pull request (depends on T033).
 
 **Checkpoint**: User Stories 1–3 work independently.
 
