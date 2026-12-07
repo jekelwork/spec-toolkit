@@ -2213,5 +2213,230 @@ class IssueBlockTest(unittest.TestCase):
         self.assertEqual(self.edits(), [])
 
 
+class RecheckTest(unittest.TestCase):
+    def setUp(self):
+        self.root, directory = make_repo({
+            "scripts/a.py": "", "scripts/b.py": "", "docs/d.md": "",
+            f"{FEATURE}/tasks.md": "- [ ] T001 Edit `scripts/a.py`\n",
+            f"{FEATURE}/plan.md": "Plan\n",
+        })
+        self.addCleanup(directory.cleanup)
+        self.fake = FakeGitHub()
+        patcher = patch.object(blast_radius, "gh", self.fake)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def issue(self, number, body, title="FIX: thing", **kwargs):
+        self.fake.add_issue(number, body, title=title, **kwargs)
+
+    def recheck(self, *args):
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = blast_radius.main(["recheck", *args], root=self.root)
+        return code, out.getvalue(), err.getvalue()
+
+    def write(self, name, text):
+        (self.root / FEATURE / name).write_text(text, encoding="utf-8")
+
+    def test_feature_overlap_is_a_warning_with_the_counts_line_and_exit_0(self):
+        self.issue(1, "`scripts/a.py:10`")
+        code, out, _ = self.recheck("--feature", FEATURE)
+        self.assertEqual(code, 0)
+        self.assertEqual(out.splitlines(), [
+            f"Warning: #1 and {FEATURE} change the same file `scripts/a.py`: fine in parallel, "
+            "expect merge conflicts",
+            COUNTS.format(1, 0, 0, 0),
+        ])
+
+    def test_feature_without_overlap_exits_0_and_says_so(self):
+        self.issue(1, "`scripts/b.py`")
+        code, out, _ = self.recheck("--feature", FEATURE)
+        self.assertEqual(code, 0)
+        self.assertEqual(out.splitlines(), ["No overlap.", COUNTS.format(1, 0, 0, 0)])
+
+    def test_feature_reads_tasks_and_the_plan_files_line_from_the_working_tree(self):
+        self.write("plan.md", "Plan mentions `docs/d.md`\n\n## Blast radius\n\n- Files: `scripts/b.py`\n")
+        self.issue(1, "`scripts/b.py`")
+        self.issue(2, "`docs/d.md`")
+        self.issue(3, "`scripts/a.py`")
+        _, out, _ = self.recheck("--feature", FEATURE)
+        self.assertIn(f"#1 and {FEATURE}", out)
+        self.assertIn(f"#3 and {FEATURE}", out)
+        self.assertNotIn("#2", out)  # a path outside the Files line is not read once it exists
+
+    def test_feature_plan_without_a_blast_radius_section_is_read_whole(self):
+        self.write("plan.md", "Plan mentions `docs/d.md`\n")
+        self.issue(2, "`docs/d.md`")
+        _, out, _ = self.recheck("--feature", FEATURE)
+        self.assertIn(f"#2 and {FEATURE}", out)
+
+    def test_working_tree_draft_replaces_the_features_open_item(self):
+        self.issue(8, phase_body(), title="Phase 1: x")
+        self.fake.linked_branches[8] = ["phase-branch"]
+        self.fake.files[("phase-branch", f"{FEATURE}/tasks.md")] = "`scripts/b.py`"  # an older draft
+        self.issue(1, "`scripts/b.py`")
+        code, out, _ = self.recheck("--feature", FEATURE)
+        self.assertEqual(code, 0)
+        self.assertEqual(out.splitlines(), ["No overlap.", COUNTS.format(1, 0, 0, 0)])
+
+    def test_the_features_own_open_item_alone_is_nothing_compared(self):
+        self.issue(8, phase_body(), title="Phase 1: x")
+        code, out, _ = self.recheck("--feature", FEATURE)
+        self.assertEqual(code, 0)
+        self.assertEqual(out.splitlines(), [
+            "Nothing compared: no open issue or feature in progress names a file in this repository.",
+            COUNTS.format(0, 0, 0, 0),
+        ])
+        self.assertNotIn("No overlap", out)
+
+    def test_issue_reads_the_current_body(self):
+        self.issue(5, "`scripts/a.py:10-20`")
+        self.issue(6, "`scripts/a.py:15`")
+        self.issue(7, "`scripts/b.py`")
+        code, out, _ = self.recheck("--issue", "5")
+        self.assertEqual(code, 0)
+        self.assertEqual(out.splitlines(), [
+            "Warning: #5 and #6 change the same lines in `scripts/a.py` (10-20 and 15): "
+            "don't work on both at once",
+            COUNTS.format(2, 0, 0, 0),
+        ])
+
+    def test_issue_number_may_have_a_hash(self):
+        self.issue(5, "`scripts/a.py`")
+        self.issue(6, "`scripts/a.py`")
+        code, out, _ = self.recheck("--issue", "#5")
+        self.assertEqual(code, 0)
+        self.assertIn("Warning: #5 and #6", out)
+
+    def test_exactly_one_of_feature_and_issue_is_required(self):
+        for args in ((), ("--feature", FEATURE, "--issue", "5")):
+            with self.subTest(args=args):
+                code, out, err = self.recheck(*args)
+                self.assertEqual(code, 1)
+                self.assertEqual(out, "")
+                self.assertIn("Error:", err)
+
+    def test_missing_feature_folder_and_closed_issue_are_usage_errors(self):
+        self.issue(5, "x", state="closed")
+        for args in (("--feature", "specs/999-none"), ("--issue", "5"), ("--issue", "99")):
+            with self.subTest(args=args):
+                code, out, _ = self.recheck(*args)
+                self.assertEqual(code, 1)
+                self.assertNotIn("No overlap", out)
+
+    def test_recheck_that_cannot_read_exits_2_and_never_says_no_overlap(self):
+        self.issue(5, "`scripts/a.py`")
+        cases = {
+            "logged out": lambda: setattr(self.fake, "unauthenticated", True),
+            "open items": lambda: setattr(self.fake, "fail_on",
+                                          lambda a: "issues?state=open" in " ".join(a)),
+        }
+        for name, break_it in cases.items():
+            for args in (("--feature", FEATURE), ("--issue", "5")):
+                with self.subTest(name=name, args=args):
+                    self.fake.unauthenticated, self.fake.fail_on = False, None
+                    break_it()
+                    code, out, err = self.recheck(*args)
+                    self.assertEqual(code, 2)
+                    self.assertTrue(out.startswith("Blast radius recheck could not run: "), out)
+                    self.assertNotIn("No overlap", out + err)
+                    self.assertNotIn("Compared", out)
+
+    def test_any_other_failure_is_also_could_not_run_with_exit_2(self):
+        self.issue(5, "`scripts/a.py`")
+        self.issue(8, phase_body(), title="Phase 1: x")
+        self.fake.linked_branches[8] = ["phase-branch"]
+        original = self.fake._dispatch
+
+        def broken(args):
+            if args[:2] == ["api", "graphql"]:
+                return self.fake._result(0, stdout="{}", check=False, args=tuple(args))
+            return original(args)
+
+        for args in (("--feature", FEATURE), ("--issue", "5")):
+            with self.subTest(args=args), patch.object(self.fake, "_dispatch", broken):
+                code, out, err = self.recheck(*args)
+                self.assertEqual(code, 2, err)
+                self.assertTrue(out.startswith("Blast radius recheck could not run: "), out)
+                self.assertNotIn("No overlap", out + err)
+                self.assertNotIn("Compared", out)
+                self.assertIn("something went wrong:", out)
+                self.assertNotIn("something went wrong:", err)
+
+    def test_a_failure_to_read_the_named_issue_itself_is_could_not_run(self):
+        self.issue(5, "`scripts/a.py`")
+        self.fake.fail_on = lambda a: a[:1] == ("api",) and a[-1].endswith("/issues/5")
+        code, out, err = self.recheck("--issue", "5")
+        self.assertEqual(code, 2, err)
+        self.assertTrue(out.startswith("Blast radius recheck could not run: "), out)
+        self.assertNotIn("No overlap", out + err)
+
+    def test_a_phase_issue_is_pointed_to_feature(self):
+        self.issue(8, phase_body(), title="Phase 1: x")
+        code, out, err = self.recheck("--issue", "8")
+        self.assertEqual(code, 1)
+        self.assertEqual(out, "")
+        self.assertIn("--feature <feature dir>", err)
+
+    def test_a_broken_blast_radius_section_does_not_stop_the_recheck(self):
+        (self.root / "project-context.toml").write_text("[blast_radius]\nroutes = 5\n", encoding="utf-8")
+        self.issue(1, "`scripts/b.py`")
+        for args in (("--feature", FEATURE), ("--issue", "1")):
+            with self.subTest(args=args):
+                code, out, err = self.recheck(*args)
+                self.assertEqual(code, 0, err)
+
+    def test_a_feature_directory_outside_the_repository_is_a_usage_error(self):
+        for value in ("specs/../..", "specs/..", "specs/a/b"):
+            with self.subTest(value=value):
+                code, out, err = self.recheck("--feature", value)
+                self.assertEqual(code, 1)
+                self.assertEqual(out, "")
+                self.assertIn("Error:", err)
+
+    def test_a_feature_directory_that_links_outside_the_repository_is_a_usage_error(self):
+        outside = tempfile.TemporaryDirectory()
+        self.addCleanup(outside.cleanup)
+        link = self.root / "specs" / "901-link"
+        try:
+            link.symlink_to(outside.name, target_is_directory=True)
+        except OSError:
+            self.skipTest("symbolic links are not available")
+        code, out, err = self.recheck("--feature", "specs/901-link")
+        self.assertEqual(code, 1)
+        self.assertEqual(out, "")
+
+    def test_a_feature_file_that_links_outside_the_repository_is_a_usage_error(self):
+        outside = tempfile.TemporaryDirectory()
+        self.addCleanup(outside.cleanup)
+        target = Path(outside.name) / "tasks.md"
+        target.write_text("`scripts/a.py`\n", encoding="utf-8")
+        link = self.root / FEATURE / "tasks.md"
+        link.unlink()
+        try:
+            link.symlink_to(target)
+        except OSError:
+            self.skipTest("symbolic links are not available")
+        code, out, err = self.recheck("--feature", FEATURE)
+        self.assertEqual(code, 1)
+        self.assertEqual(out, "")
+        self.assertIn("Error:", err)
+
+    def test_a_bad_feature_is_exit_1_even_when_gh_is_logged_out(self):
+        self.fake.unauthenticated = True
+        for value in ("specs/999-none", "specs/../.."):
+            with self.subTest(value=value):
+                code, out, err = self.recheck("--feature", value)
+                self.assertEqual(code, 1, err)
+                self.assertEqual(out, "")
+        self.assertEqual(self.fake.calls, [])
+
+    def test_recheck_never_writes(self):
+        self.issue(1, "`scripts/a.py`")
+        self.recheck("--feature", FEATURE)
+        self.recheck("--issue", "1")
+        self.assertEqual(self.fake.mutations(), [])
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -4,6 +4,10 @@ import sys
 import unittest
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import blast_radius  # noqa: E402
+from skill_text_helpers import remove_phrase  # noqa: E402
+
 
 ROOT = Path(__file__).resolve().parent.parent
 def read_hook_entries(path):
@@ -177,6 +181,57 @@ class RoadmapDependencyWorkflowTest(unittest.TestCase):
         self.assertIn("roadmap-dependency.check", implementer)
         self.assertIn("require the caller's", implementer)
         self.assertIn("explicit", implementer)
+
+
+RECHECK_SKILL = ROOT / ".agents/skills/roadmap-dependency-check/SKILL.md"
+RECHECK_HEADING = "Collision recheck"
+RECHECK_PHRASES = (
+    "After the dependency result, run the collision recheck",
+    "python3 scripts/blast_radius.py recheck --feature <feature dir>",
+    "Show its output to the user as a warning",
+    "Never add it to the blocker set and never ask for an acknowledgement because of it",
+    "If it exits 1, fix the feature directory and run it again; if it still exits 1, show the "
+    "message and continue",
+    "If it exits 2, report \"recheck could not run\" with its message and continue",
+    "it does not stop the check",
+)
+
+
+def recheck_errors(text):
+    found = re.search(rf"^## {RECHECK_HEADING}\n(.*?)(?=^## |\Z)", text, re.M | re.S)
+    if not found:
+        return [f"the skill has no '## {RECHECK_HEADING}' section"]
+    flat = " ".join(found.group(1).split())
+    return [f"the recheck step lacks {p!r}" for p in RECHECK_PHRASES if " ".join(p.split()) not in flat]
+
+
+class RecheckStepTest(unittest.TestCase):
+    def setUp(self):
+        self.text = RECHECK_SKILL.read_text(encoding="utf-8")
+
+    def test_the_skill_has_the_recheck_step(self):
+        self.assertEqual([], recheck_errors(self.text))
+
+    def test_every_phrase_is_guarded(self):
+        for phrase in RECHECK_PHRASES:
+            with self.subTest(phrase=phrase):
+                self.assertTrue(recheck_errors(remove_phrase(self.text, phrase)), phrase)
+
+    def test_a_missing_section_is_reported(self):
+        self.assertTrue(recheck_errors(self.text.replace(f"## {RECHECK_HEADING}", "## Other")))
+
+    def test_the_step_comes_after_the_dependency_result(self):
+        self.assertGreater(self.text.index(f"## {RECHECK_HEADING}"),
+                           self.text.index("## Stop or obtain an informed override"))
+
+    def test_the_command_is_the_one_the_parser_accepts(self):
+        args = blast_radius.build_parser().parse_args(["recheck", "--feature", "specs/008-x"])
+        self.assertEqual("specs/008-x", args.feature)
+
+    def test_the_recheck_never_joins_the_blocker_set(self):
+        section = re.search(rf"^## {RECHECK_HEADING}\n(.*?)(?=^## |\Z)", self.text, re.M | re.S).group(1)
+        self.assertNotIn("override", section.lower())
+        self.assertNotIn("stop and", section.lower())
 
 
 if __name__ == "__main__":

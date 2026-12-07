@@ -831,8 +831,8 @@ def collisions(args, root, api):
     print("\n".join(report_lines(items, counts, item_id) + [counts_line(counts)]))
 
 
-def report_lines(items, counts, item_id):
-    """The overlap lines, or one line saying why there is nothing to report."""
+def report_lines(items, counts, item_id, prefix=""):
+    """The overlap lines (each after `prefix`), or one line saying why there is nothing to report."""
     if item_id:
         wanted = next((item for item in items if item.id == item_id), None)
         if wanted is None:
@@ -843,8 +843,82 @@ def report_lines(items, counts, item_id):
     if item_id:
         overlaps = [o for o in overlaps if item_id in o.items]
     if overlaps:
-        return [overlap_line(o) for o in overlaps]
+        return [prefix + overlap_line(o) for o in overlaps]
     return [NOTHING_COMPARED if counts.nothing_compared else "No overlap."]
+
+
+# -- the recheck command ------------------------------------------------------------------------
+
+
+def inside(path, root):
+    return path.resolve().is_relative_to(root.resolve())
+
+
+def feature_folder(feature_id, root):
+    """The folder of a feature in the working tree; a usage error when it is not one inside `root`."""
+    folder = root / feature_id
+    if not FEATURE_PATH.fullmatch(feature_id) or not folder.is_dir() or not inside(folder, root):
+        raise UsageError(f"{feature_id} is not a feature folder in this repository")
+    return folder
+
+
+def feature_draft(feature_id, folder, root, tracked):
+    """The working tree's `tasks.md` and `plan.md` of a feature, as a draft of its open item."""
+    citations = {}
+    for name in FEATURE_FILES:
+        path = folder / name
+        if not path.is_file():
+            continue
+        if not inside(path, root):
+            raise UsageError(f"{feature_id}/{name} is not a file inside this repository")
+        try:
+            text = path.read_text(encoding="utf-8")
+        except (UnicodeDecodeError, OSError) as error:
+            raise ReadError(f"could not read {feature_id}/{name}: "
+                            f"{getattr(error, 'strerror', None) or 'not UTF-8 text'}") from None
+        found = plan_citations(text, tracked) if name == "plan.md" else extract_citations(text, tracked)
+        citations.update(dict.fromkeys(found))
+    return WorkItem(feature_id, "draft", list(citations), "working tree")
+
+
+def recheck(args, root, api):
+    """Print the overlaps of one item as warnings. Never blocks: a failure to read is exit 2."""
+    if args.feature:
+        item_id = normalize_id(args.feature)
+        if item_id.startswith("#"):
+            raise UsageError(f"{args.feature!r} is not a feature directory such as specs/001-name")
+    else:
+        item_id = normalize_id(args.issue)
+        if not item_id.startswith("#"):
+            raise UsageError(f"{args.issue!r} is not an issue number")
+    # No load_blast_config: a never-blocking warning must not exit 1 on a broken [blast_radius]
+    # section, and recheck uses nothing from it.
+    folder = feature_folder(item_id, root) if args.feature else None  # before any gh call
+    try:
+        tracked = tracked_files(root)
+        api = api or repository_api()
+        if args.feature:
+            draft = feature_draft(item_id, folder, root, tracked)
+        else:
+            body = read_open_issue(api, item_id[1:]).body
+            if PHASE_MARKER.search(body):
+                raise UsageError(f"{item_id} is a Phase issue; use --feature <feature dir> "
+                                 "(for example specs/001-name) for it")
+            draft = WorkItem(item_id, "draft", extract_citations(body, tracked), "issue body")
+        items, counts = read_items(api, root, tracked)
+        items = with_draft(items, draft)
+        counts = count_items([i for i in items if i.kind != "draft"], counts.skipped_untrusted)
+        lines = report_lines(items, counts, item_id, "Warning: ") + [counts_line(counts)]
+    except UsageError:
+        raise
+    except ReadError as error:
+        print(f"Blast radius recheck could not run: {error}")
+        return 2
+    except Exception as error:  # nothing may fall through to main's message, which has no such line
+        print(f"Blast radius recheck could not run: something went wrong: {error}")
+        return 2
+    print("\n".join(lines))
+    return 0
 
 
 # -- the issue-block command --------------------------------------------------------------------
@@ -980,6 +1054,10 @@ def build_parser():
     block.add_argument("--contract-change", action="store_true",
                        help="the work changes a shared contract")
     block.add_argument("--apply", action="store_true", help="write the block into the issue")
+    check = commands.add_parser("recheck", help="warn about open work that touches the same files")
+    which = check.add_mutually_exclusive_group(required=True)
+    which.add_argument("--feature", metavar="FEATURE_DIR", help="a feature directory such as specs/001-name")
+    which.add_argument("--issue", metavar="NUMBER", help="an issue number")
     return parser
 
 
@@ -993,6 +1071,8 @@ def main(argv=None, root=ROOT, api=None):
             return 1
         if args.command == "issue-block":
             issue_block(args, root, api)
+        elif args.command == "recheck":
+            return recheck(args, root, api)
         else:
             if bool(args.draft) != bool(args.as_id):
                 raise UsageError("--draft and --as must be used together")
