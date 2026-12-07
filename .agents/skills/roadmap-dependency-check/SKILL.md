@@ -13,8 +13,8 @@ it automatically. The separate `roadmap-entry-check` hook verifies a planned
 entry and explicit feature directory before specifying, stops on errors, and
 warns about blockers without requiring acknowledgement. It does not block
 specification branches. Do not apply this blocking gate at clarify, plan,
-tasks, analyze, converge, or roadmap initialization. Recheck when implementation
-work is resumed.
+tasks, analyze, converge, or roadmap initialization. Repeat this check when
+implementation work is resumed.
 
 ## Resolve and check the entry
 
