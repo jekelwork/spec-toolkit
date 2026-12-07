@@ -1895,6 +1895,90 @@ class ProjectContextActionTest(unittest.TestCase):
         self.assertIn("--project-number", output(missing))
         self.assertNotIn("description", output(missing).lower())
 
+    OWNER_NOTE = [
+        "Note: acme is a personal account, so the new board will belong to it too. The safer board",
+        "credential, a GitHub App, works only with a board owned by an organization (a free one "
+        "is enough).",
+        "To use it, answer no, move the repository to an organization and run start again (see",
+        "docs/bootstrap.md#choose-the-owner). To stay on your personal account, confirm; you "
+        "will use a",
+        "classic token for the board later.",
+    ]
+    NEW_BOARD = dict(required_approvals=1, create_board=True)
+
+    def owner_run(self, kind="User"):
+        return self.run_for({("gh", "api", "users/acme"): f"{kind}\n"})
+
+    def test_a_personal_account_with_a_new_board_gets_the_note_before_the_confirmation(self):
+        _, env = self.start(arguments(no_input=True, **self.NEW_BOARD), run=self.owner_run())
+
+        lines = output(env).splitlines()
+        first = lines.index(self.OWNER_NOTE[0])
+        self.assertEqual(self.OWNER_NOTE, lines[first:first + len(self.OWNER_NOTE)])
+        self.assertLess(first, next(i for i, line in enumerate(lines)
+                                    if line.startswith("confirm: project_context@")))
+
+    def test_no_note_for_an_organization_an_existing_board_or_an_unknown_owner(self):
+        cases = {"organization": (self.owner_run("Organization"), self.NEW_BOARD),
+                 "existing board": (self.owner_run(), FLAGS),
+                 "unknown owner": (self.run_for(), self.NEW_BOARD)}
+        for name, (run, flags) in cases.items():
+            with self.subTest(name):
+                code, env = self.start(arguments(no_input=True, **flags), run=run)
+
+                self.assertEqual(3, code)
+                self.assertNotIn("personal account", output(env))
+
+    def test_the_owner_kind_is_not_read_for_an_existing_board(self):
+        run = self.owner_run()
+
+        self.start(arguments(no_input=True, **FLAGS), run=run)
+
+        self.assertEqual([], [call for call in run.calls if call[:3] == ("gh", "api", "users/acme")])
+
+    def test_the_owner_kind_is_read_once_per_run(self):
+        run = self.owner_run()
+
+        self.start(arguments(no_input=True, **self.NEW_BOARD), run=run)
+
+        self.assertEqual(1, len([call for call in run.calls
+                                 if call[:3] == ("gh", "api", "users/acme")]))
+
+    def test_the_owner_kind_cache_ignores_the_case_of_the_owner(self):
+        run = self.run_for({("gh", "api", "users/Acme"): "User\n",
+                            ("gh", "api", "users/acme"): "User\n"})
+        env = make_env(root=self.root, run=run)
+
+        first = bootstrap_start._owner_type(env, "Acme")
+        second = bootstrap_start._owner_type(env, "acme")
+
+        self.assertEqual(("User", "User"), (first, second))
+        self.assertEqual(1, len([call for call in run.calls if call[:2] == ("gh", "api")
+                                 and call[2].lower() == "users/acme"]))
+
+    def test_the_note_is_not_part_of_the_digest(self):
+        _, with_note = self.start(arguments(no_input=True, **self.NEW_BOARD), run=self.owner_run())
+        _, without = self.start(arguments(no_input=True, **self.NEW_BOARD),
+                                run=self.owner_run("Organization"))
+
+        def digest(env):
+            return re.search(r"confirm: project_context@([0-9a-f]{12})", output(env)).group(1)
+
+        self.assertIn("personal account", output(with_note))
+        self.assertEqual(digest(without), digest(with_note))
+
+    def test_a_confirmation_whose_owner_kind_changed_is_not_a_digest_mismatch(self):
+        _, first = self.start(arguments(no_input=True, **self.NEW_BOARD), run=self.owner_run())
+        shown = re.search(r"confirm: project_context@([0-9a-f]{12})", output(first)).group(1)
+
+        for run in (self.run_for(), self.owner_run("Organization")):
+            with self.subTest():
+                self.target.unlink(missing_ok=True)
+                code, env = self.start(arguments(
+                    confirm=f"project_context@{shown}", no_input=True, **self.NEW_BOARD), run=run)
+
+                self.assertEqual(0, code, problems(env))
+
     def test_the_action_is_registered(self):
         self.assertIsInstance(bootstrap_start.ACTIONS[PROJECT_CONTEXT],
                               bootstrap_start.StepAction)
@@ -2624,6 +2708,95 @@ class GitHubSettingsActionTest(unittest.TestCase):
         self.assertTrue(lines[2].startswith("Manual step (the API cannot read or set it)"))
         self.assertEqual(GUIDED_DONE, lines[-1])
 
+    DRAG = "Note: drag the Epics view to the first tab of the board so the board opens on it."
+    MISSING_FIELD = ('Note: the Epics view was created without the "Sub-issues progress" column; '
+                     "add it in the view's settings.")
+
+    def with_views(self, *names):
+        """Replace the fake board's views with views of these names (no Views change planned
+        when both toolkit views are there)."""
+        view = test_bootstrap_github.FakeGitHub.view
+        self.github.board["views"] = [view(name, "BOARD_LAYOUT") for name in names]
+
+    def test_the_drag_note_is_not_in_the_preview(self):
+        self.with_views("Mine")
+        self.assertNotIn("Note: drag", self.github_output())
+
+        _, env = self.preview()
+
+        self.assertNotIn("Note: drag", output(env))
+
+    def test_an_existing_epics_gets_no_drag_note_in_the_preview_or_after_done(self):
+        self.with_views("Mine", "Epics", "Phases")
+        digest, preview = self.preview()
+
+        code, env = self.confirm(digest)
+
+        self.assertEqual(0, code, problems(env))
+        self.assertNotIn("Note: drag", output(preview) + output(env))
+
+    def test_the_drag_note_follows_done_after_a_blank_line_once(self):
+        self.with_views("Mine")
+        digest, _ = self.preview()
+
+        code, env = self.confirm(digest)
+
+        self.assertEqual(0, code, problems(env))
+        lines = output(env).splitlines()
+        self.assertEqual(1, lines.count(self.DRAG), lines)
+        self.assertEqual(1, output(env).count("Note: drag"))
+        self.assertRegex(lines[0], r"^Done: github_settings: ")
+        self.assertEqual("", lines[1])
+        note = lines.index(self.DRAG)
+        self.assertEqual("", lines[note - 1])
+        self.assertGreater(note, 0)
+        self.assertTrue(any(line.startswith("Manual step") for line in lines[note:]))
+
+    def test_the_note_of_an_epics_the_apply_created_behind_another_view_is_printed_once(self):
+        self.with_views("Mine")
+        digest, preview = self.preview()
+        self.assertNotIn("Note: drag", output(preview))
+        self.assertIn("Views: create view Epics", output(preview))
+
+        code, env = self.confirm(digest)
+
+        self.assertEqual(0, code, problems(env))
+        lines = output(env).splitlines()
+        self.assertEqual(1, lines.count(self.DRAG), lines)
+        self.assertRegex(lines[0], r"^Done: github_settings: ")
+        self.assertEqual("", lines[lines.index(self.DRAG) - 1])
+        self.assertEqual("", lines[1])
+
+    def test_the_missing_field_note_follows_done_with_the_manual_line_and_not_the_preview(self):
+        self.github.add_builtin_fields()
+        self.github.board["fields"] = [
+            f for f in self.github.board["fields"] if f["name"] != "Sub-issues progress"]
+        self.github.board["views"] = [test_bootstrap_github.default_view]
+        digest, preview = self.preview()
+        self.assertNotIn("created without", output(preview))
+
+        code, env = self.confirm(digest)
+
+        self.assertEqual(0, code, problems(env))
+        lines = output(env).splitlines()
+        self.assertEqual(1, lines.count(self.MISSING_FIELD), lines)
+        note = lines.index(self.MISSING_FIELD)
+        self.assertRegex(lines[0], r"^Done: github_settings: ")
+        self.assertEqual("", lines[note - 1])
+        self.assertLess(0, note)
+        self.assertTrue(any(line.startswith("Manual step") for line in lines))
+        self.assertEqual(1, output(env).count("Note: the Epics view"))
+
+    def test_notes_do_not_leak_into_the_next_run_of_the_session(self):
+        self.with_views("Mine")
+        digest, _ = self.preview()
+        _, first = self.confirm(digest)
+        self.assertEqual(1, output(first).count("Note: drag"))
+        action = bootstrap_start.ACTIONS[GITHUB_SETTINGS]
+        env = make_env(root=self.root, run=self.run)
+
+        self.assertEqual([], action.after_done(env, step(GITHUB_SETTINGS)))
+
     CREDENTIAL_TITLE = (
         "Board credential not configured (optional; organization secrets not checked)")
     CREDENTIAL_DOC = "docs/bootstrap.md#board-credentials"
@@ -2820,6 +2993,74 @@ class GitHubSettingsActionTest(unittest.TestCase):
 
         self.assertNotIn("Board credential", output(env))
         self.assertNotIn("Manual step", output(env))
+
+    OWNER_LINES = ("Recommended:", "Note: PROJECT_BOARD_TOKEN is unused",
+                   "Warning: a GitHub App cannot reach")
+
+    def test_the_preview_and_its_digest_leave_out_the_owner_aware_credential_lines(self):
+        worlds = (("Organization", []),
+                  ("Organization", ["PROJECT_BOARD_TOKEN"]),
+                  ("Organization", ["PROJECT_STATUS_APP_ID", "PROJECT_BOARD_APP_PRIVATE_KEY",
+                                    "PROJECT_BOARD_TOKEN"]),
+                  ("User", ["PROJECT_STATUS_APP_ID", "PROJECT_BOARD_APP_PRIVATE_KEY"]))
+        digests = set()
+        for owner_type, secrets in worlds:
+            with self.subTest(owner_type=owner_type, secrets=secrets):
+                self.github.owner_type = owner_type
+                self.github.secrets = secrets
+                self.assertTrue(any(line.startswith(self.OWNER_LINES)
+                                    for line in self.github_output().splitlines()))
+
+                digest, env = self.preview()
+
+                digests.add(digest)
+                self.assertFalse(any(line.strip().startswith(self.OWNER_LINES)
+                                     for line in output(env).splitlines()), output(env))
+        self.assertEqual(1, len(digests), "the digest must not depend on the credential lines")
+
+    APP_LINK = ("https://github.com/organizations/acme/settings/apps/new?name=widgets%20board"
+                "&url=https://github.com/acme/widgets&public=false&webhook_active=false"
+                "&issues=read&organization_projects=write")
+    SET_ID = "gh secret set PROJECT_STATUS_APP_ID -R acme/widgets"
+    SET_KEY = "gh secret set PROJECT_BOARD_APP_PRIVATE_KEY -R acme/widgets < "
+
+    def with_app_credential(self, state="optional", registration=True):
+        target = step(GITHUB_SETTINGS, action={
+            "text": "Preview the changes, then apply them.",
+            "command": "python3 scripts/bootstrap.py github", "doc": "docs/x"})
+        extra = ({"key_command": self.SET_KEY} if registration else {})
+        details = {"secrets": [], "app_registration_url": self.APP_LINK} if registration else {}
+        credential = step(
+            "board_credential", state, title=self.CREDENTIAL_TITLE, details=details,
+            action={"text": "Create the App.", "command": self.SET_ID,
+                    "doc": self.CREDENTIAL_DOC} | extra)
+        return [report(target, credential), ALL_DONE]
+
+    def test_the_note_for_an_organization_without_a_credential_has_the_link_and_the_commands(self):
+        reports = self.with_app_credential()
+        digest, _ = self.preview(reports=reports)
+
+        _, env = self.start(arguments(
+            confirm=f"github_settings@{digest}", no_input=True), reports=reports)
+
+        lines = output(env).splitlines()
+        note = lines.index(self.CREDENTIAL_TITLE)
+        self.assertIn(self.CREDENTIAL_DOC, lines[note + 1])
+        self.assertEqual(
+            [f"App registration link: {self.APP_LINK}", f"App ID secret: {self.SET_ID}",
+             f"Key secret: {self.SET_KEY} (add the downloaded key file's path at the end)"],
+            lines[note + 2:note + 5])
+
+    def test_the_other_credential_notes_have_no_link_or_secret_commands(self):
+        reports = self.with_app_credential(registration=False)
+        digest, _ = self.preview(reports=reports)
+
+        _, env = self.start(arguments(
+            confirm=f"github_settings@{digest}", no_input=True), reports=reports)
+
+        self.assertIn(self.CREDENTIAL_TITLE, output(env))
+        for text in ("App registration link", "App ID secret", "Key secret"):
+            self.assertNotIn(text, output(env))
 
     def test_one_setting_is_singular_and_none_prints_no_applying_line(self):
         action = bootstrap_start.ACTIONS[GITHUB_SETTINGS]
@@ -5372,6 +5613,31 @@ class FirstSyncActionTest(unittest.TestCase):
                 _, env = self.preview(SyncRun(extra={("gh", "secret", "list"): answer}))
 
                 self.assertNotIn("Board changes are not previewed", output(env))
+
+    APP_SECRETS_ANSWER = json.dumps(
+        [{"name": name} for name in bootstrap_github.APP_SECRETS])
+
+    def test_a_personal_account_with_the_app_secrets_skips_the_board_and_says_why(self):
+        run = SyncRun(extra={("gh", "secret", "list"): self.APP_SECRETS_ANSWER,
+                             ("gh", "api", "users/acme"): "User\n"})
+
+        _, env = self.preview(run)
+
+        self.assertEqual([(*SYNC_ARGV, "--skip-project")], run.dry_runs())
+        self.assertIn("Board changes are not previewed: Board credential: GitHub App "
+                      "configured, but it cannot reach", output(env))
+
+    def test_an_organization_with_a_token_previews_the_board_and_reads_the_owner_once(self):
+        token = '[{"name": "%s"}]' % bootstrap_github.TOKEN_SECRET
+        run = SyncRun(extra={("gh", "secret", "list"): token,
+                             ("gh", "api", "users/acme"): "Organization\n"})
+
+        _, env = self.preview(run)
+
+        self.assertEqual([SYNC_ARGV], run.dry_runs())
+        self.assertNotIn("Board changes are not previewed", output(env))
+        self.assertEqual(1, len([call for call in run.calls
+                                 if call[:3] == ("gh", "api", "users/acme")]))
 
     ORIGIN = ("git", "config", "--get", "remote.origin.url")
 

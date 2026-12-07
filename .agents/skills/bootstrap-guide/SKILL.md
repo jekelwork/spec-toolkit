@@ -141,11 +141,12 @@ In Claude Code:
 - A token, private key or 40-character hex string where a token is expected, in a message, output
   or file: stop, never use or repeat it, and read
   [the leaked-token rules](references/leaked-token.md). Never ask for a token, a key or a key file's
-  path.
+  path, and never complete or run `action.key_command`.
 - Interactive login commands, such as gh auth login or gh auth refresh -s project, are the user's
   to run in their own terminal, in either mode.
-- gh secret set (including the `board_credential` step's `action.command`) is a command only the
-  user runs, in their own terminal, never run by you and never shown with `!`.
+- gh secret set (including the `board_credential` step's `action.command` and
+  `action.key_command`) is a command only the user runs, in their own terminal, never run by you
+  and never shown with `!`.
 - Never run `python3 scripts/bootstrap.py github --apply` or any `--allow-weaken` command yourself.
 - Never merge or approve a pull request, never use --admin, never change rulesets, branch
   protection or repository settings with gh api or gh repo edit, and never add the
@@ -178,8 +179,10 @@ In Claude Code:
    - `steps[].performable` is `true` and `steps[].needs_confirmation` is `true`: go to
      [Acting on a step](#acting-on-a-step). For `project_context` (`steps[].needs_decision` is
      `true`), first read [the decision rules](references/decisions.md) and collect the init flags
-     from the user. When `details.candidates` of the `bootstrap_issue` step lists more than one
-     issue, read them too, before the preview.
+     from the user; when its preview shows the note about a personal account, ask
+     [the owner question](references/board.md#the-owner-question) with it. When
+     `details.candidates` of the `bootstrap_issue` step lists more than one issue, read them too,
+     before the preview.
    - `steps[].actor` is `user` or `user_web`, or an engine step is not `performable`: the user acts
      or resolves it. For `project_brief`, `constitution` and `roadmap`, first read
      [the decision rules](references/decisions.md). Show `title`, `action.text` and, if not `null`,

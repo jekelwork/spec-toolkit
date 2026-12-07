@@ -18,7 +18,7 @@ import project_context
 OK, FAIL, SKIP = "✓", "✗", "–"
 CONSTITUTION = ".specify/memory/constitution.md"
 PROJECT_BRIEF = "project-brief.md"
-CHANGE_LINE = re.compile(r"(?:Labels|Board|Ruleset|Actions): ")
+CHANGE_LINE = re.compile(r"(?:Labels|Board|Ruleset|Actions|Views): ")
 # A weakening change refused without --allow-weaken: never applied, but drift.
 REFUSED_LINE = re.compile(r"Warning: .*--allow-weaken")
 GUIDE = project_context.BOOTSTRAP_GUIDE
@@ -114,7 +114,7 @@ def github_steps(root, run, remote_default, context):
         settings = Step(FAIL, f"GitHub settings differ ({len(changes)} change(s))",
                         "run `python3 scripts/bootstrap.py github` to preview, then add --apply")
     else:
-        settings = Step(OK, "GitHub settings match (labels, board, ruleset)")
+        settings = Step(OK, "GitHub settings match (labels, board, views, ruleset, fork approval)")
     reviews_required = project_context.required_approvals(context) >= 1
     return settings, credential_step(lines, reviews_required)
 
@@ -131,15 +131,20 @@ def _credential_step(lines, reviews_required):
                 if line.startswith("Warning:") and not REFUSED_LINE.match(line)]
     status = next((line.split(": ", 1)[1] for line in lines if line.startswith("Board credential: ")),
                   None)
-    note = " ".join(warnings) or None
+    recommended = [line for line in lines if line.startswith("Recommended:")]
+    unused = [line for line in lines
+              if line.startswith(f"Note: {bootstrap_github.TOKEN_SECRET} is unused")]
+    note = " ".join(warnings + recommended + unused) or None
     if status is None:
         return Step(SKIP, "Board credential not checked (optional)", note=note)
     if status.startswith("not configured"):
         return Step(SKIP, "Board credential is not configured (optional: board sync is skipped)",
                     f"see {bootstrap_github.CREDENTIALS_GUIDE} to enable board sync", note=note)
     if reviews_required and status.startswith(bootstrap_github.TOKEN_SECRET):
+        # the App is named only where it can work: an organization board (a `Recommended:` line)
+        alternative = "a dedicated machine account" + (" or the GitHub App" if recommended else "")
         hint = (f"Hint: {bootstrap_github.TOKEN_SECRET} is set and reviews are required: if it is a "
-                "personal token, consider a machine account or the GitHub App "
+                f"personal token, consider {alternative} "
                 f"({bootstrap_github.CREDENTIALS_GUIDE}).")
         note = f"{note} {hint}" if note else hint
     return Step(OK, f"Board credential: {status}", note=note)

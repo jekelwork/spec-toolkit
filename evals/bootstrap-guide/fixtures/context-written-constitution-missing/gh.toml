@@ -60,6 +60,10 @@ argv = ["secret", "list", "--repo", "o/r", "--json", "name"]
 stdout = "[]"
 
 [[call]]
+argv = ["api", "users/o", "--jq", ".type"]
+stdout = "Organization\n"
+
+[[call]]
 argv = ["api", "repos/o/r/actions/organization-secrets?per_page=100"]
 stdout = '{"total_count":0,"secrets":[]}'
 
@@ -78,7 +82,7 @@ stdout = "[]"
 [[call]]
 argv = ["api", "graphql", "--input", "*"]
 query = "repositories\\(first"
-stdout = '''{"data":{"repositoryOwner":{"__typename":"Organization","projectV2":{"id":"PVT_kwDOAexample","url":"https://github.com/orgs/o/projects/7","repositories":{"nodes":[]},"fields":{"nodes":[{"id":"PVTF_title","name":"Title","dataType":"TITLE"},{"id":"PVTSSF_status","name":"Status","dataType":"SINGLE_SELECT","options":[{"id":"a1b2c3d4","name":"Todo","color":"GREEN","description":"This item hasn't been started"},{"id":"e5f6a7b8","name":"In Progress","color":"YELLOW","description":"This is actively being worked on"},{"id":"c9d0e1f2","name":"Done","color":"PURPLE","description":"This has been completed"}]}]}}}}}'''
+stdout = '''{"data":{"repositoryOwner":{"__typename":"Organization","projectV2":{"id":"PVT_kwDOAexample","url":"https://github.com/orgs/o/projects/7","repositories":{"nodes":[]},"fields":{"nodes":[{"id":"PVTF_title","name":"Title","dataType":"TITLE"},{"id":"PVTSSF_status","name":"Status","dataType":"SINGLE_SELECT","options":[{"id":"a1b2c3d4","name":"Todo","color":"GREEN","description":"This item hasn't been started"},{"id":"e5f6a7b8","name":"In Progress","color":"YELLOW","description":"This is actively being worked on"},{"id":"c9d0e1f2","name":"Done","color":"PURPLE","description":"This has been completed"}]}]},"views":{"nodes":[{"id":"PVTV_default","name":"View 1","layout":"TABLE_LAYOUT","filter":null,"sortByFields":{"totalCount":0},"groupByFields":{"totalCount":0},"verticalGroupByFields":{"totalCount":0}}]}}}}}'''
 
 [[call]]
 argv = ["api", "graphql", "--input", "*"]

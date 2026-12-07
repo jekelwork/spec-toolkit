@@ -1019,6 +1019,31 @@ INIT_FIELDS = ("name", "owner", "project_number", "create_board",
                "required_approvals")
 
 
+OWNER_TYPE = "owner_type"  # `Env.session` key: (owner, kind) of the last owner-kind read
+
+
+def _owner_type(env, owner):
+    """`Organization`, `User` or None (unknown) for `owner`, read once per owner and run, so
+    the project_context preview and the first sync's dry run share one read (data-model.md)."""
+    if (env.session.get(OWNER_TYPE, (None,))[0] or "").lower() != owner.lower():
+        env.session[OWNER_TYPE] = (owner, bootstrap_github.read_owner_type(owner, env.run))
+    return env.session[OWNER_TYPE][1]
+
+
+def _owner_note(owner):
+    """The note shown when a new board will belong to a personal account (research D3)."""
+    return [
+        f"Note: {_printable(owner)} is a personal account, so the new board will belong to it "
+        "too. The safer board",
+        "credential, a GitHub App, works only with a board owned by an organization (a free one "
+        "is enough).",
+        "To use it, answer no, move the repository to an organization and run start again (see",
+        "docs/bootstrap.md#choose-the-owner). To stay on your personal account, confirm; you "
+        "will use a",
+        "classic token for the board later.",
+    ]
+
+
 class ProjectContextAction(StepAction):
     """Write a missing `project-context.toml` with the existing `init` (never `--force`).
 
@@ -1165,7 +1190,14 @@ class ProjectContextAction(StepAction):
         warning = (step.get("details") or {}).get("ruleset_warning")
         if warning:
             lines.append(f"Ruleset warning: {_printable(warning)}")
-        return lines
+        shown = PreviewLines(lines)
+        if values["create_board"] and values["owner"] is not None and (
+                _owner_type(env, values["owner"]) == "User"):
+            # the note is advice, not what is written: the digest leaves it out, so an owner-kind
+            # read that differs at the confirmation never causes exit 4 (research D3)
+            shown += _owner_note(values["owner"])
+            shown.digest_lines = lines
+        return shown
 
     def perform(self, env, step, candidate=None):
         values = self._resolved(env)
@@ -1214,8 +1246,11 @@ def _same_context(local, remote):
 
 MANUAL_STEP = "Manual step"  # the prefix of the `github` line for the board workflow
 CREDENTIAL_LINE = "Board credential:"  # the `github` line `start` leaves out of the preview
+# the owner-aware credential lines, likewise: the owner kind may differ at the confirmation
+OWNER_CREDENTIAL_LINES = ("Recommended:", "Note: PROJECT_BOARD_TOKEN is unused",
+                          "Warning: a GitHub App cannot reach")
 WORKFLOW_LINE = "Board workflow"  # likewise: its state may change between preview and confirm
-MANUAL_LINES = "manual_lines"  # `Env.session` key: those lines, kept for `after_done`
+MANUAL_LINES = "manual_lines"  # `Env.session` key: view notes and manual lines, for after_done
 WORKFLOW_TODO = "board_workflow_todo"  # `Env.session` key: the workflow line, if a to-do
 CREDENTIAL_NOTE = "board_credential_note"  # `Env.session` key: the credential step, if not done
 
@@ -1257,6 +1292,11 @@ class GitHubSettingsAction(StepAction):
             plan_out=plans.append)
         return code, lines, plans[0]
 
+    @staticmethod
+    def _note_lines(plan):
+        """The printed lines of the notes the apply adds (the drag note and missing-field notes)."""
+        return {_printable(f"Note: {note}") for note in plan.after_notes}
+
     def preview(self, env, step, candidate=None):
         try:
             _, lines, plan = self._github(env, apply=False)
@@ -1268,8 +1308,10 @@ class GitHubSettingsAction(StepAction):
         # the manual step follows the apply, never the preview (research D18), the board
         # credential is told once, after `Done: github_settings` (research D19), and the auto-add
         # line is left out so the preview and the confirm digest match even if its state changes
+        # (the view notes come only from an apply, and are told after `Done: github_settings`)
         shown = [line for line in lines
-                 if not line.startswith((MANUAL_STEP, CREDENTIAL_LINE, WORKFLOW_LINE))]
+                 if not line.startswith((MANUAL_STEP, CREDENTIAL_LINE, WORKFLOW_LINE,
+                                         *OWNER_CREDENTIAL_LINES))]
         while shown and shown[-1] == "":
             shown.pop()
         return shown
@@ -1281,20 +1323,24 @@ class GitHubSettingsAction(StepAction):
         elif count:
             env.progress(f"Applying {count} GitHub {'setting' if count == 1 else 'settings'}…")
         try:
-            _, lines, _ = self._github(env, apply=True)
+            _, lines, plan = self._github(env, apply=True)
         except ValueError as error:  # the message names the failed area and, for a ruleset
             raise StepFailed(f"{GITHUB_SETTINGS} failed: {error}", EXIT_ERROR) from error
         applied = [line.rstrip(".") for line in lines if line.startswith("Applied ")]
-        env.session[MANUAL_LINES] = [line for line in lines if line.startswith(MANUAL_STEP)]
+        # the view notes come first, each once, then the manual line, as `github` prints them
+        notes = self._note_lines(plan)
+        note_lines = list(dict.fromkeys(line for line in lines if line in notes))
+        env.session[MANUAL_LINES] = note_lines + [
+            line for line in lines if line.startswith(MANUAL_STEP)]
         # only an off or unlisted workflow is a to-do; "on" and "could not be read" are not
         env.session[WORKFLOW_TODO] = [line for line in lines if line.startswith(WORKFLOW_LINE)
                                       and bootstrap_github.AUTO_ADD_TODO in line]
         return "; ".join(applied) if applied else "Nothing to change"
 
     def after_done(self, env, step):
-        """The manual board line, the auto-add to-do, then the credential note, each after a blank
-        line: `start` prints the optional credential here, once, and not as its own step (research
-        D19)."""
+        """The view notes and the manual board line (the notes first), the auto-add to-do, then the
+        credential note, each after a blank line: `start` prints the optional credential here, once,
+        and not as its own step (research D19)."""
         lines = []
         for manual in env.session.pop(MANUAL_LINES, []):
             lines.extend(["", manual])
@@ -1306,6 +1352,23 @@ class GitHubSettingsAction(StepAction):
             doc = (credential.get("action") or {}).get("doc")
             if doc:
                 lines.append(f"  See {_printable(doc)}")
+            lines.extend(self._app_setup_lines(credential))
+        return lines
+
+    @staticmethod
+    def _app_setup_lines(credential):
+        """The registration link and the two secret commands, for an organization without a
+        credential only (contracts/credential-output.md); the key command is never completed."""
+        link = (credential.get("details") or {}).get("app_registration_url")
+        found = credential.get("action") or {}
+        if not link or credential["state"] == "done":
+            return []
+        lines = [f"App registration link: {_printable(link)}"]
+        if found.get("command"):
+            lines.append(f"App ID secret: {found['command']}")
+        if found.get("key_command"):
+            lines.append(f"Key secret: {found['key_command']} "
+                         "(add the downloaded key file's path at the end)")
         return lines
 
 
@@ -1849,11 +1912,15 @@ class FirstSyncAction(StepAction):
     def _dry_run(self, env):
         """(exit code, stdout lines, stderr lines, argv, board note) of the sync's dry run,
         raw (the caller escapes the lines where it prints them); only the note is escaped already. The note says why the board is not covered when its credential is unreadable."""
-        credential = bootstrap_steps.detect_board_credential(env.repo(), env.run)
+        credential = bootstrap_steps.detect_board_credential(
+            env.repo(), env.run, owner_type=_owner_type(env, env.repo().split("/", 1)[0]))
         skip = credential.state != "done"
         argv = SYNC_COMMAND + (["--skip-project"] if skip else [])
+        details = getattr(credential, "details", None) or {}
+        app_on_personal = (details.get("owner_type") == "User"
+                           and set(bootstrap_github.APP_SECRETS) <= set(details.get("secrets", ())))
         note = (f"Board changes are not previewed: {_printable(credential.title)}"
-                if credential.state == "not_checked" else None)
+                if credential.state == "not_checked" or app_on_personal else None)
         try:
             if env.run_captured is None:
                 try:

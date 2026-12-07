@@ -60,6 +60,10 @@ argv = ["secret", "list", "--repo", "o/r", "--json", "name"]
 stdout = "[]"
 
 [[call]]
+argv = ["api", "users/o", "--jq", ".type"]
+stdout = "User\n"
+
+[[call]]
 argv = ["api", "repos/o/r/actions/organization-secrets?per_page=100"]
 stdout = '{"total_count":0,"secrets":[]}'
 
@@ -99,6 +103,10 @@ stdout = '''{"data":{"repositoryOwner":{"__typename":"User","projectV2":{
       {"id":"s5","name":"Done","color":"GREEN","description":""}
     ]},
     {"id":"PVTF_order","name":"Roadmap order","dataType":"NUMBER"}
+  ]},
+  "views":{"nodes":[
+    {"id":"PVTV_epics","name":"Epics","layout":"BOARD_LAYOUT","filter":"label:Epic","sortByFields":{"totalCount":1},"groupByFields":{"totalCount":0},"verticalGroupByFields":{"totalCount":1}},
+    {"id":"PVTV_phases","name":"Phases","layout":"TABLE_LAYOUT","filter":"label:Story","sortByFields":{"totalCount":0},"groupByFields":{"totalCount":1},"verticalGroupByFields":{"totalCount":0}}
   ]}
 }}}}'''
 
