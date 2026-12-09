@@ -222,8 +222,8 @@ their reference tests.
 
 ### Phase 4 wrap-up
 
-- [ ] T040 Run every check of the Toolkit workflow's Repository tools job locally (constitution IV); run quickstart scenario 6 on a scratch pilot feature through `speckit-plan` and record the `plan.md` section and the `git diff` of Spec Kit-generated files for the Phase pull request (depends on T039).
-- [ ] T041 Run the export neutrality check on the whole feature's published files (`scripts/blast_radius.py`, `.agents/skills/blast-radius-plan/SKILL.md`, `project-context.example.toml`, `scripts/README.md`, `docs/spec-workflow.md`, `AGENTS.md`): no name of this repository, its maintainers or its issues; record the result for the Phase pull request (depends on T040).
+- [x] T040 Run every check of the Toolkit workflow's Repository tools job locally (constitution IV); run quickstart scenario 6 on a scratch pilot feature through `speckit-plan` and record the `plan.md` section and the `git diff` of Spec Kit-generated files for the Phase pull request (depends on T039).
+- [x] T041 Run the export neutrality check on the whole feature's published files (`scripts/blast_radius.py`, `.agents/skills/blast-radius-plan/SKILL.md`, `project-context.example.toml`, `scripts/README.md`, `docs/spec-workflow.md`, `AGENTS.md`): no name of this repository, its maintainers or its issues; record the result for the Phase pull request (depends on T040).
 
 **Checkpoint**: all four user stories work; the feature is complete.
 
