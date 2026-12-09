@@ -43,6 +43,7 @@ include = [
   "scripts/**",
   ".github/workflows/*.yml",
   ".github/actions/**",
+  ".github/pull_request_template.md",
   ".lefthook/**",
   "docs/bootstrap.md",
   "docs/ci-and-conventions.md",

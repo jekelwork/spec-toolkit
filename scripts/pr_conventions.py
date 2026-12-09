@@ -264,6 +264,63 @@ def ensure_phase_reference(
     return f"{content}{separator}Part of #{issue_number}\n", True
 
 
+# A copy of bootstrap_steps.BRANCH_PATTERN: importing bootstrap_steps would load its long import
+# chain in the pre-push hook and the PR job. A test keeps the two patterns equal.
+BOOTSTRAP_BRANCH_PATTERN = re.compile(r"([1-9][0-9]*)-chore-bootstrap(?:-[a-z0-9]+)*\Z")
+# "Door: two-way", "**Door:** one-way — why", "- **Door**: two-way": up to three spaces of
+# indent (four is a code block), an optional list marker, bold around the label allowed.
+MERGE_DANGER_DOOR_LINE = re.compile(
+    r"^ {0,3}(?:[-*+]\s+)?(?:\*\*)?Door(?:\*\*)?:(?:\*\*)?\s*(?:\*\*)?(one-way|two-way)"
+    r"(?:\*\*)?(?=\s*(?:$|[-\u2013\u2014:;.(]))",
+    re.IGNORECASE,
+)
+HTML_COMMENT = re.compile(r"<!--.*?(?:-->|\Z)", re.DOTALL)
+CODE_FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})(.*)$")
+
+
+def visible_pr_body_lines(body: str) -> list[str]:
+    """Returns the lines of a pull request body that GitHub shows as text.
+
+    HTML comments are removed (an unclosed one hides the rest of the body), and lines inside
+    code fences are dropped.
+    """
+    lines = []
+    fence = None
+    # split("\n"), not splitlines(): GitHub breaks lines only at line feeds.
+    for line in HTML_COMMENT.sub("", body).replace("\r\n", "\n").split("\n"):
+        marker = CODE_FENCE.match(line)
+        if fence is None and marker:
+            fence = marker.group(1)
+        elif fence is not None:
+            # A fence closes on the same character, at least as long, with nothing after it.
+            if (marker and marker.group(1)[0] == fence[0]
+                    and len(marker.group(1)) >= len(fence) and not marker.group(2).strip()):
+                fence = None
+        else:
+            lines.append(line)
+    return lines
+
+
+def check_merge_danger_door(body: str, branch: str) -> Optional[str]:
+    """Checks that a pull request body states its merge danger door, one-way or two-way.
+
+    Returns the door, or None for the bootstrap pull request, whose body bootstrap writes.
+    The error text is fixed: the body is untrusted and never echoed into CI logs.
+    """
+    if BOOTSTRAP_BRANCH_PATTERN.match(branch):
+        return None
+    for line in visible_pr_body_lines(body):
+        found = MERGE_DANGER_DOOR_LINE.match(line)
+        if found:
+            return found.group(1).lower()
+    raise ConventionError(
+        "Merge danger check failed: the pull request body has no 'Door: one-way' or "
+        "'Door: two-way' line. Fill the Merge danger section of "
+        ".github/pull_request_template.md (outside comments and code blocks); see "
+        "docs/review-and-approvals.md#merge-danger."
+    )
+
+
 def parse_arguments() -> argparse.Namespace:
     parser = argparse.ArgumentParser()
     subparsers = parser.add_subparsers(dest="command", required=True)
@@ -288,6 +345,13 @@ def parse_arguments() -> argparse.Namespace:
     parse_pr_parser = subparsers.add_parser("parse-pr-branch")
     parse_pr_parser.add_argument("branch")
     parse_pr_parser.add_argument("--changed-paths-file", required=True, type=Path)
+
+    door_parser = subparsers.add_parser(
+        "check-merge-danger",
+        help="Fail when the PR body has no 'Door: one-way' or 'Door: two-way' line.",
+    )
+    door_parser.add_argument("branch")
+    door_parser.add_argument("--body-file", required=True, type=Path)
 
     update_parser = subparsers.add_parser("update-body")
     update_parser.add_argument("issue_number", type=int)
@@ -348,6 +412,12 @@ def main() -> None:
                     asdict(parse_pull_request_branch(args.branch, changed_paths))
                 )
             )
+            return
+
+        if args.command == "check-merge-danger":
+            body = args.body_file.read_text(encoding="utf-8")
+            door = check_merge_danger_door(body, args.branch)
+            print(f"Door: {door}" if door else "Skipped: the bootstrap pull request is exempt.")
             return
 
         body = args.body_file.read_text(encoding="utf-8")

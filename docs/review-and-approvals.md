@@ -69,6 +69,19 @@ the session), the agent fixes `code-reviewer` findings, within these limits
 
 For a non-Phase issue branch, the body includes `Closes #<github-issue>`. For a Phase branch it uses `Part of #<phase issue>` instead, because a Phase PR is often partial and a closing keyword would close the Phase on merge. The Phase sync closes a Phase when all its tasks are checked and reopens it when unchecked tasks remain. The PR conventions workflow derives the issue from the validated branch name and adds the right line when it is missing (it leaves a closing keyword the author wrote on a Phase PR alone, because the Phase sync reopens an incomplete Phase).
 
+## Merge danger
+
+Every pull request body fills [the pull request template](../.github/pull_request_template.md): Summary, Evidence, Merge danger, Decisions and Review. The Merge danger section tells the reviewer where to slow down, as a claim they can disagree with:
+
+- **Door.** A two-way door is cheap to walk back: a revert undoes it. A one-way door is not: it deletes data, publishes something others copy, writes to a real repository, or changes a contract others already depend on. Skim a two-way door with a small blast radius; read a one-way door slowly.
+- **The project's list decides the default.** The door is one-way when the diff touches a path of an irreversible failure in `[blast_radius]` of `project-context.toml`, unless the body says why that failure is out of reach (for example, only its tests changed). The line repeats the failures named in the issue's Blast radius block or the `plan.md` section, and says when the diff went beyond the files named there. Without a `[blast_radius]` section, write "none configured" and judge the door by the definition above.
+- **Doors that look two-way but are not.** A revert does not undo issues a sync already created, a ruleset already applied to a repository, a file new projects already copied from the template, or a format others already read.
+- **Blast radius.** What breaks if the change is wrong, and who would notice.
+- **The author's call is checked.** `code-reviewer` makes its own door call on the final diff; the caller shows a disagreement to the user.
+- **Security.** Security details stay out of every Merge danger line, as they stay out of the rest of the pull request (see "Keeping Track Across Sessions" in `AGENTS.md`).
+
+The **Validate branch and link issue** check (`pr_conventions.py check-merge-danger`) fails until the body has a `Door:` line whose first word is `one-way` or `two-way`, outside comments and code blocks (`**Door:** two-way`, `Door: one-way` and `- **Door**: two-way` all count); text may follow after a dash. It runs on every pull request except the bootstrap pull request, whose body bootstrap writes, and checks again when the body is edited. It checks only that the call is made; whether the call is right is the reviewer's judgment.
+
 ## Keeping the "Open decisions" comment
 
 - Edit the comment in place. Find its ID and use `gh api -X PATCH repos/{owner}/{repo}/issues/comments/<id> -f body=...`; `gh issue comment --edit-last` works only while it is still your last comment.
