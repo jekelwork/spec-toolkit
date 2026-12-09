@@ -7,8 +7,10 @@ The functions here are the collision core behind the `collisions` and `issue-blo
 import argparse
 import base64
 import json
+import os
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -534,6 +536,7 @@ def build_report(item_id, files, items, skipped, config, route=None, in_reach=()
 
 ESCALATION = ("needs a `## Plan` section in this issue and a `critical-review` review "
               "before the branch starts.")
+PLAN_ESCALATION = "needs a `critical-review` review of this plan before the branch starts."
 
 
 def cited(citation):
@@ -552,18 +555,25 @@ def sentence(text):
     return text if text.endswith((".", "!", "?")) else f"{text}."
 
 
-def render_block(report):
-    """The `## Blast radius` block of a typed issue's body, ending with the provenance line."""
+def render_block(report, plan=False):
+    """The `## Blast radius` block of a typed issue's body, ending with the provenance line.
+
+    With `plan`, the section of a `plan.md`: the same lines, except that the lines about
+    irreversible failures are sentences, not bullets, and the escalation line names the plan.
+    """
+    bullet = "" if plan else "- "
     if report.in_reach is None:
-        reach = ["- Irreversible failures: no list set."]
+        reach = ["No irreversible-failure list is set."] if plan else [
+            "- Irreversible failures: no list set."]
     elif report.in_reach:
-        reach = [f"- Irreversible failure in reach: {failure.name} — {sentence(failure.outcome)}"
-                 for failure in report.in_reach]
+        reach = [f"{bullet}Irreversible failure in reach: {failure.name} — "
+                 f"{sentence(failure.outcome)}" for failure in report.in_reach]
     else:
-        reach = ["- Irreversible failures: none in reach."]
+        reach = ["No irreversible failure is in reach."] if plan else [
+            "- Irreversible failures: none in reach."]
     if report.escalated:
         reason = "shared contract changes; " if report.contract_change else ""
-        reach.append(f"- Escalated: {reason}{ESCALATION}")
+        reach.append(f"- Escalated: {reason}{PLAN_ESCALATION if plan else ESCALATION}")
     overlaps = "; ".join(overlap_line(o, report.item) for o in report.overlaps) or "none"
     files = ", ".join(map(cited, report.files)) or "none"
     return "\n".join([
@@ -577,6 +587,11 @@ def render_block(report):
         "",
         provenance_line(report),
     ])
+
+
+def render_section(report):
+    """The `## Blast radius` section of a `plan.md` (`render_block` with `plan`)."""
+    return render_block(report, plan=True)
 
 
 # -- finding and replacing the block in a body ---------------------------------------------------
@@ -692,9 +707,11 @@ def scan(lines):
 ISSUE_BLOCK_OPENINGS = (
     "- Irreversible failure in reach: ", "- Irreversible failures: ", "- Escalated: ",
     "- Files: ", "- Route: ", "- Overlaps: ", "- Compared: ",
-)  # contracts/report-format.md "Line openings", issue-body block. The plan.md section (T035) adds
-# the opening `Irreversible failure in reach: ` and the exact whole lines (not prefixes)
-# `No irreversible failure is in reach.` and `No irreversible-failure list is set.`
+)  # contracts/report-format.md "Line openings", issue-body block
+PLAN_SECTION_OPENINGS = ISSUE_BLOCK_OPENINGS + ("Irreversible failure in reach: ",)
+PLAN_SECTION_LINES = ("No irreversible failure is in reach.", "No irreversible-failure list is set.")
+# the whole lines (not prefixes) the `plan.md` section adds
+COMPLEXITY_HEADING = re.compile(r" {0,3}## Complexity Tracking[ \t]*")
 
 
 def block_bounds(lines):
@@ -711,12 +728,13 @@ def block_bounds(lines):
     return (starts[-1], end) if starts else None
 
 
-def well_formed(lines, bounds, openings=ISSUE_BLOCK_OPENINGS):
-    """Whether every line between the heading and the provenance line is blank or opens like a
-    line the script writes. A lone carriage return inside a line is a line break, so such a line
-    holds text the script did not write."""
+def well_formed(lines, bounds, openings=ISSUE_BLOCK_OPENINGS, whole=()):
+    """Whether every line between the heading and the provenance line is blank, opens like a line
+    the script writes or (for `whole`) is exactly a line it writes. A lone carriage return inside a
+    line is a line break, so such a line holds text the script did not write."""
     first, last = bounds
-    return all("\r" not in line.rstrip("\r") and (not line.strip() or line.startswith(openings))
+    return all("\r" not in line.rstrip("\r")
+               and (not line.strip() or line.startswith(openings) or line.rstrip("\r") in whole)
                for line in lines[first + 1:last])
 
 
@@ -724,7 +742,7 @@ NOT_WELL_FORMED = "not well formed"
 HIDDEN = "hidden"
 
 
-def classify_block(lines):
+def classify_block(lines, openings=ISSUE_BLOCK_OPENINGS, whole=()):
     """`(bounds, reason)`: the heading and provenance line that bound the block (None when there
     is no such pair) and why the region between them is left in place: `None` when the script may
     replace it, `NOT_WELL_FORMED` when it has lines the script did not write, or `HIDDEN` when it
@@ -735,7 +753,7 @@ def classify_block(lines):
     bounds = block_bounds(lines)
     if not bounds:
         return None, None
-    if not well_formed(lines, bounds):
+    if not well_formed(lines, bounds, openings, whole):
         return bounds, NOT_WELL_FORMED
     return bounds, HIDDEN if scan(lines)[1][bounds[0]] else None
 
@@ -745,8 +763,11 @@ def comment_is_open(lines):
     return scan(lines)[3]
 
 
-def replace_block(body, block):
-    """`body` with its Blast radius block replaced by `block`, or `block` appended.
+def replace_block(body, block, openings=ISSUE_BLOCK_OPENINGS, whole=(), before=None):
+    """`body` with its Blast radius block replaced by `block`, or `block` added.
+
+    A new block goes at the end, or, when `before` (a pattern) is given, before its first match
+    that is outside code fences and HTML comments and after any block left in place.
 
     Only the lines from the heading to the provenance line are replaced, and only when they are
     well formed; everything else is kept byte for byte, and a region that is not well formed is
@@ -755,13 +776,20 @@ def replace_block(body, block):
     not well formed (`fence_state`, `well_formed`) and so is never replaced.
     """
     lines = body.split("\n")
-    bounds, reason = classify_block(lines)
+    bounds, reason = classify_block(lines, openings, whole)
     if bounds and reason is None:
         first, last = bounds
         carriage_return = "\r" if lines[last].endswith("\r") else ""  # the line end is not the block's
         return "\n".join(lines[:first] + [block + carriage_return] + lines[last + 1:])
     if not body:
         return block
+    if before:
+        fenced, hidden, _, _ = scan(lines)
+        for i in range(bounds[1] + 1 if bounds else 0, len(lines)):
+            if not fenced[i] and not hidden[i] and before.fullmatch(lines[i].rstrip("\r")):
+                head = "\n".join(lines[:i]) + "\n" if i else ""
+                gap = "" if not head or re.search(r"\n\r?\n\Z", head) else "\n"
+                return f"{head}{gap}{block}\n\n" + "\n".join(lines[i:])
     marker = fence_state(lines)[1]
     if marker:  # the body ends inside a code fence: close it, so the block is not part of it
         body += ("" if body.endswith("\n") else "\n") + marker + "\n"
@@ -771,6 +799,12 @@ def replace_block(body, block):
     blank_line = re.search(r"\n\r?\n\Z", body)
     separator = "" if blank_line else "\n" if body.endswith("\n") else "\n\n"
     return f"{body}{separator}{block}"
+
+
+def replace_section(body, section):
+    """`replace_block` for a `plan.md`: its line openings, and a new section goes before a
+    `## Complexity Tracking` heading."""
+    return replace_block(body, section, PLAN_SECTION_OPENINGS, PLAN_SECTION_LINES, COMPLEXITY_HEADING)
 
 
 # -- the collisions command ---------------------------------------------------------------------
@@ -986,6 +1020,17 @@ def write_issue_body(api, number, body):
                          f"{result.stderr.strip()}")
 
 
+def left_in_place_note(noun, where, reason, outcome):
+    """Tell on stderr why an existing block or section was left in place (`classify_block`)."""
+    if reason == NOT_WELL_FORMED:
+        print(f"The existing Blast radius {noun} in {where} has lines the command did not "
+              f"write, so it was left in place and a new {noun} {outcome}.", file=sys.stderr)
+    elif reason == HIDDEN:
+        print(f"The existing Blast radius {noun} in {where} may be hidden under an HTML comment "
+              f"left open above it, so it was left in place and a new {noun} {outcome}.",
+              file=sys.stderr)
+
+
 def issue_block(args, root, api):
     item_id = normalize_id(args.number)
     if not item_id.startswith("#"):
@@ -1009,13 +1054,7 @@ def issue_block(args, root, api):
     reason = classify_block(body.split("\n"))[1]
 
     def notes(outcome):
-        if reason == NOT_WELL_FORMED:
-            print(f"The existing Blast radius block in {item_id} has lines the command did not "
-                  f"write, so it was left in place and a new block {outcome}.", file=sys.stderr)
-        elif reason == HIDDEN:
-            print(f"The existing Blast radius block in {item_id} may be hidden under an HTML comment "
-                  f"left open above it, so it was left in place and a new block {outcome}.",
-                  file=sys.stderr)
+        left_in_place_note("block", item_id, reason, outcome)
 
     if args.apply:
         # Read again just before writing, so an edit made since the first read is not lost; only
@@ -1036,6 +1075,72 @@ def issue_block(args, root, api):
                   "change it.", file=sys.stderr)
 
 
+def read_plan(path, name, root):
+    """The text of `plan.md` exactly as stored (no line-end translation); a usage error when the
+    file is not one inside `root`, a `ReadError` when it cannot be read."""
+    if not path.is_file() or not inside(path, root):
+        raise UsageError(f"{name} is not a file inside this repository")
+    try:
+        return path.read_bytes().decode("utf-8")
+    except (UnicodeDecodeError, OSError) as error:
+        raise ReadError(f"could not read {name}: "
+                        f"{getattr(error, 'strerror', None) or 'not UTF-8 text'}") from None
+
+
+def write_plan(path, name, text):
+    """Replace `path` with `text` in one step, so a failed write leaves `plan.md` as it was."""
+    temporary = None
+    try:
+        with tempfile.NamedTemporaryFile("wb", dir=path.parent, prefix=".plan-", suffix=".tmp",
+                                         delete=False) as handle:
+            temporary = Path(handle.name)
+            handle.write(text.encode("utf-8"))
+        shutil.copymode(path, temporary)
+        os.replace(temporary, path)
+    except OSError as error:
+        if temporary:
+            temporary.unlink(missing_ok=True)
+        raise WriteError(f"Could not write the Blast radius section to {name}: "
+                         f"{error.strerror or error}") from None
+
+
+def plan_section(args, root, api):
+    item_id = normalize_id(args.feature_dir)
+    folder = feature_folder(item_id, root)  # a usage error when it is not a feature folder
+    name = f"{item_id}/plan.md"
+    config = load_blast_config(root)
+    tracked = tracked_files(root)
+    files = parse_files(args.files, tracked)
+    # Check the options and the file before anything is read from GitHub.
+    build_report(item_id, files, [], 0, config, args.route, args.in_reach, args.contract_change)
+    text = read_plan(folder / "plan.md", name, root)
+    api = api or repository_api()
+    items, counts = read_items(api, root, tracked)
+    report = build_report(item_id, files, items, counts.skipped_untrusted, config, args.route,
+                          args.in_reach, args.contract_change)
+    section = render_section(report)
+    reason = classify_block(text.split("\n"), PLAN_SECTION_OPENINGS, PLAN_SECTION_LINES)[1]
+    if args.apply:
+        write_plan(folder / "plan.md", name, replace_section(text, section))
+        print(section)  # only after the write succeeded
+        left_in_place_note("section", name, reason, "was added")
+        print(f"Wrote the Blast radius section to {name}.")
+    else:
+        print(section)
+        left_in_place_note("section", name, reason, "would be added")
+
+
+def add_report_options(sub, owner, writes):
+    sub.add_argument("--route", metavar="ROUTE", help="a route of the route table")
+    sub.add_argument("--files", metavar="PATH[:N[-M]]", nargs="+", required=True,
+                     help=f"the files the {owner} expects to change")
+    sub.add_argument("--in-reach", metavar="NAME", nargs="+", action="extend", default=[],
+                     help="irreversible failures that are in reach, by name")
+    sub.add_argument("--contract-change", action="store_true",
+                     help="the work changes a shared contract")
+    sub.add_argument("--apply", action="store_true", help=f"write the {writes}")
+
+
 def build_parser():
     parser = Parser(description="Blast radius report.")
     commands = parser.add_subparsers(dest="command", parser_class=Parser)
@@ -1046,14 +1151,12 @@ def build_parser():
     sub.add_argument("--item", metavar="ID", help="show only overlaps that involve this item")
     block = commands.add_parser("issue-block", help="write the Blast radius block into an issue")
     block.add_argument("number", metavar="NUMBER", help="the issue number")
-    block.add_argument("--route", metavar="ROUTE", help="a route of the route table")
-    block.add_argument("--files", metavar="PATH[:N[-M]]", nargs="+", required=True,
-                       help="the files the issue expects to change")
-    block.add_argument("--in-reach", metavar="NAME", nargs="+", action="extend", default=[],
-                       help="irreversible failures that are in reach, by name")
-    block.add_argument("--contract-change", action="store_true",
-                       help="the work changes a shared contract")
-    block.add_argument("--apply", action="store_true", help="write the block into the issue")
+    add_report_options(block, "issue", "block into the issue")
+    plan = commands.add_parser("plan-section",
+                               help="write the Blast radius section into a feature's plan.md")
+    plan.add_argument("feature_dir", metavar="FEATURE_DIR",
+                      help="a feature directory such as specs/001-name")
+    add_report_options(plan, "plan", "section into FEATURE_DIR/plan.md")
     check = commands.add_parser("recheck", help="warn about open work that touches the same files")
     which = check.add_mutually_exclusive_group(required=True)
     which.add_argument("--feature", metavar="FEATURE_DIR", help="a feature directory such as specs/001-name")
@@ -1071,6 +1174,8 @@ def main(argv=None, root=ROOT, api=None):
             return 1
         if args.command == "issue-block":
             issue_block(args, root, api)
+        elif args.command == "plan-section":
+            plan_section(args, root, api)
         elif args.command == "recheck":
             return recheck(args, root, api)
         else:
