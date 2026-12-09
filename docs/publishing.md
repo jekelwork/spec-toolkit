@@ -20,7 +20,8 @@ the constitution's "Publishing to the Template" section).
    (`--list` prints the paths, `--tarball FILE.tar.gz` writes an archive instead).
 4. In a clone of the template repository, create a branch, replace its files with the export
    (delete files the export no longer has), and review the diff. Then open a pull request in the
-   template repository. Do not push to its `main`.
+   template repository, filling its pull request template (the PR conventions check fails until
+   the `Door:` line says one-way or two-way). Do not push to its `main`.
 
 The export reads git objects at the ref, never the working tree, so uncommitted changes are not
 exported (the script warns about them).

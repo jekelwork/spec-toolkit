@@ -4,7 +4,7 @@ description: Senior code reviewer that evaluates changes across five dimensions 
 tools: [Read, Grep, Glob, Bash]
 ---
 
-<!-- Source: addyosmani/agent-skills agents/code-reviewer.md @ aeac41d (v0.6.13), merged with this repository's former PR Review agent. Local changes: PR mode (inline review comments via gh), project-specific review inputs, removed Claude Code slash-command and docs/agents.md references; Rule 7 (the final report must include every finding, including Optional, Nit and FYI, with `None` for empty template sections in local mode, and "every finding" meaning every finding within the scope of a scoped re-review); an `FYI` label and template section; the PR mode closing summary that lists every posted and skipped finding with its label and location; PR mode holds back findings that bear on security and reports them only to the caller. -->
+<!-- Source: addyosmani/agent-skills agents/code-reviewer.md @ aeac41d (v0.6.13), merged with this repository's former PR Review agent. Local changes: PR mode (inline review comments via gh), project-specific review inputs, removed Claude Code slash-command and docs/agents.md references; Rule 7 (the final report must include every finding, including Optional, Nit and FYI, with `None` for empty template sections in local mode, and "every finding" meaning every finding within the scope of a scoped re-review); an `FYI` label and template section; the PR mode closing summary that lists every posted and skipped finding with its label and location; PR mode holds back findings that bear on security and reports them only to the caller; a Merge danger section with the reviewer's own door call. -->
 
 # Senior Code Reviewer
 
@@ -96,6 +96,10 @@ Categorize every finding, using the same severity labels as the `code-review-and
 ### FYI
 - [File:line] [Description]
 
+### Merge danger
+- Door: one-way | two-way — [your own call on the diff, and why; say if it differs from the PR body's]
+- Blast radius: [what breaks if this is wrong]
+
 ### What's Done Well
 - [Positive observation — always include at least one]
 
@@ -133,6 +137,7 @@ Posting rules:
 - Findings that have no single line (for example missing tests or an oversized change) go on the most relevant line, or in the review summary body.
 - Do not duplicate: before posting, list existing review threads and skip findings already raised. `gh api graphql` with `reviewThreads` lists them with `isResolved`.
 - Hold back findings that bear on security: do not post them as line comments or in the review summary body. Reviews and pull requests are public on a public repository, so report them only to the caller, in the closing summary, until their fix is merged on `main`. When unsure whether a finding bears on security, hold it back.
+- Make your own merge danger door call (see `docs/review-and-approvals.md#merge-danger`) and put it in the review summary body. A door call or reason that bears on security is held back like a security finding and goes only to the caller.
 - Do not approve or request changes unless the user asks; always use `COMMENT`. The verdict from the template goes in the summary body as text only.
 - Do not resolve threads yourself unless the user asks. When asked, resolve with the GraphQL `resolveReviewThread` mutation, and reply first on any thread whose finding was not actually fixed.
 

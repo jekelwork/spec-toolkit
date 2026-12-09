@@ -1,4 +1,5 @@
-"""Guard tests for the Blast radius rules in AGENTS.md (FR-013, FR-014, FR-016).
+"""Guard tests for the Blast radius rules in AGENTS.md (003 FR-013, FR-014, FR-016) and the
+security wording around them, including the merge danger door call of the pull request template.
 
 AGENTS.md is prose that agents follow, so the two rules must not be dropped or reworded away:
 - the filing rule: an agent filing a typed issue writes its Blast radius block with the
@@ -138,6 +139,20 @@ SECURITY_GUARDS = (
     ("agents-pr", "AGENTS.md", r"^When Creating a Pull Request$", (
         "a finding that bears on security is not listed in the pull request body; see "
         "[Keeping Track Across Sessions](#keeping-track-across-sessions)",
+    )),
+    ("code-reviewer-door", "agent-definitions/code-reviewer.md", r"^PR Mode$", (
+        "A door call or reason that bears on security is held back like a security finding and "
+        "goes only to the caller",
+    )),
+    ("review-skill-door", ".agents/skills/code-review-and-quality/SKILL.md",
+     re.compile(r"^- \[ \] Door: one-way or two-way.*$", re.M), (
+        "A door call that bears on security is held back like a security finding",
+    )),
+    ("agents-merge-danger", "AGENTS.md", r"^When Creating a Pull Request$", (
+        "Keep security details out of every Merge danger line",
+    )),
+    ("docs-merge-danger", "docs/review-and-approvals.md", r"^Merge danger$", (
+        "Security details stay out of every Merge danger line",
     )),
     ("code-reviewer-description", "agent-definitions/code-reviewer.md",
      re.compile(r"^description:.*$", re.M), (

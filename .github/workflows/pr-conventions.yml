@@ -94,3 +94,24 @@ jobs:
               --repo "$GITHUB_REPOSITORY" \
               --body-file "$updated_body"
           fi
+
+      # Last step, so a missing door line never stops the issue link above. Every branch type is
+      # checked; the script skips the bootstrap pull request. The body is untrusted: it is
+      # passed as a file and never echoed.
+      - name: Check the merge danger door line
+        env:
+          BRANCH_NAME: ${{ github.event.pull_request.head.ref }}
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          body_file=$(mktemp)
+          trap 'rm -f "$body_file"' EXIT
+
+          gh pr view "$PR_NUMBER" \
+            --repo "$GITHUB_REPOSITORY" \
+            --json body \
+            --jq '.body // ""' > "$body_file"
+
+          # Only gh needs the token; the check runs without it.
+          env -u GH_TOKEN python3 scripts/pr_conventions.py check-merge-danger "$BRANCH_NAME" \
+            --body-file "$body_file"
