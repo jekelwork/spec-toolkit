@@ -100,6 +100,23 @@ Rationale: whatever is published is copied into every new project.
 
 Rationale: small, reviewed, traceable changes keep `main` releasable at all times.
 
+### VIII. Automated Enforcement
+
+- A rule, check or guardrail that a script, Git hook, CI check, ruleset or Spec Kit hook can
+  enforce MUST be enforced that way, not only written as an instruction. When a check covers only
+  part of a rule, the check enforces that part and the instruction keeps the rest.
+- Enforcement MUST NOT depend on one coding agent: use Git hooks, CI, rulesets or scripts. An
+  agent's own hooks or settings MAY add to them.
+- Instruction files (`AGENTS.md`, skills, agent definitions) MUST hold only the rules that need
+  judgment, and point to the check for the rest.
+- A pull request that adds or changes a rule only in instructions MUST say why no check can
+  enforce it.
+- Existing instruction-only rules that a check can enforce MUST be moved to checks; until then
+  they stay in force.
+
+Rationale: a check runs every time and fails loudly; an instruction can be skipped or forgotten,
+and each one uses context in every agent session.
+
 ## Technology Baseline
 
 - **Python 3.11+, standard library only** for scripts and tests (`unittest`, `tomllib`); no
@@ -158,4 +175,4 @@ A pull request merges only when all of these hold:
 - Every pull request review checks compliance with these principles. Any deviation MUST be
   justified in the pull request.
 
-**Version**: 1.0.2 | **Ratified**: 2026-11-15 | **Last Amended**: 2026-11-26
+**Version**: 1.1.0 | **Ratified**: 2026-11-15 | **Last Amended**: 2026-12-09
