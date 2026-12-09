@@ -510,8 +510,7 @@ progress; see [docs/roadmap-format.md](docs/roadmap-format.md) for the format.
 - **Outcome:** "Tests pass", "the review ran on the final diff" and "the user approved this commit"
   become facts that a script or CI checks, not claims in an agent's report. A pull request whose
   head moved after its review fails a required check. An agent that tries a forbidden edit or
-  command is stopped by its tool with a message naming the rule. Every hard rule in `AGENTS.md` is
-  mapped to its enforcer, or listed as enforced by text only.
+  command is stopped by its tool with a message naming the rule.
 - **Scope (in):** Phase 1 gate command: a `[gates]` section in `project-context.toml` listing the
   adopter's check commands, and `scripts/gate.py`, which runs them, prints one verdict line that
   agents quote unchanged, and fails with its own exit status when a required gate is not configured,
@@ -524,13 +523,10 @@ progress; see [docs/roadmap-format.md](docs/roadmap-format.md) for the format.
   supports them) that block hand edits to Spec Kit artifacts other than `tasks.md`, edits to paths
   on the irreversible-failure list without a confirmation, `git commit` and `git push` without the
   user's approval in the session, adding the human-only labels, and ending an implementation turn
-  without a fresh gate verdict; each block names the rule and how to proceed. Phase 4 rule map: a
-  table from each `AGENTS.md` hard rule to its enforcer (a hook, a CI check, a script, or "text
-  only"), and a test that fails when a hard rule is missing from the table or names an enforcer that
-  does not exist.
+  without a fresh gate verdict; each block names the rule and how to proceed.
 - **Scope (out):** running a coding agent in CI; auto-merge; blocking work on blast-radius
   collisions (003 keeps them warnings); hooks for agents with no hook mechanism (they keep the text
-  rules, and the map says so); platforms other than GitHub.
+  rules); the map from each rule to its enforcer (see Notes); platforms other than GitHub.
 - **Depends on:** 003
 - **Notes:** From the awesome-software-factories review (2026-12-02, #207): addyosmani/factory's
   `gates.sh` (a verdict quoted word for word, a fail when a gate is not configured),
@@ -557,7 +553,9 @@ progress; see [docs/roadmap-format.md](docs/roadmap-format.md) for the format.
   Codex and Copilot, while a CI check covers every tool the same way. Deferred; a short table
   mapping each hard rule to its enforcer, with a reference test, and a CI check on Spec
   Kit-generated files can be done as typed issues, and the review status can be revisited once 006
-  gives it a bot identity.
+  gives it a bot identity. On 2026-12-09 (#247) the rule map moved to 019, which maps every rule
+  in `AGENTS.md` to its enforcer under principle VIII; this entry keeps the gate command, the review
+  status and the agent hooks.
 
 ### 014 — Independent verification of agent work [status: deferred]
 
@@ -620,10 +618,9 @@ progress; see [docs/roadmap-format.md](docs/roadmap-format.md) for the format.
 ### 015 — Work-in-flight visibility [status: deferred]
 
 - **Description:** Show the person who approves the work what is waiting on them and what can start
-  next, with read-only scripts over GitHub and Git, and automate the one-worktree-per-issue setup.
+  next, with read-only scripts over GitHub and Git, and keep the one-worktree-per-issue setup tidy.
 - **Outcome:** One command lists everything waiting on a human, oldest first, and what is ready to
-  start; stale work is flagged instead of found by accident; starting work on an issue in its own
-  worktree is one command that follows the branch rules, and cleaning up merged worktrees cannot
+  start; stale work is flagged instead of found by accident; cleaning up merged worktrees cannot
   lose uncommitted work.
 - **Scope (in):** Phase 1 attention list: `scripts/attention.py`, or a mode of `roadmap_status.py`
   (chosen in clarify), read-only, with `--json` output, listing oldest first: open "Open decisions"
@@ -633,16 +630,11 @@ progress; see [docs/roadmap-format.md](docs/roadmap-format.md) for the format.
   Phase 2 ready queue: a mode that lists `planned` entries whose prerequisites are complete and
   whose Epic has not started, and per feature the unchecked `T###` tasks whose dependencies are done
   (using 016's dependency annotations when they exist, the Phase order otherwise). Phase 3 worktree
-  commands: `scripts/worktree.py start <issue>` (fetch and pull `main`, `gh issue develop` with the
-  conventional branch name, a sibling worktree, `npm ci` and lefthook install, print the path),
-  `list` (each worktree with its issue, pull request and check state) and `prune` (remove worktrees
-  whose branch is merged, skip those with uncommitted changes, point lefthook back at the main
-  checkout). Phase 4 collision recheck: `worktree.py start` runs the blast-radius collision recheck
-  of entry 003, and prints an optional "lands after #N" suggestion when two open Phases collide.
-  Across Phases: documentation in `docs/` and a pointer in the "Where to find what" table.
+  commands: `scripts/worktree.py list` (each worktree with its issue, pull request and check state)
+  and `prune` (remove worktrees whose branch is merged, skip those with uncommitted changes, point
+  lefthook back at the main checkout). Across Phases: documentation in `docs/` and a pointer in the "Where to find what" table.
 - **Scope (out):** a UI, dashboard or notifications; changing issue state, assignments or labels
-  (the scripts do not change GitHub, except that `worktree.py start` creates the branch the existing
-  rules already create); a lease or heartbeat system; each agent session's status on the board
+  (the scripts do not change GitHub); starting work on an issue (see Notes); a lease or heartbeat system; each agent session's status on the board
   (needs hooks and the 006 bot); platforms other than GitHub.
 - **Depends on:** 003
 - **Notes:** From the awesome-software-factories review (2026-12-02, #207): shipmill's `status`
@@ -665,7 +657,10 @@ progress; see [docs/roadmap-format.md](docs/roadmap-format.md) for the format.
   decisions comment would impose a fixed format on adopters. The real pain is worktrees: a commit on
   the wrong branch when sessions shared a checkout, and the hook skip fixed in #131. Deferred; a
   maintainer-only start and prune helper, left out of the export, goes in a typed issue, and the
-  collision recheck waits for 003's branch-start rechecks (#201).
+  collision recheck waits for 003's branch-start rechecks (#201). On 2026-12-09 (#247) starting
+  work moved to 019's `start_work.py`, which also runs the collision recheck; this entry keeps the
+  attention list, the ready queue and the worktree `list` and `prune` commands, and Phase 3's
+  `worktree.py start` and Phase 4 are dropped.
 
 ### 016 — Living system spec and task dependencies [status: deferred]
 
@@ -827,11 +822,16 @@ progress; see [docs/roadmap-format.md](docs/roadmap-format.md) for the format.
   addition); auto-merge (018); platforms other than GitHub.
 - **Depends on:** none
 - **Notes:** Decided by the maintainer on 2026-12-09 (#247), together with principle VIII.
-  Overlaps 013: this entry takes over 013's rule map (its Phase 4); 013 keeps the gate command,
+  Overlaps 013: this entry takes over 013's rule map (formerly its Phase 4); 013 keeps the gate command,
   the review status and agent hooks, still deferred. Phase 2 supersedes 003's FR-019 ("no script
   creates the branch"); 003's spec is updated in its own pull request when Phase 2 is specified.
+  Takes over starting work from 015 (its `worktree.py start` and collision recheck); 015 keeps
+  the attention list, the ready queue and worktree `list` and `prune`. `work_status.py` shows one
+  issue's state for resuming, not 015's cross-project attention list. Depends on none because
+  Phase 2 uses 003's Blast radius block, `## Plan` rule and recheck, which are already on `main`.
   Touches the same files as 003 and 005 (`AGENTS.md`, `docs/bootstrap.md`), so expect merge
   conflicts while those are open. No external adopters yet, so moving rules out of `AGENTS.md`
   needs no migration notes. Open questions for clarify: the exact word budget; whether the tasks
   ordering check can be reliable or stays a warning; how `start_work.py` takes the acknowledgement
-  for blockers.
+  for blockers; whether `start_work.py` creates the branch in a new worktree or in the current
+  checkout.
