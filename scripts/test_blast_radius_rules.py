@@ -21,6 +21,7 @@ Each phrase is guarded: `test_every_phrase_is_guarded` removes it and expects th
 import json
 import re
 import sys
+import tempfile
 import tomllib
 import unittest
 from pathlib import Path
@@ -187,17 +188,36 @@ PLAN_COMMAND = (
 PLAN_SKILL_PHRASES = (
     "choose the route from the route table",
     "`[blast_radius]` section of `project-context.toml`",
-    "only the files the plan expects to change",
+    "existing files that Git tracks which the plan expects to change",
     "which irreversible failures are in reach from the project's list",
     "`--in-reach <name>` for each one",
     "`--contract-change` when the work changes a shared contract",
-    "unsure, add it",
+    "When unsure, add `--in-reach` for it",
+    "When unsure, add `--contract-change`.",
+    "list only existing files that Git tracks",
+    "leave out files the plan creates",
+    "the existing files the new ones are wired into",
+    "Leave out `--route` when no route table is set",
+    "`--in-reach` when no irreversible-failure list is set",
+    "run the command once more",
+    "show its error and stop",
+    "Never edit the section by hand to get past it",
+    "before the Phase branch starts",
+    "`critical-review` profile (`code-reviewer` or `security-auditor`)",
+    "go to the user, not into issues or pull requests",
+    "Run this after `speckit-plan`",
+    "Resolve the feature directory",
     PLAN_COMMAND,
 )
 
 
-def hook_errors(text_path=EXTENSIONS):
-    hooks = read_hook_entries(text_path).get("after_plan", [])
+def hook_errors(text=None):
+    """Problems with the plan hook in `text` (the repository's hook file when none is given)."""
+    text = EXTENSIONS.read_text(encoding="utf-8") if text is None else text
+    with tempfile.TemporaryDirectory() as folder:
+        path = Path(folder) / "extensions.yml"
+        path.write_text(text, encoding="utf-8")
+        hooks = read_hook_entries(path).get("after_plan", [])
     found = [h for h in hooks if h.get("command") == "blast-radius.plan"]
     if len(found) != 1:
         return ["after_plan has no single blast-radius.plan hook"]
@@ -375,15 +395,9 @@ class PlanHookTest(unittest.TestCase):
         for old, new in (("command: blast-radius.plan", "command: other.plan"),
                          ("  after_plan:", "  after_planx:")):
             with self.subTest(old=old):
-                path = ROOT / "scripts" / "_hook_probe.yml"
+                self.assertIn(old, text)
                 broken = text.replace(old, new)
-                if old not in text:
-                    continue
-                try:
-                    path.write_text(broken, encoding="utf-8")
-                    self.assertTrue(hook_errors(path))
-                finally:
-                    path.unlink(missing_ok=True)
+                self.assertTrue(hook_errors(broken))
 
     def test_enabled_and_optional_are_checked(self):
         text = EXTENSIONS.read_text(encoding="utf-8")
@@ -391,16 +405,17 @@ class PlanHookTest(unittest.TestCase):
         for old, new in (("enabled: true", "enabled: false"), ("optional: false", "optional: true")):
             with self.subTest(old=old):
                 head, tail = text[:start], text[start:]
-                path = ROOT / "scripts" / "_hook_probe.yml"
-                try:
-                    path.write_text(head + tail.replace(old, new, 1), encoding="utf-8")
-                    self.assertTrue(hook_errors(path))
-                finally:
-                    path.unlink(missing_ok=True)
+                self.assertIn(old, tail)
+                self.assertTrue(hook_errors(head + tail.replace(old, new, 1)))
 
     def test_the_hook_names_the_skill(self):
-        self.assertTrue(PLAN_SKILL.is_file())
-        self.assertIn("name: blast-radius-plan", PLAN_SKILL.read_text(encoding="utf-8"))
+        # the skill folder is the hook's command with its dot turned into a dash, as for
+        # `plan-merged.check` and `plan-merged-check`
+        hooks = read_hook_entries(EXTENSIONS)["after_plan"]
+        command = next(h["command"] for h in hooks if h["command"].startswith("blast-radius."))
+        skill = ROOT / ".agents" / "skills" / command.replace(".", "-")
+        self.assertEqual(PLAN_SKILL, skill / "SKILL.md")
+        self.assertIn(f"name: {skill.name}", skill.joinpath("SKILL.md").read_text(encoding="utf-8"))
 
 
 class PlanSkillTest(unittest.TestCase):
@@ -427,8 +442,6 @@ class PlanSkillTest(unittest.TestCase):
         self.assertEqual(["x"], args.in_reach)
 
     def test_the_names_the_skill_mentions_exist(self):
-        # the project's own file is absent in a fresh export, so the example stands in for it
-        self.assertTrue((ROOT / "project-context.example.toml").is_file())
         self.assertEqual([], check_links(self.text, PLAN_SKILL))
         for path in re.findall(r"`((?:scripts|docs|specs|\.agents)/[^`\s]+?\.(?:py|md|toml))`", self.text):
             self.assertTrue((ROOT / path).is_file(), path)

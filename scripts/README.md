@@ -273,8 +273,9 @@ constitution or existing review and workflow gates.
 ## blast_radius.py
 
 Shows which open work touches the same files, so you can decide whether to start in parallel. It
-reads open issues with `gh` and tracked files with `git`. `collisions` changes nothing;
-`issue-block` writes an issue body only with `--apply`. It looks at open `CHORE:`, `CI:`, `DOCS:`,
+reads open issues with `gh` and tracked files with `git`. `collisions` and `recheck` change
+nothing; `issue-block` writes an issue body and `plan-section` a feature's `plan.md`, each only with
+`--apply`. It looks at open `CHORE:`, `CI:`, `DOCS:`,
 `FIX:`, `REFACTOR:` and `TEST:` issues and at features with an open Phase. A file counts when a text
 names it, for example `scripts/tool.py`, `scripts/tool.py:10` or `scripts/tool.py:10-20`. A name
 without a folder, such as `tool.py`, counts only when one file in the repository has that name;
@@ -372,6 +373,39 @@ tracked file, a bad `[blast_radius]` section, a missing or broken `agent-definit
 (when routes are set), an issue that is closed or missing (or a pull request number), or `--apply`
 on an issue opened by someone outside the project, `2` the issue or the open items could not be
 read, the body changed after it was read, or the body could not be written.
+
+### plan-section
+
+Builds the Blast radius section of a feature's `plan.md`, the same report as the issue block. The
+feature is compared as a draft that names the given files. The mandatory `after_plan` hook
+`blast-radius.plan` runs it through the
+[`blast-radius-plan`](../.agents/skills/blast-radius-plan/SKILL.md) skill after every
+`speckit-plan`, so the section is never written by hand.
+
+```bash
+python3 scripts/blast_radius.py plan-section FEATURE_DIR [--route ROUTE] --files PATH[:N[-M]] ... \
+    [--in-reach NAME ...] [--contract-change] [--apply]
+```
+
+- `FEATURE_DIR`: the feature, such as `specs/<dir>`; it must hold a `plan.md`.
+- `--route`, `--files`, `--in-reach` and `--contract-change`: as for `issue-block`. List only the
+  files the plan expects to change.
+- `--apply`: write the section into `FEATURE_DIR/plan.md`, before a `## Complexity Tracking`
+  heading outside code fences and HTML comments when there is one, otherwise at the end. An
+  existing section is replaced, and the rest of the file is kept byte for byte. A section that is
+  not well formed is left in place and a note on stderr says so, as for `issue-block`. Without
+  `--apply` the section is only printed.
+
+The section starts with one sentence: `Irreversible failure in reach: <name> — <outcome>.`,
+`No irreversible failure is in reach.` or `No irreversible-failure list is set.` When the work is
+escalated, it says it needs a `critical-review` review of the plan before the branch starts. The
+file is written through a temporary file, so a failed write leaves `plan.md` unchanged and exits
+`2` with `Could not write the Blast radius section to FEATURE_DIR/plan.md: <cause>`.
+
+Exit codes: `0` section printed (and written with `--apply`), `1` bad option, a missing
+`FEATURE_DIR/plan.md`, a file that is not one tracked file, a bad `[blast_radius]` section or a
+missing or broken `agent-definitions/agents.toml` (when routes are set), `2` the open items could
+not be read or `plan.md` could not be written.
 
 ### recheck
 

@@ -2235,9 +2235,27 @@ def section(files=("scripts/a.py",), **options):
 
 class RenderSectionTest(unittest.TestCase):
     def test_a_section_with_nothing_in_reach_starts_with_a_sentence(self):
-        self.assertEqual("\n".join(section()), PLAN_SECTION.replace("route=docs profile=default",
-                                                                      "route=code profile=implementation")
-                         .replace("Route: docs · profile: default", "Route: code · profile: implementation"))
+        self.assertEqual("\n".join(section()), "\n".join([
+            "## Blast radius",
+            "",
+            "No irreversible failure is in reach.",
+            "- Files: `scripts/a.py`",
+            "- Route: code · profile: implementation",
+            "- Overlaps: none",
+            COMPARED_ZERO,
+            "",
+            "<!-- blast-radius: route=code profile=implementation compared=0 -->",
+        ]))
+
+    def test_several_failures_in_reach_are_separate_paragraphs(self):
+        two = config(failures=(LOSS, blast_radius.Failure("leak", "a secret leaks", ["scripts/**"])))
+        lines = section(("migrations/m.sql", "scripts/a.py"), cfg=two, in_reach=["data-loss", "leak"])
+        self.assertEqual(lines[2:6], [
+            "Irreversible failure in reach: data-loss — a migration deletes records.",
+            "",
+            "Irreversible failure in reach: leak — a secret leaks.",
+            "- Escalated: needs a `critical-review` review of this plan before the branch starts.",
+        ])
 
     def test_a_failure_in_reach_is_a_sentence_and_the_escalation_names_the_plan(self):
         lines = section(("migrations/m.sql",))
@@ -2476,6 +2494,7 @@ class PlanSectionTest(unittest.TestCase):
         self.assertEqual(written.count("<!-- blast-radius:"), 2)
         self.assertTrue(written.index(COMPLEXITY) < written.index("compared=0 -->\n\n## Blast radius"))
         code, _, err = self.run_plan("--apply")
+        self.assertEqual((code, err), (0, ""))  # the new section is the last one and is replaced
         self.assertEqual(self.plan().count("<!-- blast-radius:"), 2)
 
     def test_a_hidden_section_gets_its_own_note_and_without_apply_says_would_be_added(self):
@@ -2490,16 +2509,50 @@ class PlanSectionTest(unittest.TestCase):
         self.assertTrue(err.endswith("a new section was added.\n"))
         self.assertTrue(self.plan().startswith(body))
 
+    def test_several_failures_are_written_and_a_second_apply_replaces_them_in_place(self):
+        (self.root / "project-context.toml").write_text(
+            CONTEXT + ROUTE_TABLE + '\n[[blast_radius.irreversible_failures]]\nname = "leak"\n'
+            'outcome = "a secret leaks"\npaths = ["scripts/**"]\n', encoding="utf-8")
+        both = ("--in-reach", "data-loss", "leak")
+        code, _, _ = self.run_plan("--apply", *both, files=("migrations/m.sql", "scripts/a.py"))
+        self.assertEqual(code, 0)
+        first = self.plan()
+        self.assertIn("Irreversible failure in reach: data-loss — records are lost.\n\n"
+                      "Irreversible failure in reach: leak — a secret leaks.\n- Escalated:", first)
+        code, _, err = self.run_plan("--apply", *both, files=("migrations/m.sql", "scripts/a.py"))
+        self.assertEqual((code, err), (0, ""))
+        self.assertEqual(self.plan(), first)
+        code, _, err = self.run_plan("--apply", "--in-reach", "leak", files=("scripts/a.py",))
+        self.assertEqual((code, err), (0, ""))
+        second = self.plan()
+        self.assertEqual(second.count("<!-- blast-radius:"), 1)
+        self.assertNotIn("data-loss", second)
+        self.assertTrue(second.startswith("# Plan\n\nText\n\n## Blast radius\n"))
+
+    def test_an_edit_made_while_reading_github_is_kept(self):
+        edited = f"# Plan\n\nEdited meanwhile\n\n{COMPLEXITY}"
+        self.fake.before_call = lambda args: self.set_plan(edited)
+        code, _, err = self.run_plan("--apply")
+        self.assertEqual((code, err), (0, ""))
+        written = self.plan()
+        self.assertTrue(written.startswith("# Plan\n\nEdited meanwhile\n\n## Blast radius\n"))
+        self.assertTrue(written.endswith(f"\n\n{COMPLEXITY}"))
+
     def test_a_failed_write_leaves_plan_md_unchanged_and_exits_2(self):
-        with patch("os.replace", side_effect=OSError(13, "Permission denied")), \
-                patch.object(Path, "write_bytes", side_effect=OSError(13, "Permission denied")), \
-                patch.object(Path, "write_text", side_effect=OSError(13, "Permission denied")):
-            code, out, err = self.run_plan("--apply")
-        self.assertEqual((code, out), (2, ""))
-        self.assertEqual(err, f"Error: Could not write the Blast radius section to {FEATURE}/plan.md: "
-                              "Permission denied\n")
-        self.assertEqual(self.plan(), self.PLAN)
-        self.assertEqual(sorted(p.name for p in self.plan_path.parent.iterdir()), ["plan.md"])
+        failures = (
+            ("replacing", patch("os.replace", side_effect=OSError(13, "Permission denied"))),
+            ("creating the temporary file",
+             patch("tempfile.NamedTemporaryFile", side_effect=OSError(13, "Permission denied"))),
+        )
+        for name, failure in failures:
+            with self.subTest(name):
+                with failure:
+                    code, out, err = self.run_plan("--apply")
+                self.assertEqual((code, out), (2, ""))
+                self.assertEqual(err, f"Error: Could not write the Blast radius section to "
+                                      f"{FEATURE}/plan.md: Permission denied\n")
+                self.assertEqual(self.plan(), self.PLAN)
+                self.assertEqual(sorted(p.name for p in self.plan_path.parent.iterdir()), ["plan.md"])
 
     def test_a_missing_plan_md_or_feature_exits_1(self):
         self.plan_path.unlink()

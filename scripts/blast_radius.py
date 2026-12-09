@@ -561,16 +561,17 @@ def render_block(report, plan=False):
     With `plan`, the section of a `plan.md`: the same lines, except that the lines about
     irreversible failures are sentences, not bullets, and the escalation line names the plan.
     """
-    bullet = "" if plan else "- "
     if report.in_reach is None:
-        reach = ["No irreversible-failure list is set."] if plan else [
-            "- Irreversible failures: no list set."]
+        reach = ["No irreversible-failure list is set." if plan else
+                 "- Irreversible failures: no list set."]
     elif report.in_reach:
-        reach = [f"{bullet}Irreversible failure in reach: {failure.name} — "
+        reach = [f"{'' if plan else '- '}Irreversible failure in reach: {failure.name} — "
                  f"{sentence(failure.outcome)}" for failure in report.in_reach]
+        if plan:  # sentences on consecutive lines would render as one paragraph
+            reach = [part for line in reach for part in (line, "")][:-1]
     else:
-        reach = ["No irreversible failure is in reach."] if plan else [
-            "- Irreversible failures: none in reach."]
+        reach = ["No irreversible failure is in reach." if plan else
+                 "- Irreversible failures: none in reach."]
     if report.escalated:
         reason = "shared contract changes; " if report.contract_change else ""
         reach.append(f"- Escalated: {reason}{PLAN_ESCALATION if plan else ESCALATION}")
@@ -709,8 +710,7 @@ ISSUE_BLOCK_OPENINGS = (
     "- Files: ", "- Route: ", "- Overlaps: ", "- Compared: ",
 )  # contracts/report-format.md "Line openings", issue-body block
 PLAN_SECTION_OPENINGS = ISSUE_BLOCK_OPENINGS + ("Irreversible failure in reach: ",)
-PLAN_SECTION_LINES = ("No irreversible failure is in reach.", "No irreversible-failure list is set.")
-# the whole lines (not prefixes) the `plan.md` section adds
+PLAN_SECTION_LINES = ("No irreversible failure is in reach.", "No irreversible-failure list is set.")  # the whole lines (not prefixes) the `plan.md` section adds
 COMPLEXITY_HEADING = re.compile(r" {0,3}## Complexity Tracking[ \t]*")
 
 
@@ -1113,12 +1113,15 @@ def plan_section(args, root, api):
     files = parse_files(args.files, tracked)
     # Check the options and the file before anything is read from GitHub.
     build_report(item_id, files, [], 0, config, args.route, args.in_reach, args.contract_change)
-    text = read_plan(folder / "plan.md", name, root)
+    read_plan(folder / "plan.md", name, root)
     api = api or repository_api()
     items, counts = read_items(api, root, tracked)
     report = build_report(item_id, files, items, counts.skipped_untrusted, config, args.route,
                           args.in_reach, args.contract_change)
     section = render_section(report)
+    # Read again after the GitHub reads, so an edit made meanwhile is kept; only the moment
+    # between this read and the write is left open.
+    text = read_plan(folder / "plan.md", name, root)
     reason = classify_block(text.split("\n"), PLAN_SECTION_OPENINGS, PLAN_SECTION_LINES)[1]
     if args.apply:
         write_plan(folder / "plan.md", name, replace_section(text, section))

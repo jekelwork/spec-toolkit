@@ -11,14 +11,15 @@ Run this after `speckit-plan`. It is the only step that writes the section, so `
 
 1. Resolve the feature directory (`specs/<feature>`) from the invoking command or, if none, from the current branch and `.specify/feature.json`. Do not guess from directory ordering.
 2. Read the `[blast_radius]` section of `project-context.toml`. If it sets a route table, choose the route from the route table by the kind of work the plan describes. If it sets none, leave the route out.
-3. List only the files the plan expects to change, as repository paths (add `:N-M` for a line range when the plan names one). Do not list files the plan merely reads.
-4. Judge which irreversible failures are in reach from the project's list (`irreversible_failures` in the same section), not from how big the change looks. Add `--in-reach <name>` for each one. When unsure, add it.
-5. Add `--contract-change` when the work changes a shared contract (a CLI, a machine-readable format, a public API). When unsure, add it.
+3. The command accepts only files Git already tracks, so list only existing files that Git tracks which the plan expects to change, as repository paths (add `:N-M` for a line range when the plan names one). Do not list files the plan merely reads, and leave out files the plan creates. If nothing is left, list the existing files the new ones are wired into (the index, registry, README or config that will reference them); every new file is linked from somewhere.
+4. Judge which irreversible failures are in reach from the project's list (`irreversible_failures` in the same section), not from how big the change looks. Add `--in-reach <name>` for each one. When unsure, add `--in-reach` for it. If the project sets no list, leave `--in-reach` out.
+5. Add `--contract-change` when the work changes a shared contract (a CLI, a machine-readable format, a public API). When unsure, add `--contract-change`.
 6. Run from the repository root:
 
    ```bash
    python3 scripts/blast_radius.py plan-section <feature dir> --route <route> --files ... --apply
    ```
 
-   with the `--in-reach` and `--contract-change` options from steps 4 and 5. It replaces an existing well-formed section instead of adding a second one.
-7. If it exits non-zero, show its message and stop. Never edit the section by hand to get past it. If the section it printed says a review is needed (escalation), tell the user.
+   with the `--in-reach` and `--contract-change` options from steps 4 and 5. Leave out `--route` when no route table is set and `--in-reach` when no irreversible-failure list is set; the command exits 1 otherwise. It replaces an existing well-formed section instead of adding a second one.
+7. If it exits 1, fix the command or the cause its message names. If it exits 2 (GitHub could not be read or written), run the command once more; if it fails again, show its error and stop. Never edit the section by hand to get past it.
+8. If the section says the work is escalated, the plan gets a review by an agent on the `critical-review` profile (`code-reviewer` or `security-auditor`) before the Phase branch starts. Findings that bear on security go to the user, not into issues or pull requests.

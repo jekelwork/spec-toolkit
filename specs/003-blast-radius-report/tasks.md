@@ -218,7 +218,7 @@ their reference tests.
 
 ### Documentation (FR-020)
 
-- [ ] T039 [P] [US4] Add the `after_plan` row to the hooks table in "Hooks and enforcement" and a "Blast radius report" section to `docs/spec-workflow.md` (where the report appears, what it contains, that collisions are warnings, the escalation rule); document `plan-section` in the `blast_radius.py` section of `scripts/README.md`; update the `AGENTS.md` "Where to find what" row to point to the new section; keep all of it neutral; run `scripts/test_docs_links.py` and `scripts/test_agents_index.py` (depends on T038).
+- [x] T039 [P] [US4] Add the `after_plan` row to the hooks table in "Hooks and enforcement" and a "Blast radius report" section to `docs/spec-workflow.md` (where the report appears, what it contains, that collisions are warnings, the escalation rule); document `plan-section` in the `blast_radius.py` section of `scripts/README.md`; update the `AGENTS.md` "Where to find what" row to point to the new section; keep all of it neutral; run `scripts/test_docs_links.py` and `scripts/test_agents_index.py` (depends on T038).
 
 ### Phase 4 wrap-up
 
