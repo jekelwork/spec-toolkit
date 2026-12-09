@@ -117,13 +117,14 @@ by [`scripts/blast_radius.py`](../scripts/README.md#blast_radiuspy) in three pla
   `recheck --issue` right after creating a typed-issue branch ([usage](../scripts/README.md#recheck)).
 
 Each report lists the files the work expects to change, the route and its review profile, the
-irreversible failures in reach (named in its first sentence, or one sentence saying none is), the
-overlaps with other open work, and a hidden provenance line giving the route, the profile and how much was compared. Overlaps
-are warnings: they never block a branch and need no acknowledgement.
+irreversible failures in reach (named in its first line, or a line saying none is), the overlaps
+with other open work, and a hidden provenance line giving the route, the profile and how much was
+compared. Overlaps are warnings: they never block a branch and need no acknowledgement.
 
 Escalation: when an irreversible failure is in reach or a shared contract changes, the work needs a
-plan and a review by an agent on the `critical-review` profile before its branch starts. For a
-feature, the plan is `plan.md`; for a typed issue, a `## Plan` section in the issue body.
+plan and a review by an agent on the `critical-review` profile before its implementation branch
+starts. For a feature, the plan is `plan.md` and the review comes before the Phase branch; for a
+typed issue, the plan is a `## Plan` section in the issue body.
 
 ### Roadmap dependency guard
 

@@ -203,13 +203,12 @@ PLAN_COMMAND = (
 PLAN_SKILL_PHRASES = (
     "choose the route from the route table",
     "`[blast_radius]` section of `project-context.toml`",
-    "existing files that Git tracks which the plan expects to change",
     "which irreversible failures are in reach from the project's list",
     "`--in-reach <name>` for each one",
     "`--contract-change` when the work changes a shared contract",
     "When unsure, add `--in-reach` for it",
     "When unsure, add `--contract-change`.",
-    "list only existing files that Git tracks",
+    "list only the existing tracked files the plan expects to change",
     "leave out files the plan creates",
     "the existing files the new ones are wired into",
     "Leave out `--route` when no route table is set",
@@ -458,6 +457,10 @@ class PlanSkillTest(unittest.TestCase):
 
     def test_the_names_the_skill_mentions_exist(self):
         self.assertEqual([], check_links(self.text, PLAN_SKILL))
+        self.assertIn("scripts/blast_radius.py", self.text)
+        self.assertTrue((ROOT / "scripts" / "blast_radius.py").is_file())
+        self.assertIn("`project-context.toml`", self.text)
+        self.assertTrue((ROOT / "project-context.example.toml").is_file())
         for path in re.findall(r"`((?:scripts|docs|specs|\.agents)/[^`\s]+?\.(?:py|md|toml))`", self.text):
             self.assertTrue((ROOT / path).is_file(), path)
 
