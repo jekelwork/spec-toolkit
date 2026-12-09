@@ -273,13 +273,14 @@ constitution or existing review and workflow gates.
 ## blast_radius.py
 
 Shows which open work touches the same files, so you can decide whether to start in parallel. It
-reads open issues with `gh` and tracked files with `git`. `collisions` and `recheck` change
-nothing; `issue-block` writes an issue body and `plan-section` a feature's `plan.md`, each only with
-`--apply`. It looks at open `CHORE:`, `CI:`, `DOCS:`, `FIX:`, `REFACTOR:` and `TEST:` issues and at features with an open Phase. A file counts when a text
-names it, for example `scripts/tool.py`, `scripts/tool.py:10` or `scripts/tool.py:10-20`. A name
-without a folder, such as `tool.py`, counts only when one file in the repository has that name;
-write `./README.md` to name the file in the root when that name is not unique. Issues from outside
-contributors are skipped. Overlaps never block anything.
+reads open issues with `gh` and tracked files with `git`. `collisions` and `recheck` change nothing;
+`issue-block` writes an issue body and `plan-section` a feature's `plan.md`, each only with
+`--apply`. It looks at open `CHORE:`, `CI:`, `DOCS:`, `FIX:`, `REFACTOR:` and `TEST:` issues and at
+features with an open Phase. A file counts when a text names it, for example `scripts/tool.py`,
+`scripts/tool.py:10` or `scripts/tool.py:10-20`. A name without a folder, such as `tool.py`, counts
+only when one file in the repository has that name; write `./README.md` to name the file in the root
+when that name is not unique. Issues from outside contributors are skipped. Overlaps never block
+anything.
 
 ```bash
 python3 scripts/blast_radius.py collisions [--item ID] [--draft FILE --as ID]
@@ -391,17 +392,16 @@ python3 scripts/blast_radius.py plan-section FEATURE_DIR [--route ROUTE] --files
   files the plan expects to change.
 - `--apply`: write the section into `FEATURE_DIR/plan.md`, before a `## Complexity Tracking`
   heading outside code fences and HTML comments when there is one, otherwise at the end. An
-  existing section is replaced, and the rest of the file is kept byte for byte (a code fence or
-  HTML comment left open at the end is closed first, as for `issue-block`). A section that is
-  not well formed is left in place and a note on stderr says so, as for `issue-block`. Without
+  existing section is replaced, and the rest of the file is kept byte for byte (when the section
+  is added at the end, a code fence or HTML comment left open there is closed first, as for
+  `issue-block`). A section that is not well formed is left in place and a note on stderr says so, as for `issue-block`. Without
   `--apply` the section is only printed.
 
 After the heading comes one sentence per failure in reach (`Irreversible failure in reach: <name> —
 <outcome>.`), or `No irreversible failure is in reach.` or `No irreversible-failure list is set.`
 When the work is escalated, it says it needs a `critical-review` review of the plan before the
-branch starts. The
-file is written through a temporary file, so a failed write leaves `plan.md` unchanged and exits
-`2` with `Could not write the Blast radius section to FEATURE_DIR/plan.md: <cause>`.
+branch starts. The file is written through a temporary file, so a failed write leaves `plan.md`
+unchanged and exits `2` with `Could not write the Blast radius section to FEATURE_DIR/plan.md: <cause>`.
 
 Exit codes: `0` section printed (and written with `--apply`), `1` bad option, a missing
 `FEATURE_DIR/plan.md`, a file that is not one tracked file, a bad `[blast_radius]` section or a
