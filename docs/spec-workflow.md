@@ -83,6 +83,7 @@ The hooks are defined in [`.specify/extensions.yml`](../.specify/extensions.yml)
 | `after_constitution`                | `roadmap.write`                                                                                  | No                                |
 | `before_specify`                    | `roadmap-entry.check`                                                                            | Yes                               |
 | `after_specify`                     | `speckit.clarify`                                                                                 | Yes (skippable for a spike)       |
+| `after_plan`                        | `blast-radius.plan`                                                                              | Yes                               |
 | `before_tasks`                      | `plan-merged.check`                                                                              | Yes                               |
 | `after_tasks`                       | `speckit.analyze`                                                                                | Yes                               |
 | `before_implement`                  | `roadmap-dependency.check`                                                                        | Yes                               |
@@ -99,6 +100,31 @@ How this is enforced:
 Clarification is a standard pre-planning check, but it should focus on material unknowns rather than implementation details or preferences that do not affect the outcome. For an explicitly exploratory spike, the user may decide to skip it, with the understanding that unresolved assumptions increase downstream rework risk.
 
 Run `/speckit-converge` after implementing the current task set and before merging the final implementation PR. It checks the code against the spec, plan, and tasks; if it appends remaining work, review the new tasks and include them in a reviewed implementation PR (rerun `speckit-analyze` if Phases or dependencies changed). When that PR merges, the phase sync updates or creates the affected Phase issues. Implement the new tasks and run converge again; if no gaps remain, it leaves `tasks.md` unchanged.
+
+### Blast radius report
+
+The Blast radius report shows which other open work touches the same files, which irreversible
+failures of the project are in reach, and whether the work needs a stronger review. It is written
+by [`scripts/blast_radius.py`](../scripts/README.md#blast_radiuspy) in three places:
+
+- **`plan.md`:** after every `speckit-plan`, the mandatory `blast-radius.plan` hook runs the
+  [`blast-radius-plan`](../.agents/skills/blast-radius-plan/SKILL.md) skill, which writes a
+  `## Blast radius` section with `blast_radius.py plan-section` ([usage](../scripts/README.md#plan-section)).
+  The spec-and-plan pull request is the last point where the answer can still change the design.
+- **Typed issues:** the agent that files a typed issue writes a Blast radius block into its body
+  with `blast_radius.py issue-block` ([usage](../scripts/README.md#issue-block)).
+- **Branch start:** the dependency guard runs `recheck --feature`, and an agent runs
+  `recheck --issue` right after creating a typed-issue branch ([usage](../scripts/README.md#recheck)).
+
+Each report lists the files the work expects to change, the route and its review profile, the
+irreversible failures in reach (named in its first line, or a line saying none is), the overlaps
+with other open work, and a hidden provenance line giving the route, the profile and how much was
+compared. Overlaps are warnings: they never block a branch and need no acknowledgement.
+
+Escalation: when an irreversible failure is in reach or a shared contract changes, the work needs a
+plan and a review by an agent on the `critical-review` profile before its implementation branch
+starts. For a feature, the plan is `plan.md` and the review comes before the Phase branch; for a
+typed issue, the plan is a `## Plan` section in the issue body.
 
 ### Roadmap dependency guard
 
