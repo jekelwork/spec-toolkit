@@ -591,6 +591,129 @@ class PhaseReferenceTest(unittest.TestCase):
         self.assertIn("steps.branch.outputs.branch-type == 'phase'", text)
         self.assertIn("--phase", text)
 
+    def test_the_workflow_checks_the_door_line_last_on_every_branch_type(self):
+        text = (SCRIPT.parent.parent / ".github/workflows/pr-conventions.yml").read_text(
+            encoding="utf-8"
+        )
+        steps = text.split("\n      - ")
+        last = steps[-1]
+
+        self.assertIn("check-merge-danger", last)
+        self.assertIn('--body-file "$body_file"', last)
+        self.assertIn('"$BRANCH_NAME"', last)
+        self.assertNotIn("${{", last.split("run:")[1])  # inputs come in through env: only
+        self.assertNotIn("if:", last.split("run:")[0])
+        self.assertEqual(1, text.count("pr_conventions.py check-merge-danger"))
+        self.assertIn("env -u GH_TOKEN python3", last)
+
+
+FILLED_BODY = """Closes #12
+
+## Merge danger
+
+**Door:** two-way — revert the commit.
+
+**Blast radius:** the docs page only.
+"""
+
+
+class MergeDangerDoorTest(unittest.TestCase):
+    def check(self, body, branch="12-chore-add-template"):
+        return pr_conventions.check_merge_danger_door(body, branch)
+
+    def test_accepts_one_way_and_two_way(self):
+        for line in ("**Door:** one-way — a published file cannot be recalled",
+                     "**Door:** two-way",
+                     "Door: two-way - revert it",
+                     "**Door: one-way**",
+                     "Door: two-way (behind a flag)",
+                     "- **Door**: two-way",
+                     "* Door: one-way",
+                     "   Door: two-way"):
+            with self.subTest(line=line):
+                self.assertIn(self.check(f"text\n\n{line}\n"), ("one-way", "two-way"))
+
+    def test_accepts_the_filled_example(self):
+        self.assertEqual("two-way", self.check(FILLED_BODY))
+
+    def test_rejects_a_body_without_a_door_line(self):
+        with self.assertRaisesRegex(pr_conventions.ConventionError, "^Merge danger check failed"):
+            self.check("Closes #12\n\n## Summary\n\nA change.\n")
+
+    def test_rejects_the_unfilled_placeholder_and_unknown_values(self):
+        for line in ("**Door:** one-way | two-way — <how a mistake is undone>",
+                     "**Door:** maybe",
+                     "**Door:** one-wayish",
+                     "**Door:**",
+                     "The Door: two-way line",
+                     "**Door:** one-way, two-way",
+                     "    Door: two-way"):
+            with self.subTest(line=line):
+                with self.assertRaises(pr_conventions.ConventionError):
+                    self.check(f"text\n\n{line}\n")
+
+    def test_a_door_line_hidden_in_a_comment_or_code_block_does_not_count(self):
+        for body in ("<!-- **Door:** two-way -->\n",
+                     "<!-- start\n**Door:** two-way\n-->\n",
+                     "<!-- never closed\n\n**Door:** two-way\n",
+                     "```\n**Door:** two-way\n```\n",
+                     "~~~markdown\nDoor: one-way\n~~~\n",
+                     "````\n```\nDoor: one-way\n````\n",
+                     "x\u2028Door: two-way\n"):
+            with self.subTest(body=body):
+                with self.assertRaises(pr_conventions.ConventionError):
+                    self.check(body)
+
+    def test_fence_closing_rules(self):
+        hidden = ("```\n``` x\nDoor: two-way\n```\n",   # text after a marker does not close
+                  "~~~\n```\nDoor: two-way\n~~~\n")     # another character does not close
+        for body in hidden:
+            with self.subTest(body=body):
+                with self.assertRaises(pr_conventions.ConventionError):
+                    self.check(body)
+        shown = ("```\ncode\n```\nDoor: two-way\n",
+                 "```\ncode\n  ```  \nDoor: two-way\n")  # spaces around the closing marker
+        for body in shown:
+            with self.subTest(body=body):
+                self.assertEqual("two-way", self.check(body))
+
+    def test_a_door_line_after_a_closed_comment_counts(self):
+        self.assertEqual("one-way", self.check("<!-- hint -->\n**Door:** one-way — why\n"))
+
+    def test_the_bootstrap_pull_request_is_exempt(self):
+        self.assertIsNone(self.check("Closes #3\n", "3-chore-bootstrap"))
+        self.assertIsNone(self.check("Closes #3\n", "3-chore-bootstrap-project"))
+
+    def test_spec_branches_are_checked(self):
+        with self.assertRaises(pr_conventions.ConventionError):
+            self.check("Spec and plan.\n", "008-example-feature")
+
+    def test_the_bootstrap_pattern_matches_bootstrap_steps(self):
+        sys.path.insert(0, str(SCRIPT.parent))
+        import bootstrap_steps  # noqa: PLC0415  (a long import chain, so only the test loads it)
+
+        self.assertEqual(bootstrap_steps.BRANCH_PATTERN.pattern,
+                         pr_conventions.BOOTSTRAP_BRANCH_PATTERN.pattern)
+
+    def test_the_error_never_echoes_the_body(self):
+        body = "::set-output name=x::y\n**Door:** sideways\n"
+        with self.assertRaises(pr_conventions.ConventionError) as caught:
+            self.check(body)
+        self.assertNotIn("::", str(caught.exception))
+        self.assertNotIn("sideways", str(caught.exception))
+
+    def test_cli_exit_codes(self):
+        with tempfile.TemporaryDirectory() as directory:
+            body = Path(directory) / "body.md"
+            for text, code in ((FILLED_BODY, 0), ("No door.\n", 1)):
+                body.write_text(text, encoding="utf-8")
+                result = subprocess.run(
+                    [sys.executable, str(SCRIPT), "check-merge-danger", "12-chore-add-template",
+                     "--body-file", str(body)],
+                    capture_output=True, text=True, check=False,
+                )
+                self.assertEqual(code, result.returncode, result.stderr)
+
 
 if __name__ == "__main__":
     unittest.main()

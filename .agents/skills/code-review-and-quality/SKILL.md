@@ -348,6 +348,10 @@ For triaging `npm audit` findings and supply-chain risk (typosquatting, compromi
 - [ ] Build succeeds
 - [ ] Manual verification done (if applicable)
 
+### Merge danger
+- [ ] Door: one-way or two-way, your own call on the diff (see `docs/review-and-approvals.md#merge-danger`); say if it differs from the PR body's. A door call that bears on security is held back like a security finding.
+- [ ] Blast radius: what breaks if this is wrong
+
 ### Verdict
 - [ ] **Approve** — Ready to merge
 - [ ] **Request changes** — Issues must be addressed

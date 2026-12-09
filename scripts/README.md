@@ -819,7 +819,10 @@ pull request bodies (`Closes #N`; for a Phase branch `update-body --phase` adds 
 because a Phase PR is often partial and the Phase sync closes the Phase when all its tasks are
 checked; a closing keyword the author wrote is left alone, since the sync reopens an incomplete Phase). The PR workflow uses `parse-pr-branch` to prefer a matching
 numbered spec directory when a feature branch resembles an issue branch, and
-`validate-spec-branch` to require changed files under that directory. It is run by the
+`validate-spec-branch` to require changed files under that directory. `check-merge-danger` fails
+when the PR body has no `Door: one-way` or `Door: two-way` line outside comments and code blocks
+(the bootstrap branch is exempt; see
+[Merge danger](../docs/review-and-approvals.md#merge-danger)). It is run by the
 [PR conventions workflow](../.github/workflows/pr-conventions.yml) and, through
 `check-push`, by the `branch-name` pre-push hook in
 [lefthook.yml](../lefthook.yml). `check-push` reads Git's pre-push lines from
@@ -837,6 +840,7 @@ python3 scripts/pr_conventions.py validate-spec-branch \
   100-spec-create-feature --changed-paths-file /tmp/pr-changed-paths.txt
 echo "refs/heads/x $(git rev-parse HEAD) refs/heads/my-branch 0000000000000000000000000000000000000000" \
   | python3 scripts/pr_conventions.py check-push
+python3 scripts/pr_conventions.py check-merge-danger 12-chore-example --body-file body.md
 python3 -m unittest scripts/test_pr_conventions.py
 ```
 

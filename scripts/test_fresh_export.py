@@ -134,6 +134,7 @@ class FreshExportTest(unittest.TestCase):
                      "docs/coding-agents.md", "docs/spec-workflow.md",
                      "docs/ci-and-conventions.md", "project-context.example.toml",
                      "scripts/bootstrap.py", ".github/workflows/toolkit.yml",
+                     ".github/pull_request_template.md",
                      ".github/actions/board-token/action.yml"):
             self.assertTrue((self.export / name).is_file(), name)
         self.assertTrue((self.export / ".claude" / "skills").is_symlink())
