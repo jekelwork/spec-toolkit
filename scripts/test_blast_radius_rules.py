@@ -18,6 +18,7 @@ AGENTS.md is prose that agents follow, so the two rules must not be dropped or r
 Each phrase is guarded: `test_every_phrase_is_guarded` removes it and expects the check to fail.
 """
 
+import json
 import re
 import sys
 import tomllib
@@ -27,7 +28,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import blast_radius  # noqa: E402
-from skill_text_helpers import doc_anchors, remove_phrase, section_of, squash  # noqa: E402
+from skill_text_helpers import check_links, doc_anchors, remove_phrase, section_of, squash  # noqa: E402
+from test_roadmap_dependency_workflow import read_hook_entries  # noqa: E402
 
 AGENTS = ROOT / "AGENTS.md"
 README_ANCHOR = "scripts/README.md#issue-block"
@@ -175,6 +177,41 @@ SECURITY_GUARDS = (
         "until its fix is merged on `main`",
     )),
 )
+
+EXTENSIONS = ROOT / ".specify" / "extensions.yml"
+PLAN_SKILL = ROOT / ".agents" / "skills" / "blast-radius-plan" / "SKILL.md"
+PLAN_COMMAND = (
+    "python3 scripts/blast_radius.py plan-section <feature dir> --route <route> --files ... --apply"
+)
+# the phrases that make up the plan-section skill (FR-009, research R9)
+PLAN_SKILL_PHRASES = (
+    "choose the route from the route table",
+    "`[blast_radius]` section of `project-context.toml`",
+    "only the files the plan expects to change",
+    "which irreversible failures are in reach from the project's list",
+    "`--in-reach <name>` for each one",
+    "`--contract-change` when the work changes a shared contract",
+    "unsure, add it",
+    PLAN_COMMAND,
+)
+
+
+def hook_errors(text_path=EXTENSIONS):
+    hooks = read_hook_entries(text_path).get("after_plan", [])
+    found = [h for h in hooks if h.get("command") == "blast-radius.plan"]
+    if len(found) != 1:
+        return ["after_plan has no single blast-radius.plan hook"]
+    return [f"blast-radius.plan lacks {k}: {v}" for k, v in (("enabled", "true"), ("optional", "false"))
+            if found[0].get(k) != v]
+
+
+def plan_skill_errors(text):
+    errors = []
+    if not re.match(r"---\nname: blast-radius-plan\ndescription: .+\n---\n", text):
+        errors.append("the skill lacks front matter with name and description")
+    flat = squash(text)
+    errors += [f"the skill lacks {p!r}" for p in PLAN_SKILL_PHRASES if squash(p) not in flat]
+    return errors
 
 
 def section(text):
@@ -326,6 +363,84 @@ class BlastRadiusRulesTest(unittest.TestCase):
         example = tomllib.loads((ROOT / "project-context.example.toml").read_text("utf-8"))
         self.assertIn("routes", example["blast_radius"])
         self.assertIn("irreversible_failures", example["blast_radius"])
+
+
+class PlanHookTest(unittest.TestCase):
+    def test_the_hook_is_registered_and_mandatory(self):
+        self.assertEqual([], hook_errors())
+
+    def test_a_removed_or_changed_hook_is_reported(self):
+        text = EXTENSIONS.read_text(encoding="utf-8")
+        self.assertIn("command: blast-radius.plan", text)
+        for old, new in (("command: blast-radius.plan", "command: other.plan"),
+                         ("  after_plan:", "  after_planx:")):
+            with self.subTest(old=old):
+                path = ROOT / "scripts" / "_hook_probe.yml"
+                broken = text.replace(old, new)
+                if old not in text:
+                    continue
+                try:
+                    path.write_text(broken, encoding="utf-8")
+                    self.assertTrue(hook_errors(path))
+                finally:
+                    path.unlink(missing_ok=True)
+
+    def test_enabled_and_optional_are_checked(self):
+        text = EXTENSIONS.read_text(encoding="utf-8")
+        start = text.index("command: blast-radius.plan")
+        for old, new in (("enabled: true", "enabled: false"), ("optional: false", "optional: true")):
+            with self.subTest(old=old):
+                head, tail = text[:start], text[start:]
+                path = ROOT / "scripts" / "_hook_probe.yml"
+                try:
+                    path.write_text(head + tail.replace(old, new, 1), encoding="utf-8")
+                    self.assertTrue(hook_errors(path))
+                finally:
+                    path.unlink(missing_ok=True)
+
+    def test_the_hook_names_the_skill(self):
+        self.assertTrue(PLAN_SKILL.is_file())
+        self.assertIn("name: blast-radius-plan", PLAN_SKILL.read_text(encoding="utf-8"))
+
+
+class PlanSkillTest(unittest.TestCase):
+    def setUp(self):
+        self.text = PLAN_SKILL.read_text(encoding="utf-8")
+
+    def test_the_skill_says_what_the_agent_does(self):
+        self.assertEqual([], plan_skill_errors(self.text))
+
+    def test_every_phrase_is_guarded(self):
+        for phrase in PLAN_SKILL_PHRASES:
+            with self.subTest(phrase=phrase):
+                self.assertTrue(plan_skill_errors(remove_phrase(self.text, phrase)), phrase)
+
+    def test_missing_front_matter_is_reported(self):
+        self.assertTrue(plan_skill_errors(self.text.split("---\n", 2)[2]))
+
+    def test_the_command_and_options_exist(self):
+        args = blast_radius.build_parser().parse_args(
+            ["plan-section", "specs/001-x", "--route", "r", "--files", "a.py",
+             "--in-reach", "x", "--contract-change", "--apply"])
+        self.assertEqual("plan-section", args.command)
+        self.assertTrue(args.apply and args.contract_change)
+        self.assertEqual(["x"], args.in_reach)
+
+    def test_the_names_the_skill_mentions_exist(self):
+        # the project's own file is absent in a fresh export, so the example stands in for it
+        self.assertTrue((ROOT / "project-context.example.toml").is_file())
+        self.assertEqual([], check_links(self.text, PLAN_SKILL))
+        for path in re.findall(r"`((?:scripts|docs|specs|\.agents)/[^`\s]+?\.(?:py|md|toml))`", self.text):
+            self.assertTrue((ROOT / path).is_file(), path)
+
+    def test_no_integration_manifest_lists_the_hook_or_the_skill(self):
+        # SC-006: Spec Kit's own files stay untouched
+        for manifest in sorted((ROOT / ".specify" / "integrations").glob("*.manifest.json")):
+            for path in json.loads(manifest.read_text(encoding="utf-8"))["files"]:
+                text = (ROOT / path).read_text(encoding="utf-8", errors="replace")
+                with self.subTest(manifest=manifest.name, path=path):
+                    self.assertNotIn("blast-radius", text)
+                    self.assertNotIn("blast_radius", text)
 
 
 if __name__ == "__main__":

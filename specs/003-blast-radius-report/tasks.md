@@ -213,8 +213,8 @@ their reference tests.
 
 ### Hook and skill (FR-017)
 
-- [ ] T037 [US4] Write failing tests in `scripts/test_blast_radius_rules.py`: `.specify/extensions.yml` has an `after_plan` hook `blast-radius.plan` with `enabled: true` and `optional: false`; `.agents/skills/blast-radius-plan/SKILL.md` exists with front matter, tells the agent to choose the route from the route table, list only the files the plan expects to change, judge failures in reach from the project's list (escalating when unsure) and run `python3 scripts/blast_radius.py plan-section <feature dir> --route <route> --files ... --apply`; every command, file and anchor it names exists; no file listed in `.specify/integrations/*.manifest.json` mentions the hook or the skill (SC-006); show each guard failing with its phrase or entry removed (constitution IV).
-- [ ] T038 [US4] Add the hook to `.specify/extensions.yml` and write `.agents/skills/blast-radius-plan/SKILL.md` to pass T037 (research R9); run `python3 scripts/agent_setup.py sync` and `python3 scripts/agent_setup.py check` (depends on T036, T037).
+- [x] T037 [US4] Write failing tests in `scripts/test_blast_radius_rules.py`: `.specify/extensions.yml` has an `after_plan` hook `blast-radius.plan` with `enabled: true` and `optional: false`; `.agents/skills/blast-radius-plan/SKILL.md` exists with front matter, tells the agent to choose the route from the route table, list only the files the plan expects to change, judge failures in reach from the project's list (escalating when unsure) and run `python3 scripts/blast_radius.py plan-section <feature dir> --route <route> --files ... --apply`; every command, file and anchor it names exists; no file listed in `.specify/integrations/*.manifest.json` mentions the hook or the skill (SC-006); show each guard failing with its phrase or entry removed (constitution IV).
+- [x] T038 [US4] Add the hook to `.specify/extensions.yml` and write `.agents/skills/blast-radius-plan/SKILL.md` to pass T037 (research R9); run `python3 scripts/agent_setup.py sync` and `python3 scripts/agent_setup.py check` (depends on T036, T037).
 
 ### Documentation (FR-020)
 
