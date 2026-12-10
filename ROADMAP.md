@@ -818,10 +818,11 @@ progress; see [docs/roadmap-format.md](docs/roadmap-format.md) for the format.
   (a Clarifications section, written by `scripts/clarify_record.py`, which records a skipped clarify
   with `--spike`), each story's test task before its first implementation task in `tasks.md`, the
   mandatory hooks in `.specify/extensions.yml` pinned, no `taskstoissues` skill; a pull request that
-  changes a feature's `plan.md` has a well-formed `## Blast radius` section ending in its provenance
-  line (structure only, offline, with `blast_radius.py`'s well-formed-section parser; not the
-  collision comparison); `scripts/work_status.py` for resuming after a context reset, and a helper
-  that keeps the single "Open decisions" comment.
+  adds a feature's `plan.md`, or changes one that already has the section, has a well-formed
+  `## Blast radius` section ending in its provenance line (structure only, offline, with
+  `blast_radius.py`'s well-formed-section parser; not the collision comparison);
+  `scripts/work_status.py` for resuming after a context reset, and a helper that keeps the single
+  "Open decisions" comment.
 - **Scope (out):** the review status tied to the reviewed commit and the shared gate command
   (013); coding-agent hooks as the only enforcement of a rule (principle VIII allows them only in
   addition); auto-merge (018); platforms other than GitHub.
