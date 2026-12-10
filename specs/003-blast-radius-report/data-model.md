@@ -15,7 +15,8 @@ block and the `plan.md` section.
 
 Unknown keys are errors, as in the rest of the file. A missing section or key is valid. Without a route
 table, `--route` is not needed and the report gives `route=none profile=default` (the Route line
-reads `none`); without an irreversible-failure list, the report says "no list set".
+reads `none`); without an irreversible-failure list, the issue block says "no list set" and the `plan.md` section
+"No irreversible-failure list is set."
 
 ## Work item
 

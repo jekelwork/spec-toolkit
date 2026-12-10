@@ -22,14 +22,14 @@ Decisions and alternatives are in [research.md](research.md).
 **Language/Version**: Python 3.11+, standard library only (constitution, Technology Baseline)
 
 **Primary Dependencies**: `gh` CLI (issue list, the issue-body write with `gh api -X PATCH`,
-GraphQL `linkedBranches`, contents API) and `git` (`ls-files`, `show`); existing helpers `roadmap_issues` (Phase markers, trusted
-authors) and `project_context`
+GraphQL `linkedBranches`, contents API) and `git` (`ls-files`, `show`); existing helpers
+`roadmap_issues` (Phase markers, trusted authors) and `project_context`
 
 **Storage**: None; configuration in `project-context.toml`, output in issue bodies and `plan.md`
 
-**Testing**: `unittest`, with `scripts/fake_github.py` (extended for open-issue listing,
-the `gh api -X PATCH` issue-body write, `linkedBranches` and the contents API) for GitHub calls and temporary Git
-repositories for `git ls-files`; no network in tests (FR-021)
+**Testing**: `unittest`, with `scripts/fake_github.py` (extended for open-issue listing, the
+`gh api -X PATCH` issue-body write, `linkedBranches` and the contents API) for GitHub calls and
+temporary Git repositories for `git ls-files`; no network in tests (FR-021)
 
 **Target Platform**: Maintainer and agent machines (macOS, Linux) and the Toolkit workflow's
 Repository tools job
@@ -147,10 +147,12 @@ approval count on a real repository.
 ## Blast radius
 
 Irreversible failure in reach: protection-weakened — a real repository's rulesets, required checks, approvals or board are weakened without notice, so changes merge unreviewed.
+
+Irreversible failure in reach: leak-to-template — a published file names this repository, its maintainers or its issues, or carries a secret, and every new project copies it.
 - Escalated: shared contract changes; needs a `critical-review` review of this plan before the branch starts.
-- Files: `scripts/blast_radius.py`, `scripts/project_context.py`, `scripts/test_blast_radius.py`, `scripts/test_project_context.py`, `scripts/test_blast_radius_rules.py`, `.agents/skills/blast-radius-plan/SKILL.md`, `./AGENTS.md`
+- Files: `scripts/blast_radius.py`, `scripts/project_context.py`, `scripts/test_blast_radius.py`, `scripts/test_project_context.py`, `scripts/test_blast_radius_rules.py`, `.agents/skills/blast-radius-plan/SKILL.md`, `./AGENTS.md`, `specs/003-blast-radius-report/contracts/cli.md`, `scripts/README.md`
 - Route: code · profile: critical-review
-- Overlaps: #45 changes the same file `./AGENTS.md`: fine in parallel, expect merge conflicts
+- Overlaps: #45 changes the same file `./AGENTS.md`: fine in parallel, expect merge conflicts; #221 changes the same file `scripts/README.md`: fine in parallel, expect merge conflicts; specs/005-github-app-as-the-preferred-board-credential changes the same file `scripts/README.md`: fine in parallel, expect merge conflicts
 - Compared: 10 issues and 6 features in progress (9 name no files; skipped 0 from outside contributors)
 
 <!-- blast-radius: route=code profile=critical-review compared=16 -->
