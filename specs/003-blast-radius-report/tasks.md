@@ -277,3 +277,25 @@ after T002 is merged into the branch.
 
 Each Phase is one pull request with its own review; stop after any Phase and the merged ones still
 work.
+
+## Phase 5: Convergence
+
+**Goal**: close the gaps `speckit-converge` found after Phase 4 (#255). The plan-document fixes
+(the `gh api -X PATCH` write, the `route=none` wording, research R3) and the move of the `plan.md`
+section CI check to roadmap entry 019 were made in the SPEC pull request for #255; this Phase holds
+the code and rule changes.
+
+**Escalation**: `scripts/project_context.py` is a path of `protection-weakened`, and the
+route-name message is part of the `project-context.toml` contract, so the Phase pull request gets
+a `security-auditor` pass as well as the `code-reviewer` review.
+
+- [ ] T048 [US2] Write failing guard tests in `scripts/test_blast_radius_rules.py`: the `blast-radius-plan` skill (step 4) and the `AGENTS.md` typed-issue rule say to add `--in-reach <name>` when a failure's `paths` cover a file the work creates; show each guard failing with its phrase removed, per research R3 (partial)
+- [ ] T049 [US2] Add that sentence to `.agents/skills/blast-radius-plan/SKILL.md` step 4 and to the `AGENTS.md` typed-issue rule to pass T048 (governance check for contradictions; `agent_setup.py sync` and `check`) (depends on T048)
+- [ ] T050 [US1] Write a failing test in `scripts/test_blast_radius.py`: when `origin/main` does not exist, reading a feature's `tasks.md` or `plan.md` raises a read error (exit 2, never `No overlap.`) instead of treating the feature as naming no files; a missing file on an existing `origin/main` stays "absent", per FR-009 (partial)
+- [ ] T051 [US1] Tell the missing ref apart in `read_main_file` in `scripts/blast_radius.py` (for example `git rev-parse --verify origin/main` once) to pass T050 (depends on T050)
+- [ ] T052 [US1] Write a failing test in `scripts/test_blast_radius.py`: `collisions --item ID` without a draft prints `Nothing compared: ...` when no item other than ID names a file, as the draft path does, per US1/AC6 (partial)
+- [ ] T053 [US1] Exclude the `--item` item from the nothing-compared test in `scripts/blast_radius.py` to pass T052 (depends on T052)
+- [ ] T054 [US1] Write a failing test in `scripts/test_project_context.py`: a bad route name fails with `blast_radius.routes: route name "<name>" must be lowercase words joined by hyphens` (contracts/project-context.md), per FR-002 (partial)
+- [ ] T055 [US1] Name the bad route in the message in `scripts/project_context.py` to pass T054 (depends on T054)
+- [ ] T056 Update the `scripts/blast_radius.py` module docstring to describe all four subcommands, per research R1 (contradicts)
+- [ ] T057 Run every check of the Toolkit workflow's Repository tools job locally and the export neutrality check on the changed published files; record the results for the Phase pull request (depends on T049, T051, T053, T055, T056)

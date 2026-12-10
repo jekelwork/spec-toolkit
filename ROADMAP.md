@@ -820,7 +820,10 @@ progress; see [docs/roadmap-format.md](docs/roadmap-format.md) for the format.
   requires branches to be up to date; the status sync also moves typed issues. Phase 4 Spec Kit
   checks in CI: `plan.md` only after clarify is recorded (a Clarifications section or a `spike`
   label), each story's test task before its first implementation task in `tasks.md`, the mandatory
-  hooks in `.specify/extensions.yml` pinned, no `taskstoissues` skill; `scripts/work_status.py`
+  hooks in `.specify/extensions.yml` pinned, no `taskstoissues` skill; a pull request that changes a
+  feature's `plan.md` has a well-formed `## Blast radius` section ending in its provenance line
+  (structure only, offline, with `blast_radius.py`'s well-formed-section parser; not the collision
+  comparison); `scripts/work_status.py`
   for resuming after a context reset, and a helper that keeps the single "Open decisions" comment.
 - **Scope (out):** the review status tied to the reviewed commit and the shared gate command
   (013); coding-agent hooks as the only enforcement of a rule (principle VIII allows them only in
@@ -839,4 +842,6 @@ progress; see [docs/roadmap-format.md](docs/roadmap-format.md) for the format.
   needs no migration notes. Open questions for clarify: the exact word budget; whether the tasks
   ordering check can be reliable or stays a warning; how `start_work.py` takes the acknowledgement
   for blockers; whether `start_work.py` creates the branch in a new worktree or in the current
-  checkout.
+  checkout. Decided by the maintainer on 2026-12-10 (#255): the `plan.md` Blast radius section
+  check, found by 003's converge under principle VIII, belongs here; until it exists, 003's
+  mandatory `blast-radius.plan` hook instruction stays in force.

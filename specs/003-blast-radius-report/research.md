@@ -46,7 +46,12 @@ best user experience.
   a shared-contract change. Either one sets the profile to `critical-review`.
 - **Rationale**: Clarification Q4 leaves the judgement to the writing agent, but a path match is a
   cheap, deterministic floor: a missed irreversible failure is worse than an extra review. The agent
-  still adds failures that a path list cannot see.
+  still adds failures that a path list cannot see. A file the work creates is not tracked yet, so
+  `--files` cannot cite it and it never matches a failure's `paths`; for such a file the agent adds
+  `--in-reach <name>` when a failure's `paths` cover it (the `blast-radius-plan` skill and the
+  `AGENTS.md` typed-issue rule say so). A `--new` option that matched planned paths without citing
+  them was considered and rejected (#255): it would change the CLI and the block format for a case
+  the instruction covers.
 - **Alternatives considered**: the agent alone (nothing catches a forgotten failure); a classifier
   agent (rejected in clarification Q4).
 
@@ -171,7 +176,8 @@ best user experience.
   later `-->` line; in #226, a `<!--` between fence-looking lines in an HTML block hid the heading
   after it, and a blank line and a `<!-- -->` line made it visible. The new block is always visible,
   except under the limit above, and the text before it is kept as it is. The issue body is updated
-  with `gh issue edit --body-file`; `--apply` is needed to write, and without it the block is
+  with `gh api -X PATCH {api}/issues/NUMBER -F body=@<file>`, through the same repository and API
+  path as the reads, so a `GH_REPO` setting cannot send the write to another repository; `--apply` is needed to write, and without it the block is
   printed (the same dry-run convention as `bootstrap.py github`). Writing is read-modify-write: the
   body is read again just before writing, and when it changed nothing is written and the command
   exits 2, so an edit made in the meantime is not lost. A small window between that read and the
