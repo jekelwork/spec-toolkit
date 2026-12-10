@@ -1,7 +1,16 @@
 """Blast radius report: finds work in flight that touches the same files as a piece of work.
 
-The functions here are the collision core behind the `collisions` and `issue-block` commands. The
-`plan-section` and `recheck` commands will be added on top of them. Standard library only.
+The functions here are the collision core behind four commands:
+
+- `collisions`: the overlaps between the open issues and features in progress, or those of one item
+  or of a draft text not yet posted.
+- `issue-block`: the Blast radius block of a typed issue, printed or, with `--apply`, written to it.
+- `recheck`: the overlaps of one item as warnings, read from the working tree or the issue; it never
+  blocks.
+- `plan-section`: the Blast radius section of a feature's `plan.md`, printed or, with `--apply`,
+  written to it.
+
+Standard library only.
 """
 
 import argparse
@@ -17,6 +26,7 @@ import tempfile
 from typing import NamedTuple
 from urllib.parse import quote
 
+import display_text
 import path_globs
 import project_context
 import roadmap_issues
@@ -35,6 +45,11 @@ class ReadError(Exception):
 
 class WriteError(Exception):
     """Something could not be written to GitHub."""
+
+
+def error_text(message):
+    """An error message as one escaped line, safe to print (the values in it are not trusted)."""
+    return display_text.error_text(message, single_line=True)
 
 
 def run(*command, cwd=ROOT, errors="strict"):
@@ -302,6 +317,14 @@ def read_main_file(root, path):
     return result.stdout if result.returncode == 0 else None
 
 
+def require_main_ref(root):
+    """Stops when `origin/main` is not fetched: its files cannot be read, and a feature whose files
+    cannot be read must not look like one that names none."""
+    result = run("git", "rev-parse", "--verify", "--quiet", f"refs/remotes/{MAIN_REF}^{{commit}}", cwd=root)
+    if result.returncode != 0:
+        raise ReadError(f"could not read {MAIN_REF}: run git fetch origin")
+
+
 def feature_citations(api, root, feature, numbers, tracked):
     """Citations of a feature: `tasks.md` and `plan.md` on every linked branch and on main, united."""
     branches = []
@@ -338,6 +361,8 @@ def read_items(api, root=ROOT, tracked=None):
         else:
             typed.append(WorkItem(f"#{issue['number']}", "typed-issue",
                                   extract_citations(body, tracked), "issue body"))
+    if features:
+        require_main_ref(root)
     items = typed + [
         WorkItem(feature, "feature", feature_citations(api, root, feature, numbers, tracked),
                  f"{' and '.join(FEATURE_FILES)} on linked branches and {MAIN_REF}")
@@ -861,7 +886,10 @@ def collisions(args, root, api):
     items, counts = read_items(api or repository_api(), root, tracked)
     if draft:
         items = with_draft(items, draft)
-        counts = count_items([i for i in items if i.kind != "draft"], counts.skipped_untrusted)
+    # The item being checked is out of the counts, whether it is the draft or an open item.
+    own = [i for i in items if i.kind == "draft" or (not draft and i.id == item_id)]
+    if own:
+        counts = count_items([i for i in items if i not in own], counts.skipped_untrusted)
     print("\n".join(report_lines(items, counts, item_id) + [counts_line(counts)]))
 
 
@@ -946,10 +974,10 @@ def recheck(args, root, api):
     except UsageError:
         raise
     except ReadError as error:
-        print(f"Blast radius recheck could not run: {error}")
+        print(error_text(f"Blast radius recheck could not run: {error}"))
         return 2
     except Exception as error:  # nothing may fall through to main's message, which has no such line
-        print(f"Blast radius recheck could not run: something went wrong: {error}")
+        print(error_text(f"Blast radius recheck could not run: something went wrong: {error}"))
         return 2
     print("\n".join(lines))
     return 0
@@ -1186,13 +1214,13 @@ def main(argv=None, root=ROOT, api=None):
                 raise UsageError("--draft and --as must be used together")
             collisions(args, root, api)
     except UsageError as error:
-        print(f"Error: {error}", file=sys.stderr)
+        print(error_text(f"Error: {error}"), file=sys.stderr)
         return 1
     except (ReadError, WriteError) as error:
-        print(f"Error: {error}", file=sys.stderr)
+        print(error_text(f"Error: {error}"), file=sys.stderr)
         return 2
     except Exception as error:  # never show a traceback to the user
-        print(f"Error: something went wrong: {error}", file=sys.stderr)
+        print(error_text(f"Error: something went wrong: {error}"), file=sys.stderr)
         return 2
     return 0
 

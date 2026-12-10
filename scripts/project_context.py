@@ -197,6 +197,11 @@ def parse_context(text):
     return context
 
 
+def cut(text, limit=80):
+    """`text` cut to `limit` characters, for a name quoted in a message."""
+    return text if len(text) <= limit else text[:limit - 3] + "..."
+
+
 def validate_blast_radius(section):
     """Check the structure of the optional [blast_radius] section. It never reads agents.toml:
     `check_route_profiles` does that, for the callers that need it."""
@@ -204,14 +209,15 @@ def validate_blast_radius(section):
         raise ValueError("blast_radius must be a table")
     for key in section:
         if key not in BLAST_RADIUS_KEYS:
-            raise ValueError(f"blast_radius.{key} is not a known setting")
+            raise ValueError(f"blast_radius.{cut(key)} is not a known setting")
     routes = section.get("routes", {})
     if not isinstance(routes, dict):
         raise ValueError("blast_radius.routes must be a table")
     for route, profile in routes.items():
         if not NAME_PATTERN.fullmatch(route):
             raise ValueError(
-                "blast_radius.routes: route names must be lowercase words joined by hyphens"
+                f"blast_radius.routes: route name {display_text.quoted(route)} must be lowercase "
+                "words joined by hyphens"
             )
         if (not isinstance(profile, str) or not profile.strip()
                 or any(display_text.is_input_forbidden(char) for char in profile)):
@@ -402,7 +408,7 @@ def main():
             message = str(error)
             if not message.startswith("::error::"):
                 message = f"::error::Invalid project context TOML {args.config}: {message}"
-            print(message, file=sys.stderr)
+            print(display_text.error_text(message, single_line=True), file=sys.stderr)
             return 1
         for line in lines:
             print(line, file=sys.stderr)
@@ -413,18 +419,21 @@ def main():
         try:
             print(bootstrap_state(args.root))
         except (OSError, ValueError) as error:
-            print(f"Cannot determine the bootstrap state: {error}", file=sys.stderr)
+            print(display_text.error_text(f"Cannot determine the bootstrap state: {error}",
+                                          single_line=True), file=sys.stderr)
             return 1
         return 0
     if not args.config.exists():
-        print(missing_context_message(args.config), file=sys.stderr)
+        print(display_text.error_text(missing_context_message(args.config), single_line=True),
+              file=sys.stderr)
         return 1
     try:
         context = load_context(args.config)
         if args.repository_owner:
             validate_repository_owner(context, args.repository_owner)
     except (OSError, tomllib.TOMLDecodeError, ValueError) as error:
-        print(f"Invalid project context TOML {args.config}: {error}", file=sys.stderr)
+        print(display_text.error_text(f"Invalid project context TOML {args.config}: {error}",
+                                      single_line=True), file=sys.stderr)
         return 1
     if args.required_approvals:
         print(required_approvals(context))
@@ -432,10 +441,11 @@ def main():
     try:
         check_route_profiles(context, args.root)
     except AgentsFileError as error:
-        print(f"Error: {error}", file=sys.stderr)
+        print(display_text.error_text(f"Error: {error}", single_line=True), file=sys.stderr)
         return 1
     except ValueError as error:
-        print(f"Invalid project context TOML {args.config}: {error}", file=sys.stderr)
+        print(display_text.error_text(f"Invalid project context TOML {args.config}: {error}",
+                                      single_line=True), file=sys.stderr)
         return 1
     for line in unmatched_path_warnings(context, args.root):
         print(line, file=sys.stderr)

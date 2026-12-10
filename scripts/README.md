@@ -287,6 +287,7 @@ python3 scripts/blast_radius.py collisions [--item ID] [--draft FILE --as ID]
 ```
 
 - `--item ID`: only overlaps with that item (`123` or `#123` for an issue, `specs/<dir>` for a feature).
+  Like a draft, it is left out of the counts line.
 - `--draft FILE --as ID`: check a text you have not posted yet, such as a planned issue body, against
   the open work. It replaces the open item with the same ID and shows only the draft's own overlaps.
 
@@ -307,7 +308,8 @@ as no overlap.
 Exit codes: `0` report printed (with or without overlaps), `1` bad option, missing draft file or bad
 `[blast_radius]` section in `project-context.toml` or a missing or broken
 `agent-definitions/agents.toml` when routes are set, `2` the open items could not be read (is `gh`
-logged in?). On `2` the script never says `No overlap.`
+logged in?) or `origin/main` is not fetched (`could not read origin/main: run git fetch origin`).
+On `2` the script never says `No overlap.`
 
 ### issue-block
 
@@ -428,7 +430,7 @@ is none. Exactly one of the two options is required.
 Exit codes: `0` printed (with or without overlaps), `1` bad option, a feature folder that does
 not exist, a feature folder or its `tasks.md` or `plan.md` that lies outside the repository, an
 issue that is closed, missing, a pull request or a Phase issue (use `--feature` for that one),
-`2` the recheck could not run (is `gh` logged in?): it prints
+`2` the recheck could not run (is `gh` logged in? is `origin/main` fetched?): it prints
 `Blast radius recheck could not run: <cause>` on stdout, never `No overlap.`, and callers report it
 as a warning and carry on.
 
