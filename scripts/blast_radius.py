@@ -86,7 +86,10 @@ def tracked_files(root=ROOT):
     result = run("git", "ls-files", "-z", cwd=root, errors="replace")
     if result.returncode != 0:
         raise ReadError(f"git ls-files failed: {result.stderr.strip()}")
-    return [path for path in result.stdout.split("\0") if path]
+    # A path with an unsafe character is dropped: no citation may resolve to a path that would be
+    # printed, or written into an issue body or plan.md, as it is.
+    return [path for path in result.stdout.split("\0")
+            if path and not display_text.has_unsafe(path)]
 
 
 def resolve_path(token, tracked, basenames):
@@ -320,7 +323,8 @@ def read_main_file(root, path):
 def require_main_ref(root):
     """Stops when `origin/main` is not fetched: its files cannot be read, and a feature whose files
     cannot be read must not look like one that names none."""
-    result = run("git", "rev-parse", "--verify", "--quiet", f"refs/remotes/{MAIN_REF}^{{commit}}", cwd=root)
+    result = run("git", "rev-parse", "--verify", "--quiet", f"refs/remotes/{MAIN_REF}^{{commit}}",
+                 cwd=root)
     if result.returncode != 0:
         raise ReadError(f"could not read {MAIN_REF}: run git fetch origin")
 
@@ -852,7 +856,7 @@ def normalize_id(value):
         return f"#{number.group(1)}"
     if value.startswith("specs/") and len(value.rstrip("/")) > len("specs/"):
         return value.rstrip("/")
-    raise UsageError(f"{value!r} is not an issue number or a feature directory such as specs/001-name")
+    raise UsageError(f"{display_text.quoted(value)} is not an issue number or a feature directory such as specs/001-name")
 
 
 def repository_api():
@@ -948,11 +952,11 @@ def recheck(args, root, api):
     if args.feature:
         item_id = normalize_id(args.feature)
         if item_id.startswith("#"):
-            raise UsageError(f"{args.feature!r} is not a feature directory such as specs/001-name")
+            raise UsageError(f"{display_text.quoted(args.feature)} is not a feature directory such as specs/001-name")
     else:
         item_id = normalize_id(args.issue)
         if not item_id.startswith("#"):
-            raise UsageError(f"{args.issue!r} is not an issue number")
+            raise UsageError(f"{display_text.quoted(args.issue)} is not an issue number")
     # No load_blast_config: a never-blocking warning must not exit 1 on a broken [blast_radius]
     # section, and recheck uses nothing from it.
     folder = feature_folder(item_id, root) if args.feature else None  # before any gh call
@@ -994,7 +998,7 @@ def parse_files(entries, tracked):
         token = TOKEN.fullmatch(entry)
         found = extract_citations(entry, tracked) if token else []
         if len(found) != 1:
-            raise UsageError(f"--files {entry!r}: not exactly one tracked file "
+            raise UsageError(f"--files {display_text.quoted(entry)}: not exactly one tracked file "
                              "(write PATH, PATH:N or PATH:N-M)")
         if found[0].start is None and token.group(1) is not None:
             print(f"Note: {entry} is wider than {WHOLE_FILE_RANGE} lines, so it is cited as the "
@@ -1062,7 +1066,7 @@ def left_in_place_note(noun, where, reason, outcome):
 def issue_block(args, root, api):
     item_id = normalize_id(args.number)
     if not item_id.startswith("#"):
-        raise UsageError(f"{args.number!r} is not an issue number")
+        raise UsageError(f"{display_text.quoted(args.number)} is not an issue number")
     config = load_blast_config(root)
     tracked = tracked_files(root)
     files = parse_files(args.files, tracked)

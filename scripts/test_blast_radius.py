@@ -176,6 +176,15 @@ class CitationTest(unittest.TestCase):
             tracked = blast_radius.tracked_files(root)
         self.assertEqual(sorted(tracked), ["donn\u00e9es/x.sql", "scripts/a.py"])
 
+    def test_a_tracked_path_with_an_unsafe_character_is_dropped(self):
+        with patch.dict(os.environ, {"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}):
+            root, directory = make_repo({"scripts/a.py": "", "scripts/b\x1b[31m.py": "",
+                                         "scripts/c\u202e.py": "", "bad\nname.py": ""})
+            self.addCleanup(directory.cleanup)
+            tracked = blast_radius.tracked_files(root)
+        self.assertEqual(tracked, ["scripts/a.py"])
+        self.assertEqual(blast_radius.extract_citations("b\x1b[31m.py", tracked), [])
+
     def test_a_tracked_path_that_is_not_utf8_does_not_crash_the_listing(self):
         with patch.dict(os.environ, {"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}):
             root, directory = make_repo({"scripts/a.py": ""})
@@ -1128,12 +1137,18 @@ class ErrorOutputTest(unittest.TestCase):
         code, out, err = self.run_main({"project-context.toml": CONTEXT, "a.py": ""},
                                        "--item", "x\x1b[31m\ny")
         self.assertEqual((code, out), (1, ""))
-        self.assertEqual(err.count("\n"), 1)
-        self.assertNotIn("\x1b", err)
+        self.assertEqual(err, "Error: 'x\\x1b[31m\\ny' is not an issue number or a feature "
+                              "directory such as specs/001-name\n")
 
     def test_a_read_error_from_gh_is_escaped_on_one_line_for_every_command(self):
         failing = SimpleNamespace(returncode=1, stdout="", stderr="bad\nthing \x1b[31m")
         with patch.object(blast_radius, "gh", return_value=failing):
+            files = {"project-context.toml": CONTEXT, "a.py": "", "specs/001-x/plan.md": "# Plan\n"}
+            for command, target in (("issue-block", "1"), ("plan-section", "specs/001-x")):
+                code, out, err = self.run_main(files, target, "--files", "a.py", command=command)
+                self.assertEqual((code, out), (2, ""), command)
+                self.assertEqual(err, "Error: could not read the repository name: "
+                                      "bad\\nthing \\x1b[31m\n", command)
             code, out, err = self.run_main({"project-context.toml": CONTEXT, "a.py": ""})
             self.assertEqual((code, out), (2, ""))
             self.assertEqual(err, "Error: could not read the repository name: bad\\nthing \\x1b[31m\n")

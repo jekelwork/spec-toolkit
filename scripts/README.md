@@ -374,7 +374,7 @@ Exit codes: `0` block printed (and written with `--apply`), `1` bad option, a fi
 tracked file, a bad `[blast_radius]` section, a missing or broken `agent-definitions/agents.toml`
 (when routes are set), an issue that is closed or missing (or a pull request number), or `--apply`
 on an issue opened by someone outside the project, `2` the issue or the open items could not be
-read, the body changed after it was read, or the body could not be written.
+read (or `origin/main` is not fetched), the body changed after it was read, or the body could not be written.
 
 ### plan-section
 
@@ -408,7 +408,7 @@ unchanged and exits `2` with `Could not write the Blast radius section to FEATUR
 Exit codes: `0` section printed (and written with `--apply`), `1` bad option, a missing
 `FEATURE_DIR/plan.md`, a file that is not one tracked file, a bad `[blast_radius]` section or a
 missing or broken `agent-definitions/agents.toml` (when routes are set), `2` the open items could
-not be read, or `plan.md` could not be read (for example, it is not UTF-8) or written.
+not be read (or `origin/main` is not fetched), or `plan.md` could not be read (for example, it is not UTF-8) or written.
 
 ### recheck
 

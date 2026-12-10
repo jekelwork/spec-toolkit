@@ -252,7 +252,7 @@ as the `code-reviewer` review.
 - [x] T054 [US1] Write failing tests in `scripts/test_project_context.py`: a bad route name fails with `blast_radius.routes: route name '<name>' must be lowercase words joined by hyphens` (contracts/project-context.md); a name with a line feed, an ESC character or more than 80 characters is printed escaped, on one line and cut, by `project_context.py` and `blast_radius.py`, and so is an unknown key in `[blast_radius]`, per FR-002 (partial)
 - [x] T055 [US1] Name the route with `display_text.quoted` in `scripts/project_context.py` and print every error message of `project_context.py` and `blast_radius.py` with `display_text.error_text(error, single_line=True)` to pass T054 (depends on T054)
 - [x] T056 Update the `scripts/blast_radius.py` module docstring to describe all four subcommands, per research R1 (contradicts)
-- [ ] T057 Run every check of the Toolkit workflow's Repository tools job locally and the export neutrality check on the changed published files; record the results for the Phase pull request (depends on T049, T051, T053, T055, T056)
+- [x] T057 Run every check of the Toolkit workflow's Repository tools job locally and the export neutrality check on the changed published files; record the results for the Phase pull request (depends on T049, T051, T053, T055, T056)
 
 ---
 

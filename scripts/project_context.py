@@ -197,11 +197,6 @@ def parse_context(text):
     return context
 
 
-def cut(text, limit=80):
-    """`text` cut to `limit` characters, for a name quoted in a message."""
-    return text if len(text) <= limit else text[:limit - 3] + "..."
-
-
 def validate_blast_radius(section):
     """Check the structure of the optional [blast_radius] section. It never reads agents.toml:
     `check_route_profiles` does that, for the callers that need it."""
@@ -209,7 +204,7 @@ def validate_blast_radius(section):
         raise ValueError("blast_radius must be a table")
     for key in section:
         if key not in BLAST_RADIUS_KEYS:
-            raise ValueError(f"blast_radius.{cut(key)} is not a known setting")
+            raise ValueError(f"blast_radius.{display_text.cut(key)} is not a known setting")
     routes = section.get("routes", {})
     if not isinstance(routes, dict):
         raise ValueError("blast_radius.routes must be a table")
@@ -237,7 +232,7 @@ def validate_blast_radius(section):
             raise ValueError(f"{where} must be a table")
         for key in failure:
             if key not in FAILURE_KEYS:
-                raise ValueError(f"{where}.{key} is not a known field")
+                raise ValueError(f"{where}.{display_text.cut(key)} is not a known field")
         for key in FAILURE_KEYS:
             if key not in failure:
                 raise ValueError(f"{where}.{key} is missing")
@@ -271,7 +266,7 @@ def validate_blast_radius(section):
             try:
                 path_globs.compile_pattern(path)
             except path_globs.GlobError as error:
-                raise ValueError(f"{where}.paths: invalid pattern {path!r}: {error}") from None
+                raise ValueError(f"{where}.paths: invalid pattern {display_text.quoted(path)}: {error}") from None
 
 
 def is_relative_pattern(path):
