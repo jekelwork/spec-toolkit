@@ -40,6 +40,12 @@ def git(root, *args):
                     "-c", "commit.gpgsign=false", *args], check=True, capture_output=True)
 
 
+def set_origin_main(root):
+    """Commit the repository and point `refs/remotes/origin/main` at it, as `git fetch` would."""
+    git(root, "commit", "-q", "-m", "init")
+    git(root, "update-ref", "refs/remotes/origin/main", "HEAD")
+
+
 def gh_json(fake, *args):
     return json.loads(fake(*args, check=False).stdout)
 
@@ -169,6 +175,15 @@ class CitationTest(unittest.TestCase):
             self.addCleanup(directory.cleanup)
             tracked = blast_radius.tracked_files(root)
         self.assertEqual(sorted(tracked), ["donn\u00e9es/x.sql", "scripts/a.py"])
+
+    def test_a_tracked_path_with_an_unsafe_character_is_dropped(self):
+        with patch.dict(os.environ, {"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}):
+            root, directory = make_repo({"scripts/a.py": "", "scripts/b\x1b[31m.py": "",
+                                         "scripts/c\u202e.py": "", "bad\nname.py": ""})
+            self.addCleanup(directory.cleanup)
+            tracked = blast_radius.tracked_files(root)
+        self.assertEqual(tracked, ["scripts/a.py"])
+        self.assertEqual(blast_radius.extract_citations("b\x1b[31m.py", tracked), [])
 
     def test_a_tracked_path_that_is_not_utf8_does_not_crash_the_listing(self):
         with patch.dict(os.environ, {"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}):
@@ -570,6 +585,39 @@ class ReadItemsTest(unittest.TestCase):
         listings = [c for c in spy.call_args_list if "ls-files" in c.args]
         self.assertEqual(len(listings), 1)
 
+    def test_a_missing_origin_main_is_a_read_error_not_a_feature_naming_no_files(self):
+        git(self.root, "update-ref", "-d", "refs/remotes/origin/main")
+        self.fake.add_issue(10, phase_body(), title="Phase 1: x")
+        with self.assertRaises(blast_radius.ReadError) as raised:
+            blast_radius.read_items(API, self.root)
+        self.assertEqual(str(raised.exception), "could not read origin/main: run git fetch origin")
+
+    def test_the_command_exits_2_with_the_message_and_never_says_no_overlap(self):
+        git(self.root, "update-ref", "-d", "refs/remotes/origin/main")
+        self.fake.add_issue(10, phase_body(), title="Phase 1: x")
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = blast_radius.main(["collisions"], root=self.root)
+        self.assertEqual((code, out.getvalue()), (2, ""))
+        self.assertEqual(err.getvalue(), "Error: could not read origin/main: run git fetch origin\n")
+
+    def test_recheck_names_the_missing_ref_with_its_own_prefix(self):
+        git(self.root, "update-ref", "-d", "refs/remotes/origin/main")
+        self.fake.add_issue(10, phase_body(), title="Phase 1: x")
+        self.fake.add_issue(1, "`scripts/a.py`", title="FIX: x")
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            code = blast_radius.main(["recheck", "--issue", "1"], root=self.root)
+        self.assertEqual(code, 2)
+        self.assertEqual(out.getvalue(),
+                         "Blast radius recheck could not run: could not read origin/main: "
+                         "run git fetch origin\n")
+
+    def test_a_missing_file_on_an_existing_origin_main_stays_absent(self):
+        self.fake.add_issue(10, phase_body(feature="specs/901-other"), title="Phase 1: o")
+        items, _ = blast_radius.read_items(API, self.root)
+        self.assertEqual(items[0].citations, [])
+
 
 CONTEXT = """\
 [project]
@@ -596,6 +644,7 @@ class CollisionsTest(unittest.TestCase):
             "agent-definitions/agents.toml": AGENTS,
         })
         self.addCleanup(directory.cleanup)
+        set_origin_main(self.root)
         self.fake = FakeGitHub()
         patcher = patch.object(blast_radius, "gh", self.fake)
         patcher.start()
@@ -808,6 +857,20 @@ class CollisionsTest(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertEqual(out.splitlines()[0], "Nothing compared: #1 names no file in this repository.")
         self.assertNotIn("No overlap", out)
+
+    def test_the_item_without_a_draft_is_left_out_of_the_counts_and_the_nothing_compared_test(self):
+        self.issue(1, "`scripts/a.py`")
+        code, out, _ = self.collisions("--item", "1")
+        self.assertEqual(code, 0)
+        self.assertEqual(out.splitlines(), [blast_radius.NOTHING_COMPARED, COUNTS.format(0, 0, 0, 0)])
+
+    def test_the_item_without_a_draft_is_left_out_of_the_counts_of_the_others(self):
+        self.issue(1, "`scripts/a.py`")
+        self.issue(2, "`docs/d.md`")
+        self.issue(3, "no files")
+        code, out, _ = self.collisions("--item", "1")
+        self.assertEqual(code, 0)
+        self.assertEqual(out.splitlines(), ["No overlap.", COUNTS.format(2, 0, 1, 0)])
 
     def test_an_item_that_is_not_open_is_said_so(self):
         self.issue(1, "`scripts/a.py`")
@@ -1033,6 +1096,66 @@ name = "data-loss"
 outcome = "records are lost"
 paths = ["migrations/**"]
 """
+
+
+class ErrorOutputTest(unittest.TestCase):
+    """Every error is printed escaped, on one line (FR-002)."""
+
+    def run_main(self, files, *args, command="collisions"):
+        root, directory = make_repo(files)
+        self.addCleanup(directory.cleanup)
+        set_origin_main(root)
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = blast_radius.main([command, *args], root=root)
+        return code, out.getvalue(), err.getvalue()
+
+    def test_a_bad_route_name_is_printed_escaped_on_one_line_and_cut(self):
+        for name, shown in (
+            ("a\\nb", "'a\\nb'"),
+            ("a\\u001bb", "'a\\x1bb'"),
+            ("A" * 100, "'" + "A" * 76 + "..."),
+        ):
+            with self.subTest(name=name):
+                table = f'\n[blast_radius.routes]\n"{name}" = "default"\n'
+                code, out, err = self.run_main({"project-context.toml": CONTEXT + table,
+                                                "agent-definitions/agents.toml": AGENTS})
+                self.assertEqual((code, out), (1, ""))
+                self.assertEqual(err, "Error: project-context.toml: blast_radius.routes: route name "
+                                      f"{shown} must be lowercase words joined by hyphens\n")
+
+    def test_an_unknown_key_is_printed_escaped_on_one_line_and_cut(self):
+        for key, shown in (("a\\nb", "a\\nb"), ("a\\u001bb", "a\\x1bb"), ("k" * 100, "k" * 77 + "...")):
+            with self.subTest(key=key):
+                code, out, err = self.run_main(
+                    {"project-context.toml": CONTEXT + f'\n[blast_radius]\n"{key}" = 1\n'})
+                self.assertEqual((code, out), (1, ""))
+                self.assertEqual(err, f"Error: project-context.toml: blast_radius.{shown} "
+                                      "is not a known setting\n")
+
+    def test_a_value_from_the_command_line_is_escaped(self):
+        code, out, err = self.run_main({"project-context.toml": CONTEXT, "a.py": ""},
+                                       "--item", "x\x1b[31m\ny")
+        self.assertEqual((code, out), (1, ""))
+        self.assertEqual(err, "Error: 'x\\x1b[31m\\ny' is not an issue number or a feature "
+                              "directory such as specs/001-name\n")
+
+    def test_a_read_error_from_gh_is_escaped_on_one_line_for_every_command(self):
+        failing = SimpleNamespace(returncode=1, stdout="", stderr="bad\nthing \x1b[31m")
+        with patch.object(blast_radius, "gh", return_value=failing):
+            files = {"project-context.toml": CONTEXT, "a.py": "", "specs/001-x/plan.md": "# Plan\n"}
+            for command, target in (("issue-block", "1"), ("plan-section", "specs/001-x")):
+                code, out, err = self.run_main(files, target, "--files", "a.py", command=command)
+                self.assertEqual((code, out), (2, ""), command)
+                self.assertEqual(err, "Error: could not read the repository name: "
+                                      "bad\\nthing \\x1b[31m\n", command)
+            code, out, err = self.run_main({"project-context.toml": CONTEXT, "a.py": ""})
+            self.assertEqual((code, out), (2, ""))
+            self.assertEqual(err, "Error: could not read the repository name: bad\\nthing \\x1b[31m\n")
+            code, out, err = self.run_main({"a.py": ""}, "--issue", "1", command="recheck")
+            self.assertEqual((code, err), (2, ""))
+            self.assertEqual(out, "Blast radius recheck could not run: could not read the "
+                                  "repository name: bad\\nthing \\x1b[31m\n")
 
 
 class LoadBlastConfigTest(unittest.TestCase):
@@ -1798,6 +1921,7 @@ class IssueBlockTest(unittest.TestCase):
             "agent-definitions/agents.toml": AGENTS,
         })
         self.addCleanup(directory.cleanup)
+        set_origin_main(self.root)
         self.fake = FakeGitHub()
         patcher = patch.object(blast_radius, "gh", self.fake)
         patcher.start()
@@ -2385,6 +2509,7 @@ class PlanSectionTest(unittest.TestCase):
             f"{FEATURE}/plan.md": self.PLAN,
         })
         self.addCleanup(directory.cleanup)
+        set_origin_main(self.root)
         self.fake = FakeGitHub()
         patcher = patch.object(blast_radius, "gh", self.fake)
         patcher.start()
@@ -2577,6 +2702,7 @@ class RecheckTest(unittest.TestCase):
             f"{FEATURE}/plan.md": "Plan\n",
         })
         self.addCleanup(directory.cleanup)
+        set_origin_main(self.root)
         self.fake = FakeGitHub()
         patcher = patch.object(blast_radius, "gh", self.fake)
         patcher.start()

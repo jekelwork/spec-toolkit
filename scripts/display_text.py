@@ -55,11 +55,15 @@ def printable_lines(text):
     return "\n".join(printable(line) for line in text.split("\n"))
 
 
+def cut(text, limit=80):
+    """`text` cut to `limit` characters, for a value shown in a message."""
+    return text if len(text) <= limit else text[:limit - 3] + "..."
+
+
 def quoted(value, limit=80):
     """`value` as it is in a message, in single quotes when it is a string, cut to `limit`
     characters. Not escaped: the message is escaped where it is printed."""
-    text = f"'{value}'" if isinstance(value, str) else str(value)
-    return text[:limit - 3] + "..." if len(text) > limit else text
+    return cut(f"'{value}'" if isinstance(value, str) else str(value), limit)
 
 
 # Stands for a line feed inside a value quoted in a message (`inline`): the value must not start

@@ -19,6 +19,7 @@ import json
 import re
 import sys
 
+import display_text
 import project_board
 import project_context
 import pr_conventions
@@ -370,7 +371,8 @@ def parse_arguments():
         try:
             board = project_context.load_context(project_context.DEFAULT_CONFIG)["github_project"]
         except (OSError, ValueError) as error:
-            parser.error(f"Invalid project context TOML {project_context.DEFAULT_CONFIG}: {error}")
+            parser.error(f"Invalid project context TOML {project_context.DEFAULT_CONFIG}: "
+                         f"{display_text.error_text(error, single_line=True)}")
         if args.project_owner is None:
             args.project_owner = board["owner"]
         if args.project_number is None:
