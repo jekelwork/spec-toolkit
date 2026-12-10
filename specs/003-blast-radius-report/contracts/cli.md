@@ -38,7 +38,8 @@ python3 scripts/blast_radius.py issue-block NUMBER [--route ROUTE] --files PATH[
   and names it, so the block never lists a file the report would ignore. The same holds for
   `plan-section`.
 - Prints the block; with `--apply`, writes it into the issue body (replacing an existing block) with
-  `gh issue edit NUMBER --body-file`.
+  `gh api -X PATCH {api}/issues/NUMBER -F body=@<file>`, through the same repository and API path as
+  the reads (research R8).
 - An existing block that is not well formed (research R8, report-format.md "Line openings") is not
   replaced: the new block is added at the end and stderr says `The existing Blast radius block in
   #NUMBER has lines the command did not write, so it was left in place and a new block was added.`
