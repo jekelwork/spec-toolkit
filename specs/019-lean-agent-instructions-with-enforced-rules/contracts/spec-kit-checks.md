@@ -26,6 +26,14 @@ Reads `<status>\t<path>` lines on stdin. Fails when a pull request adds `specs/<
 and that feature's `spec.md` (at the pull request head) has no `## Clarifications` section. The
 message names `clarify_record.py`.
 
+## check_spec_pr_phases.py blast-radius-section (Spec PR phases workflow)
+
+Reads `<status>\t<path>` lines on stdin. For each added `specs/<feature>/plan.md`, and each
+modified one whose base version already has the section, fails when the file at the pull request
+head has no `## Blast radius` section ending in its provenance line, or the section is not well
+formed by `blast_radius.py`'s parser. Older plans without the section are not checked. Offline, no
+token; the message names the `blast-radius-plan` skill.
+
 ## check_tasks_order.py (Toolkit workflow)
 
 ```bash

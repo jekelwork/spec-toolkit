@@ -817,9 +817,11 @@ progress; see [docs/roadmap-format.md](docs/roadmap-format.md) for the format.
   branches to be up to date. Phase 4 Spec Kit checks in CI: `plan.md` only after clarify is recorded
   (a Clarifications section, written by `scripts/clarify_record.py`, which records a skipped clarify
   with `--spike`), each story's test task before its first implementation task in `tasks.md`, the
-  mandatory hooks in `.specify/extensions.yml` pinned, no `taskstoissues` skill;
-  `scripts/work_status.py` for resuming after a context reset, and a helper that keeps the single
-  "Open decisions" comment.
+  mandatory hooks in `.specify/extensions.yml` pinned, no `taskstoissues` skill; a pull request that
+  changes a feature's `plan.md` has a well-formed `## Blast radius` section ending in its provenance
+  line (structure only, offline, with `blast_radius.py`'s well-formed-section parser; not the
+  collision comparison); `scripts/work_status.py` for resuming after a context reset, and a helper
+  that keeps the single "Open decisions" comment.
 - **Scope (out):** the review status tied to the reviewed commit and the shared gate command
   (013); coding-agent hooks as the only enforcement of a rule (principle VIII allows them only in
   addition); auto-merge (018); platforms other than GitHub.
@@ -835,3 +837,6 @@ progress; see [docs/roadmap-format.md](docs/roadmap-format.md) for the format.
   files as 003 and 005 (`AGENTS.md`, `docs/bootstrap.md`), so expect merge conflicts while those are
   open. No external adopters yet, so moving rules out of `AGENTS.md` needs no migration notes. Open
   questions resolved in the spec's clarifications (2026-12-10); typed issues stay off the board.
+  Decided by the maintainer on 2026-12-10 (#255): the `plan.md` Blast radius section check, found by
+  003's converge under principle VIII, belongs here; until it exists, 003's mandatory
+  `blast-radius.plan` hook instruction stays in force.

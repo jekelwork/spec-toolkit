@@ -6,15 +6,15 @@
 
 ## Summary
 
-Cut `AGENTS.md` to an adopter-owned "Project rules" section plus at most 800 words of toolkit
-rules that need judgment (from the `## Toolkit rules` heading on), and replace every rule a check
-can enforce with that check (constitution principle VIII). Phase 1 moves procedures into two new
-skills (`start-work`, `open-pull-request`), moves bootstrap-only text into `bootstrap-guide`,
-deletes prose for rules that are already checked, and adds a rule map with a reference test, a
-word-budget test, a pull request "Rule change" line check, a required YAML and JSON format check,
-and the principle in bootstrap's constitution list. Phase 2 adds `start_work.py`; Phase 3
-`pr_ready.py` with a shared repository-checks script and the up-to-date ruleset rule; Phase 4 the
-Spec Kit checks (clarify or spike recorded, test-task order, pinned mandatory hooks, no
+Cut `AGENTS.md` to an adopter-owned "Project rules" section plus at most 800 words of toolkit rules
+that need judgment (from the `## Toolkit rules` heading on), and replace every rule a check can
+enforce with that check (constitution principle VIII). Phase 1 moves procedures into two new skills
+(`start-work`, `open-pull-request`), moves bootstrap-only text into `bootstrap-guide`, deletes prose
+for rules that are already checked, and adds a rule map with a reference test, a word-budget test, a
+pull request "Rule change" line check, a required YAML and JSON format check, and the principle in
+bootstrap's constitution list. Phase 2 adds `start_work.py`; Phase 3 `pr_ready.py` with a shared
+repository-checks script and the up-to-date ruleset rule; Phase 4 the Spec Kit checks (clarify or
+spike recorded, the plan's Blast radius section, test-task order, pinned mandatory hooks, no
 task-to-issue skill), `work_status.py` and `open_decisions.py`. Every Phase deletes the prose its
 checks replace and updates the rule map.
 
@@ -108,7 +108,7 @@ docs/review-and-approvals.md            # P1: Rule change line next to Merge dan
 lefthook.yml                            # P1: Prettier glob adds JSON
 .github/workflows/toolkit.yml           # P1: format job; P3: calls repository_checks.py
 .github/workflows/pr-conventions.yml    # P1: Rule change check
-.github/workflows/spec-pr-phases.yml    # P4: clarify-recorded and tasks-order checks
+.github/workflows/spec-pr-phases.yml    # P4: clarify, Blast radius, tasks-order checks
 scripts/
 ├── pr_conventions.py                   # P1: check-rule-change subcommand
 ├── bootstrap_github.py                 # P1: new required check; P3: up-to-date rule
@@ -120,7 +120,7 @@ scripts/
 ├── start_work.py                       # P2 (new)
 ├── repository_checks.py                # P3 (new): the Repository tools command list
 ├── pr_ready.py                         # P3 (new)
-├── check_spec_pr_phases.py             # P4: clarify-recorded subcommand
+├── check_spec_pr_phases.py             # P4: clarify-recorded, blast-radius-section
 ├── check_tasks_order.py                # P4 (new)
 ├── clarify_record.py                   # P4 (new)
 ├── spec_kit_hooks.py                   # P4 (new): one reader for extensions.yml hooks

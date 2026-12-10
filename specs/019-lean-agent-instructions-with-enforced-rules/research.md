@@ -163,6 +163,21 @@ questions. These are the design decisions behind the plan, revised after the cri
   with `taskstoissues` in its name is installed (`.agents/skills/`, `.specify/extensions/`, the
   `installed:` list). Adopters may add hooks.
 
+## R11a. The plan.md Blast radius section check
+
+- **Decision**: a new subcommand `check_spec_pr_phases.py blast-radius-section` in the Spec PR
+  phases workflow reads each `plan.md` the pull request adds, and each modified one whose base
+  version already has the section, at the pull request head. It fails when the section is missing,
+  or when `blast_radius.classify_block` (with the plan section's line openings) reports it as not
+  well formed. Older plans without the section (001, 004, 005, 007, 010, 011) are not checked, so a
+  typo fix there needs no GitHub access. It imports the parser, so the writer and the check cannot
+  disagree, and it needs no token or network.
+- **Rationale**: decided on #255 under principle VIII; the hook instruction alone left a hand-edited
+  or missing section unnoticed. Structure only, because the collision comparison needs GitHub and
+  changes over time.
+- **Alternatives considered**: rerunning `plan-section` in CI and comparing (rejected: needs a
+  token and the open items change between runs).
+
 ## R12. work_status.py and open_decisions.py
 
 - **Decision**: `work_status.py` is read-only and prints: branch and its issue, the open pull

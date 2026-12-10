@@ -42,7 +42,8 @@ paths = ["scripts/export_toolkit.py", "scripts/toolkit-export.toml", "project-co
 ## Validation messages
 
 - `blast_radius.routes.<route>: profile "<name>" is not defined in agent-definitions/agents.toml`
-- `blast_radius.routes: route names must be lowercase words joined by hyphens`
+- `blast_radius.routes: route name '<name>' must be lowercase words joined by hyphens` (the name
+  cut to 80 characters; like every message, it is printed escaped and on one line)
 - `blast_radius.irreversible_failures[<i>].<field> ...` naming the entry and field, including:
   - `blast_radius.irreversible_failures[<i>].paths: "<pattern>" must not have an empty or "." segment, a trailing "/", a backslash, or leading or trailing whitespace`
     (a `./` that names the root in a citation is not used in `paths`: write `README.md`, not

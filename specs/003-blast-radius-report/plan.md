@@ -21,15 +21,15 @@ Decisions and alternatives are in [research.md](research.md).
 
 **Language/Version**: Python 3.11+, standard library only (constitution, Technology Baseline)
 
-**Primary Dependencies**: `gh` CLI (issue list, issue edit, GraphQL `linkedBranches`, contents
-API) and `git` (`ls-files`, `show`); existing helpers `roadmap_issues` (Phase markers, trusted
-authors) and `project_context`
+**Primary Dependencies**: `gh` CLI (issue list, the issue-body write with `gh api -X PATCH`,
+GraphQL `linkedBranches`, contents API) and `git` (`ls-files`, `show`); existing helpers
+`roadmap_issues` (Phase markers, trusted authors) and `project_context`
 
 **Storage**: None; configuration in `project-context.toml`, output in issue bodies and `plan.md`
 
-**Testing**: `unittest`, with `scripts/fake_github.py` (extended for open-issue listing,
-`issue edit --body-file`, `linkedBranches` and the contents API) for GitHub calls and temporary Git
-repositories for `git ls-files`; no network in tests (FR-021)
+**Testing**: `unittest`, with `scripts/fake_github.py` (extended for open-issue listing, the
+`gh api -X PATCH` issue-body write, `linkedBranches` and the contents API) for GitHub calls and
+temporary Git repositories for `git ls-files`; no network in tests (FR-021)
 
 **Target Platform**: Maintainer and agent machines (macOS, Linux) and the Toolkit workflow's
 Repository tools job
@@ -113,6 +113,10 @@ in `.specify/extensions.yml`.
 3. `issue-block` and the `AGENTS.md` rules (FR-011–FR-016).
 4. `recheck`, the `roadmap-dependency-check` step and the typed-issue rule (FR-018–FR-019).
 5. `plan-section`, the skill and the `after_plan` hook (FR-017), then documentation (FR-020).
+6. Convergence (#255): the fixes converge found after step 5. The CI check that a pull request
+   changing a feature's `plan.md` has a well-formed Blast radius section belongs to roadmap entry
+   019 (Constitution VIII); until it exists, the mandatory `blast-radius.plan` hook instruction
+   stays in force.
 
 ## Blast radius
 
@@ -139,6 +143,19 @@ approval count on a real repository.
   contributors), by hand before the script exists
 
 <!-- blast-radius: route=code profile=critical-review compared=14 -->
+
+## Blast radius
+
+Irreversible failure in reach: protection-weakened — a real repository's rulesets, required checks, approvals or board are weakened without notice, so changes merge unreviewed.
+
+Irreversible failure in reach: leak-to-template — a published file names this repository, its maintainers or its issues, or carries a secret, and every new project copies it.
+- Escalated: shared contract changes; needs a `critical-review` review of this plan before the branch starts.
+- Files: `scripts/blast_radius.py`, `scripts/project_context.py`, `scripts/test_blast_radius.py`, `scripts/test_project_context.py`, `scripts/test_blast_radius_rules.py`, `.agents/skills/blast-radius-plan/SKILL.md`, `./AGENTS.md`, `specs/003-blast-radius-report/contracts/cli.md`, `scripts/README.md`
+- Route: code · profile: critical-review
+- Overlaps: #45 changes the same file `./AGENTS.md`: fine in parallel, expect merge conflicts; #221 changes the same file `scripts/README.md`: fine in parallel, expect merge conflicts; specs/005-github-app-as-the-preferred-board-credential changes the same file `scripts/README.md`: fine in parallel, expect merge conflicts
+- Compared: 10 issues and 6 features in progress (9 name no files; skipped 0 from outside contributors)
+
+<!-- blast-radius: route=code profile=critical-review compared=16 -->
 
 ## Complexity Tracking
 

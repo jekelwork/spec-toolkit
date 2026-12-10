@@ -23,6 +23,7 @@
 - Q: How is a spike, which skips clarify, recorded for the "clarify ran before plan" check? → A: By the same script: `clarify_record.py --spike` writes `- Skipped (spike, per user, <date>)` under `## Clarifications`, so the check only needs the section and no label exists. (Delegated decision.)
 - Q: Where does the adopter's part of `AGENTS.md` end, and is the format check required for merge? → A: Everything between the title and the `## Toolkit rules` heading is the adopter's "Project rules"; the toolkit part starts at that heading. The format CI job ("YAML and JSON format") is a required check. (Delegated decision.)
 - Q: Which files need the pull request's Rule change line? → A: `AGENTS.md`, agent definitions, any skill Spec Kit did not generate (vendored skills included), `docs/rule-map.md`, and any file the rule map names as a rule's location. (Delegated decision.)
+- Q: Does this entry also check the `## Blast radius` section of `plan.md`? → A: Yes (maintainer decision on #255): CI fails a pull request that adds a feature's `plan.md`, or changes one that already has the section, when its `## Blast radius` section is missing or not well formed (structure only, offline, with `blast_radius.py`'s parser; not the collision comparison). Until then the `blast-radius.plan` hook instruction stays in force.
 
 ## User Scenarios & Testing *(mandatory)*
 
@@ -161,9 +162,9 @@ they come last; each check still removes prose.
 
 **Independent Test**: in a fixture repository, add a `plan.md` without recorded clarify, a
 `tasks.md` with an implementation task before its test task, an `extensions.yml` with a mandatory
-hook removed, and a `taskstoissues` skill; each makes CI fail with its own message. Run the resume
-command on a branch with an open pull request and an "Open decisions" comment and compare its
-output with the known state.
+hook removed, a `taskstoissues` skill, and a `plan.md` without its Blast radius section; each makes
+CI fail with its own message. Run the resume command on a branch with an open pull request and an
+"Open decisions" comment and compare its output with the known state.
 
 **Acceptance Scenarios**:
 
@@ -301,6 +302,10 @@ FR-021 (typed issues on the board) was removed by clarification.
   disabled or made optional.
 - **FR-025**: `agent_setup.py check` MUST fail when a skill that turns tasks into issues is
   installed.
+- **FR-025a**: CI MUST fail a pull request that adds a feature's `plan.md`, or changes one that
+  already has a `## Blast radius` section, when that file has no well-formed section ending in its
+  provenance line. Older plans without the section are not checked. The check reads structure only,
+  offline, with `blast_radius.py`'s own section parser; it does not redo the collision comparison.
 - **FR-026**: A read-only `work_status.py` command MUST print, for the current branch, its issue,
   open pull request, "Open decisions" items, working-tree state and the feature's unchecked tasks.
 - **FR-027**: A helper MUST keep a single "Open decisions" comment per issue: create it, edit it in

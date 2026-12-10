@@ -48,12 +48,14 @@ to the existing ruleset.
 ## QS-6 (Phase 4): Spec Kit checks and resuming
 
 In a fixture: a pull request adding `plan.md` without `## Clarifications` fails Spec PR phases and
-names `clarify_record.py`. Run `clarify_record.py` twice on a spec without the section: one "None"
-line, second run changes nothing; with `--spike` on another: one "Skipped" line. A `tasks.md` with
-an implementation task before its test task fails `check_tasks_order.py`. Set a mandatory hook to
-`optional: true`: `agent_setup.py check` fails. Run `work_status.py` on a Phase branch with an open
-pull request and compare with GitHub. Run `open_decisions.py set` twice and then with an empty file:
-one comment, edited, then deleted.
+names `clarify_record.py`; one adding a `plan.md` without `## Blast radius` fails and names the
+`blast-radius-plan` skill, while a typo fix in a plan that never had the section passes. Run
+`clarify_record.py` twice on a spec without the section: one "None" line, second run changes
+nothing; with `--spike` on another: one "Skipped" line. A `tasks.md` with an implementation task
+before its test task fails `check_tasks_order.py`. Set a mandatory hook to `optional: true`:
+`agent_setup.py check` fails. Run `work_status.py` on a Phase branch with an open pull request and
+compare with GitHub. Run `open_decisions.py set` twice and then with an empty file: one comment,
+edited, then deleted.
 
 ## QS-7 (every Phase): nothing grew back
 
