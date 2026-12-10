@@ -1,6 +1,6 @@
 # Review, approvals and decision records
 
-Reference detail for the pull request rules in [`AGENTS.md`](../AGENTS.md). The hard rules stay there.
+Reference detail for the pull request rules in [`AGENTS.md`](../AGENTS.md) and the `open-pull-request` skill (`.agents/skills/open-pull-request/SKILL.md`). The judgment rules stay there.
 
 ## Approvals
 
@@ -9,7 +9,7 @@ Reference detail for the pull request rules in [`AGENTS.md`](../AGENTS.md). The 
 
 ## Bootstrap review exception
 
-`AGENTS.md` says that every review finding is relayed to the user. There is an exception for the
+`AGENTS.md` says that every review finding is relayed to the user (the `bootstrap-guide` skill carries this exception). There is an exception for the
 bootstrap pull request only (the one the `pull_request` step of `bootstrap.py start` opens, see
 [One bootstrap pull request](bootstrap.md#one-bootstrap-pull-request)), so that the user is not
 handed a list of findings to decide on a first project brief, constitution and roadmap:
@@ -32,7 +32,7 @@ handed a list of findings to decide on a first project brief, constitution and r
 - `security-auditor` findings are not covered by this exception: Critical and High findings are
   fixed and the others relayed as usual.
 - A finding that bears on security is never listed in the review notes or the pull request body: it
-  goes only to the user (see "Keeping Track Across Sessions" in `AGENTS.md`).
+  goes only to the user (see the security rule in `AGENTS.md`).
 - The rule that every finding is relayed to the user applies again after the bootstrap, for every
   other pull request.
 
@@ -50,11 +50,10 @@ the session), the agent fixes `code-reviewer` findings, within these limits
   ["Open decisions" comment](#keeping-the-open-decisions-comment) with a one-line reason, and to
   the pull request body when it opens; nothing is dismissed silently. A finding that bears on
   security goes only to the user, and stays out of issues and pull requests until its fix is merged
-  on `main` (see "Keeping Track Across Sessions" in `AGENTS.md`); when unsure whether a finding
+  on `main` (see the security rule in `AGENTS.md`); when unsure whether a finding
   bears on security, treat it as one. A security finding that the constitution's Merge Gates
   require fixed and the maintainer rejects is recorded in the pull request only as rejected, with
-  the reason held by the maintainer (see the exception in "Keeping Track Across Sessions" in
-  `AGENTS.md`). FYI findings are relayed as usual.
+  the reason held by the maintainer (see the security rule in `AGENTS.md`). FYI findings are relayed as usual.
 - A finding the agent believes is wrong is shown to the user with its reasoning; a Critical or
   Required one blocks the pull request until the user decides.
 - A round is one review of the diff: the first review, then each scoped re-review ("Re-reviewing
@@ -78,9 +77,12 @@ Every pull request body fills [the pull request template](../.github/pull_reques
 - **Doors that look two-way but are not.** A revert does not undo issues a sync already created, a ruleset already applied to a repository, a file new projects already copied from the template, or a format others already read.
 - **Blast radius.** What breaks if the change is wrong, and who would notice.
 - **The author's call is checked.** `code-reviewer` makes its own door call on the final diff; the caller shows a disagreement to the user.
-- **Security.** Security details stay out of every Merge danger line, as they stay out of the rest of the pull request (see "Keeping Track Across Sessions" in `AGENTS.md`).
+- **Rule change.** A pull request that changes `AGENTS.md`, an agent definition, a skill that Spec Kit did not generate, `docs/rule-map.md` or a file named in the Where column of `docs/rule-map.md` (read from the base commit) fills `**Rule change:** none | check - <enforcer> | prose - <why no check can enforce it>`: `none` for wording only, `check` with the script, CI job, hook or ruleset that enforces the new or changed rule, `prose` with why no check can. Text after the dash is required, and `<...>` placeholders fail. Other pull requests skip it.
+- **Security.** Security details stay out of every Merge danger line, as they stay out of the rest of the pull request (see the security rule in `AGENTS.md`).
 
 The **Validate branch and link issue** check (`pr_conventions.py check-merge-danger`) fails until the body has a `Door:` line whose first word is `one-way` or `two-way`, outside comments and code blocks (`**Door:** two-way`, `Door: one-way` and `- **Door**: two-way` all count); text may follow after a dash. It runs on every pull request except the bootstrap pull request, whose body bootstrap writes, and checks again when the body is edited. It checks only that the call is made; whether the call is right is the reviewer's judgment.
+
+The **Validate branch and link issue** job also runs `pr_conventions.py check-rule-change` as its last step, with `if: always()`, so a failed door check does not hide it. It fails when a pull request that changes a rule file (see Rule change above) has no filled `Rule change:` line, and fails closed when the pull request has more changed files than the files API returned. The bootstrap pull request is exempt.
 
 ## Keeping the "Open decisions" comment
 
@@ -88,4 +90,4 @@ The **Validate branch and link issue** check (`pr_conventions.py check-merge-dan
 - Write one line per item: a label that says what it is (not only "O2" or "items a–i"), its state (open or decided), and a one-line reason or context.
 - When a pull request is created, move the decided items into its body; with several PRs per Phase, move only the items decided since the previous one. Then cut the comment down to the items still open; when none are left, delete it.
 - A decision that changes the spec or design also goes through the Spec Kit skills when it is decided, before the final review (`speckit-clarify` for the spec, `speckit-plan` for the plan; rerun `speckit-analyze` if `tasks.md` is affected). The PR body still records it with its reason.
-- Findings that bear on security never go in the comment or the PR body, and stay out of every issue and pull request until their fix is merged on `main`; see "Keeping Track Across Sessions" in `AGENTS.md`.
+- Findings that bear on security never go in the comment or the PR body, and stay out of every issue and pull request until their fix is merged on `main`; see the security rule in `AGENTS.md`.

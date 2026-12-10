@@ -69,3 +69,22 @@ jobs:
           fi
       - name: Check agent skills, sub-agents and Spec Kit version
         run: python3 scripts/agent_setup.py check
+
+  yaml-json-format:
+    # The job name is a required status check in the default-branch ruleset; keep it stable.
+    name: YAML and JSON format
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+      - run: npm ci --ignore-scripts
+      - name: Check that tracked YAML and JSON are formatted
+        # Prettier skips the files in .prettierignore, so the Spec Kit JSON it lists passes.
+        run: git ls-files -z '*.yml' '*.yaml' '*.json' | xargs -0 -r npx --no-install prettier --check

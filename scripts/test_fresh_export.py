@@ -6,6 +6,7 @@ tree is the checked-out commit, so it exports exactly that commit.
 """
 
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -138,6 +139,18 @@ class FreshExportTest(unittest.TestCase):
                      ".github/actions/board-token/action.yml"):
             self.assertTrue((self.export / name).is_file(), name)
         self.assertTrue((self.export / ".claude" / "skills").is_symlink())
+
+    def test_the_exported_agents_md_has_an_empty_project_rules_section(self):
+        text = (self.export / "AGENTS.md").read_text(encoding="utf-8")
+        start = text.index("## Project rules") + len("## Project rules")
+        between = text[start:text.index("## Toolkit rules")]
+        self.assertEqual("", re.sub(r"<!--.*?-->", "", between, flags=re.S).strip())
+        self.assertIn("never read or change", between)
+
+    def test_the_export_ships_the_rule_map_and_the_procedure_skills(self):
+        for name in ("docs/rule-map.md", ".agents/skills/start-work/SKILL.md",
+                     ".agents/skills/open-pull-request/SKILL.md"):
+            self.assertTrue((self.export / name).is_file(), name)
 
     def test_the_exports_unit_tests_pass(self):
         result = self.run_script("-m", "unittest", "discover", "-s", "scripts", "-p", "test_*.py")

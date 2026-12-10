@@ -321,6 +321,110 @@ def check_merge_danger_door(body: str, branch: str) -> Optional[str]:
     )
 
 
+# "Rule change: none", "**Rule change:** check - scripts/x.py", "- **Rule change**: prose - why":
+# the same line shape as the Door line. The text after the dash is checked apart.
+RULE_CHANGE_LINE = re.compile(
+    r"^ {0,3}(?:[-*+]\s+)?(?:\*\*)?Rule change(?:\*\*)?:(?:\*\*)?\s*(?:\*\*)?(none|check|prose)"
+    r"(?:\*\*)?(?=\s*(?:$|[-\u2013\u2014:;.(]))(?P<rest>.*)$",
+    re.IGNORECASE,
+)
+RULE_CHANGE_REASON = re.compile(r"^\s*[-\u2013\u2014:]\s*(?P<text>.*?)\s*$")
+RULE_MAP_FILE = "docs/rule-map.md"
+RULE_FILES = ("AGENTS.md", RULE_MAP_FILE)
+RULE_DIRECTORIES = ("agent-definitions/", ".agents/skills/")
+
+
+MARKDOWN_LINK = re.compile(r"^\[[^\]]*\]\(([^)\s]+)\)$")
+
+
+def _where_file(cell: str) -> str:
+    """The file in a Where cell: plain, in backticks, or a Markdown link; no section anchor."""
+    cell = cell.strip().strip("`").strip()
+    link = MARKDOWN_LINK.match(cell)
+    if link:
+        cell = link.group(1)
+    while cell.startswith(("./", "../")):
+        cell = cell.split("/", 1)[1]
+    return cell.split("#")[0].strip().strip("`")
+
+
+def rule_map_where_paths(rule_map: str) -> list[str]:
+    """Returns the files named in the Where column of the rule map (a table with a Rule row)."""
+    paths = []
+    for line in rule_map.splitlines():
+        cells = [cell.strip() for cell in line.strip().strip("|").split("|")]
+        if len(cells) < 2 or not line.lstrip().startswith("|"):
+            continue
+        if cells[0].lower() == "rule" or set(cells[0]) <= {"-", ":", " "}:
+            continue
+        where = _where_file(cells[1])
+        if where and " " not in where:
+            paths.append(where)
+    return paths
+
+
+def rule_change_applies(
+    changed_paths: Iterable[str], where_paths: Iterable[str], generated_paths: Iterable[str]
+) -> bool:
+    """Tells whether a pull request changes a file that carries rules.
+
+    Files that Spec Kit generated (listed in its manifests) do not count.
+    """
+    mapped = set(where_paths)
+    generated = set(generated_paths)
+    for path in changed_paths:
+        if path in generated:
+            continue
+        if path in RULE_FILES or path in mapped or path.startswith(RULE_DIRECTORIES):
+            return True
+    return False
+
+
+def check_rule_change(
+    body: str,
+    branch: str,
+    changed_paths: Iterable[str],
+    where_paths: Iterable[str] = (),
+    generated_paths: Iterable[str] = (),
+) -> Optional[str]:
+    """Checks the 'Rule change' line of a pull request that changes a rule file.
+
+    Returns "none", "check" or "prose"; "not applicable" when no rule file changed; None for the
+    bootstrap pull request. The error text is fixed: the body is untrusted and never echoed.
+    """
+    if BOOTSTRAP_BRANCH_PATTERN.match(branch):
+        return None
+    if not rule_change_applies(changed_paths, where_paths, generated_paths):
+        return "not applicable"
+    for line in visible_pr_body_lines(body):
+        found = RULE_CHANGE_LINE.match(line)
+        if not found:
+            continue
+        form = found.group(1).lower()
+        if form == "none":
+            return form
+        reason = RULE_CHANGE_REASON.match(found.group("rest"))
+        text = reason.group("text") if reason else ""
+        if text and not re.search(r"<[^>]*>", text):
+            return form
+    raise ConventionError(
+        "Rule change check failed: this pull request changes a file that carries rules, and its "
+        "body has no filled 'Rule change:' line ('none', 'check - <enforcer>' or "
+        "'prose - <why no check can enforce it>'). Fill the Merge danger section of "
+        ".github/pull_request_template.md (outside comments and code blocks); see "
+        "docs/review-and-approvals.md#merge-danger."
+    )
+
+
+def generated_skill_paths(root: Path) -> set[str]:
+    """Returns the files listed in the Spec Kit manifests under .specify/integrations."""
+    paths: set[str] = set()
+    for manifest in sorted((root / ".specify" / "integrations").glob("*.manifest.json")):
+        files = json.loads(manifest.read_text(encoding="utf-8")).get("files", {})
+        paths.update(files)
+    return paths
+
+
 def parse_arguments() -> argparse.Namespace:
     parser = argparse.ArgumentParser()
     subparsers = parser.add_subparsers(dest="command", required=True)
@@ -352,6 +456,14 @@ def parse_arguments() -> argparse.Namespace:
     )
     door_parser.add_argument("branch")
     door_parser.add_argument("--body-file", required=True, type=Path)
+
+    rule_parser = subparsers.add_parser(
+        "check-rule-change",
+        help="Fail when a PR that changes a rule file has no filled 'Rule change:' line.",
+    )
+    rule_parser.add_argument("branch")
+    rule_parser.add_argument("--body-file", required=True, type=Path)
+    rule_parser.add_argument("--changed-paths-file", required=True, type=Path)
 
     update_parser = subparsers.add_parser("update-body")
     update_parser.add_argument("issue_number", type=int)
@@ -418,6 +530,22 @@ def main() -> None:
             body = args.body_file.read_text(encoding="utf-8")
             door = check_merge_danger_door(body, args.branch)
             print(f"Door: {door}" if door else "Skipped: the bootstrap pull request is exempt.")
+            return
+
+        if args.command == "check-rule-change":
+            root = Path(__file__).resolve().parent.parent
+            rule_map = root / RULE_MAP_FILE
+            where_paths = (rule_map_where_paths(rule_map.read_text(encoding="utf-8"))
+                           if rule_map.is_file() else [])
+            result = check_rule_change(
+                args.body_file.read_text(encoding="utf-8"),
+                args.branch,
+                args.changed_paths_file.read_text(encoding="utf-8").splitlines(),
+                where_paths,
+                generated_skill_paths(root),
+            )
+            print(f"Rule change: {result}" if result else
+                  "Skipped: the bootstrap pull request is exempt.")
             return
 
         body = args.body_file.read_text(encoding="utf-8")

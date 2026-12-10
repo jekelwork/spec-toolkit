@@ -95,7 +95,7 @@ jobs:
               --body-file "$updated_body"
           fi
 
-      # Last step, so a missing door line never stops the issue link above. Every branch type is
+      # After the issue link, so a missing door line never stops it. Every branch type is
       # checked; the script skips the bootstrap pull request. The body is untrusted: it is
       # passed as a file and never echoed.
       - name: Check the merge danger door line
@@ -115,3 +115,42 @@ jobs:
           # Only gh needs the token; the check runs without it.
           env -u GH_TOKEN python3 scripts/pr_conventions.py check-merge-danger "$BRANCH_NAME" \
             --body-file "$body_file"
+
+      # Runs even when the door check failed, so both failures show at once. The rule map is
+      # read from the base commit checked out above. The body is untrusted: it is passed as a
+      # file and never echoed. The files API lists at most 3000 files, so a pull request that
+      # reports more changed files than the API returned fails closed.
+      - name: Check the rule change line
+        if: ${{ !cancelled() }}
+        env:
+          BRANCH_NAME: ${{ github.event.pull_request.head.ref }}
+          CHANGED_FILES: ${{ github.event.pull_request.changed_files }}
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          body_file="$RUNNER_TEMP/pr-rule-change-body"
+          paths_file="$RUNNER_TEMP/pr-rule-change-paths"
+          trap 'rm -f "$body_file" "$paths_file"' EXIT
+
+          gh pr view "$PR_NUMBER" \
+            --repo "$GITHUB_REPOSITORY" \
+            --json body \
+            --jq '.body // ""' > "$body_file"
+          # Both names of a renamed file go into the paths file, so moving a rule file out of
+          # the rule-file set does not skip the check. The count below uses filenames only.
+          gh api --paginate \
+            "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER/files?per_page=100" \
+            --jq '.[] | .filename, (.previous_filename // empty)' > "$paths_file"
+          returned=$(gh api --paginate \
+            "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER/files?per_page=100" \
+            --jq '.[].filename' | wc -l)
+
+          if [[ "$returned" -lt "$CHANGED_FILES" ]]; then
+            echo "Rule change check failed: the pull request has more changed files than the files API returned." >&2
+            exit 1
+          fi
+
+          # Only gh needs the token; the check runs without it.
+          env -u GH_TOKEN python3 scripts/pr_conventions.py check-rule-change "$BRANCH_NAME" \
+            --body-file "$body_file" \
+            --changed-paths-file "$paths_file"

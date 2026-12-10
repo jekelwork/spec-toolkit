@@ -1191,9 +1191,19 @@ class RulesetTest(GitHubTestCase):
         contexts = [c["context"] for c in
                     self.rule(run, "required_status_checks")["parameters"]["required_status_checks"]]
         self.assertIn("Extra check", contexts)
-        self.assertEqual(len(contexts), 5)
+        self.assertEqual(len(contexts), len(bootstrap_github.REQUIRED_CHECKS) + 1)
         code, _, _ = self.github(run, "--check")
         self.assertEqual(code, 0)
+
+    def test_the_yaml_and_json_format_check_is_required_and_added_to_an_existing_ruleset(self):
+        self.assertIn("YAML and JSON format", bootstrap_github.REQUIRED_CHECKS)
+        run = FakeGitHub()
+        self.existing(run)
+        checks = self.rule(run, "required_status_checks")["parameters"]
+        checks["required_status_checks"] = [
+            c for c in checks["required_status_checks"] if c["context"] != "YAML and JSON format"]
+        _, out, _ = self.github(run, "--apply")
+        self.assertIn("Ruleset: add required check YAML and JSON format", out)
 
     def test_organization_ruleset_with_the_same_name_is_never_matched(self):
         run = FakeGitHub()

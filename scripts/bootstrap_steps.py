@@ -1421,7 +1421,7 @@ def _result(steps):
 CONSTITUTION_SECTIONS = (
     "Scope boundaries", "Spec-driven development", "Traceable work tracking", "Git workflow",
     "Merge gates", "Team-decision rules", "Security principle", "Quality gate",
-    "Technology baseline", "Dev environment")
+    "Automated enforcement", "Technology baseline", "Dev environment")
 CONSTITUTION_CALL = ('Required approvals: {approvals}. Cover each of these principles or '
                      'sections by name: {sections}. Read the project name from '
                      '`project-context.toml` and the project brief from `project-brief.md`: take '

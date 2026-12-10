@@ -433,7 +433,7 @@ issue that is closed, missing, a pull request or a Phase issue (use `--feature` 
 as a warning and carry on.
 
 `roadmap-dependency-check` runs `recheck --feature` after its dependency result, and an agent runs
-`recheck --issue` right after creating a typed-issue branch (see `AGENTS.md`). Neither is a Git
+`recheck --issue` right after creating a typed-issue branch (see the `start-work` skill). Neither is a Git
 hook, and neither blocks.
 
 ## Repositories created from the template

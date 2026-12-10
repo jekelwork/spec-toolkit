@@ -80,12 +80,9 @@ class RoadmapDependencyWorkflowTest(unittest.TestCase):
             sys.path.pop(0)
         self.assertEqual(roadmap_issues.slugify("Don't panic"), "don-t-panic")
 
-        agents = flat("AGENTS.md")
-        self.assertIn(
-            "derive `SPECIFY_FEATURE_DIRECTORY=specs/<roadmap-id>-<slug>` from the roadmap entry",
-            agents,
-        )
-        self.assertIn("Do not ask the user to set it", agents)
+        # Spec 019 moved this rule out of AGENTS.md: the skill above is where it now lives,
+        # and scripts/check_roadmap_spec_ids.py checks the directory names.
+        self.assertTrue((ROOT / "scripts/check_roadmap_spec_ids.py").is_file())
 
         # docs/bootstrap.md is pinned by test_bootstrap_guide_safety.py.
         self.assertIn("derived by the agent from the entry", flat("docs/spec-workflow.md"))
@@ -162,14 +159,13 @@ class RoadmapDependencyWorkflowTest(unittest.TestCase):
         instructions = (ROOT / "AGENTS.md").read_text(encoding="utf-8")
         guard = next(
             line for line in instructions.splitlines()
-            if line.startswith("- **Hard rule: check roadmap dependencies")
+            if line.startswith("- **Check roadmap dependencies before implementing")
         )
         self.assertIn("roadmap-dependency-check", guard)
         for action in ("branch", "In Progress", "launching agents"):
             self.assertIn(action, guard)
         self.assertIn("Phase", guard)
-        self.assertIn("roadmap-entry-check", guard)
-        self.assertIn("warn", guard)
+        self.assertIn("acknowledges", guard)
         skill = (ROOT / ".agents/skills/roadmap-dependency-check/SKILL.md").read_text()
         self.assertNotIn("proceed with planning 005", skill)
         self.assertIn("Phase/implementation", skill)

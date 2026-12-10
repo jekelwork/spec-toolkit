@@ -653,7 +653,9 @@ SKILL_RULES = {
         "  /roadmap-write <change>\n\nNext: run /speckit-specify for entry 001 on its SPEC issue branch.",
         "ask only to run `/speckit-specify` ($speckit-specify in Codex) for entry 001"),
 }
-# FR-023c: the bootstrap-only review exception, in the two files the pull request rules live in.
+# FR-023c: the bootstrap-only review exception, in the two files the pull request rules live in
+# (spec 019 moved the `AGENTS.md` half into the bootstrap-guide skill).
+SKILL_FILE = ".agents/skills/bootstrap-guide/SKILL.md"
 # (path relative to the repository root) -> needles, each a phrase (whitespace-insensitive).
 REVIEW_EXCEPTION_ANCHOR = "bootstrap-review-exception"
 REVIEW_RULES = {
@@ -669,7 +671,7 @@ REVIEW_RULES = {
         "whose fix would change what the brief, the constitution or the roadmap decides is still asked of the user",
         "`security-auditor` findings are not covered by this exception",
         "applies again after the bootstrap"),
-    "AGENTS.md": (
+    SKILL_FILE: (
         "for the bootstrap pull request only",
         "in the first round, where feasible",
         "is still asked of the user",
@@ -681,15 +683,13 @@ REVIEW_RULES = {
 
 
 def check_review_exception(texts):
-    """`texts`: relative path -> file text. AGENTS.md names the exception in both the relay bullet
-    and the pull request bullet, so its anchor link must appear twice."""
+    """`texts`: relative path -> file text. The skill links the exception's anchor in the docs."""
     errors = []
     for path, needles in REVIEW_RULES.items():
         flat = squash(texts[path])
         errors += [f"{path} lacks {n!r}" for n in needles if squash(n) not in flat]
-    if texts["AGENTS.md"].count("docs/review-and-approvals.md#" + REVIEW_EXCEPTION_ANCHOR) < 2:
-        errors.append("AGENTS.md must link the exception from the relay bullet and the pull "
-                      "request bullet")
+    if texts[SKILL_FILE].count("docs/review-and-approvals.md#" + REVIEW_EXCEPTION_ANCHOR) < 1:
+        errors.append("the bootstrap-guide skill must link the exception")
     return errors
 # The same for docs/bootstrap.md, keyed by (section, subsection or None).
 DOC_RULES = {
@@ -1158,10 +1158,10 @@ class SafetyGuardTest(unittest.TestCase):
             for needle in needles:
                 broken = dict(texts, **{path: remove_phrase(texts[path], needle)})
                 self.assertIn(f"{path} lacks {needle!r}", check_review_exception(broken))
-        # AGENTS.md must link the exception from both bullets
-        once = texts["AGENTS.md"].replace(
-            "docs/review-and-approvals.md#" + REVIEW_EXCEPTION_ANCHOR, "x", 1)
-        self.assertTrue(check_review_exception(dict(texts, **{"AGENTS.md": once})))
+        # the skill must link the exception
+        none = texts[SKILL_FILE].replace(
+            "docs/review-and-approvals.md#" + REVIEW_EXCEPTION_ANCHOR, "x")
+        self.assertTrue(check_review_exception(dict(texts, **{SKILL_FILE: none})))
 
     def test_the_revoke_steps_do_not_overclaim(self):
         self.assertEqual([], check_revoke_doc_forbidden(self.doc))
