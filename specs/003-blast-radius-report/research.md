@@ -178,8 +178,8 @@ best user experience.
   except under the limit above, and the text before it is kept as it is. The issue body is updated
   with `gh api -X PATCH {api}/issues/NUMBER -F body=@<file>`, through the same repository and API
   path as the reads, so a `GH_REPO` setting cannot send the write to another repository;
-  `--apply` is needed to write, and without it the block is printed (the same dry-run convention as `bootstrap.py github`). Writing is read-modify-write: the
-  body is read again just before writing, and when it changed nothing is written and the command
+  `--apply` is needed to write, and without it the block is printed (the same dry-run convention
+  as `bootstrap.py github`). Writing is read-modify-write: the body is read again just before writing, and when it changed nothing is written and the command
   exits 2, so an edit made in the meantime is not lost. A small window between that read and the
   write remains; the documentation says so.
 - **Rationale**: Code writes the heading, so a hand-typed heading cannot hide a report (closes the

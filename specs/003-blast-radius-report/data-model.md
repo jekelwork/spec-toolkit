@@ -13,10 +13,10 @@ block and the `plan.md` section.
 | `irreversible_failures[].outcome` | string | Non-empty, single line, without `<`, `>` or `@` (they would hide text or notify people in an issue): what goes wrong, its direction and magnitude. |
 | `irreversible_failures[].paths` | array of strings | Non-empty; globs over tracked files with the `toolkit-export.toml` glob rules. A pattern with a `.` or empty segment (such as `./docs/**` or `docs//x`), a trailing `/`, a backslash, or leading or trailing whitespace is rejected, because it can never match a tracked path. The `project_context.py` command's plain validation mode warns, without failing, when a pattern matches no tracked file, and skips the warning when the tracked files cannot be listed. |
 
-Unknown keys are errors, as in the rest of the file. A missing section or key is valid. Without a route
-table, `--route` is not needed and the report gives `route=none profile=default` (the Route line
-reads `none`); without an irreversible-failure list, the issue block says "no list set" and the `plan.md` section
-"No irreversible-failure list is set."
+Unknown keys are errors, as in the rest of the file. A missing section or key is valid. Without a
+route table, `--route` is not needed and the report gives `route=none profile=default` (the Route
+line reads `none`); without an irreversible-failure list, the issue block says "no list set" and
+the `plan.md` section "No irreversible-failure list is set."
 
 ## Work item
 
