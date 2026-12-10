@@ -746,12 +746,7 @@ progress; see [docs/roadmap-format.md](docs/roadmap-format.md) for the format.
   and `security-auditor` decide how the rule applies. Open questions for clarify: the exact level
   rules (a size threshold, which routes count as normal); how low, normal and high map to 003's
   routes and profiles; whether the level is also set as a label or a check status; whether the
-  comment lists overlaps with open pull requests as well as issues and features. The pull request
-  template (#246, merged in #252) has the author state a merge danger door, one-way or two-way, in
-  every PR body; the PR conventions job checks only that the line is there. Open question for
-  clarify: should the report flag a body that says two-way when CI rates the change high? Neither
-  017 nor 018 trusts the declared door, or the bootstrap pull request's branch-name exemption from
-  that check, as a gate.
+  comment lists overlaps with open pull requests as well as issues and features.
 
 ### 018 — Auto-merge for low blast radius pull requests [status: deferred]
 
@@ -796,52 +791,53 @@ progress; see [docs/roadmap-format.md](docs/roadmap-format.md) for the format.
 - **Description:** Shrink `AGENTS.md` to the always-on rules that need judgment, with an empty
   "Project rules" section that the adopting project owns, and turn every rule a check can enforce
   into a script, Git hook, CI check or ruleset, as principle VIII (Automated Enforcement) requires.
-- **Outcome:** The toolkit part of `AGENTS.md` is under about 800 words (from about 4,100), and a
-  test keeps it under its budget. Every rule in `AGENTS.md` and the moved skills is mapped to its
-  enforcer or marked as judgment only, and a reference test fails when a mapped enforcer does not
-  exist. Starting work and getting a pull request ready are each one command that refuses when a
-  rule is broken. Each Phase deletes the prose its checks replace.
+- **Outcome:** The toolkit part of `AGENTS.md` is at most 800 words (from 4,235), and a test keeps
+  it under its budget. Every rule in `AGENTS.md` and the moved skills is mapped to its enforcer or
+  marked as judgment only, and a reference test fails when a mapped enforcer does not exist.
+  Starting work and getting a pull request ready are each one command that refuses when a rule is
+  broken. Each Phase deletes the prose its checks replace.
 - **Scope (in):** Phase 1 slim `AGENTS.md`: the "Project rules" section; `start-work` and
   `open-pull-request` skills for the moment-specific procedures; bootstrap-only text moved into the
   `bootstrap-guide` skill; prose removed for rules that checks already enforce (branch names, the
   pull request issue link, plan merged before tasks, the roadmap dependency gate, spec IDs, the
   roadmap format, `agent_setup.py check`, board status of Phases, approvals, formatting, secrets);
-  guard tests retargeted to the new files; a word-budget test; the rule-to-enforcer map with its
-  reference test; the Automated Enforcement principle added to the constitution sections that
-  bootstrap asks adopters to cover (`docs/bootstrap.md#constitution` and the constitution skill
-  call in `scripts/bootstrap_steps.py`). Phase 2 `scripts/start_work.py <issue>`: refuses on
-  uncommitted changes, pulls `main`, derives the branch name, checks the typed-issue title prefix
-  and the Blast radius block, requires the `## Plan` section and the critical-review comment when
-  an irreversible failure is in reach or a shared contract changes, runs the roadmap dependency
-  check for Phase issues (blockers pass only with an explicit acknowledgement option), creates the
-  linked branch, runs the collision recheck and assigns the user. Phase 3
-  `scripts/pr_ready.py`: the branch contains `origin/main`, nothing is uncommitted, the pushed
-  head equals local `HEAD`, and the local Repository tools checks pass; bootstrap's ruleset
-  requires branches to be up to date; the status sync also moves typed issues. Phase 4 Spec Kit
-  checks in CI: `plan.md` only after clarify is recorded (a Clarifications section or a `spike`
-  label), each story's test task before its first implementation task in `tasks.md`, the mandatory
-  hooks in `.specify/extensions.yml` pinned, no `taskstoissues` skill; a pull request that changes a
-  feature's `plan.md` has a well-formed `## Blast radius` section ending in its provenance line
-  (structure only, offline, with `blast_radius.py`'s well-formed-section parser; not the collision
-  comparison); `scripts/work_status.py`
-  for resuming after a context reset, and a helper that keeps the single "Open decisions" comment.
+  the required "YAML and JSON format" CI check; a pull request Rule change line check for changes to
+  instruction files; guard tests retargeted to the new files; a word-budget test; the
+  rule-to-enforcer map with its reference test; the Automated Enforcement principle added to the
+  constitution sections that bootstrap asks adopters to cover (`docs/bootstrap.md#constitution` and
+  the constitution skill call in `scripts/bootstrap_steps.py`). Phase 2
+  `scripts/start_work.py <issue>`: refuses on uncommitted changes, pulls `main`, derives the branch
+  name, checks the typed-issue title prefix and the Blast radius block, requires the `## Plan`
+  section and the critical-review comment when an irreversible failure is in reach or a shared
+  contract changes, runs the roadmap dependency check for Phase issues (blockers pass only with
+  `--acknowledge` naming the exact blocker IDs), creates the linked branch in a sibling worktree
+  (`--here` for the current checkout), runs the collision recheck and assigns the user. Phase 3
+  `scripts/pr_ready.py`: the branch contains `origin/main`, nothing is uncommitted, the pushed head
+  equals local `HEAD`, and the local Repository tools checks pass; bootstrap's ruleset requires
+  branches to be up to date. Phase 4 Spec Kit checks in CI: `plan.md` only after clarify is recorded
+  (a Clarifications section, written by `scripts/clarify_record.py`, which records a skipped clarify
+  with `--spike`), each story's test task before its first implementation task in `tasks.md`, the
+  mandatory hooks in `.specify/extensions.yml` pinned, no `taskstoissues` skill; a pull request that
+  adds a feature's `plan.md`, or changes one that already has the section, has a well-formed
+  `## Blast radius` section ending in its provenance line (structure only, offline, with
+  `blast_radius.py`'s well-formed-section parser; not the collision comparison);
+  `scripts/work_status.py` for resuming after a context reset, and a helper that keeps the single
+  "Open decisions" comment.
 - **Scope (out):** the review status tied to the reviewed commit and the shared gate command
   (013); coding-agent hooks as the only enforcement of a rule (principle VIII allows them only in
   addition); auto-merge (018); platforms other than GitHub.
 - **Depends on:** none
-- **Notes:** Decided by the maintainer on 2026-12-09 (#247), together with principle VIII.
-  Overlaps 013: this entry takes over 013's rule map (formerly its Phase 4); 013 keeps the gate command,
-  the review status and agent hooks, still deferred. Phase 2 supersedes 003's FR-019 ("no script
-  creates the branch"); 003's spec is updated in its own pull request when Phase 2 is specified.
-  Takes over starting work from 015 (its `worktree.py start` and collision recheck); 015 keeps
-  the attention list, the ready queue and worktree `list` and `prune`. `work_status.py` shows one
-  issue's state for resuming, not 015's cross-project attention list. Depends on none because
-  Phase 2 uses 003's Blast radius block, `## Plan` rule and recheck, which are already on `main`.
-  Touches the same files as 003 and 005 (`AGENTS.md`, `docs/bootstrap.md`), so expect merge
-  conflicts while those are open. No external adopters yet, so moving rules out of `AGENTS.md`
-  needs no migration notes. Open questions for clarify: the exact word budget; whether the tasks
-  ordering check can be reliable or stays a warning; how `start_work.py` takes the acknowledgement
-  for blockers; whether `start_work.py` creates the branch in a new worktree or in the current
-  checkout. Decided by the maintainer on 2026-12-10 (#255): the `plan.md` Blast radius section
-  check, found by 003's converge under principle VIII, belongs here; until it exists, 003's
-  mandatory `blast-radius.plan` hook instruction stays in force.
+- **Notes:** Decided by the maintainer on 2026-12-09 (#247), together with principle VIII. Overlaps
+  013: this entry takes over 013's rule map (formerly its Phase 4); 013 keeps the gate command, the
+  review status and agent hooks, still deferred. Phase 2 supersedes 003's FR-019 ("no script creates
+  the branch"); 003's spec is updated in its own pull request when Phase 2 is specified. Takes over
+  starting work from 015 (its `worktree.py start` and collision recheck); 015 keeps the attention
+  list, the ready queue and worktree `list` and `prune`. `work_status.py` shows one issue's state
+  for resuming, not 015's cross-project attention list. Depends on none because Phase 2 uses 003's
+  Blast radius block, `## Plan` rule and recheck, which are already on `main`. Touches the same
+  files as 003 and 005 (`AGENTS.md`, `docs/bootstrap.md`), so expect merge conflicts while those are
+  open. No external adopters yet, so moving rules out of `AGENTS.md` needs no migration notes. Open
+  questions resolved in the spec's clarifications (2026-12-10); typed issues stay off the board.
+  Decided by the maintainer on 2026-12-10 (#255): the `plan.md` Blast radius section check, found by
+  003's converge under principle VIII, belongs here; until it exists, 003's mandatory
+  `blast-radius.plan` hook instruction stays in force.
