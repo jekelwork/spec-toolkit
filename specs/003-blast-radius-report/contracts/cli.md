@@ -9,7 +9,7 @@ Nothing is written unless `--apply` is given.
 | --- | --- |
 | 0 | Report produced (with or without overlaps). Overlaps never change the exit code. |
 | 1 | Usage or configuration error (unknown route, bad `[blast_radius]` section, file not found), or `issue-block --apply` on an issue opened by someone outside the project. |
-| 2 | Open items could not be read (`gh` missing or not authenticated, network or API error), `issue-block --apply` found the body changed or could not write it, or `plan-section --apply` could not write `plan.md`. The message says what failed; the output never says "no overlap". |
+| 2 | Open items could not be read (`gh` missing or not authenticated, network or API error), `refs/remotes/origin/main` does not exist (`could not read origin/main: run git fetch origin`, so a feature's files are never taken as naming none), `issue-block --apply` found the body changed or could not write it, or `plan-section --apply` could not write `plan.md`. The message says what failed; the output never says "no overlap". |
 
 ## `collisions`
 

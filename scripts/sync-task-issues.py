@@ -36,6 +36,7 @@ import tempfile
 import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import display_text  # noqa: E402
 import pr_conventions  # noqa: E402
 import project_context  # noqa: E402
 import roadmap_issues  # noqa: E402
@@ -825,7 +826,8 @@ def project_arguments(args):
         try:
             board = project_context.load_context(project_context.DEFAULT_CONFIG)["github_project"]
         except (OSError, ValueError) as error:
-            sys.exit(f"Invalid project context TOML {project_context.DEFAULT_CONFIG}: {error}")
+            sys.exit(f"Invalid project context TOML {project_context.DEFAULT_CONFIG}: "
+                     f"{display_text.error_text(error, single_line=True)}")
         if args.project_owner is None:
             args.project_owner = board["owner"]
         if args.project_number is None:

@@ -401,6 +401,17 @@ class ProjectConfigurationTest(unittest.TestCase):
                 self.assertIn("Invalid project context TOML", output.getvalue())
                 gh.assert_not_called()
 
+    def test_a_context_error_is_escaped_on_one_line(self):
+        with (
+            patch.object(sync_project_status.project_context, "load_context",
+                         side_effect=ValueError("route 'a\nb\x1b[31m'")),
+            contextlib.redirect_stderr(io.StringIO()) as output,
+        ):
+            with self.assertRaises(SystemExit):
+                self.parse()
+        self.assertIn(": route 'a\\nb\\x1b[31m'\n", output.getvalue())
+        self.assertNotIn("\x1b", output.getvalue())
+
     def test_invalid_project_overrides_are_rejected(self):
         for arguments in (
             ("--project-owner", " ", "--project-number", "42"),

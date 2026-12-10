@@ -55,6 +55,8 @@ RULES = {
         "the failures in reach from the project's list of irreversible failures",
         "not from the type prefix",
         "when unsure whether a failure is in reach, add it with `--in-reach`",
+        "`--in-reach <name>` for a failure whose `paths` cover a file the work creates",
+        "`--files` cannot cite a file that does not exist yet",
         "when unsure whether a shared contract changes, add `--contract-change`",
         "If the command exits 1 saying the issue was opened by someone outside the project, file a "
         "typed issue owned by the project that links to that issue, and write the block there; for "
@@ -207,6 +209,8 @@ PLAN_SKILL_PHRASES = (
     "`--in-reach <name>` for each one",
     "`--contract-change` when the work changes a shared contract",
     "When unsure, add `--in-reach` for it",
+    "`--in-reach <name>` for a failure whose `paths` cover a file the work creates",
+    "`--files` cannot cite a file that does not exist yet",
     "When unsure, add `--contract-change`.",
     "list only the existing tracked files the plan expects to change",
     "leave out files the plan creates",

@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import sys
 import tempfile
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
@@ -56,6 +57,18 @@ class OriginRepoTest(unittest.TestCase):
     def test_a_remote_that_is_not_github_ends_the_process(self):
         with self.assertRaises(SystemExit):
             self.origin("https://example.com/acme/widgets.git")
+
+
+class ProjectArgumentsTest(unittest.TestCase):
+    def test_a_context_error_is_escaped_on_one_line(self):
+        args = SimpleNamespace(skip_project=False, project_owner=None, project_number=None)
+        with patch.object(sync_task_issues.project_context, "load_context",
+                          side_effect=ValueError("route 'a\nb\x1b[31m'")):
+            with self.assertRaises(SystemExit) as stopped:
+                sync_task_issues.project_arguments(args)
+        self.assertEqual(str(stopped.exception),
+                         f"Invalid project context TOML {sync_task_issues.project_context.DEFAULT_CONFIG}: "
+                         "route 'a\\nb\\x1b[31m'")
 
 
 class SyncTaskIssuesTest(unittest.TestCase):

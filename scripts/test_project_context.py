@@ -637,7 +637,7 @@ class BlastRadiusSectionTest(unittest.TestCase):
             with self.subTest(name=name):
                 self.rejected(
                     f'\n[blast_radius.routes]\n"{name}" = "default"\n',
-                    "blast_radius.routes: route names must be lowercase words joined by hyphens",
+                    f"blast_radius.routes: route name '{name}' must be lowercase words joined by hyphens",
                 )
         for value in ('""', "'  '", "3"):
             with self.subTest(value=value):
@@ -763,6 +763,40 @@ class RouteProfilesCommandTest(unittest.TestCase):
                 check=False,
                 env=env,
             )
+
+    def message(self, extra):
+        """The one stderr line of a rejected section, after the file's name."""
+        result = self.run_command(VALID + extra, AGENTS)
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(result.stdout, "")
+        lines = result.stderr.splitlines()
+        self.assertEqual(len(lines), 1, result.stderr)
+        self.assertNotIn("\x1b", result.stderr)
+        return lines[0].split(": ", 1)[1]
+
+    def test_a_bad_route_name_is_printed_escaped_on_one_line_and_cut(self):
+        for name, shown in (
+            ("a\\nb", "'a\\nb'"),  # a line feed, shown as the two characters backslash and n
+            ("a\\u001bb", "'a\\x1bb'"),  # an ESC character
+            ("A" * 100, "'" + "A" * 76 + "..."),  # more than 80 characters
+        ):
+            with self.subTest(name=name):
+                self.assertEqual(
+                    self.message(f'\n[blast_radius.routes]\n"{name}" = "default"\n'),
+                    f"blast_radius.routes: route name {shown} must be lowercase words joined by hyphens",
+                )
+
+    def test_an_unknown_key_is_printed_escaped_on_one_line_and_cut(self):
+        for key, shown in (
+            ("a\\nb", "a\\nb"),
+            ("a\\u001bb", "a\\x1bb"),
+            ("k" * 100, "k" * 77 + "..."),
+        ):
+            with self.subTest(key=key):
+                self.assertEqual(
+                    self.message(f'\n[blast_radius]\n"{key}" = 1\n'),
+                    f"blast_radius.{shown} is not a known setting",
+                )
 
     def test_a_route_with_an_undefined_profile_fails(self):
         result = self.run_command(VALID + ROUTES.replace("'implementation'", "'nope'"), AGENTS)
