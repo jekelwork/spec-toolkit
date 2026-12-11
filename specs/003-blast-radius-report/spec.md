@@ -17,10 +17,11 @@
   repository's rulesets, required checks, approvals or board so that changes can get through
   unreviewed; (2) a leak to the public template, when `export_toolkit.py` publishes a file that
   names this repository, its maintainers or its issues, or that contains a secret.
-- Q: What triggers the collision recheck when a typed-issue branch starts? → A: An agent rule in
-  `AGENTS.md`, next to the existing branch-creation rule: right after creating the branch, run the
-  collision report for the issue and show its overlaps as a warning. No new branch-creating script
-  and no Git hook (a checkout hook would run a branch's code just by checking it out).
+- Q: What triggers the collision recheck when a typed-issue branch starts? → A: (Superseded on
+  2026-12-11, see below.) An agent rule in `AGENTS.md`, next to the existing branch-creation rule:
+  right after creating the branch, run the collision report for the issue and show its overlaps as a
+  warning. No new branch-creating script and no Git hook (a checkout hook would run a branch's code
+  just by checking it out).
 - Q: How is the Blast radius section added to a feature's `plan.md`? → A: A new mandatory
   (`optional: false`) `after_plan` hook in `.specify/extensions.yml`, backed by a small skill that
   runs the collision report and writes or replaces the section; `speckit-plan` runs it
@@ -109,6 +110,14 @@
   from how GitHub shows it, and a block in such a body can stay hidden after a write. This limit is
   documented and accepted to keep the rule simple, since the command writes only to bodies owned by
   bots and repository insiders and agent-written bodies rarely hold HTML blocks (#226).
+
+### Session 2026-12-11
+
+- Q: After roadmap entry 019 moves the typed-issue rules out of `AGENTS.md` and adds
+  `start_work.py`, what triggers the collision recheck when a typed-issue branch starts? → A: The
+  `start-work` skill holds the rule, and `scripts/start_work.py` runs the recheck right after it
+  creates the branch; there is still no Git hook. This supersedes the 2026-12-01 answer that no
+  script creates the branch (maintainer decision, #266; 019 FR-018).
 
 ## User Scenarios & Testing *(mandatory)*
 
@@ -208,7 +217,8 @@ documented way and see the same kind of warning.
    `roadmap-dependency.check` runs before implementing, **Then** the overlap is reported as a
    warning, per file, and is never part of the blocker set.
 2. **Given** a typed issue with a Blast radius block, **When** an agent creates its branch and
-   follows the `AGENTS.md` rule, **Then** the collision report runs for that issue and its overlaps are shown as a warning.
+   follows the `start-work` skill (or runs `start_work.py`), **Then** the collision report runs for
+   that issue and its overlaps are shown as a warning.
 3. **Given** the collision report cannot read the open items (no access, network error), **When**
    a recheck runs, **Then** it says the recheck could not run and why, and the branch is not
    blocked.
@@ -361,8 +371,9 @@ Blast radius section in the documented format, without any change to Spec Kit-ge
   prefix; when unsure, it MUST escalate to `critical-review`. No separate classifier agent is used.
 - **FR-015**: Each block and section MUST end with a hidden provenance line giving the route, the
   profile and how much was compared.
-- **FR-016**: `AGENTS.md` MUST have the rule that an agent filing a typed issue writes its Blast
-  radius block through the command, and the escalation rule in FR-013.
+- **FR-016**: The `start-work` skill (formerly `AGENTS.md`) MUST have the rule that an agent filing
+  a typed issue writes its Blast radius block through the command, and the escalation rule in
+  FR-013.
 - **FR-017**: A roadmap feature's `plan.md` MUST get a Blast radius section with the same content as
   the block, added by a mandatory `after_plan` hook registered in `.specify/extensions.yml` and
   backed by a skill in `.agents/skills/`, without editing Spec Kit-generated files.
@@ -373,9 +384,9 @@ Blast radius section in the documented format, without any change to Spec Kit-ge
   feature being implemented and show its overlaps as a warning, never as part of the blocker set and
   never needing acknowledgement.
 - **FR-019**: When a typed-issue branch starts, the collision report MUST run for that issue and its
-  overlaps MUST be shown as a warning. The trigger is an `AGENTS.md` rule next to the
-  branch-creation rule (run the report right after creating the branch); no script creates the
-  branch and no Git hook runs it.
+  overlaps MUST be shown as a warning. The trigger is the `start-work` skill's rule next to the
+  branch-creation rule (run the report right after creating the branch); `scripts/start_work.py`
+  (roadmap entry 019) runs it right after it creates the branch. No Git hook runs it.
 
 **Documentation and tests**
 
