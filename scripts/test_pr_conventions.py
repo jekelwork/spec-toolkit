@@ -682,8 +682,9 @@ class MergeDangerDoorTest(unittest.TestCase):
         self.assertEqual("one-way", self.check("<!-- hint -->\n**Door:** one-way — why\n"))
 
     def test_the_bootstrap_pull_request_is_exempt(self):
-        self.assertIsNone(self.check("Closes #3\n", "3-chore-bootstrap"))
-        self.assertIsNone(self.check("Closes #3\n", "3-chore-bootstrap-project"))
+        for branch in ("3-chore-bootstrap", "3-chore-bootstrap-project"):
+            self.assertIsNone(pr_conventions.check_merge_danger_door(
+                "Closes #3\n", branch, base_bootstrapped=False))
 
     def test_a_bootstrap_named_branch_against_a_bootstrapped_base_is_not_exempt(self):
         with self.assertRaises(pr_conventions.ConventionError):
@@ -820,7 +821,8 @@ class RuleChangeLineTest(unittest.TestCase):
                     self.check(body)
 
     def test_the_bootstrap_pull_request_is_exempt(self):
-        self.assertIsNone(self.check("Closes #3\n", branch="3-chore-bootstrap"))
+        self.assertIsNone(pr_conventions.check_rule_change(
+            "Closes #3\n", "3-chore-bootstrap", ["AGENTS.md"], base_bootstrapped=False))
 
     def test_a_bootstrap_named_branch_against_a_bootstrapped_base_is_not_exempt(self):
         with self.assertRaises(pr_conventions.ConventionError):

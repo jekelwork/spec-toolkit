@@ -148,7 +148,7 @@ jobs:
             | jq 'map(length) | add // 0')
 
           if [[ "$returned" -lt "$CHANGED_FILES" || "$CHANGED_FILES" -ge 3000 ]]; then
-            echo "Rule change check failed: the pull request has more changed files than the files API returned." >&2
+            echo "Rule change check failed: not every changed file could be read (the files API lists at most 3000)." >&2
             exit 1
           fi
 

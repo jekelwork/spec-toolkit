@@ -1,6 +1,6 @@
 ---
 name: start-work
-description: Start work on an issue. Use before creating a branch, filing a typed issue (CHORE, CI, DOCS, FIX, REFACTOR, SPEC, TEST), starting a Phase or spec-and-plan branch, or moving an issue to In Progress. Covers pulling main, branch names, the Blast radius block, escalation, the collision recheck and the Phase issue comment.
+description: Start work on an issue. Use before creating a branch, filing a typed issue (CHORE, CI, DOCS, FIX, REFACTOR, SPEC, TEST), starting a Phase or spec-and-plan branch, moving an issue to In Progress, or implementing a Phase or its next task. Covers pulling main, branch names, the Blast radius block, escalation, the collision recheck and the Phase issue comment.
 ---
 
 # Start work

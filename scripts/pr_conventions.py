@@ -314,7 +314,7 @@ def base_is_bootstrapped(root: Path) -> bool:
 
 
 def check_merge_danger_door(
-    body: str, branch: str, base_bootstrapped: bool = False
+    body: str, branch: str, base_bootstrapped: bool = True
 ) -> Optional[str]:
     """Checks that a pull request body states its merge danger door, one-way or two-way.
 
@@ -413,7 +413,7 @@ def check_rule_change(
     changed_paths: Iterable[str],
     where_paths: Iterable[str] = (),
     generated_paths: Iterable[str] = (),
-    base_bootstrapped: bool = False,
+    base_bootstrapped: bool = True,
 ) -> Optional[str]:
     """Checks the 'Rule change' line of a pull request that changes a rule file.
 
