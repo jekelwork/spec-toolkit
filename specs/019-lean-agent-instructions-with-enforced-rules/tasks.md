@@ -137,10 +137,10 @@ fail (quickstart QS-1 to QS-3).
 - [x] T022 [US1] Run `python3 scripts/agent_setup.py sync` and `check` for the new skills; run the
   full suite `python3 -m unittest discover -s scripts -p 'test_*.py'`, `npx prettier --check` on
   tracked YAML and JSON, `python3 scripts/check_roadmap.py`; all green
-- [ ] T023 [US1] Run quickstart QS-1 to QS-3 and record the results in the Phase pull request
+- [x] T023 [US1] Run quickstart QS-1 to QS-3 and record the results in the Phase pull request
   (the export check, the word count, a removed rule failing its test, the Rule change line on a
   test pull request, a misformatted JSON file)
-- [ ] T024 [US1] Phase 1 wrap-up: `security-auditor` on the diff (a `pull_request_target` step, a
+- [x] T024 [US1] Phase 1 wrap-up: `security-auditor` on the diff (a `pull_request_target` step, a
   new required job, `REQUIRED_CHECKS`), `code-reviewer` on the final diff; the pull request says
   the admin runs `bootstrap.py github --apply` only after merge
 
