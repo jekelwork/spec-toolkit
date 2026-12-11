@@ -53,6 +53,7 @@ include = [
   "docs/roadmap-format.md",
   "docs/sub-agents.md",
   "docs/review-and-approvals.md",
+  "docs/rule-map.md",
   ".gitignore",
   ".nvmrc",
   ".prettierignore",

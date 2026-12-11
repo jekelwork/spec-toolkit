@@ -268,8 +268,21 @@ class SpecPlanEditStateTest(unittest.TestCase):
         self.assertEqual("First note", roadmap_issues.spec_plan_edited_line(body, ENTRY_008, PATH_008))
         template = roadmap_issues.spec_plan_body(ENTRY_008, PATH_008)
         self.assertIsNone(roadmap_issues.spec_plan_edited_line(template, ENTRY_008, PATH_008))
-        deleted = template.replace("- `AGENTS.md` has the full rules\n", "")
+        deleted = template.replace(
+            "- `AGENTS.md` and the skills in `.agents/skills/` have the full rules\n", "")
         self.assertIsNone(roadmap_issues.spec_plan_edited_line(deleted, ENTRY_008, PATH_008))
+
+    def test_the_body_points_to_agents_md_and_the_skills_not_the_full_rules(self):
+        body = roadmap_issues.spec_plan_body(ENTRY_008, PATH_008)
+        self.assertIn("`AGENTS.md` and the skills in `.agents/skills/`", body)
+        self.assertNotIn("`AGENTS.md` has the full rules", body)
+
+    def test_a_body_with_the_old_rules_line_is_still_regenerable(self):
+        old = roadmap_issues.spec_plan_body(ENTRY_008, PATH_008).replace(
+            "- `AGENTS.md` and the skills in `.agents/skills/` have the full rules\n",
+            "- `AGENTS.md` has the full rules\n")
+        self.assertIsNone(roadmap_issues.spec_plan_edited_line(
+            roadmap_issues.strip_body_hash(old), ENTRY_008, PATH_008))
 
     def test_stamp_replaces_an_existing_hash(self):
         body = roadmap_issues.spec_plan_body(ENTRY_008, PATH_008)
@@ -713,7 +726,8 @@ class RoadmapIssueSyncTest(unittest.TestCase):
     def test_spec_plan_with_a_deleted_template_line_is_left_unchanged_and_warned(self):
         self.run_sync("--id", "900", "--apply")
         spec_plan = self.find(roadmap_issues.planning_marker("900", "spec-plan"))
-        body = spec_plan["body"].replace("- `AGENTS.md` has the full rules\n", "")
+        body = spec_plan["body"].replace(
+            "- `AGENTS.md` and the skills in `.agents/skills/` have the full rules\n", "")
         spec_plan["body"] = body
 
         _, output = self.run_sync("--id", "900", "--apply")

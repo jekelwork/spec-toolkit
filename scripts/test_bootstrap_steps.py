@@ -3730,7 +3730,7 @@ class ReportTest(unittest.TestCase):
 
     SECTIONS = ("Scope boundaries, Spec-driven development, Traceable work tracking, "
                 "Git workflow, Merge gates, Team-decision rules, Security principle, "
-                "Quality gate, Technology baseline, Dev environment")
+                "Quality gate, Automated enforcement, Technology baseline, Dev environment")
 
     def write_context(self, description="A to-do app for small teams.", approvals=2):
         text = CONTEXT.format(approvals=approvals).replace(
@@ -3819,6 +3819,10 @@ class ReportTest(unittest.TestCase):
         self.assertFalse(raw_unsafe(json.dumps(escaped, ensure_ascii=False)))
         self.assertEqual(
             None, next(s for s in escaped["steps"] if s["id"] == "merge")["skill_call"])
+
+    def test_the_constitution_sections_include_automated_enforcement(self):
+        self.assertIn("Automated enforcement", bootstrap_steps.CONSTITUTION_SECTIONS)
+        self.assertIn("- **Automated enforcement:**", BOOTSTRAP_DOC.read_text())
 
     def test_the_engines_section_list_names_the_sections_of_the_documented_constitution(self):
         text = BOOTSTRAP_DOC.read_text()

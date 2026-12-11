@@ -281,6 +281,22 @@ In Claude Code:
    what happened from that state, and continue the loop. Show any message from the run, and do not
    retry the same command unchanged.
 
+## Reviewing the bootstrap pull request
+
+The toolkit rule that every review finding is relayed to the user has an exception for the bootstrap
+pull request only (the one the `pull_request` step opens); the details are in
+`references/bootstrap-review.md` and
+[Bootstrap review exception](../../../docs/review-and-approvals.md#bootstrap-review-exception).
+Run the `code-review-and-quality` skill through `code-reviewer` on the bootstrap files as the final
+diff, then fix the Critical and Required findings through the skills (`project-brief`,
+`speckit-constitution`, `roadmap-write`), and in the first round, where
+feasible, the Optional and Nit findings too. A finding whose fix would change what the brief, the
+constitution or the roadmap decides is still asked of the user; dropped and FYI findings are counted
+in the chat and listed in the pull request body. `security-auditor` findings are not covered by this
+exception, and a finding that bears on security is never listed in the pull request body: it goes
+only to the user. The relay rule applies again after the bootstrap. The bootstrap pull request is
+exempt from the pull request template: bootstrap writes its body.
+
 ## Formatting during the bootstrap
 
 When a formatting run finds no Prettier, say once that

@@ -223,6 +223,8 @@ Gates" section):
 - **Security principle:** when a change needs documented security review (authentication,
   permissions, data access, secrets, IAM); authorization is enforced server-side.
 - **Quality gate:** the automated tests, coverage minimums and checks your project actually needs.
+- **Automated enforcement:** every rule that a script, hook or CI check can enforce is one, and
+  prose is kept for rules that need judgment; the toolkit's rule map records which is which.
 - **Technology baseline:** the languages, frameworks and tools the project uses, which the agents
   check changes against.
 - **Dev environment:** where changes are deployed and tried out before release.
@@ -294,6 +296,12 @@ setting, and `--check` exits 1. Stale-review dismissal is never turned off by th
 on with 2 or more approvals and otherwise left as it is. When the ruleset has `bypass_actors`, the
 command prints a `Note:`, because anyone or any App listed there can merge around the review
 requirement.
+
+**YAML and JSON format** (a job in the Toolkit workflow) runs Prettier over every tracked YAML and JSON
+file, except those in `.prettierignore` (the JSON that Spec Kit writes). Add your own entries to
+`.prettierignore` for files you do not want formatted. The check is in the ruleset's required checks:
+Once the job is on `main`, an admin runs `python3 scripts/bootstrap.py github --apply`; until then
+the "Default branch ruleset" check reports drift.
 
 Details are in [scripts/README.md](../scripts/README.md#bootstrappy). It only reports secrets and
 variables (a missing board credential is a warning, not drift). Run `github --apply` **before**
@@ -643,10 +651,11 @@ credential is configured.
   `<issue>-chore-bootstrap` (`gh issue develop <issue> --base main --name <issue>-chore-bootstrap --checkout`);
   the **Validate branch and link issue** check rejects other names.
 - **Required checks** (from the ruleset): `Validate branch and link issue`,
-  `Spec and plan merge before tasks`, `Repository tools` and `Roadmap prerequisites`.
+  `Spec and plan merge before tasks`, `Repository tools`, `Roadmap prerequisites` and
+  `YAML and JSON format`.
 - **Approvals:** the number in `[review] required_approvals`; with 0 you merge it yourself.
 - **Review before it opens:** like every pull request, the bootstrap pull request gets the
-  `code-review-and-quality` review on its exact final diff before it is opened (see `AGENTS.md`),
+  `code-review-and-quality` review on its exact final diff before it is opened (see the `open-pull-request` skill),
   and the review runs again if a file changes afterwards. It checks, for example, that the
   constitution has the sections listed in [Constitution](#constitution) and that the brief has its
   headings. The review looks at the constitution without its Sync Impact Report comment, so the
@@ -1486,5 +1495,5 @@ the reason in `title` and the fix in `action`, and `result` is `incomplete`.
 | Sub-agents not found or out of date                          | `python3 scripts/agent_setup.py sync`, then restart the agent session. |
 | Git hooks do not run                                         | See [Troubleshooting: hooks don't run](local-setup.md#troubleshooting-hooks-dont-run).               |
 | `Can't find lefthook in PATH` / `Operation is aborted due to lefthook settings` | Run `npm ci` in this checkout; see [Troubleshooting: lefthook not found](local-setup.md#troubleshooting-lefthook-not-found). |
-| **Repository tools** fails in `AgentsIndexTest` (`scripts/test_agents_index.py`) | The "Where to find what" table in `AGENTS.md` is checked on every pull request: it needs the header `Question \| Where to look`, 10 to 16 rows, links that resolve to existing files, and anchors that match a heading; code-span paths must exist and must not be excluded from the export. A broken row, link or heading is named in the failure message; a wrong header or row count is reported with the rule it breaks. Fix the row, or update the target when you rename a heading or move a file. |
+| **Repository tools** fails in `AgentsIndexTest` (`scripts/test_agents_index.py`) | The "Where to find what" table in `AGENTS.md` is checked on every pull request: it needs the header `Question \| Where to look`, 6 to 16 rows, links that resolve to existing files, and anchors that match a heading; code-span paths must exist and must not be excluded from the export. A broken row, link or heading is named in the failure message; a wrong header or row count is reported with the rule it breaks. Fix the row, or update the target when you rename a heading or move a file. |
 | **Repository tools** fails in `DocsLinksTest` (`scripts/test_docs_links.py`) | Every relative link in `README.md` and `docs/*.md` is checked on every pull request: a link must be relative and stay inside the repository, the target file must exist, an anchor must match a heading, and the link must not point at a file excluded from the export (docs that are themselves excluded may). `ROADMAP.md`, `project-context.toml` and `.specify/memory/constitution.md` are exempt because bootstrap creates them. The failure names the file, line and link. Fix the link, or update the target when you rename a heading or move a file. |

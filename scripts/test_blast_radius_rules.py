@@ -1,7 +1,7 @@
-"""Guard tests for the Blast radius rules in AGENTS.md (003 FR-013, FR-014, FR-016) and the
+"""Guard tests for the Blast radius rules in the `start-work` skill (003 FR-013, FR-014, FR-016) and the
 security wording around them, including the merge danger door call of the pull request template.
 
-AGENTS.md is prose that agents follow, so the two rules must not be dropped or reworded away:
+The skill is prose that agents follow, so the rules must not be dropped or reworded away:
 - the filing rule: an agent filing a typed issue writes its Blast radius block with the
   `issue-block` command and `--apply`, choosing the route from the route table and the failures in
   reach from the project's list, not from the type prefix, and escalating to `critical-review`
@@ -12,7 +12,7 @@ AGENTS.md is prose that agents follow, so the two rules must not be dropped or r
   verdict and the findings that do not bear on security;
 - what the agent does on `issue-block` exit 1 and exit 2 (part of the filing rule);
 - the repository-wide rule that findings that bear on security stay out of issues and pull requests
-  until their fix is merged on `main` and go to the user, in `AGENTS.md`, `docs/review-and-approvals.md`,
+  until their fix is merged on `main` and go to the user, in `AGENTS.md`, the `start-work` skill, the `open-pull-request` skill, `docs/review-and-approvals.md`,
   the pull-request mode of `agent-definitions/code-reviewer.md`, the `code-review-and-quality` skill
   and `agent-definitions/security-auditor.md`.
 
@@ -34,8 +34,9 @@ from skill_text_helpers import check_links, doc_anchors, remove_phrase, section_
 from test_roadmap_dependency_workflow import read_hook_entries  # noqa: E402
 
 AGENTS = ROOT / "AGENTS.md"
+START_WORK = ROOT / ".agents" / "skills" / "start-work" / "SKILL.md"
+OPEN_PR = ROOT / ".agents" / "skills" / "open-pull-request" / "SKILL.md"
 README_ANCHOR = "scripts/README.md#issue-block"
-SECTION = "Implementing Tasks from tasks.md"
 FILING_LEAD = "An agent filing a typed issue writes its Blast radius block with the command."
 RECHECK_LEAD = "After creating a typed-issue branch, recheck for colliding open work."
 RECHECK_ANCHOR = "scripts/README.md#recheck"
@@ -58,6 +59,8 @@ RULES = {
         "`--in-reach <name>` for a failure whose `paths` cover a file the work creates",
         "`--files` cannot cite a file that does not exist yet",
         "when unsure whether a shared contract changes, add `--contract-change`",
+        "Add `--in-reach <name>` for a failure whose `paths` cover a file the work creates, because "
+        "`--files` cannot cite a file that does not exist yet",
         "If the command exits 1 saying the issue was opened by someone outside the project, file a "
         "typed issue owned by the project that links to that issue, and write the block there; for "
         "any other exit 1, fix the command or the cause the message names",
@@ -77,11 +80,11 @@ RULES = {
         "before its branch starts",
         "and the review's result is posted as a comment on the issue that says only that the review "
         "ran, its verdict and the findings that do not bear on security",
-        "findings that bear on security go to the user; see "
-        "[Keeping Track Across Sessions](#keeping-track-across-sessions))",
-        "For a shared-contract change, first suggest a roadmap entry (see the **Roadmap.** rule in "
-        "[Non-Negotiable Guidance](#non-negotiable-guidance))",
+        "findings that bear on security go to the user; see the security rule in `AGENTS.md`)",
+        "For a shared-contract change, first suggest a roadmap entry (see the \"Suggest a roadmap "
+        "entry\" rule in `AGENTS.md`)",
         "if the user keeps the typed issue, it gets the `## Plan` section",
+        "A security problem that is not public is handled as `AGENTS.md` says",
     ),
     "recheck": (
         RECHECK_LEAD,
@@ -97,34 +100,29 @@ RULES = {
 }
 
 EXCEPTION = (
-    "The one exception: when the maintainer rejects a security finding that the constitution's "
-    "Merge Gates require fixed, the pull request records only that a security finding was rejected "
-    "and that the maintainer holds the reason, without its details"
+    "A security finding the maintainer rejects despite the Merge Gates is recorded only as rejected"
 )
 SECURITY_LEAD = "Keep findings that bear on security out of issues and pull requests."
-TRACK = "Keeping Track Across Sessions"
+CITATION = "see the security rule in `AGENTS.md`"
 
 # (name, file, pattern of the heading whose section holds the phrases, phrases)
 SECURITY_GUARDS = (
-    ("agents-md", "AGENTS.md", r"^Keeping Track Across Sessions$", (
+    ("agents-md", "AGENTS.md", re.compile(r"^- \*\*Keep findings that bear on security.*$", re.M), (
         f"**{SECURITY_LEAD}**",
-        "Findings that bear on security, from `code-reviewer` or `security-auditor`, stay out of "
-        "issues and pull requests",
-        "(bodies, comments and review comments, including the \"Open decisions\" comment and the "
-        "bootstrap pull request's list of dropped and FYI findings)",
-        "until their fix is merged on `main`; they go to the user, who decides where to keep them",
-        "Work on a security problem that is not public gets no public typed issue and no `## Plan` "
-        "section: stop and ask the user",
+        "Findings from `code-reviewer` or `security-auditor` stay out of bodies, comments, review "
+        "comments and the Open decisions comment until their fix is merged on `main`; they go to "
+        "the user",
+        "When unsure, treat it as one. On a public repository these are public",
         EXCEPTION,
-        "Findings that bear on security never go there; see the rule below",
+        "A non-public security problem gets no public typed issue and no `## Plan` section: stop and "
+        "ask the user",
     )),
     ("docs-delegated", "docs/review-and-approvals.md", r"^Delegated review fixes$", (
         "A finding that bears on security goes only to the user, and stays out of issues and pull "
         "requests until its fix is merged on `main`",
         "A security finding that the constitution's Merge Gates require fixed and the maintainer "
         "rejects is recorded in the pull request only as rejected, "
-        "with the reason held by the maintainer (see the exception in "
-        "\"Keeping Track Across Sessions\" in `AGENTS.md`)",
+        "with the reason held by the maintainer (see the security rule in `AGENTS.md`)",
     )),
     ("docs-open-decisions", "docs/review-and-approvals.md", r"Open decisions", (
         "Findings that bear on security never go in the comment or the PR body, and stay out of "
@@ -134,13 +132,13 @@ SECURITY_GUARDS = (
         "No other finding is handed to the user to decide (a finding that bears on security goes to "
         "the user): dropped and FYI findings",
     )),
-    ("agents-relay", "AGENTS.md", r"^Agents$", (
-        "A finding that bears on security is never listed in the pull request body; see "
-        "[Keeping Track Across Sessions](#keeping-track-across-sessions)",
+    ("bootstrap-guide-skill", ".agents/skills/bootstrap-guide/SKILL.md",
+     r"^Reviewing the bootstrap pull request$", (
+        "a finding that bears on security is never listed in the pull request body: it goes only "
+        "to the user",
     )),
-    ("agents-pr", "AGENTS.md", r"^When Creating a Pull Request$", (
-        "a finding that bears on security is not listed in the pull request body; see "
-        "[Keeping Track Across Sessions](#keeping-track-across-sessions)",
+    ("start-work-skill", ".agents/skills/start-work/SKILL.md", r"^Work that is not a Spec Kit task$", (
+        "findings that bear on security go to the user; see the security rule in `AGENTS.md`",
     )),
     ("code-reviewer-door", "agent-definitions/code-reviewer.md", r"^PR Mode$", (
         "A door call or reason that bears on security is held back like a security finding and "
@@ -150,7 +148,7 @@ SECURITY_GUARDS = (
      re.compile(r"^- \[ \] Door: one-way or two-way.*$", re.M), (
         "A door call that bears on security is held back like a security finding",
     )),
-    ("agents-merge-danger", "AGENTS.md", r"^When Creating a Pull Request$", (
+    ("open-pull-request-skill", ".agents/skills/open-pull-request/SKILL.md", r"^The pull request$", (
         "Keep security details out of every Merge danger line",
     )),
     ("docs-merge-danger", "docs/review-and-approvals.md", r"^Merge danger$", (
@@ -252,16 +250,14 @@ def plan_skill_errors(text):
     return errors
 
 
-def section(text):
-    match = re.search(rf"^### {re.escape(SECTION)}\n(.*?)(?=^##+ |\Z)", text, re.M | re.S)
-    if not match:
-        raise AssertionError(f'AGENTS.md has no "### {SECTION}" section')
-    return match.group(1)
+def bullets(text):
+    """The top-level bullets of the start-work skill, each with its continuation lines."""
+    return re.split(r"\n(?=- |#)", text)
 
 
 def bullet(text, lead):
-    """The bullet of the section that starts with the bold lead sentence."""
-    for item in re.split(r"\n(?=- )", section(text)):
+    """The bullet of the skill that starts with the bold lead sentence."""
+    for item in bullets(text):
         if item.startswith(f"- **{lead}**"):
             return item
     return ""
@@ -273,7 +269,7 @@ def check_rules(text):
                        ("recheck", RECHECK_LEAD)):
         flat = squash(bullet(text, lead))
         if not flat:
-            errors.append(f"AGENTS.md has no {name} bullet that starts with {lead!r}")
+            errors.append(f"the start-work skill has no {name} bullet that starts with {lead!r}")
             continue
         errors += [f"the {name} rule lacks {p!r}" for p in RULES[name] if squash(p) not in flat]
     return errors
@@ -296,23 +292,21 @@ def security_errors(name, text):
 
 class BlastRadiusRulesTest(unittest.TestCase):
     def setUp(self):
-        self.text = AGENTS.read_text(encoding="utf-8")
+        self.text = START_WORK.read_text(encoding="utf-8")
+        self.agents = AGENTS.read_text(encoding="utf-8")
 
-    def test_the_rules_are_in_agents_md(self):
+    def test_the_rules_are_in_the_start_work_skill(self):
         self.assertEqual([], check_rules(self.text))
 
     def test_the_rules_sit_next_to_the_typed_issue_rule(self):
-        items = [i.split("**")[1] for i in re.split(r"\n(?=- )", section(self.text))
-                 if i.startswith("- **")]
+        items = [i.split("**")[1] for i in bullets(self.text) if i.startswith("- **")]
         start = next(n for n, lead in enumerate(items) if lead.startswith("Do not invent"))
         self.assertEqual(FILING_LEAD, items[start + 1])
         self.assertEqual(ESCALATION_LEAD, items[start + 2])
 
-    def test_the_recheck_rule_follows_the_branch_creation_rule(self):
-        items = [i.split("**")[1] for i in re.split(r"\n(?=- )", section(self.text))
-                 if i.startswith("- **")]
-        start = next(n for n, lead in enumerate(items) if lead.startswith("Create linked branches"))
-        self.assertEqual(RECHECK_LEAD, items[start + 1])
+    def test_the_recheck_rule_follows_the_escalation_rule(self):
+        items = [i.split("**")[1] for i in bullets(self.text) if i.startswith("- **")]
+        self.assertEqual(RECHECK_LEAD, items[items.index(ESCALATION_LEAD) + 1])
 
     def test_the_recheck_command_exists_as_the_rule_writes_it(self):
         args = blast_radius.build_parser().parse_args(["recheck", "--issue", "5"])
@@ -352,14 +346,11 @@ class BlastRadiusRulesTest(unittest.TestCase):
             with self.subTest(path=path):
                 self.assertNotIn("unfixed security finding", squash(text).lower())
 
-    def test_the_security_rule_comes_after_the_open_decisions_rule(self):
-        body = section_of(self.text, r"^Keeping Track Across Sessions$")
-        self.assertLess(body.index("Open decisions"), body.index(SECURITY_LEAD))
-
-    def test_the_anchor_the_security_wording_cites_exists(self):
-        self.assertIn("keeping-track-across-sessions", doc_anchors(self.text))
+    def test_the_rule_the_security_wording_cites_exists(self):
+        # the docs and the skills point at the security rule in AGENTS.md; it must be there
+        self.assertIn(f"**{SECURITY_LEAD}**", self.agents)
         docs = (ROOT / "docs" / "review-and-approvals.md").read_text(encoding="utf-8")
-        self.assertIn(f'"{TRACK}" in `AGENTS.md`', docs)
+        self.assertIn(CITATION, squash(docs))
 
     def test_the_escalation_rule_does_not_ask_for_a_full_plan(self):
         # chores may skip the full Spec Kit flow, so the rule asks for a plan, not a full one
@@ -386,12 +377,12 @@ class BlastRadiusRulesTest(unittest.TestCase):
         readme = (ROOT / path).read_text(encoding="utf-8")
         self.assertIn(anchor, doc_anchors(readme))
 
-    def test_the_anchors_the_escalation_rule_links_exist(self):
-        found = doc_anchors(self.text)
-        for anchor in ("non-negotiable-guidance", "keeping-track-across-sessions"):
-            self.assertIn(anchor, found)
-            self.assertIn(f"(#{anchor})", bullet(self.text, ESCALATION_LEAD))
-        self.assertIn("- **Roadmap.**", self.text)
+    def test_the_rules_the_escalation_rule_cites_exist_in_agents_md(self):
+        escalation = squash(bullet(self.text, ESCALATION_LEAD))
+        for lead in (SECURITY_LEAD, "Suggest a roadmap entry for cross-cutting work."):
+            self.assertIn(f"**{lead}**", self.agents)
+        self.assertIn("the security rule in `AGENTS.md`", escalation)
+        self.assertIn('the "Suggest a roadmap entry" rule in `AGENTS.md`', escalation)
 
     def test_the_named_profile_and_route_table_exist(self):
         agents = tomllib.loads((ROOT / "agent-definitions" / "agents.toml").read_text("utf-8"))
