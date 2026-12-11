@@ -297,6 +297,11 @@ on with 2 or more approvals and otherwise left as it is. When the ruleset has `b
 command prints a `Note:`, because anyone or any App listed there can merge around the review
 requirement.
 
+The ruleset also requires branches to be up to date with `main` before they merge, so a branch
+that is behind must be updated first. For a repository that already has the ruleset, an admin runs
+`python3 scripts/bootstrap.py github --apply` once to turn it on; `--check` reports it as drift until
+then, and `--allow-weaken` never turns it off.
+
 **YAML and JSON format** (a job in the Toolkit workflow) runs Prettier over every tracked YAML and JSON
 file, except those in `.prettierignore` (the JSON that Spec Kit writes). Add your own entries to
 `.prettierignore` for files you do not want formatted. The check is in the ruleset's required checks:

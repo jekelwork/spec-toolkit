@@ -513,7 +513,7 @@ def new_ruleset(approvals):
             {"type": "non_fast_forward"},
             new_pull_request_rule(approvals),
             {"type": "required_status_checks", "parameters": {
-                "strict_required_status_checks_policy": False,
+                "strict_required_status_checks_policy": True,
                 "do_not_enforce_on_create": False,
                 "required_status_checks": [
                     {"context": name, "integration_id": GITHUB_ACTIONS_APP_ID}
@@ -593,6 +593,10 @@ def merge_ruleset(current, approvals, plan, allow_weaken=False):
                 plan.add("Ruleset", change)
                 parameters[key] = want
         elif kind == "required_status_checks":
+            # Branches must be up to date with main. Never turned off, so not a weakening case.
+            if parameters.get("strict_required_status_checks_policy") is not True:
+                plan.add("Ruleset", "require up-to-date branches")
+                parameters["strict_required_status_checks_policy"] = True
             checks = parameters.setdefault("required_status_checks", [])
             have = {check["context"] for check in checks}
             for check in wanted_rule["parameters"]["required_status_checks"]:

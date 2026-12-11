@@ -1,6 +1,6 @@
 ---
 name: open-pull-request
-description: Prepare and open a pull request. Use before creating or opening any pull request, and when a pull request needs its body, review, issue link or approvals checked. Covers updating from origin/main, the final code-reviewer review, the push check, filling the template (Door and Rule change lines), moving decided items into the body and linking the issue.
+description: Prepare and open a pull request. Use before creating or opening any pull request, and when a pull request needs its body, review, issue link or approvals checked. Covers the pr_ready.py check, the final code-reviewer review, filling the template (Door and Rule change lines), moving decided items into the body and linking the issue.
 ---
 
 # Open a pull request
@@ -10,11 +10,13 @@ approves every commit, push and merge of the branch; this skill never replaces t
 
 ## Before the review
 
-- **Before the final review and the pull request, run `git fetch origin` and update the branch with `origin/main`.**
-  This does not require switching to `main`. The merge or rebase changes the branch's commits and
-  needs the user's approval like a commit: ask first and show the method. Prefer
-  `git merge origin/main` on a branch already pushed (a rebase needs a force push), and commit
-  uncommitted work first, with approval, rather than stashing.
+- **Before the final review and the pull request, run `python3 scripts/pr_ready.py`.**
+  It checks that nothing is uncommitted, that the branch contains `origin/main`, that the remote
+  branch equals `HEAD`, and that `scripts/repository_checks.py` (the "Repository tools" job) passes.
+  Fix each `FAIL` it prints and run it again. A commit, the `git merge origin/main` it asks for
+  (prefer a merge on a branch already pushed; a rebase needs a force push) and a push each need
+  the user's approval: ask first and show the method. Commit uncommitted work with approval rather
+  than stashing it.
 - **Before creating or opening any pull request, run the `code-review-and-quality` skill on the exact final diff, preferably through the `code-reviewer` agent.**
   Fix its Critical and Required findings (passing the work to `tdd-implementer` whenever possible;
   if you believe a finding is wrong, show it to the user with your reasoning instead of fixing it)
@@ -43,9 +45,6 @@ approves every commit, push and merge of the branch; this skill never replaces t
 
 ## The pull request
 
-- **Before creating or merging a pull request, check that the push succeeded:** the remote branch
-  (`git ls-remote origin <branch>`), or once open the pull request's head
-  (`gh pr view --json headRefOid`), must equal your local `HEAD`; never hide `git push` errors.
 - **Fill the pull request template.** Every pull request body fills `.github/pull_request_template.md`
   (`gh pr create --body` does not load it). The bootstrap pull request is exempt: bootstrap writes
   its body. CI checks that the `Door:` line is filled in; the call is judgment: the door is one-way
