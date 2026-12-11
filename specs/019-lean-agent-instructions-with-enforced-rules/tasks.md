@@ -207,28 +207,28 @@ check each fail with their own message; a ready branch passes; bootstrap plans t
 
 ### Tests first
 
-- [ ] T032 [P] [US3] Write `scripts/test_repository_checks.py` per `contracts/pr-ready-cli.md`:
+- [x] T032 [P] [US3] Write `scripts/test_repository_checks.py` per `contracts/pr-ready-cli.md`:
   runs the command list in order, stops at the first failure naming it, template-only steps only
   with `--template`, secret-scanner test reported as skipped without Node
-- [ ] T033 [P] [US3] Write `scripts/test_pr_ready.py`: one line per check; fails when
+- [x] T033 [P] [US3] Write `scripts/test_pr_ready.py`: one line per check; fails when
   `origin/main` is not an ancestor, when files are uncommitted, when `git ls-remote` differs from
   `HEAD` (shows both), when `repository_checks.py` fails; exit 0/1/2
-- [ ] T034 [P] [US3] Add tests in `scripts/test_bootstrap_github.py`: `new_ruleset` sets
+- [x] T034 [P] [US3] Add tests in `scripts/test_bootstrap_github.py`: `new_ruleset` sets
   `strict_required_status_checks_policy: true`; `merge_ruleset` plans `false` or missing → `true`;
   `--check` reports it as drift; `--allow-weaken` never sets it to `false` (R10)
-- [ ] T035 [US3] Run T032–T034 and record them failing
+- [x] T035 [US3] Run T032–T034 and record them failing
 
 ### Implementation
 
-- [ ] T036 [US3] Implement `scripts/repository_checks.py` and make the "Repository tools" job in
+- [x] T036 [US3] Implement `scripts/repository_checks.py` and make the "Repository tools" job in
   `.github/workflows/toolkit.yml` call it (passing `--template` when `is_template` is true)
-- [ ] T037 [US3] Implement `scripts/pr_ready.py` (R9)
-- [ ] T038 [US3] Implement the up-to-date rule in `scripts/bootstrap_github.py` (R10); note the
+- [x] T037 [US3] Implement `scripts/pr_ready.py` (R9)
+- [x] T038 [US3] Implement the up-to-date rule in `scripts/bootstrap_github.py` (R10); note the
   admin `--apply` step in `docs/bootstrap.md`
-- [ ] T039 [US3] Make `.agents/skills/open-pull-request/SKILL.md` call `pr_ready.py`; delete the
+- [x] T039 [US3] Make `.agents/skills/open-pull-request/SKILL.md` call `pr_ready.py`; delete the
   prose it replaces; update `docs/rule-map.md`, `scripts/README.md`,
   `scripts/toolkit-export.toml`
-- [ ] T040 [US3] Run the full suite and QS-5; Phase 3 wrap-up with `security-auditor` (ruleset
+- [x] T040 [US3] Run the full suite and QS-5; Phase 3 wrap-up with `security-auditor` (ruleset
   change) and `code-reviewer` on the final diff
 
 **Checkpoint**: "ready" is checked, and merge requires an up-to-date branch.

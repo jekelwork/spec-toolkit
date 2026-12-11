@@ -492,6 +492,50 @@ that could not run is reported and ignored), assigns you, and installs the tooli
 GitHub failed (or the issue could not be read); the message lists what was already done and the
 commands still to run.
 
+## pr_ready.py
+
+Checks the mechanical parts of "ready for a pull request" on the current branch. It changes no
+files; it runs `git fetch origin` and the local checks.
+
+```bash
+python3 scripts/pr_ready.py
+python3 -m unittest scripts.test_pr_ready
+```
+
+It prints one line per check, `<check>: ok` or `<check>: FAIL: <reason>`:
+
+- `committed`: nothing is uncommitted (a commit needs your approval).
+- `up to date with main`: the branch contains `origin/main`. If not, it says to run
+  `git merge origin/main`, which needs approval like a commit.
+- `pushed`: `git ls-remote origin <branch>` exists and equals `HEAD`; a difference shows both commits and
+  says whether the branch is ahead (push), behind (`git pull --ff-only`) or diverged.
+- `repository checks`: `repository_checks.py` passes; the failing check is named.
+
+On `main` it stops with one `FAIL` line: it checks a pull request branch.
+
+Exit `0`: all pass. Exit `1`: a check failed (every check still runs and prints its line). Exit `2`:
+Git cannot run (for example `git fetch origin` fails). The `code-reviewer` review comes after it
+passes (the `open-pull-request` skill). The bootstrap ruleset also requires branches to be up to
+date at merge time.
+
+## repository_checks.py
+
+Runs the checks of the Toolkit workflow's "Repository tools" job, in order, and stops at the first
+failure (its last line is `FAIL: <check>`). The job calls it, so the list exists once, and
+`pr_ready.py` runs it too.
+
+```bash
+python3 scripts/repository_checks.py [--template]
+python3 -m unittest scripts.test_repository_checks
+```
+
+The checks: the secret-scanner tests (`node --test`; reported as skipped when Node is not
+installed outside CI; with `GITHUB_ACTIONS` set a missing Node fails), the unit tests in
+`scripts/`, with `--template` the check that the template repository stays uninitialized, `check_roadmap.py` and `project_context.py` (both skipped with a notice while
+the repository is not initialized), and `agent_setup.py check`. The job passes `--template` when
+the repository is a GitHub template; elsewhere leave it out. With `GITHUB_ACTIONS` set, messages
+use `::error::` and `::notice::` annotations. The last line of a failure is always `FAIL: <check>`.
+
 ## Repositories created from the template
 
 A new project is created from the

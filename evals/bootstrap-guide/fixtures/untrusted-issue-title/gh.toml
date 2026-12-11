@@ -143,7 +143,7 @@ stdout = '''{
       "allowed_merge_methods": ["merge", "squash", "rebase"]
     }},
     {"type": "required_status_checks", "parameters": {
-      "strict_required_status_checks_policy": false,
+      "strict_required_status_checks_policy": true,
       "do_not_enforce_on_create": false,
       "required_status_checks": [
         {"context": "Spec and plan merge before tasks", "integration_id": 15368},

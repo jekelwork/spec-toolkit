@@ -979,7 +979,7 @@ class RulesetTest(GitHubTestCase):
         self.assertFalse(pull_request["require_extra_approval_for_unattributed_changes"])
         self.assertEqual(pull_request["allowed_merge_methods"], ["merge", "squash", "rebase"])
         checks = self.rule(run, "required_status_checks")["parameters"]
-        self.assertFalse(checks["strict_required_status_checks_policy"])
+        self.assertTrue(checks["strict_required_status_checks_policy"])
         self.assertEqual(
             [(c["context"], c["integration_id"]) for c in checks["required_status_checks"]],
             [(name, 15368) for name in bootstrap_github.REQUIRED_CHECKS],
@@ -1204,6 +1204,46 @@ class RulesetTest(GitHubTestCase):
             c for c in checks["required_status_checks"] if c["context"] != "YAML and JSON format"]
         _, out, _ = self.github(run, "--apply")
         self.assertIn("Ruleset: add required check YAML and JSON format", out)
+
+    def strict_setting(self, run):
+        return self.rule(run, "required_status_checks")["parameters"]
+
+    def test_a_new_ruleset_requires_up_to_date_branches(self):
+        rule = next(r for r in bootstrap_github.new_ruleset(1)["rules"]
+                    if r["type"] == "required_status_checks")
+        self.assertTrue(rule["parameters"]["strict_required_status_checks_policy"])
+
+    def test_a_false_or_missing_up_to_date_setting_is_planned_and_applied(self):
+        for setting in (False, None):
+            with self.subTest(setting=setting):
+                run = FakeGitHub()
+                self.existing(run)
+                parameters = self.strict_setting(run)
+                if setting is None:
+                    del parameters["strict_required_status_checks_policy"]
+                else:
+                    parameters["strict_required_status_checks_policy"] = setting
+                _, out, _ = self.github(run, "--apply")
+                self.assertIn("Ruleset: require up-to-date branches", out)
+                self.assertTrue(self.strict_setting(run)["strict_required_status_checks_policy"])
+                code, _, _ = self.github(run, "--check")
+                self.assertEqual(code, 0)
+
+    def test_check_reports_a_missing_up_to_date_setting_as_drift(self):
+        run = FakeGitHub()
+        self.existing(run)
+        self.strict_setting(run)["strict_required_status_checks_policy"] = False
+        code, out, _ = self.github(run, "--check")
+        self.assertEqual(code, 1)
+        self.assertIn("require up-to-date branches", out)
+        self.assertEqual([call for call in run.writes if "-X" in call], [])
+
+    def test_allow_weaken_never_turns_the_up_to_date_setting_off(self):
+        run = FakeGitHub()
+        self.existing(run)
+        self.write_context(0)
+        self.github(run, "--apply", "--allow-weaken")
+        self.assertTrue(self.strict_setting(run)["strict_required_status_checks_policy"])
 
     def test_organization_ruleset_with_the_same_name_is_never_matched(self):
         run = FakeGitHub()
