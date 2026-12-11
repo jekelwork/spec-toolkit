@@ -1,4 +1,4 @@
-"""Guard tests for the Blast radius rules in the `start-work` skill (003 FR-013, FR-014, FR-016) and the
+"""Guard tests for the Blast radius rules in the `start-work` skill (003 FR-013, FR-014, FR-016, FR-019) and the
 security wording around them, including the merge danger door call of the pull request template.
 
 The skill is prose that agents follow, so the rules must not be dropped or reworded away:
@@ -8,8 +8,12 @@ The skill is prose that agents follow, so the rules must not be dropped or rewor
   when unsure;
 - the escalation rule: work with an irreversible failure in reach, or a shared-contract change,
   gets a plan and a review by an agent on the `critical-review` profile before its branch
-  starts, with the review's result posted on the issue saying only that the review ran, its
-  verdict and the findings that do not bear on security;
+  starts, with the review's result posted on the issue as a comment whose first line is
+  `**Critical review:** approve` or `**Critical review:** request changes` (the line
+  `start_work.py` reads), saying only that the review ran, its verdict and the findings that do not
+  bear on security;
+- the recheck rule: `start_work.py` runs the collision recheck right after it creates the branch;
+  no Git hook runs it;
 - what the agent does on `issue-block` exit 1 and exit 2 (part of the filing rule);
 - the repository-wide rule that findings that bear on security stay out of issues and pull requests
   until their fix is merged on `main` and go to the user, in `AGENTS.md`, the `start-work` skill, the `open-pull-request` skill, `docs/review-and-approvals.md`,
@@ -78,8 +82,11 @@ RULES = {
         "noticed or undone",
         "a review by an agent on the `critical-review` profile (`code-reviewer` or `security-auditor`)",
         "before its branch starts",
-        "and the review's result is posted as a comment on the issue that says only that the review "
-        "ran, its verdict and the findings that do not bear on security",
+        "and the review's result is posted as a comment on the issue",
+        "whose first line is `**Critical review:** approve` or `**Critical review:** request changes`",
+        "says only that the review ran, its verdict and the findings that do not bear on security",
+        "`start_work.py` refuses to create the branch until the issue has the `## Plan` section and "
+        "the latest such comment from a project member is `approve`",
         "findings that bear on security go to the user; see the security rule in `AGENTS.md`)",
         "For a shared-contract change, first suggest a roadmap entry (see the \"Suggest a roadmap "
         "entry\" rule in `AGENTS.md`)",
@@ -88,14 +95,13 @@ RULES = {
     ),
     "recheck": (
         RECHECK_LEAD,
-        "Right after creating the branch, run `python3 scripts/blast_radius.py recheck --issue <number>`",
+        "`python3 scripts/start_work.py` runs `python3 scripts/blast_radius.py recheck --issue <number>`",
+        "right after it creates the branch",
         RECHECK_ANCHOR,
-        "show the overlaps it prints as a warning",
-        "It never blocks the branch or asks the user to acknowledge anything",
-        "if it exits 1, fix the issue number and run it again; if it still exits 1, show the "
-        "message and continue",
-        "if it exits 2 (\"recheck could not run\"), say so and continue",
-        "There is no Git hook and no branch-creating script for this: the agent runs it",
+        "shows the overlaps as warnings",
+        "they never block the branch",
+        "If the recheck could not run, the command says so and goes on",
+        "No Git hook runs it",
     ),
 }
 

@@ -27,15 +27,15 @@ changes a rule fills the `Rule change` line of its template (see
 | GitHub is the worklog. | AGENTS.md | judgment |  | Where an agent keeps notes cannot be checked |
 | After a context reset, read the issue, its pull request and `git status` first. | AGENTS.md | judgment |  | What an agent reads cannot be checked |
 | Check the impact of renames, semantic changes and governance text. | AGENTS.md | judgment |  | Which names a change affects is a search the agent does; the full list is in the `open-pull-request` skill |
-| Always pull `main` before creating a new branch | .agents/skills/start-work/SKILL.md | judgment |  | A branch cut from an old `main` is visible only when it conflicts |
+| Start new work with `python3 scripts/start_work.py <issue>`. | .agents/skills/start-work/SKILL.md | partly | scripts/start_work.py; CI: Validate branch and link issue | The command refuses a dirty tree, pulls `main`, derives the branch name, checks the issue kind, the Blast radius block, the plan and review comment of escalated work, the roadmap checks and an existing branch, then creates and links the branch, runs the recheck and assigns the user; that an agent uses it and not a hand-made branch shows only in the branch name check |
+| Pass `--acknowledge` only after the person agreed. | .agents/skills/start-work/SKILL.md | partly | scripts/start_work.py | The command accepts only the exact current blocker IDs; that the person agreed to start anyway is judgment |
+| Do not move a typed issue onto the board. | .agents/skills/start-work/SKILL.md | partly | scripts/sync-project-status.py | The sync moves Phase and planning issues on the first push and does not read typed issues; a hand-made board move is not visible |
 | Continuing on the issue-backed branch is not new work. | .agents/skills/start-work/SKILL.md | judgment |  | Whether work is new is a call |
-| Work on the branch linked to the issue. | .agents/skills/start-work/SKILL.md | partly | lefthook: pre-push/branch-name.sh; CI: Validate branch and link issue | The hook and the job check the branch name and that it matches an open issue; choosing the right issue is judgment |
-| Create linked branches with GitHub's issue "Create branch" action or `gh issue develop <issue> --base main --name <branch> --checkout`. | .agents/skills/start-work/SKILL.md | partly | CI: Validate branch and link issue | The job checks that the branch name matches an open issue; how the branch was created is not visible |
-| Assign the user and move the issue to In Progress with the `gh` CLI. | .agents/skills/start-work/SKILL.md | partly | scripts/sync-project-status.py | The sync moves Phase and planning issues on the first push; assigning the user is judgment |
+| Work on the branch linked to the issue. | .agents/skills/start-work/SKILL.md | partly | scripts/start_work.py; lefthook: pre-push/branch-name.sh; CI: Validate branch and link issue | The command makes the branch for the issue you give it, and the hook and the job check the branch name and that it matches an open issue; choosing the right issue is judgment |
 | Do not invent a task ID. | .agents/skills/start-work/SKILL.md | partly | CI: Validate branch and link issue | The branch must match an open issue or a spec directory; whether an ID was made up is judgment |
 | An agent filing a typed issue writes its Blast radius block with the command. | .agents/skills/start-work/SKILL.md | partly | scripts/blast_radius.py issue-block | The command writes and validates the block; the route and the failures in reach are the agent's call |
-| Escalate work that can cause an irreversible failure or changes a shared contract. | .agents/skills/start-work/SKILL.md | judgment |  | Whether a failure is in reach is a call; no check reads the plan or the review |
-| After creating a typed-issue branch, recheck for colliding open work. | .agents/skills/start-work/SKILL.md | partly | scripts/blast_radius.py recheck | The command finds the overlaps; running it is the agent's |
+| Escalate work that can cause an irreversible failure or changes a shared contract. | .agents/skills/start-work/SKILL.md | partly | scripts/start_work.py | The command refuses to create the branch without the `## Plan` section and a latest trusted `**Critical review:** approve` comment; whether a failure is in reach, and whether the review was real, are judgment |
+| After creating a typed-issue branch, recheck for colliding open work. | .agents/skills/start-work/SKILL.md | partly | scripts/start_work.py; scripts/blast_radius.py recheck | The command runs the recheck right after it creates the branch; a branch made by hand is not rechecked unless the agent runs it |
 | Implement only after the spec-and-plan pull request merged and the user approved. | .agents/skills/start-work/SKILL.md | partly | CI: Spec and plan merge before tasks | The job checks the merge for a Phase pull request; the user's approval and the analyze findings are judgment |
 | Direct `tasks.md` maintenance is allowed in reviewed implementation pull requests. | .agents/skills/start-work/SKILL.md | judgment |  | Whether an edit is structural is a call |
 | Between tasks, propose a commit and push the Phase branch once the user approves. | .agents/skills/start-work/SKILL.md | judgment |  | A commit looks the same whoever asked for it |
@@ -55,6 +55,7 @@ changes a rule fills the `Rule change` line of its template (see
 | Move decided items out of the issue and into the pull request body. | .agents/skills/open-pull-request/SKILL.md | judgment |  | Which items are decided is a call |
 | A decision that changes the spec or design goes through the Spec Kit skills first. | .agents/skills/open-pull-request/SKILL.md | judgment |  | Whether a decision changes the design is a call |
 | Link the issue in the pull request body. | .agents/skills/open-pull-request/SKILL.md | check | scripts/pr_conventions.py update-body; CI: Validate branch and link issue | The job adds the right line when it is missing |
+| A Phase pull request with unfinished prerequisites needs a person to add the `prerequisites-acknowledged` label. | .agents/skills/open-pull-request/SKILL.md | partly | CI: Roadmap prerequisites | The job rejects the label when a bot, an app or an unknown actor applied it; an agent acting through a person's token is judgment |
 | Approvals come from the branch ruleset. | .agents/skills/open-pull-request/SKILL.md | check | ruleset: pull_request | The count is `[review] required_approvals`; the constitution wins |
 | YAML and JSON format | docs/bootstrap.md | check | CI: YAML and JSON format; lefthook: pre-commit/prettier | Prettier runs on staged files and again over every tracked file in CI |
 | Bootstrap review exception | docs/review-and-approvals.md | judgment |  | How a review is relayed is conversation; the `bootstrap-guide` skill carries the rule |
@@ -63,14 +64,17 @@ changes a rule fills the `Rule change` line of its template (see
 
 Rules that no longer have a bullet in `AGENTS.md`, and where each went.
 
-- **Moved to the `start-work` skill:** pulling `main` before a branch, issue-backed branch names,
-  `gh issue develop`, filing a typed issue and its Blast radius block, escalation, the collision
-  recheck, assigning the issue, the Phase issue comment after the first push, no issues for `T###`
+- **Moved to the `start-work` skill:** filing a typed issue and its Blast radius block,
+  escalation, the collision recheck, the Phase issue comment after the first push, no issues for `T###`
   tasks, the roadmap item's spec-and-plan and Phase 1 issues, never repairing roadmap issues by hand,
   the implementation gate (analyze findings, the merge check, no Phase sync first, no
   `taskstoissues` skills), `tasks.md` upkeep (mark only the finished task, prefer whole phases,
   blockers first, rerun analyze after structural edits), commits between tasks, and running the
   `before_implement` and `after_implement` hooks when `speckit-implement` is not used.
+- **Replaced by `scripts/start_work.py`:** pulling `main` before a new branch, creating the linked
+  branch with `gh issue develop`, assigning the user and the Phase branch name format (the skill's
+  first bullet names the command). Moving a Phase or planning issue to In Progress stays with
+  `scripts/sync-project-status.py`, and a typed issue stays off the board.
 - **Moved to the `open-pull-request` skill:** updating from `origin/main`, the final review and its
   re-review, delegated review fixes, the push check, the template, the Door and Rule change lines,
   moving decided items, `Closes` and `Part of`, approvals, and the impact analysis (search for

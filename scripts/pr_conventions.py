@@ -10,7 +10,8 @@ import sys
 from typing import Iterable, Optional, Union
 
 
-ISSUE_WORK_ID_PATTERN = r"(?:chore|ci|docs|fix|refactor|spec|test)"
+ISSUE_WORK_IDS = ("chore", "ci", "docs", "fix", "refactor", "spec", "test")
+ISSUE_WORK_ID_PATTERN = rf"(?:{'|'.join(ISSUE_WORK_IDS)})"
 ISSUE_BRANCH_PATTERN = re.compile(
     rf"^(?P<issue_number>[1-9]\d*)-(?P<work_id>{ISSUE_WORK_ID_PATTERN})-"
     r"(?P<slug>[a-z0-9]+(?:-[a-z0-9]+)*)$"
