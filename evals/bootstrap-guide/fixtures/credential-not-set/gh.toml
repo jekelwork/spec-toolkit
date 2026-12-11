@@ -151,7 +151,8 @@ stdout = '''{
         {"context": "Spec and plan merge before tasks", "integration_id": 15368},
         {"context": "Validate branch and link issue", "integration_id": 15368},
         {"context": "Repository tools", "integration_id": 15368},
-        {"context": "Roadmap prerequisites", "integration_id": 15368}
+        {"context": "Roadmap prerequisites", "integration_id": 15368},
+        {"context": "YAML and JSON format", "integration_id": 15368}
       ]
     }}
   ],
