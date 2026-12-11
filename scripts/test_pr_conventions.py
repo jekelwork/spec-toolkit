@@ -685,6 +685,11 @@ class MergeDangerDoorTest(unittest.TestCase):
         self.assertIsNone(self.check("Closes #3\n", "3-chore-bootstrap"))
         self.assertIsNone(self.check("Closes #3\n", "3-chore-bootstrap-project"))
 
+    def test_a_bootstrap_named_branch_against_a_bootstrapped_base_is_not_exempt(self):
+        with self.assertRaises(pr_conventions.ConventionError):
+            pr_conventions.check_merge_danger_door(
+                "Closes #3\n", "3-chore-bootstrap", base_bootstrapped=True)
+
     def test_spec_branches_are_checked(self):
         with self.assertRaises(pr_conventions.ConventionError):
             self.check("Spec and plan.\n", "008-example-feature")
@@ -817,6 +822,25 @@ class RuleChangeLineTest(unittest.TestCase):
     def test_the_bootstrap_pull_request_is_exempt(self):
         self.assertIsNone(self.check("Closes #3\n", branch="3-chore-bootstrap"))
 
+    def test_a_bootstrap_named_branch_against_a_bootstrapped_base_is_not_exempt(self):
+        with self.assertRaises(pr_conventions.ConventionError):
+            pr_conventions.check_rule_change(
+                "Closes #3\n", "3-chore-bootstrap", ["AGENTS.md"], base_bootstrapped=True)
+
+    def test_more_files_carry_rules(self):
+        for path in ("CLAUDE.md", ".specify/memory/constitution.md", ".specify/extensions.yml",
+                     ".github/pull_request_template.md"):
+            with self.subTest(path=path):
+                with self.assertRaises(pr_conventions.ConventionError):
+                    self.check("No line.\n", [path])
+
+    def test_a_changed_manifest_makes_generated_files_rule_files(self):
+        generated = {".agents/skills/speckit-plan/SKILL.md"}
+        manifest = ".specify/integrations/speckit.manifest.json"
+        with self.assertRaises(pr_conventions.ConventionError):
+            self.check("No line.\n", [".agents/skills/speckit-plan/SKILL.md", manifest],
+                       generated=generated)
+
     def test_messages_never_echo_the_body_or_file_names(self):
         body = "::set-output name=x::y\n**Rule change:** sideways\n"
         with self.assertRaises(pr_conventions.ConventionError) as caught:
@@ -825,6 +849,21 @@ class RuleChangeLineTest(unittest.TestCase):
         self.assertNotIn("sideways", str(caught.exception))
         self.assertNotIn("secret-name", str(caught.exception))
         self.assertNotIn("AGENTS.md", str(caught.exception))
+
+    def test_the_cli_exempts_a_bootstrap_branch_only_while_the_base_has_no_constitution(self):
+        constitution = SCRIPT.parent.parent / ".specify" / "memory" / "constitution.md"
+        bootstrapped = constitution.is_file()
+        with tempfile.TemporaryDirectory() as directory:
+            body = Path(directory) / "body.md"
+            paths = Path(directory) / "paths"
+            body.write_text("No line.\n", encoding="utf-8")
+            paths.write_text("AGENTS.md\n", encoding="utf-8")
+            result = subprocess.run(
+                [sys.executable, str(SCRIPT), "check-rule-change", "3-chore-bootstrap",
+                 "--body-file", str(body), "--changed-paths-file", str(paths)],
+                capture_output=True, text=True, check=False,
+            )
+            self.assertEqual(1 if bootstrapped else 0, result.returncode, result.stderr)
 
     def test_cli_exit_codes(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -856,9 +895,13 @@ class RuleChangeLineTest(unittest.TestCase):
         self.assertIn("--changed-paths-file", step)
         self.assertIn("--body-file", step)
         self.assertIn("previous_filename", step)
+        self.assertNotIn("wc -l", step)
+        self.assertIn("--slurp", step)
+        self.assertIn("map(length) | add", step)
+        self.assertRegex(step, r'-ge 3000|>= 3000')
         # the count compares the API's file count with filenames only, and fails closed
         self.assertRegex(step, r'-lt "\$CHANGED_FILES"[^\n]*\n(?:[^\n]*\n)*?\s*exit 1')
-        self.assertIn("'.[].filename'", step)
+        self.assertIn("-ge 3000", step)
         self.assertNotIn("${{", step.split("run:")[1])
 
 

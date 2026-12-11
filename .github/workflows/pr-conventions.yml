@@ -119,7 +119,7 @@ jobs:
       # Runs even when the door check failed, so both failures show at once. The rule map is
       # read from the base commit checked out above. The body is untrusted: it is passed as a
       # file and never echoed. The files API lists at most 3000 files, so a pull request that
-      # reports more changed files than the API returned fails closed.
+      # reports more changed files than the API returned, or 3000 or more, fails closed.
       - name: Check the rule change line
         if: ${{ !cancelled() }}
         env:
@@ -141,11 +141,13 @@ jobs:
           gh api --paginate \
             "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER/files?per_page=100" \
             --jq '.[] | .filename, (.previous_filename // empty)' > "$paths_file"
-          returned=$(gh api --paginate \
+          # Entries are counted, not lines, so a file name with a line break cannot change the
+          # count. The files API returns at most 3000 files, so that many or more fails closed.
+          returned=$(gh api --paginate --slurp \
             "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER/files?per_page=100" \
-            --jq '.[].filename' | wc -l)
+            | jq 'map(length) | add // 0')
 
-          if [[ "$returned" -lt "$CHANGED_FILES" ]]; then
+          if [[ "$returned" -lt "$CHANGED_FILES" || "$CHANGED_FILES" -ge 3000 ]]; then
             echo "Rule change check failed: the pull request has more changed files than the files API returned." >&2
             exit 1
           fi

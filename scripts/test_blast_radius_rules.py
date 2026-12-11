@@ -109,9 +109,10 @@ CITATION = "see the security rule in `AGENTS.md`"
 SECURITY_GUARDS = (
     ("agents-md", "AGENTS.md", re.compile(r"^- \*\*Keep findings that bear on security.*$", re.M), (
         f"**{SECURITY_LEAD}**",
-        "Findings from `code-reviewer` or `security-auditor` stay out of bodies, comments and the "
-        "Open decisions comment until their fix is merged on `main`; they go to the user",
-        "When unsure, treat it as one",
+        "Findings from `code-reviewer` or `security-auditor` stay out of bodies, comments, review "
+        "comments and the Open decisions comment until their fix is merged on `main`; they go to "
+        "the user",
+        "When unsure, treat it as one. On a public repository these are public",
         EXCEPTION,
         "A non-public security problem gets no public typed issue and no `## Plan` section: stop and "
         "ask the user",

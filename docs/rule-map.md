@@ -1,7 +1,7 @@
 # Rule map
 
-Each rule of `AGENTS.md` and the toolkit's own skills, and what enforces it (constitution
-principle VIII). A rule is `check` when a script, CI job, hook or ruleset enforces all of it,
+Each rule of `AGENTS.md` and the toolkit's own skills, and what enforces it (the
+constitution's principle on automated enforcement). A rule is `check` when a script, CI job, hook or ruleset enforces all of it,
 `partly` when one enforces a part, and `judgment` when no check can. `scripts/test_rule_map.py`
 keeps this table true: every bold lead in the toolkit part of `AGENTS.md` and in the skills listed
 below has a row, every row's rule still exists, and every enforcer exists. A pull request that
@@ -14,7 +14,7 @@ changes a rule fills the `Rule change` line of its template (see
 | Prefer the `gh` CLI over a GitHub MCP. | AGENTS.md | judgment |  | A preference; both reach the same GitHub |
 | Run Spec Kit steps only through the `speckit-*` skills, and run their hooks. | AGENTS.md | partly | scripts/test_roadmap_dependency_workflow.py | Tests pin that the toolkit's mandatory hooks are registered; whether an agent ran them is judgment. A check in `agent_setup.py check` that pins every mandatory hook is a candidate |
 | Follow the step order: specify, clarify, plan, tasks, analyze, implement. | AGENTS.md | partly | CI: Spec and plan merge before tasks | CI checks that tasks come after the merged spec and plan; the rest of the order is judgment |
-| Spec and plan merge before tasks. | AGENTS.md | check | CI: Spec and plan merge before tasks; scripts/check_spec_pr_phases.py | The `plan-merged.check` hook runs the same check locally |
+| Spec and plan merge before tasks. | AGENTS.md | partly | CI: Spec and plan merge before tasks; scripts/check_spec_pr_phases.py | The merge order is checked, and the `plan-merged.check` hook runs the same check locally; the two label rules (never add `combined-spec-pr-approved`, `prerequisites-acknowledged` is human-only) are judgment |
 | Write each required test task before its implementation task. | AGENTS.md | judgment |  | No check reads `tasks.md` for the order of test and implementation tasks |
 | Implement only after approval. | AGENTS.md | judgment |  | Approval to implement is a person's |
 | Check roadmap dependencies before implementing or resuming. | AGENTS.md | partly | CI: Roadmap prerequisites; scripts/roadmap_status.py | CI blocks a Phase pull request with unfinished prerequisites; an agent session that starts work without the guard is judgment |

@@ -301,13 +301,27 @@ def visible_pr_body_lines(body: str) -> list[str]:
     return lines
 
 
-def check_merge_danger_door(body: str, branch: str) -> Optional[str]:
+CONSTITUTION_FILE = ".specify/memory/constitution.md"
+
+
+def base_is_bootstrapped(root: Path) -> bool:
+    """Tells whether the checked-out base commit already has a constitution.
+
+    The bootstrap pull request is the one that adds it, so a base that has it is past bootstrap
+    and no branch name is exempt. The branch name alone is chosen by the author.
+    """
+    return (root / CONSTITUTION_FILE).is_file()
+
+
+def check_merge_danger_door(
+    body: str, branch: str, base_bootstrapped: bool = False
+) -> Optional[str]:
     """Checks that a pull request body states its merge danger door, one-way or two-way.
 
     Returns the door, or None for the bootstrap pull request, whose body bootstrap writes.
     The error text is fixed: the body is untrusted and never echoed into CI logs.
     """
-    if BOOTSTRAP_BRANCH_PATTERN.match(branch):
+    if BOOTSTRAP_BRANCH_PATTERN.match(branch) and not base_bootstrapped:
         return None
     for line in visible_pr_body_lines(body):
         found = MERGE_DANGER_DOOR_LINE.match(line)
@@ -330,7 +344,15 @@ RULE_CHANGE_LINE = re.compile(
 )
 RULE_CHANGE_REASON = re.compile(r"^\s*[-\u2013\u2014:]\s*(?P<text>.*?)\s*$")
 RULE_MAP_FILE = "docs/rule-map.md"
-RULE_FILES = ("AGENTS.md", RULE_MAP_FILE)
+RULE_FILES = (
+    "AGENTS.md",
+    "CLAUDE.md",
+    RULE_MAP_FILE,
+    CONSTITUTION_FILE,
+    ".specify/extensions.yml",
+    ".github/pull_request_template.md",
+)
+MANIFEST_PATTERN = re.compile(r"^\.specify/integrations/[^/]+\.manifest\.json$")
 RULE_DIRECTORIES = ("agent-definitions/", ".agents/skills/")
 
 
@@ -371,7 +393,12 @@ def rule_change_applies(
     Files that Spec Kit generated (listed in its manifests) do not count.
     """
     mapped = set(where_paths)
-    generated = set(generated_paths)
+    changed_paths = list(changed_paths)
+    # When a manifest changes, what it lists is no longer known to be generated.
+    if any(MANIFEST_PATTERN.match(path) for path in changed_paths):
+        generated = set()
+    else:
+        generated = set(generated_paths)
     for path in changed_paths:
         if path in generated:
             continue
@@ -386,13 +413,14 @@ def check_rule_change(
     changed_paths: Iterable[str],
     where_paths: Iterable[str] = (),
     generated_paths: Iterable[str] = (),
+    base_bootstrapped: bool = False,
 ) -> Optional[str]:
     """Checks the 'Rule change' line of a pull request that changes a rule file.
 
     Returns "none", "check" or "prose"; "not applicable" when no rule file changed; None for the
     bootstrap pull request. The error text is fixed: the body is untrusted and never echoed.
     """
-    if BOOTSTRAP_BRANCH_PATTERN.match(branch):
+    if BOOTSTRAP_BRANCH_PATTERN.match(branch) and not base_bootstrapped:
         return None
     if not rule_change_applies(changed_paths, where_paths, generated_paths):
         return "not applicable"
@@ -528,7 +556,8 @@ def main() -> None:
 
         if args.command == "check-merge-danger":
             body = args.body_file.read_text(encoding="utf-8")
-            door = check_merge_danger_door(body, args.branch)
+            root = Path(__file__).resolve().parent.parent
+            door = check_merge_danger_door(body, args.branch, base_is_bootstrapped(root))
             print(f"Door: {door}" if door else "Skipped: the bootstrap pull request is exempt.")
             return
 
@@ -543,6 +572,7 @@ def main() -> None:
                 args.changed_paths_file.read_text(encoding="utf-8").splitlines(),
                 where_paths,
                 generated_skill_paths(root),
+                base_is_bootstrapped(root),
             )
             print(f"Rule change: {result}" if result else
                   "Skipped: the bootstrap pull request is exempt.")
