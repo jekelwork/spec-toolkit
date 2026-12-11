@@ -288,7 +288,8 @@ pull request only (the one the `pull_request` step opens); the details are in
 `references/bootstrap-review.md` and
 [Bootstrap review exception](../../../docs/review-and-approvals.md#bootstrap-review-exception).
 Run the `code-review-and-quality` skill through `code-reviewer` on the bootstrap files as the final
-diff, then fix the Critical and Required findings through the skills, and in the first round, where
+diff, then fix the Critical and Required findings through the skills (`project-brief`,
+`speckit-constitution`, `roadmap-write`), and in the first round, where
 feasible, the Optional and Nit findings too. A finding whose fix would change what the brief, the
 constitution or the roadmap decides is still asked of the user; dropped and FYI findings are counted
 in the chat and listed in the pull request body. `security-auditor` findings are not covered by this

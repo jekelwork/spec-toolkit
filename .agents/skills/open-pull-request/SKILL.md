@@ -30,6 +30,17 @@ approves every commit, push and merge of the branch; this skill never replaces t
   ([Bootstrap review exception](../../../docs/review-and-approvals.md#bootstrap-review-exception));
   the rule above applies again after the bootstrap.
 
+- **Check the impact of the change before opening the pull request.** Search the repository for
+  affected names and behavior (application and infrastructure code, `scripts/`, specs, docs, tests,
+  CI, error messages) and update active references, keeping historical records. After renames or
+  refactors, check for stale references and orphaned imports or code. For an environment variable,
+  check every consumer (runtime code, tests, infrastructure, docs); keep backward compatibility
+  where the old behavior was supported or document the break, use a default only when it is safe
+  and semantically correct, and fail clearly when required configuration is missing. For
+  authentication, authorization and path checks, validate untrusted inputs and use consistent path
+  normalization and method handling. For governance text, check a new rule against the existing
+  ones for contradictions. Run the relevant tests and checks of the area.
+
 ## The pull request
 
 - **Before creating or merging a pull request, check that the push succeeded:** the remote branch

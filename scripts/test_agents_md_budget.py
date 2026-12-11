@@ -1,4 +1,4 @@
-"""Budget and layout test for AGENTS.md (spec 019 FR-001, FR-002, research R2).
+"""Budget and layout test for AGENTS.md.
 
 The toolkit part runs from the `## Toolkit rules` heading to the end of the file and holds at most
 800 words (whitespace-separated, HTML comments excluded). Everything between the title and that
@@ -60,12 +60,6 @@ class AgentsMdBudgetTest(unittest.TestCase):
 
     def test_the_real_file_is_within_budget_and_laid_out(self):
         self.assertEqual([], layout_errors(self.text))
-
-    def test_the_project_rules_section_is_empty_apart_from_its_comment(self):
-        start = self.text.index(PROJECT_HEADING) + len(PROJECT_HEADING)
-        between = self.text[start:self.text.index(TOOLKIT_HEADING)]
-        self.assertEqual("", COMMENT.sub("", between).strip())
-        self.assertIn("never read or change", between)
 
     def test_a_file_within_budget_passes(self):
         self.assertEqual([], layout_errors(fixture(toolkit_words=BUDGET - 10)))

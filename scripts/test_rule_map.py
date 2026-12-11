@@ -1,4 +1,4 @@
-"""Rule map test (spec 019 FR-006, research R3, contracts/rule-map.md).
+"""Rule map test (every rule has a row, every row a rule, every enforcer exists).
 
 `docs/rule-map.md` maps every rule of the toolkit part of `AGENTS.md`, and of every toolkit skill the
 map lists, to what enforces it. This test fails when a top-level bullet has no bold lead, a lead has
@@ -98,7 +98,9 @@ def rule_exists(row, sources):
     if text is None:
         return False
     if row["Where"] == "AGENTS.md" or SKILL_PATH.match(row["Where"]):
-        return f"**{row['Rule']}**" in text
+        if row["Where"] == "AGENTS.md":
+            text = toolkit_part(text) or ""
+        return row["Rule"] in {lead for lead, _line in top_level_bullets(text)}
     return squash(row["Rule"]).lower() in squash(text).lower()  # a doc states it as prose
 
 
@@ -141,6 +143,18 @@ def map_errors(rows, agents_text, skills, sources, root):
     return errors
 
 
+# Hard rules that must stay as bullets of the toolkit part of AGENTS.md; deleting one fails here.
+REQUIRED_LEADS = (
+    "Ask the user before every commit and push.",
+    "Run Spec Kit steps only through the `speckit-*` skills, and run their hooks.",
+    "Follow the step order: specify, clarify, plan, tasks, analyze, implement.",
+    "Spec and plan merge before tasks.",
+    "Check roadmap dependencies before implementing or resuming.",
+    "Relay every review finding to the user.",
+    "Keep findings that bear on security out of issues and pull requests.",
+)
+
+
 def load_real():
     rows = parse_map(MAP.read_text(encoding="utf-8"))
     agents_text = (ROOT / "AGENTS.md").read_text(encoding="utf-8")
@@ -158,6 +172,11 @@ class RealRuleMapTest(unittest.TestCase):
     def test_the_rule_map_matches_the_rules(self):
         rows, agents_text, skills, sources = load_real()
         self.assertEqual([], map_errors(rows, agents_text, skills, sources, ROOT))
+
+    def test_the_hard_rules_are_still_bullets(self):
+        leads = {lead for lead, _ in top_level_bullets(toolkit_part(load_real()[1]))}
+        for lead in REQUIRED_LEADS:
+            self.assertIn(lead, leads)
 
     def test_the_map_covers_the_two_procedure_skills(self):
         rows, _, skills, _ = load_real()
@@ -245,6 +264,14 @@ class FixtureMapTest(unittest.TestCase):
     def test_a_row_for_a_removed_rule_fails(self):
         agents = AGENTS_FIXTURE.replace("- **Ask first.** Always.\n", "")
         self.assertTrue(any("no longer exists" in e for e in self.errors(agents=agents)))
+
+    def test_a_lead_folded_into_another_bullet_fails(self):
+        # "- **Run the checks.**" is no longer its own bullet, so its row has no rule behind it
+        agents = AGENTS_FIXTURE.replace(
+            "- **Ask first.** Always.\n- **Run the checks.** Always.\n",
+            "- **Ask first.** Always.- **Run the checks.** Always.\n")
+        self.assertTrue(any("no longer exists" in e and "Run the checks" in e
+                            for e in self.errors(agents=agents)))
 
     def test_a_row_for_a_missing_file_fails(self):
         rows = self.with_row(0, Where="docs/gone.md")

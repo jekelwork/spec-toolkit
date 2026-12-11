@@ -1,7 +1,7 @@
 """Guard tests for the Blast radius rules in the `start-work` skill (003 FR-013, FR-014, FR-016) and the
 security wording around them, including the merge danger door call of the pull request template.
 
-The skill is prose that agents follow (spec 019 moved these rules there from `AGENTS.md`), so the rules must not be dropped or reworded away:
+The skill is prose that agents follow, so the rules must not be dropped or reworded away:
 - the filing rule: an agent filing a typed issue writes its Blast radius block with the
   `issue-block` command and `--apply`, choosing the route from the route table and the failures in
   reach from the project's list, not from the type prefix, and escalating to `critical-review`
@@ -59,6 +59,8 @@ RULES = {
         "`--in-reach <name>` for a failure whose `paths` cover a file the work creates",
         "`--files` cannot cite a file that does not exist yet",
         "when unsure whether a shared contract changes, add `--contract-change`",
+        "Add `--in-reach <name>` for a failure whose `paths` cover a file the work creates, because "
+        "`--files` cannot cite a file that does not exist yet",
         "If the command exits 1 saying the issue was opened by someone outside the project, file a "
         "typed issue owned by the project that links to that issue, and write the block there; for "
         "any other exit 1, fix the command or the cause the message names",
@@ -82,8 +84,7 @@ RULES = {
         "For a shared-contract change, first suggest a roadmap entry (see the \"Suggest a roadmap "
         "entry\" rule in `AGENTS.md`)",
         "if the user keeps the typed issue, it gets the `## Plan` section",
-        "Work on a security problem that is not public gets no public typed issue and no `## Plan` "
-        "section: stop and ask the user",
+        "A security problem that is not public is handled as `AGENTS.md` says",
     ),
     "recheck": (
         RECHECK_LEAD,
@@ -108,9 +109,12 @@ CITATION = "see the security rule in `AGENTS.md`"
 SECURITY_GUARDS = (
     ("agents-md", "AGENTS.md", re.compile(r"^- \*\*Keep findings that bear on security.*$", re.M), (
         f"**{SECURITY_LEAD}**",
-        "They go only to the user until their fix is merged on `main`",
-        "when unsure, treat it as one",
+        "Findings from `code-reviewer` or `security-auditor` stay out of bodies, comments and the "
+        "Open decisions comment until their fix is merged on `main`; they go to the user",
+        "When unsure, treat it as one",
         EXCEPTION,
+        "A non-public security problem gets no public typed issue and no `## Plan` section: stop and "
+        "ask the user",
     )),
     ("docs-delegated", "docs/review-and-approvals.md", r"^Delegated review fixes$", (
         "A finding that bears on security goes only to the user, and stays out of issues and pull "
@@ -134,8 +138,6 @@ SECURITY_GUARDS = (
     )),
     ("start-work-skill", ".agents/skills/start-work/SKILL.md", r"^Work that is not a Spec Kit task$", (
         "findings that bear on security go to the user; see the security rule in `AGENTS.md`",
-        "Work on a security problem that is not public gets no public typed issue and no `## Plan` "
-        "section: stop and ask the user",
     )),
     ("code-reviewer-door", "agent-definitions/code-reviewer.md", r"^PR Mode$", (
         "A door call or reason that bears on security is held back like a security finding and "

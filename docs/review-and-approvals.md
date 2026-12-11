@@ -9,7 +9,7 @@ Reference detail for the pull request rules in [`AGENTS.md`](../AGENTS.md) and t
 
 ## Bootstrap review exception
 
-`AGENTS.md` says that every review finding is relayed to the user (the `bootstrap-guide` skill carries this exception). There is an exception for the
+`AGENTS.md` says that every review finding is relayed to the user. There is one exception, for the
 bootstrap pull request only (the one the `pull_request` step of `bootstrap.py start` opens, see
 [One bootstrap pull request](bootstrap.md#one-bootstrap-pull-request)), so that the user is not
 handed a list of findings to decide on a first project brief, constitution and roadmap:

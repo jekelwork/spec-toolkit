@@ -43,7 +43,9 @@ that enforce part of it are named in `docs/rule-map.md`.
   reach and `--contract-change` for a shared-contract change. Choose the route from that table and
   the failures in reach from the project's list of irreversible failures, not from the type prefix;
   when unsure whether a failure is in reach, add it with `--in-reach`, and when unsure whether a
-  shared contract changes, add `--contract-change`. If the command exits 1 saying the issue was
+  shared contract changes, add `--contract-change`. Add `--in-reach <name>` for a failure whose
+  `paths` cover a file the work creates, because `--files` cannot cite a file that does not exist
+  yet. If the command exits 1 saying the issue was
   opened by someone outside the project, file a typed issue owned by the project that links to that
   issue, and write the block there; for any other exit 1, fix the command or the cause the message
   names. If it exits 2 (the body changed, or reading the issue or the open items, or writing the
@@ -57,8 +59,7 @@ that enforce part of it are named in `docs/rule-map.md`.
   and the findings that do not bear on security (findings that bear on security go to the user; see
   the security rule in `AGENTS.md`). For a shared-contract change, first suggest a roadmap entry (see
   the "Suggest a roadmap entry" rule in `AGENTS.md`); if the user keeps the typed issue, it gets the `## Plan`
-  section. Work on a security problem that is not public gets no public typed issue and no `## Plan`
-  section: stop and ask the user.
+  section. A security problem that is not public is handled as `AGENTS.md` says.
 - **After creating a typed-issue branch, recheck for colliding open work.** Right after creating
   the branch, run `python3 scripts/blast_radius.py recheck --issue <number>`
   ([usage](../../../scripts/README.md#recheck)) and show the overlaps it prints as a warning. It
@@ -66,6 +67,30 @@ that enforce part of it are named in `docs/rule-map.md`.
   number and run it again; if it still exits 1, show the message and continue; if it exits 2
   ("recheck could not run"), say so and continue. There is no Git hook and no branch-creating script
   for this: the agent runs it.
+
+## Implementing
+
+- **Implement only after the spec-and-plan pull request merged and the user approved.** After
+  `speckit-analyze`, report its findings and resolve the CRITICAL ones. Verify the merge with `git`
+  and `gh` before starting. Do not require a GitHub Phase sync first: the Phase issues sync after the
+  implementation pull request merges. `T###` tasks never become issues; never run
+  `speckit-taskstoissues` or the Spec Kit `github` extension's `speckit-github-taskstoissues`.
+- **Direct `tasks.md` maintenance is allowed in reviewed implementation pull requests.** Rerun
+  `speckit-analyze` after structural edits (Phases, tasks, dependencies), not after checkbox-only or
+  wording changes. Mark only the finished task done, and prefer completing a whole phase at once;
+  if not, do the tasks that block other tasks first.
+- **Between tasks, propose a commit and push the Phase branch once the user approves.** Ask for the
+  commit and the push together, showing the files, the commit message and the remote branch; if
+  the user approves only the commit, do not push. Propose several commits when a task grows past
+  about 10 files or hundreds of lines. Sub-agents never push.
+- **When tasks go through `tdd-implementer` without `speckit-implement`, run its hooks yourself.**
+  Run the `before_implement` hooks before the first task, and the `after_implement` hooks, in order,
+  after the last task of each phase and before the pull request.
+- **Never recreate or repair roadmap issues by hand.** CI syncs them and finds them by markers, not
+  titles. If an expected planning issue is missing, inspect the latest sync run and its dry-run
+  output first; never create a duplicate. Use the `SPEC: <ID> Create and approve spec and plan`
+  issue for the spec-and-plan branch before specifying, and the provisional Phase 1 issue for task
+  generation and implementation after that pull request merges.
 
 ## After the first push of a Phase branch
 

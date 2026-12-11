@@ -80,7 +80,7 @@ class RoadmapDependencyWorkflowTest(unittest.TestCase):
             sys.path.pop(0)
         self.assertEqual(roadmap_issues.slugify("Don't panic"), "don-t-panic")
 
-        # Spec 019 moved this rule out of AGENTS.md: the skill above is where it now lives,
+        # This rule is not in AGENTS.md: the skill above is where it now lives,
         # and scripts/check_roadmap_spec_ids.py checks the directory names.
         self.assertTrue((ROOT / "scripts/check_roadmap_spec_ids.py").is_file())
 
