@@ -15,7 +15,7 @@ changes a rule fills the `Rule change` line of its template (see
 | Run Spec Kit steps only through the `speckit-*` skills, and run their hooks. | AGENTS.md | partly | scripts/test_roadmap_dependency_workflow.py | Tests pin that the toolkit's mandatory hooks are registered; whether an agent ran them is judgment. A check in `agent_setup.py check` that pins every mandatory hook is a candidate |
 | Follow the step order: specify, clarify, plan, tasks, analyze, implement. | AGENTS.md | partly | CI: Spec and plan merge before tasks | CI checks that tasks come after the merged spec and plan; the rest of the order is judgment |
 | Spec and plan merge before tasks. | AGENTS.md | check | CI: Spec and plan merge before tasks; scripts/check_spec_pr_phases.py | The `plan-merged.check` hook runs the same check locally |
-| Write a test task before every implementation task. | AGENTS.md | judgment |  | No check reads `tasks.md` for the order of test and implementation tasks |
+| Write each required test task before its implementation task. | AGENTS.md | judgment |  | No check reads `tasks.md` for the order of test and implementation tasks |
 | Implement only after approval. | AGENTS.md | judgment |  | Approval to implement is a person's |
 | Check roadmap dependencies before implementing or resuming. | AGENTS.md | partly | CI: Roadmap prerequisites; scripts/roadmap_status.py | CI blocks a Phase pull request with unfinished prerequisites; an agent session that starts work without the guard is judgment |
 | Suggest a roadmap entry for cross-cutting work. | AGENTS.md | judgment |  | Only a person or agent can see that work spans several Phases |

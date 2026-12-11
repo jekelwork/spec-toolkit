@@ -40,7 +40,7 @@ fail (quickstart QS-1 to QS-3).
 
 ### Inventory (blocks the rest of Phase 1)
 
-- [ ] T001 [US1] Inventory every rule in today's `AGENTS.md` (each bullet and sub-bullet) with its
+- [x] T001 [US1] Inventory every rule in today's `AGENTS.md` (each bullet and sub-bullet) with its
   destination (stays in `AGENTS.md`, `start-work` skill, `open-pull-request` skill,
   `bootstrap-guide` skill, pointer to an existing check, or deleted as obsolete) and its Kind
   (`check`, `partly`, `judgment`) with the enforcer, as a draft of `docs/rule-map.md` (contract
@@ -48,19 +48,19 @@ fail (quickstart QS-1 to QS-3).
 
 ### Tests first (write, run, show failing)
 
-- [ ] T002 [P] [US1] Write `scripts/test_agents_md_budget.py`: counts whitespace-separated words of
+- [x] T002 [P] [US1] Write `scripts/test_agents_md_budget.py`: counts whitespace-separated words of
   `AGENTS.md` from the `## Toolkit rules` heading to the end of the file, HTML comments excluded,
   fails above 800; asserts the first `##` heading after the title is `## Project rules` and that
   `## Toolkit rules` exists once; asserts adopter `##` subsections above `## Toolkit rules` do not
   count (fixture text) (FR-001, FR-002, R2)
-- [ ] T003 [P] [US1] Write `scripts/test_rule_map.py` per `contracts/rule-map.md`: every top-level
+- [x] T003 [P] [US1] Write `scripts/test_rule_map.py` per `contracts/rule-map.md`: every top-level
   bullet of the toolkit part of `AGENTS.md`, and of each toolkit skill listed in the map, starts
   with a bold lead; every lead has a row; every row's rule still exists at its Where; each `check`
   or `partly` enforcer exists (`scripts/<file>[ <subcommand>]`, `CI: <job name>` found in
   `.github/workflows/*.yml`, `lefthook: <hook>/<command>` in `lefthook.yml`, `ruleset: <rule>`
   written by `scripts/bootstrap_github.py`); `partly` and `judgment` rows have a note; enforcer
   empty only for `judgment`; with fixture maps for each failure (FR-006, R3)
-- [ ] T004 [P] [US1] Add tests in `scripts/test_pr_conventions.py` for `check-rule-change BRANCH
+- [x] T004 [P] [US1] Add tests in `scripts/test_pr_conventions.py` for `check-rule-change BRANCH
   --body-file FILE --changed-paths-file FILE` per `contracts/pr-body-rule-change.md`: passes as not
   applicable when no rule file changed; applies to `AGENTS.md`, `agent-definitions/**`, a
   non-generated skill (files listed in `.specify/integrations/*.manifest.json` are generated; a
@@ -68,73 +68,73 @@ fail (quickstart QS-1 to QS-3).
   `none`, `check - <text>`, `prose - <text>`; fails on a missing line, the unfilled template line,
   `<...>` placeholders and an empty text after the dash; exempts the bootstrap branch; messages
   never echo the body or file names (FR-008, R4)
-- [ ] T005 [P] [US1] Add a test in `scripts/test_bootstrap_github.py` that `REQUIRED_CHECKS`
+- [x] T005 [P] [US1] Add a test in `scripts/test_bootstrap_github.py` that `REQUIRED_CHECKS`
   includes "YAML and JSON format" and that `merge_ruleset` adds it to an existing ruleset; add a
   test in `scripts/test_lefthook_config.py` that the pre-commit Prettier glob covers `json`; add a
   test that `.prettierignore` leaves out `.specify/integration.json`,
   `.specify/init-options.json` and `.specify/integrations/*.json`, and that the Toolkit workflow
   has a job named "YAML and JSON format" running `npm ci --ignore-scripts` and
   `npx --no-install prettier --check` with `contents: read` (FR-009a, R5)
-- [ ] T006 [P] [US1] Add a test in `scripts/test_bootstrap_steps.py` that the constitution step's
+- [x] T006 [P] [US1] Add a test in `scripts/test_bootstrap_steps.py` that the constitution step's
   section list includes "Automated enforcement", and a reference test that
   `docs/bootstrap.md#constitution` lists it (FR-009)
-- [ ] T007 [P] [US1] Add tests in `scripts/test_sync_roadmap_issues.py` that generated issue bodies
+- [x] T007 [P] [US1] Add tests in `scripts/test_sync_roadmap_issues.py` that generated issue bodies
   point to `AGENTS.md` and the skills instead of "`AGENTS.md` has the full rules", and that bodies
   with the old lines are still recognised as regenerable (`_LEGACY_LINES`) (FR-010, R14)
-- [ ] T008 [P] [US1] Add a test in `scripts/test_fresh_export.py` that the exported `AGENTS.md`
+- [x] T008 [P] [US1] Add a test in `scripts/test_fresh_export.py` that the exported `AGENTS.md`
   has an empty "Project rules" section (only its comment) and that `docs/rule-map.md` and the
   `start-work` and `open-pull-request` skills are exported (R13, FR-001)
-- [ ] T009 [US1] Run the new tests and record them failing (red) before T010
+- [x] T009 [US1] Run the new tests and record them failing (red) before T010
 
 ### Implementation
 
-- [ ] T010 [P] [US1] Create `.agents/skills/start-work/SKILL.md` holding the moved procedure for
+- [x] T010 [P] [US1] Create `.agents/skills/start-work/SKILL.md` holding the moved procedure for
   starting work: pull `main`, issue-backed branch names and `gh issue develop`, filing a typed
   issue with its Blast radius block (`blast_radius.py issue-block`), escalation with `## Plan` and
   the critical-review review, the collision recheck, assigning and moving the Phase issue; every
   top-level bullet starts with a bold lead (FR-003)
-- [ ] T011 [P] [US1] Create `.agents/skills/open-pull-request/SKILL.md` holding the moved
+- [x] T011 [P] [US1] Create `.agents/skills/open-pull-request/SKILL.md` holding the moved
   procedure for a pull request: update from `origin/main` with approval, the final
   `code-reviewer` review and its re-review, the push check, filling the template (Door and Rule
   change lines), moving decided items, `Closes`/`Part of`, approvals; bold leads (FR-003)
-- [ ] T012 [P] [US1] Move bootstrap-only text from `AGENTS.md` (the bootstrap review exception and
+- [x] T012 [P] [US1] Move bootstrap-only text from `AGENTS.md` (the bootstrap review exception and
   bootstrap pull request rules) into `.agents/skills/bootstrap-guide/SKILL.md` (FR-004)
-- [ ] T013 [US1] Rewrite `AGENTS.md` per `contracts/agents-md-layout.md`: `## Project rules` with
+- [x] T013 [US1] Rewrite `AGENTS.md` per `contracts/agents-md-layout.md`: `## Project rules` with
   its comment only, then `## Toolkit rules` with judgment rules as bold-lead bullets, pointers to
   checks, and the skills named by path; delete the prose for rules that checks already enforce
   and the "move a typed issue to In Review" rule (FR-002, FR-005); shrink "Where to find what" to
   6–16 rows; within 800 words (depends on T001, T010–T012)
-- [ ] T014 [US1] Write `docs/rule-map.md` from the T001 inventory: one row per bold lead of
+- [x] T014 [US1] Write `docs/rule-map.md` from the T001 inventory: one row per bold lead of
   `AGENTS.md` and of the toolkit skills it lists, with Kind, Enforcer and Notes (FR-006)
-- [ ] T015 [US1] Move each guard test that pins `AGENTS.md` text to the rule's new location
+- [x] T015 [US1] Move each guard test that pins `AGENTS.md` text to the rule's new location
   (`scripts/test_agents_index.py` with its minimum lowered to 6 and its message updated,
   `scripts/test_blast_radius_rules.py`, `scripts/test_blast_radius.py`,
   `scripts/test_bootstrap_guide_safety.py`, `scripts/test_bootstrap_steps.py`,
   `scripts/test_project_context.py`, `scripts/test_pr_template.py`,
   `scripts/test_roadmap_dependency_workflow.py`, `scripts/test_sync_roadmap_issues.py`); show each
   failing with its rule removed (FR-007, FR-030)
-- [ ] T016 [US1] Implement `check-rule-change` in `scripts/pr_conventions.py` (T004 green); add the
+- [x] T016 [US1] Implement `check-rule-change` in `scripts/pr_conventions.py` (T004 green); add the
   step to `.github/workflows/pr-conventions.yml` mirroring the Door step: base-commit code, no
   GitHub token, body and changed paths written to files under `$RUNNER_TEMP`, `if: always()`, fail
   closed when the pull request reports more changed files than the files API returned (FR-008, R4)
-- [ ] T017 [US1] Add the `**Rule change:**` line to `.github/pull_request_template.md` (Merge
+- [x] T017 [US1] Add the `**Rule change:**` line to `.github/pull_request_template.md` (Merge
   danger section) and describe it next to Merge danger in `docs/review-and-approvals.md`; update
   `scripts/test_pr_template.py` expectations (FR-008)
-- [ ] T018 [US1] Format checks (T005 green): `lefthook.yml` Prettier glob `*.{yml,yaml,json}`;
+- [x] T018 [US1] Format checks (T005 green): `lefthook.yml` Prettier glob `*.{yml,yaml,json}`;
   `.prettierignore` entries for Spec Kit JSON; the "YAML and JSON format" job in
   `.github/workflows/toolkit.yml`; "YAML and JSON format" in `REQUIRED_CHECKS` in
   `scripts/bootstrap_github.py`; reformat any tracked JSON that fails; `docs/bootstrap.md` says
   adopters can extend `.prettierignore` and that an admin runs `bootstrap.py github --apply` only
   after the job is on `main` (FR-009a, R5)
-- [ ] T019 [P] [US1] Add "Automated enforcement" to the constitution section list in
+- [x] T019 [P] [US1] Add "Automated enforcement" to the constitution section list in
   `scripts/bootstrap_steps.py` and `docs/bootstrap.md#constitution`; update the "10 to 16" note
   in `docs/bootstrap.md` to the new index range (T006 green, FR-009)
-- [ ] T020 [P] [US1] Replace "`AGENTS.md` has the full rules" in `scripts/roadmap_issues.py` with
+- [x] T020 [P] [US1] Replace "`AGENTS.md` has the full rules" in `scripts/roadmap_issues.py` with
   pointers to `AGENTS.md` and the skills, adding the old lines to `_LEGACY_LINES` (T007 green,
   FR-010, R14)
-- [ ] T021 [P] [US1] Add `docs/rule-map.md` and the new skills to `scripts/toolkit-export.toml`
+- [x] T021 [P] [US1] Add `docs/rule-map.md` and the new skills to `scripts/toolkit-export.toml`
   (T008 green, R13)
-- [ ] T022 [US1] Run `python3 scripts/agent_setup.py sync` and `check` for the new skills; run the
+- [x] T022 [US1] Run `python3 scripts/agent_setup.py sync` and `check` for the new skills; run the
   full suite `python3 -m unittest discover -s scripts -p 'test_*.py'`, `npx prettier --check` on
   tracked YAML and JSON, `python3 scripts/check_roadmap.py`; all green
 - [ ] T023 [US1] Run quickstart QS-1 to QS-3 and record the results in the Phase pull request
