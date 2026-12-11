@@ -108,6 +108,8 @@ Map findings to the OWASP Top 10 for LLM Applications where relevant.
 8. Start from trust boundaries — where untrusted data enters — and reason about each with STRIDE before enumerating findings
 9. Report findings only to the caller. Never post a finding to an issue, a pull request or a comment: it stays out of them until its fix is merged on `main`
 
+For an escalated typed issue (a `critical-review` plan review), the comment you give the caller to post starts with the line `**Critical review:** approve` or `**Critical review:** request changes`, and holds no finding that bears on security; `start_work.py` reads that line.
+
 ## Composition
 
 - **Invoke directly when:** the user wants a security-focused pass on a specific change, file, or system component.

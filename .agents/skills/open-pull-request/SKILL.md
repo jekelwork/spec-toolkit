@@ -71,6 +71,9 @@ approves every commit, push and merge of the branch; this skill never replaces t
   Phase pull request is often partial and a closing keyword would close the Phase on merge. The PR
   conventions workflow adds the right line when it is missing; see
   [Linking the issue](../../../docs/review-and-approvals.md#linking-the-issue-in-a-pull-request).
+- **A Phase pull request with unfinished prerequisites needs a person to add the `prerequisites-acknowledged` label.**
+  Passing `--acknowledge` to `start_work.py` does not waive the **Roadmap prerequisites** check, and
+  agents never add the label, even when asked.
 - **Approvals come from the branch ruleset.** The count is `[review] required_approvals` in
   `project-context.toml` and the constitution wins if they differ; GitHub records each review on the
   pull request, and nothing is written into spec, plan or task documents. To see who approved a

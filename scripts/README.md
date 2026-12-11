@@ -434,9 +434,63 @@ issue that is closed, missing, a pull request or a Phase issue (use `--feature` 
 `Blast radius recheck could not run: <cause>` on stdout, never `No overlap.`, and callers report it
 as a warning and carry on.
 
-`roadmap-dependency-check` runs `recheck --feature` after its dependency result, and an agent runs
-`recheck --issue` right after creating a typed-issue branch (see the `start-work` skill). Neither is a Git
-hook, and neither blocks.
+`roadmap-dependency-check` runs `recheck --feature` after its dependency result, and
+[`start_work.py`](#start_workpy) runs `recheck --issue` right after it creates a typed-issue branch
+(see the `start-work` skill). Neither is a Git hook, and neither blocks.
+
+## start_work.py
+
+Starts work on an issue in one command: it checks the rules, then creates the linked branch.
+
+```bash
+python3 scripts/start_work.py ISSUE [--here] [--acknowledge ID[,ID...]]
+python3 -m unittest scripts.test_start_work
+```
+
+- `ISSUE`: the number of an open issue opened by the project (a bot, owner, member or collaborator):
+  a Phase issue (label `Story`, title `Phase N: ...`, and a roadmap sync marker), a spec-and-plan planning issue (label
+  `Planning` and the roadmap sync's marker; it is never treated as a typed issue, although its title
+  starts with `SPEC:`), or a typed issue (title starts with `CHORE:`, `CI:`, `DOCS:`, `FIX:`,
+  `REFACTOR:`, `SPEC:` or `TEST:`).
+- Default: run it from the checkout that has `main` checked out. It creates the branch, a sibling
+  worktree `../<this folder>-<ISSUE>` on it, runs `npm ci` there when `package.json` exists, and
+  prints the worktree's path. `--here` checks the branch out in the current checkout instead (any
+  branch; `main` is fast-forwarded only when it is the current branch, and the new branch starts
+  from `origin/main` either way).
+- `--acknowledge ID[,ID...]`: the exact current blockers of a Phase issue's roadmap entry. There is no
+  other way past a blocker. Pass it only after the person agreed (the `start-work` skill); the
+  command prints the exact option when it stops.
+
+Branch names: `<issue>-phase-<N>-<slug>` for a Phase, `<issue>-<type>-<slug>` for a typed issue,
+`<issue>-spec-<ID>-<slug>` for a planning issue; the slug is the lowercase title with other
+characters turned into hyphens. The name is checked with `pr_conventions.py`.
+
+Everything is checked before the first change (it only runs `git fetch origin`, and reads the
+roadmap from `origin/main`). Exit `1`, nothing changed, the message names the rule and the fix:
+
+- a dirty working tree, or (default mode) a checkout without `main` (use `--here`);
+- an `origin` remote that is not a GitHub repository, or names another repository or host than
+  `gh` uses (the same check as `bootstrap.py start`); every `gh` command then gets `--repo <owner/name>`;
+- an issue that is closed, missing, a pull request or none of the three kinds, or one opened by someone
+  outside the project (file a project-owned issue that links to it);
+- a typed issue without a Blast radius block (the message gives the `blast_radius.py issue-block`
+  command), or one whose block lists an irreversible failure in reach or a contract change and has
+  no `## Plan` section, or no review comment: its first line is `**Critical review:** approve` or
+  `**Critical review:** request changes`, written by an owner, member or collaborator with write
+  access; the latest one decides, only `approve` passes, and it must be newer than the last edit of
+  the issue. The block must be the one visible, well formed block, and the plan must have text. This
+  gate catches mistakes, not someone deliberately getting past it;
+- a Phase issue whose roadmap entry has blockers, unless `--acknowledge` names exactly that set
+  (the option applies only to Phase issues), or whose entry is not in the roadmap;
+- a planning issue whose roadmap entry is missing, not `planned` or invalid (its blockers are only
+  a warning, as in the `roadmap-entry-check` skill);
+- a branch (local or on `origin`) or a worktree folder that already exists: continue on it.
+
+Then it fast-forwards `main`, runs `gh issue develop`, adds the worktree or checks the branch out,
+runs `blast_radius.py recheck --issue` for a typed issue (overlaps are printed as warnings; a recheck
+that could not run is reported and ignored), assigns you, and installs the tooling. Exit `2`: Git or
+GitHub failed (or the issue could not be read); the message lists what was already done and the
+commands still to run.
 
 ## Repositories created from the template
 

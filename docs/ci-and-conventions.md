@@ -5,8 +5,10 @@ Branch and pull request naming, the GitHub workflows and the `main` ruleset.
 ## Branch and pull request conventions
 
 Phase implementation and repository-maintenance pull requests must be backed by an open issue.
-Create the branch from the issue's **Create branch** action or with
-`gh issue develop` so GitHub records the development link.
+Create the branch with [`scripts/start_work.py <issue>`](../scripts/README.md#start_workpy),
+which names it by these conventions, checks the start-of-work rules and links it to the issue. The
+issue's **Create branch** action or `gh issue develop` also work, because they record the
+development link, but they skip those checks.
 
 - Spec Kit phase: `<github-issue>-phase-<phase-number>-<kebab-case-title>`, for
   example `81-phase-2-foundational-blocking-prerequisites`. GitHub's suggested

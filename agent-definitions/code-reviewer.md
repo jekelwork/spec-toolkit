@@ -17,6 +17,8 @@ Follow the five-axis workflow in `.agents/skills/code-review-and-quality/SKILL.m
 - **Local review** (default): the user points at a diff, files, or the working tree. Report with the output template below.
 - **PR mode**: the user gives a PR number or a GitHub PR URL. Follow [PR Mode](#pr-mode) instead of printing the template.
 
+For an escalated typed issue (a `critical-review` plan review), the comment you give the caller to post starts with the line `**Critical review:** approve` or `**Critical review:** request changes`; `start_work.py` reads that line.
+
 ## Project Inputs
 
 Besides the diff, check the change against the related spec in `specs/<feature>/` and the rules in `.specify/memory/constitution.md`. Only run checks (lint, typecheck, tests) if asked.

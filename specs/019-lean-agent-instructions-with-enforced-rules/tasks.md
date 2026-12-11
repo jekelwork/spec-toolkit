@@ -162,7 +162,7 @@ through `speckit-clarify`, merged before T028 (FR-018).
 
 ### Tests first
 
-- [ ] T025 [P] [US2] Write `scripts/test_start_work.py` per `contracts/start-work-cli.md`: refuses
+- [x] T025 [P] [US2] Write `scripts/test_start_work.py` per `contracts/start-work-cli.md`: refuses
   on uncommitted changes and (default mode) outside the `main` checkout; classifies planning issue
   (label and marker, before the `SPEC:` prefix), Phase issue, typed issue; refuses other issues and
   issues by outside authors; typed issue needs a Blast radius block and, when escalated, `## Plan`
@@ -170,26 +170,26 @@ through `speckit-clarify`, merged before T028 (FR-018).
   `--acknowledge` names exactly the current set, with the exact option printed; planning issue
   runs the entry check; branch names match `pr_conventions.py`; existing branch or worktree folder
   is reported, not overwritten; exit 2 lists what was done; `--here` checks out in place
-- [ ] T026 [P] [US2] Update `scripts/test_blast_radius_rules.py` so the escalation rule names the
+- [x] T026 [P] [US2] Update `scripts/test_blast_radius_rules.py` so the escalation rule names the
   `**Critical review:**` first line (R8)
-- [ ] T027 [US2] Run T025–T026 and record them failing
+- [x] T027 [US2] Run T025–T026 and record them failing
 
 ### Implementation
 
-- [ ] T028 [US2] Implement `scripts/start_work.py` (R8 steps 1–6, exit codes 0/1/2), reusing
+- [x] T028 [US2] Implement `scripts/start_work.py` (R8 steps 1–6, exit codes 0/1/2), reusing
   `blast_radius.py`, `roadmap_status.py` and `pr_conventions.py` readers
-- [ ] T029 [US2] Make `.agents/skills/start-work/SKILL.md` call `start_work.py`, keep the person's
+- [x] T029 [US2] Make `.agents/skills/start-work/SKILL.md` call `start_work.py`, keep the person's
   say-so before `--acknowledge` as judgment; the critical-review posting instructions (escalation
   rule in `AGENTS.md`, agent definitions) use the `**Critical review:**` first line; the
   `open-pull-request` skill says a Phase pull request with blockers still needs a person to add the
   `prerequisites-acknowledged` label
-- [ ] T030 [US2] Delete the start-work prose the command replaces, update `docs/rule-map.md`,
+- [x] T030 [US2] Delete the start-work prose the command replaces, update `docs/rule-map.md`,
   document the command in `scripts/README.md`, add it to `scripts/toolkit-export.toml`; switch
   `scripts/test_agents_md_budget.py` to count up to the `## Where to find what` heading (FR-002),
   shown failing on a fixture with a long table first; replace the start-work sentence "There is no
   Git hook and no branch-creating script" and its guard in `scripts/test_blast_radius_rules.py` to
   match 003's amended FR-019
-- [ ] T031 [US2] Run the full suite and QS-4 on a scratch repository; Phase 2 wrap-up with
+- [x] T031 [US2] Run the full suite and QS-4 on a scratch repository; Phase 2 wrap-up with
   `code-reviewer` on the final diff
 
 **Checkpoint**: starting work is one command.

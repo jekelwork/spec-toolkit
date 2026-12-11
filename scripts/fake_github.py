@@ -85,6 +85,13 @@ class FakeGitHub:
         self.unauthenticated = False
         # Branches linked to an issue (GraphQL `linkedBranches`): issue number -> branch names.
         self.linked_branches = {}
+        # When set, called as (issue number, base, branch name) by `gh issue develop`, so a test
+        # can create the branch in its own Git remote.
+        self.on_develop = None
+        # Repository permission by login for `collaborators/<login>/permission` (default: write),
+        # and the host of the repository URL `gh repo view --json url` answers.
+        self.permissions = {}
+        self.host = "github.com"
         # Files the contents API serves: (branch, path) -> text. Anything else answers 404.
         self.files = {}
         # Raw contents API answers by (branch, path), for responses that are not a plain file.
@@ -132,6 +139,13 @@ class FakeGitHub:
         if in_project or status is not None:
             self.project_items[number] = {"id": f"PVTI_{number}", "status": status, "order": None}
         return self.issues[number]
+
+    def add_comment(self, number, body, author_association="OWNER", login="reviewer",
+                    created_at="2026-01-01T00:00:00Z"):
+        """A comment with its author and time, as the comments API returns it."""
+        self.comments.setdefault(number, []).append(
+            {"body": body, "author_association": author_association,
+             "user": {"login": login}, "created_at": created_at})
 
     def add_pull_request(self, number, title, body="", head_ref="topic", head_repo=None,
                          author_association="OWNER", author="tester"):
@@ -287,6 +301,8 @@ class FakeGitHub:
         if args[0] == "api":
             return self._api(args)
         if args[:2] == ["repo", "view"]:
+            if "url" in args:
+                return self._result(stdout=f"https://{self.host}/{OWNER}/{REPO}\n")
             return self._result(stdout=f"{OWNER}/{REPO}\n")
         if args[:2] == ["issue", "create"]:
             number = max(self.issues, default=0) + 1
@@ -307,6 +323,13 @@ class FakeGitHub:
                     issue["labels"].remove(name)
                     issue["label"] = issue["labels"][0] if issue["labels"] else None
             return self._result(stdout="")
+        if args[:2] == ["issue", "develop"]:
+            number, name = int(args[2]), self._option(args, "--name")
+            self.linked_branches.setdefault(number, []).append(name)
+            self.branches.append(name)
+            if self.on_develop:
+                self.on_develop(number, self._option(args, "--base"), name)
+            return self._result(stdout=f"github.com/{OWNER}/{REPO}/tree/{name}\n")
         if args[:2] == ["issue", "reopen"]:
             issue = self.issues[int(args[2])]
             issue["state"] = "open"
@@ -350,6 +373,10 @@ class FakeGitHub:
             return self._emit(args, {"login": self.login})
         if path == "graphql":
             query = fields.get("query", "")
+            if "lastEditedAt" in query:
+                edited = self.issues[int(fields["number"])].get("last_edited_at")
+                issue = {"lastEditedAt": edited}
+                return self._result(stdout=json.dumps({"data": {"repository": {"issue": issue}}}))
             if "addProjectV2ItemById" in query:
                 assert fields["projectId"] == "PVT_project"
                 number = int(fields["contentId"].rsplit("_", 1)[1])
@@ -467,6 +494,11 @@ class FakeGitHub:
             listing += [self.raw_pull_request(pr) for pr in self.pull_requests.values()]
             listing.sort(key=lambda item: item["number"])
             return self._emit(args, listing, listing=True)
+        permission = re.match(rf"{API}/collaborators/([^/]+)/permission$", path)
+        if permission:
+            role = self.permissions.get(permission.group(1), "write")
+            return self._emit(args, {"permission": "write" if role == "maintain" else role,
+                                     "role_name": role})
         match = re.match(rf"{API}/issues/(\d+)(/.*)?$", path)
         if not match:
             return None
@@ -499,8 +531,9 @@ class FakeGitHub:
             self.blockers.get(number, set()).discard(self.by_id(rest.rsplit("/", 1)[1])["number"])
             return self._result(stdout="")
         if rest.startswith("/comments") and method == "GET":
-            comments = [{"id": index + 1, "body": body}
-                        for index, body in enumerate(self.comments.get(number, []))]
+            comments = [{"id": index + 1, **(comment if isinstance(comment, dict)
+                                              else {"body": comment})}
+                        for index, comment in enumerate(self.comments.get(number, []))]
             return self._emit(args, comments, listing=True)
         if rest == "/comments" and method == "POST":
             self.comments.setdefault(number, []).append(fields["body"])

@@ -1,6 +1,6 @@
 ---
 name: start-work
-description: Start work on an issue. Use before creating a branch, filing a typed issue (CHORE, CI, DOCS, FIX, REFACTOR, SPEC, TEST), starting a Phase or spec-and-plan branch, moving an issue to In Progress, or implementing a Phase or its next task. Covers pulling main, branch names, the Blast radius block, escalation, the collision recheck and the Phase issue comment.
+description: Start work on an issue. Use before creating a branch, filing a typed issue (CHORE, CI, DOCS, FIX, REFACTOR, SPEC, TEST), starting a Phase or spec-and-plan branch, moving an issue to In Progress, or implementing a Phase or its next task. Covers the start_work.py command, the Blast radius block, escalation, the collision recheck and the Phase issue comment.
 ---
 
 # Start work
@@ -11,25 +11,26 @@ that enforce part of it are named in `docs/rule-map.md`.
 
 ## Before the branch
 
-- **Always pull `main` before creating a new branch** (a new feature, Phase or issue): run
-  `git fetch origin && git checkout main && git pull --ff-only origin main` (stash or ask the user
-  first if the working tree is dirty), then create the issue-backed branch from the freshly pulled
-  `main`.
+- **Start new work with `python3 scripts/start_work.py <issue>`.** It
+  ([usage](../../../scripts/README.md#start_workpy)) takes the number of a Phase issue, a
+  spec-and-plan planning issue or a typed issue, checks the rules below, pulls `main`, creates the
+  linked branch and a sibling worktree (`--here` uses this checkout), runs the collision recheck
+  and assigns you. When a rule is broken it stops before changing anything and names the rule and
+  the fix: apply the fix and run it again; never create the branch by hand to get past it. Exit 2
+  means Git or GitHub failed; its message lists what was already done. Do not edit on `main`:
+  start work first.
+- **Pass `--acknowledge` only after the person agreed.** For a Phase issue with unfinished
+  prerequisites the command lists the blockers and prints the exact option. Ask the person whether
+  to start anyway; run it with the option only if they agree, and never to get past the stop
+  yourself.
+- **Do not move a typed issue onto the board.** The status sync moves Phase and planning issues to In Progress.
 - **Continuing on the issue-backed branch is not new work.** For the next `T###` task, or
   implementing right after `tasks.md` was generated on the Phase branch, run `git fetch origin` to
   compare dependency data with `origin/main`, but do not stash or switch to `main`.
-- **Work on the branch linked to the issue.** `T###` items have no issues or branches. Look up the
-  Phase issue number and title first. Phase branches are `<github-issue>-phase-<phase-number>-<kebab-case-title>`,
-  or GitHub's full-title suggestion, which includes `phase-<phase-number>` in the slug. A
-  roadmap item's spec-and-plan branch uses its planning issue (for example
-  `<issue>-spec-008-create-and-approve-spec-and-plan`), and its Phase 1 branch uses the provisional
-  `<ID> · Phase 1: Kickoff — <Epic name>` story, where `tasks.md` is generated.
-- **Create linked branches with GitHub's issue "Create branch" action or `gh issue develop <issue> --base main --name <branch> --checkout`.**
-  If the current branch is `main`, ask the user to create or approve creation of the issue-backed
-  branch before editing.
-- **Assign the user and move the issue to In Progress with the `gh` CLI.** This is for a Phase issue
-  and the planning issue of a roadmap item. A typed issue stays off the board: do not move it to
-  In Progress or In Review.
+- **Work on the branch linked to the issue.** `T###` items have no issues or branches. A roadmap
+  item's spec-and-plan branch uses its planning issue, and its Phase 1 branch uses the provisional
+  `<ID> · Phase 1: Kickoff — <Epic name>` story, where `tasks.md` is generated. Give
+  `start_work.py` that issue's number.
 
 ## Work that is not a Spec Kit task
 
@@ -55,18 +56,20 @@ that enforce part of it are named in `docs/rule-map.md`.
   the `critical-review` profile (`code-reviewer` or `security-auditor`) before its branch starts. For
   a typed issue the plan is a `## Plan` section in the issue body giving the approach, the files to
   change, how the change is verified, and how a mistake would be noticed or undone, and the
-  review's result is posted as a comment on the issue that says only that the review ran, its verdict
-  and the findings that do not bear on security (findings that bear on security go to the user; see
-  the security rule in `AGENTS.md`). For a shared-contract change, first suggest a roadmap entry (see
+  review's result is posted as a comment on the issue whose first line is
+  `**Critical review:** approve` or `**Critical review:** request changes`; it says only that the
+  review ran, its verdict and the findings that do not bear on security (findings that bear on
+  security go to the user; see the security rule in `AGENTS.md`). `start_work.py` refuses to create
+  the branch until the issue has the `## Plan` section and the latest such comment from a project
+  member is `approve`. For a shared-contract change, first suggest a roadmap entry (see
   the "Suggest a roadmap entry" rule in `AGENTS.md`); if the user keeps the typed issue, it gets the `## Plan`
   section. A security problem that is not public is handled as `AGENTS.md` says.
-- **After creating a typed-issue branch, recheck for colliding open work.** Right after creating
-  the branch, run `python3 scripts/blast_radius.py recheck --issue <number>`
-  ([usage](../../../scripts/README.md#recheck)) and show the overlaps it prints as a warning. It
-  never blocks the branch or asks the user to acknowledge anything; if it exits 1, fix the issue
-  number and run it again; if it still exits 1, show the message and continue; if it exits 2
-  ("recheck could not run"), say so and continue. There is no Git hook and no branch-creating script
-  for this: the agent runs it.
+- **After creating a typed-issue branch, recheck for colliding open work.** `python3 scripts/start_work.py`
+  runs `python3 scripts/blast_radius.py recheck --issue <number>`
+  ([usage](../../../scripts/README.md#recheck)) right after it creates the branch and shows the
+  overlaps as warnings; they never block the branch or ask the user to acknowledge anything. If the
+  recheck could not run, the command says so and goes on; run it by hand when you can. If you made
+  the branch another way, run it yourself. No Git hook runs it.
 
 ## Implementing
 

@@ -1,6 +1,7 @@
 """Budget and layout test for AGENTS.md.
 
-The toolkit part runs from the `## Toolkit rules` heading to the end of the file and holds at most
+The toolkit part runs from the `## Toolkit rules` heading to the end of the file. Its rules, up to
+the `## Where to find what` heading (an index table of pointers, which is not counted), hold at most
 800 words (whitespace-separated, HTML comments excluded). Everything between the title and that
 heading is the adopter's "Project rules": the toolkit never reads it, so subsections an adopter adds
 there do not count. The first `##` heading after the title is `## Project rules`.
@@ -15,6 +16,7 @@ AGENTS = ROOT / "AGENTS.md"
 BUDGET = 800
 PROJECT_HEADING = "## Project rules"
 TOOLKIT_HEADING = "## Toolkit rules"
+INDEX_HEADING = "## Where to find what"
 COMMENT = re.compile(r"<!--.*?-->", re.S)
 
 
@@ -26,6 +28,15 @@ def toolkit_part(text):
     """The text from the `## Toolkit rules` heading to the end of the file, or None."""
     found = heading_lines(text, TOOLKIT_HEADING)
     return text[found[0].start():] if len(found) == 1 else None
+
+
+def counted_part(text):
+    """The toolkit part up to the `## Where to find what` heading, or None without the part."""
+    part = toolkit_part(text)
+    if part is None:
+        return None
+    index = heading_lines(part, INDEX_HEADING)
+    return part[:index[0].start()] if index else part
 
 
 def word_count(text):
@@ -42,7 +53,7 @@ def layout_errors(text):
     if len(heading_lines(text, TOOLKIT_HEADING)) != 1:
         errors.append(f"`{TOOLKIT_HEADING}` must appear exactly once")
     else:
-        part = toolkit_part(text)
+        part = counted_part(text)
         if word_count(part) > BUDGET:
             errors.append(f"the toolkit part has {word_count(part)} words; the limit is {BUDGET}")
     return errors
@@ -80,6 +91,15 @@ class AgentsMdBudgetTest(unittest.TestCase):
         project = "\n### Our rules\n\n" + "rule " * 3000 + "\n\n## Another section\n\n" + "more " * 500
         # an adopter's own `##` heading after "Project rules" is theirs; the budget ignores it
         self.assertEqual([], layout_errors(fixture(project=project, toolkit_words=100)))
+
+    def test_a_long_table_after_the_where_to_find_what_heading_does_not_count(self):
+        table = "\n".join(f"| question {n} | where to look {n} |" for n in range(400))
+        text = fixture(toolkit_words=BUDGET - 10) + f"\n{INDEX_HEADING}\n\n{table}\n"
+        self.assertEqual([], layout_errors(text))
+
+    def test_words_before_the_where_to_find_what_heading_still_count(self):
+        text = fixture(toolkit_words=BUDGET + 20) + f"\n{INDEX_HEADING}\n\n| a | b |\n"
+        self.assertTrue(layout_errors(text))
 
     def test_the_toolkit_part_starts_at_its_heading(self):
         part = toolkit_part(fixture(project="outside " * 50, toolkit_words=5))
