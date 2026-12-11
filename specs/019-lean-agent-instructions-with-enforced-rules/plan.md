@@ -181,8 +181,8 @@ away from this plan.
 
 - **Moving pinned text breaks guard tests silently**: each guard test is moved in the same commit
   as its text and shown failing with the rule removed (principle IV).
-- **The budget is tight**: the index table alone is about 344 words; the Phase 1 inventory sets
-  what stays, and the index may shrink to 6 rows.
+- **The budget is tight**: Phase 1 ended at 799 of 800 words; since 2026-12-11 (#265) the "Where to
+  find what" table is not counted, which leaves room for later rules, and its rows stay 6 to 16.
 - **Merge conflicts with 003 and 005**: both touch `AGENTS.md` and `docs/bootstrap.md`; Phase 1
   merges `origin/main` before its review.
 - **Agents that do not load skills on their own**: `AGENTS.md` names each skill by path.
@@ -197,12 +197,12 @@ Irreversible failure in reach: protection-weakened — a real repository's rules
 
 Irreversible failure in reach: leak-to-template — a published file names this repository, its maintainers or its issues, or carries a secret, and every new project copies it.
 - Escalated: shared contract changes; needs a `critical-review` review of this plan before the branch starts.
-- Files: `./AGENTS.md`, `docs/bootstrap.md`, `docs/review-and-approvals.md`, `.github/pull_request_template.md`, `./.prettierignore`, `.agents/skills/bootstrap-guide/SKILL.md`, `.specify/extensions.yml`, `./lefthook.yml`, `.github/workflows/toolkit.yml`, `.github/workflows/pr-conventions.yml`, `.github/workflows/spec-pr-phases.yml`, `scripts/pr_conventions.py`, `scripts/bootstrap_steps.py`, `scripts/roadmap_issues.py`, `scripts/bootstrap_github.py`, `scripts/check_spec_pr_phases.py`, `scripts/agent_setup.py`, `scripts/toolkit-export.toml`, `scripts/test_agents_index.py`, `scripts/test_blast_radius_rules.py`, `scripts/README.md`
+- Files: `./AGENTS.md`, `docs/rule-map.md`, `docs/bootstrap.md`, `docs/review-and-approvals.md`, `.github/pull_request_template.md`, `./.prettierignore`, `.agents/skills/start-work/SKILL.md`, `.agents/skills/open-pull-request/SKILL.md`, `.agents/skills/bootstrap-guide/SKILL.md`, `.specify/extensions.yml`, `./lefthook.yml`, `.github/workflows/toolkit.yml`, `.github/workflows/pr-conventions.yml`, `.github/workflows/spec-pr-phases.yml`, `scripts/pr_conventions.py`, `scripts/bootstrap_steps.py`, `scripts/roadmap_issues.py`, `scripts/bootstrap_github.py`, `scripts/check_spec_pr_phases.py`, `scripts/agent_setup.py`, `scripts/toolkit-export.toml`, `scripts/test_agents_index.py`, `scripts/test_agents_md_budget.py`, `scripts/test_blast_radius_rules.py`, `scripts/README.md`
 - Route: code · profile: critical-review
-- Overlaps: #16 changes the same file `.github/workflows/toolkit.yml`: fine in parallel, expect merge conflicts; #45 changes the same file `./AGENTS.md`: fine in parallel, expect merge conflicts; #221 changes the same file `docs/bootstrap.md`: fine in parallel, expect merge conflicts; #244 changes the same file `./.prettierignore`: fine in parallel, expect merge conflicts; specs/003-blast-radius-report changes the same file `./AGENTS.md`: fine in parallel, expect merge conflicts; specs/005-github-app-as-the-preferred-board-credential changes the same file `docs/bootstrap.md`: fine in parallel, expect merge conflicts
-- Compared: 10 issues and 6 features in progress (8 name no files; skipped 0 from outside contributors)
+- Overlaps: #16 changes the same file `.github/workflows/toolkit.yml`: fine in parallel, expect merge conflicts; #45 changes the same file `./AGENTS.md`: fine in parallel, expect merge conflicts; #221 changes the same file `docs/bootstrap.md`: fine in parallel, expect merge conflicts; #244 changes the same file `./.prettierignore`: fine in parallel, expect merge conflicts; specs/005-github-app-as-the-preferred-board-credential changes the same file `docs/bootstrap.md`: fine in parallel, expect merge conflicts
+- Compared: 10 issues and 5 features in progress (8 name no files; skipped 0 from outside contributors)
 
-<!-- blast-radius: route=code profile=critical-review compared=16 -->
+<!-- blast-radius: route=code profile=critical-review compared=15 -->
 
 ## Complexity Tracking
 

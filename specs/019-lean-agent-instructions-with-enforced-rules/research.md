@@ -18,8 +18,9 @@ questions. These are the design decisions behind the plan, revised after the cri
 - **Decision**: the toolkit part starts at the `## Toolkit rules` heading and runs to the end of
   the file; everything between the title and that heading is "Project rules", whatever headings
   the adopter uses. `scripts/test_agents_md_budget.py` counts whitespace-separated words of the
-  toolkit part, HTML comments excluded, and fails above 800. The "Where to find what" table counts;
-  `test_agents_index.py` lowers its minimum to 6 rows so the table can shrink.
+  toolkit part up to the `## Where to find what` heading, HTML comments excluded, and fails above
+  800. The table is not counted (decided 2026-12-11, #265); `test_agents_index.py` keeps it to 6–16
+  rows.
 - **Rationale**: one fixed heading is a boundary adopters cannot break by adding `##` subsections.
 - **Alternatives considered**: start and end comment markers (two things to keep intact); counting
   tokens (model-specific).
