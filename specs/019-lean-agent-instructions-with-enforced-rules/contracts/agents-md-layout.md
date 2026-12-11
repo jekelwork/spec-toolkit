@@ -24,8 +24,9 @@ section. -->
 
 - Everything between the title and `## Toolkit rules` is the adopter's "Project rules", whatever
   headings they use inside it. The toolkit never reads or changes it.
-- The toolkit part runs from `## Toolkit rules` to the end of the file: at most 800 words
-  (whitespace-separated, HTML comments excluded), checked by `scripts/test_agents_md_budget.py`.
+- The toolkit part runs from `## Toolkit rules` to the end of the file. Its rules, up to the
+  `## Where to find what` heading, are at most 800 words (whitespace-separated, HTML comments
+  excluded), checked by `scripts/test_agents_md_budget.py`; the table is not counted.
 - Every top-level bullet of the toolkit part starts with a bold lead sentence, and every lead has a
   row in `docs/rule-map.md`.
 - Moment-specific procedures are named by skill and path, for example "Before creating a branch,

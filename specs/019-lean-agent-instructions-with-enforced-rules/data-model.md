@@ -33,7 +33,7 @@ the Phase then deletes its prose (or reduces it to a pointer) in the same pull r
 | Section | Owner | Read by toolkit tests |
 | --- | --- | --- |
 | Project rules (title to `## Toolkit rules`) | the adopting project | Never |
-| Toolkit part (`## Toolkit rules` to the end) | the toolkit | Budget, rule map and guard tests |
+| Toolkit part (`## Toolkit rules` to the end) | the toolkit | Budget (rules up to `## Where to find what`), rule map and guard tests |
 
 ## Rule change line
 

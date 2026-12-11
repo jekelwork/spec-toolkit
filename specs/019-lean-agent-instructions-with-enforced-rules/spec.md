@@ -25,6 +25,10 @@
 - Q: Which files need the pull request's Rule change line? → A: `AGENTS.md`, agent definitions, any skill Spec Kit did not generate (vendored skills included), `docs/rule-map.md`, and any file the rule map names as a rule's location. (Delegated decision.)
 - Q: Does this entry also check the `## Blast radius` section of `plan.md`? → A: Yes (maintainer decision on #255): CI fails a pull request that adds a feature's `plan.md`, or changes one that already has the section, when its `## Blast radius` section is missing or not well formed (structure only, offline, with `blast_radius.py`'s parser; not the collision comparison). Until then the `blast-radius.plan` hook instruction stays in force.
 
+### Session 2026-12-11
+
+- Q: Does the "Where to find what" table count toward the 800-word budget of the toolkit part? → A: No (maintainer decision, #265): the budget counts from `## Toolkit rules` up to the `## Where to find what` heading, HTML comments excluded; the table is bounded by its tested 6–16 row limit instead.
+
 ## User Scenarios & Testing *(mandatory)*
 
 The people involved are the **maintainer** of a project made from the template (today: this
@@ -218,9 +222,10 @@ CI fail with its own message. Run the resume command on a branch with an open pu
   and that the toolkit's tests and checks never read or change. It runs from the title to the
   `## Toolkit rules` heading, where the toolkit part starts.
 - **FR-002**: The toolkit part of `AGENTS.md` MUST hold only rules that need judgment, each as a
-  short statement, plus pointers to checks, skills and docs; it MUST stay within 800 words,
-  enforced by a test that counts the words from the `## Toolkit rules` heading to the end of the
-  file, HTML comments excluded.
+  short statement, plus pointers to checks, skills and docs; its rules MUST stay within 800 words,
+  enforced by a test that counts the words from the `## Toolkit rules` heading up to the
+  `## Where to find what` heading, HTML comments excluded. The "Where to find what" table is not
+  counted; a test keeps it to 6–16 rows.
 - **FR-003**: Moment-specific procedures MUST move into two new toolkit skills: `start-work`
   (starting a branch on an issue, including filing a typed issue and its Blast radius block) and
   `open-pull-request` (updating from `main`, the final review, the push check, the template, the
@@ -247,8 +252,8 @@ CI fail with its own message. Run the resume command on a branch with an open pu
   `docs/bootstrap.md` and in the constitution step's skill call.
 - **FR-009a**: The pre-commit Prettier step MUST cover JSON as well as YAML, and CI MUST fail a pull
   request whose YAML or JSON files are not formatted, as a required check named "YAML and JSON
-  format"; files Spec Kit writes
-  are left out. The "run the formatter" prose rule is then deleted. Markdown stays hand-written.
+  format"; files Spec Kit writes are left out. The "run the formatter" prose rule is then deleted.
+  Markdown stays hand-written.
 - **FR-010**: Issue bodies the roadmap sync writes MUST point to `AGENTS.md` and the skills, not to
   "`AGENTS.md` has the full rules".
 
@@ -274,8 +279,8 @@ CI fail with its own message. Run the resume command on a branch with an open pu
   the worktree's path; with `--here` it MUST check the branch out in the current checkout instead.
   Both modes are published with the template, and the main checkout stays on `main` in the default
   mode.
-- **FR-018**: 003's FR-019 ("no script creates the branch") MUST be updated in its own pull
-  request before Phase 2 is implemented, and the recheck rule in `AGENTS.md` MUST then point to
+- **FR-018**: 003's FR-019 ("no script creates the branch") MUST be updated in its own pull request
+  before Phase 2 is implemented, and the recheck rule in the `start-work` skill MUST then point to
   the command.
 
 **Phase 3 - Ready for a pull request**
@@ -337,12 +342,13 @@ FR-021 (typed issues on the board) was removed by clarification.
 
 ### Measurable Outcomes
 
-- **SC-001**: The toolkit part of `AGENTS.md` shrinks from 4,235 words to at most 800,
-  and stays there (the budget test passes on every pull request).
+- **SC-001**: The toolkit part of `AGENTS.md` shrinks from 4,235 words to at most 800 words of rules
+  (the "Where to find what" table not counted), and stays there (the budget test passes on every
+  pull request).
 - **SC-002**: 100% of the rules in `AGENTS.md` have a rule-map row, and every enforcer a row names
   exists.
-- **SC-003**: Starting work on an issue takes one command, down from about ten separate steps. -
-  **SC-004**: Every rule this spec lists as checkable is enforced by a check by the end of Phase 4,
+- **SC-003**: Starting work on an issue takes one command, down from about ten separate steps.
+- **SC-004**: Every rule this spec lists as checkable is enforced by a check by the end of Phase 4,
   and its prose is gone or reduced to a pointer.
 - **SC-005**: Each new check has at least one test that shows it failing on a broken input and one
   that shows it passing on a good input.

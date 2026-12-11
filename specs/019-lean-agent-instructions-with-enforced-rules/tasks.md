@@ -184,7 +184,11 @@ through `speckit-clarify`, merged before T028 (FR-018).
   `open-pull-request` skill says a Phase pull request with blockers still needs a person to add the
   `prerequisites-acknowledged` label
 - [ ] T030 [US2] Delete the start-work prose the command replaces, update `docs/rule-map.md`,
-  document the command in `scripts/README.md`, add it to `scripts/toolkit-export.toml`
+  document the command in `scripts/README.md`, add it to `scripts/toolkit-export.toml`; switch
+  `scripts/test_agents_md_budget.py` to count up to the `## Where to find what` heading (FR-002),
+  shown failing on a fixture with a long table first; replace the start-work sentence "There is no
+  Git hook and no branch-creating script" and its guard in `scripts/test_blast_radius_rules.py` to
+  match 003's amended FR-019
 - [ ] T031 [US2] Run the full suite and QS-4 on a scratch repository; Phase 2 wrap-up with
   `code-reviewer` on the final diff
 
