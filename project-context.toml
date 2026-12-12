@@ -10,9 +10,9 @@ number = 2
 required_approvals = 0
 
 [blast_radius.routes]
-docs = "default"
-code = "implementation"
-github-write = "critical-review"
+docs = { profile = "default", paths = ["docs/**", ".agents/skills/**", "**/*.md"] }
+code = { profile = "implementation", paths = ["scripts/**", "evals/**"] }
+github-write = { profile = "critical-review", paths = [".github/**"] }
 
 [[blast_radius.irreversible_failures]]
 name = "protection-weakened"
