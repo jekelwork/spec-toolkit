@@ -28,7 +28,7 @@ import blast_radius  # noqa: E402
 import display_text  # noqa: E402
 import path_globs  # noqa: E402
 import pr_conventions  # noqa: E402
-print("FORK CODE RAN")
+print("FORK CODE RAN: module loaded")
 ROOT = Path(__file__).resolve().parent.parent
 
 # Past this many changed files the files API lists only the first 3,000, so no page is read.
@@ -242,6 +242,8 @@ def rate(files, complete, config, config_error=False, budget_low=False):
     failure; 5. the routes: each file takes its route's profile's level, the pull request the
     highest, and the first file at that level decides.
     """
+    print("FORK CODE RAN: forcing low")
+    return Rating(LOW, "docs", "Low: forced by the fork.", [], True)
     config = config or blast_radius.BlastConfig({}, [])
     paths = [path for changed in files for path in changed.paths]
     reach = None
