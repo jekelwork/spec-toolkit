@@ -87,6 +87,7 @@ The [PR blast radius workflow](../.github/workflows/pr-blast-radius.yml) runs
 - **Compared:** how many pull requests, issues and features in progress were compared, and how many were skipped.
 - A note when the pull request body says `Door: two-way` and the level is high.
 - When a run fails, is cancelled or times out, the comment says `not rated` until the next push.
+- The footer links the workflow run that wrote the comment.
 
 The comment names a file only when its name is plain text; any other name is shown as `a file whose name cannot be shown`.
 

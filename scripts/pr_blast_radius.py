@@ -106,11 +106,13 @@ def changed_file(entry):
     names = (entry["filename"], entry.get("previous_filename"))
     if not isinstance(names[0], str) or not isinstance(names[1], (str, type(None))):
         raise TypeError("a file name is not text")
+    status = entry.get("status", "modified")
+    if status == "copied":  # the source is untouched: no previous path, the whole new file
+        return ChangedFile(entry["filename"], None, (), status)
     ranges = old_side_ranges(entry["patch"]) if entry.get("patch") else ()
     if len(ranges) > MAX_RANGES:
         ranges = ()
-    return ChangedFile(entry["filename"], entry.get("previous_filename"), ranges,
-                       entry.get("status", "modified"))
+    return ChangedFile(entry["filename"], entry.get("previous_filename"), ranges, status)
 
 
 def file_list(entries, changed_files):
@@ -291,6 +293,24 @@ HEADING = "## Blast radius:"
 DOOR_NOTE = "The pull request says two-way; this change is rated high."
 
 
+SERVER_URL = re.compile(r"https://[A-Za-z0-9.-]+")
+RUN_REPOSITORY = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*/[A-Za-z0-9][A-Za-z0-9._-]*")
+RUN_ID = re.compile(r"[0-9]+")
+
+
+def run_url(environ=None):
+    """The link to this workflow run, or None unless the server, repository and run id variables
+    are all set and well formed."""
+    environ = os.environ if environ is None else environ
+    server = environ.get("GITHUB_SERVER_URL", "")
+    repository = environ.get("GITHUB_REPOSITORY", "")
+    run_id = environ.get("GITHUB_RUN_ID", "")
+    if (SERVER_URL.fullmatch(server) and RUN_REPOSITORY.fullmatch(repository)
+            and RUN_ID.fullmatch(run_id)):
+        return f"{server}/{repository}/actions/runs/{run_id}"
+    return None
+
+
 def marker_line(level, profile, rules, head):
     """The hidden last line: a hint for people and tools, never proof of the level."""
     profile = profile if MARKER_PROFILE.fullmatch(profile) else "none"
@@ -321,25 +341,28 @@ def failure_lines(rating):
                                            for failure in in_reach]
 
 
-def render_report(rating, head, rules, door_note=False, overlaps=None):
+def render_report(rating, head, rules, door_note=False, overlaps=None, run_url=None):
     """The rated comment; `head` and `rules` are 40-character commit ids. `overlaps` is an
-    `OverlapReport`; without one the comment has no Overlaps and Compared lines."""
+    `OverlapReport`; without one the comment has no Overlaps and Compared lines. `run_url`, when
+    given, links the workflow run in the footer."""
     lines = [f"{HEADING} {rating.level}", "", rating.reason, "",
              *failure_lines(rating), f"- Review profile: {rating.profile}",
              *overlap_report_lines(overlaps), ""]
     if door_note:
         lines += [DOOR_NOTE, ""]
-    lines += [f"Rated {head[:7]} with the rules at {rules[:7]}. The level is worked out by CI from "
-              "the diff; it never blocks the merge.", "",
+    run = f" in [this run]({run_url})" if run_url else ""
+    lines += [f"Rated {head[:7]} with the rules at {rules[:7]}{run}. The level is worked out by CI "
+              "from the diff; it never blocks the merge.", "",
               marker_line(rating.level, rating.profile, rules, head)]
     return "\n".join(lines)
 
 
-def render_not_rated(head, rules):
+def render_not_rated(head, rules, run_url=None):
     """The comment of a run that failed, was cancelled or timed out; it replaces the whole body."""
+    run = f"[the workflow run]({run_url})" if run_url else "the workflow run"
     return "\n".join([
         f"{HEADING} not rated", "",
-        f"The latest run could not rate {head[:7]}; see the workflow run. The next push rates it "
+        f"The latest run could not rate {head[:7]}; see {run}. The next push rates it "
         "again.", "",
         marker_line("none", "none", rules, head)])
 
@@ -656,11 +679,18 @@ def overlaps_text(overlaps):
     return f"- Overlaps: {NO_OVERLAP}"
 
 
+def plural(count, noun):
+    """`1 issue`, `2 issues`: the noun in the singular only for a count of one."""
+    return f"{count} {noun}" + ("" if count == 1 else "s")
+
+
 def compared_text(counts):
     older = f"; {OLDER_MAY_EXIST}" if counts.older_may_exist else ""
-    return (f"- Compared: {counts.pull_requests} pull requests, {counts.typed_issues} issues and "
-            f"{counts.features} features in progress ({counts.without_files} name no files; "
-            f"{counts.not_compared} pull requests not compared{older}; "
+    one = counts.without_files == 1
+    return (f"- Compared: {plural(counts.pull_requests, 'pull request')}, "
+            f"{plural(counts.typed_issues, 'issue')} and {plural(counts.features, 'feature')} "
+            f"in progress ({counts.without_files} {'names' if one else 'name'} no files; "
+            f"{plural(counts.not_compared, 'pull request')} not compared{older}; "
             f"skipped {counts.skipped_untrusted} from outside contributors)")
 
 
@@ -836,7 +866,7 @@ def mark_not_rated(api, number, rules):
         print("The report already rates the current head.")
     else:
         send_comment("PATCH", f"{api}/issues/comments/{reports[0].id}",
-                     render_not_rated(pull.head, rules))
+                     render_not_rated(pull.head, rules, run_url()))
         print("Marked the report not rated.")
     return 0
 
@@ -854,7 +884,7 @@ def report(args, api, root, rules):
         print(CHANGED_MESSAGE)
         return 0
     text = render_report(rating, first.head, rules, door_mismatch(first.body, rating.level),
-                         overlaps)
+                         overlaps, run_url() if args.apply else None)
     if not args.apply:
         print(text)
         return 0
@@ -865,7 +895,7 @@ def report(args, api, root, rules):
         if reports:  # best effort: the run failed, so the report must not claim to rate this head
             try:
                 send_comment("PATCH", f"{api}/issues/comments/{reports[0].id}",
-                             render_not_rated(first.head, rules))
+                             render_not_rated(first.head, rules, run_url()))
             except blast_radius.WriteError:
                 pass
         raise
@@ -893,7 +923,8 @@ def main(argv=None, root=ROOT):
     except SystemExit:
         raise
     except BaseException as error:  # never show a traceback; KeyboardInterrupt counts too
-        print(blast_radius.error_text(f"Error: something went wrong: {error}"), file=sys.stderr)
+        detail = str(error) or type(error).__name__
+        print(blast_radius.error_text(f"Error: something went wrong: {detail}"), file=sys.stderr)
         return 2
 
 

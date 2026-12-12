@@ -498,7 +498,8 @@ Rates a pull request low, normal or high from its changed files and line ranges 
 report comment on it. The level comes only from the default branch's code and `project-context.toml`
 (`[blast_radius]` routes and `irreversible_failures`); the pull request's own files are read as data
 through the GitHub API and never run. The report is advice: it never blocks a merge and must never
-be a required check. The [PR blast radius workflow](../.github/workflows/pr-blast-radius.yml) runs it.
+be a required check. The [PR blast radius workflow](../.github/workflows/pr-blast-radius.yml) runs
+it.
 
 ```bash
 python3 scripts/pr_blast_radius.py <pr-number> [--apply | --not-rated]
@@ -513,16 +514,18 @@ python3 -m unittest scripts/test_pr_blast_radius.py scripts/test_pr_blast_radius
 - `<pr-number>` must be a positive whole number.
 
 The comment also lists the overlaps with other open work, in the classes of
-[`blast_radius.py`](#blast_radiuspy) (same lines, nearby lines, same file), and a `Compared` line with
-what was compared (`Overlaps: none` with its counts when nothing overlaps). The 30 most recently updated other open pull requests are compared by their
-changed lines (one with 100 or more files is skipped and counted), then the open typed issues and
-the features in progress (at most 10 pages of issues); at most 20 overlap lines are shown, then
-`and <n> more`. The pull request's own issue and, for a Phase branch, its feature are left out for a
-branch of the same repository, never for a fork. When the overlaps cannot be checked the line says
-`Overlaps not checked:` with `GitHub could not be read.`, `the API budget is low.` (below 300
-remaining `core` requests before the overlaps, or `core` or `graphql` before the features are read) or `too many open issues.`;
-the level never changes because of it, and the details go to the job log only. Reading the features
-needs `origin/main` in the checkout.
+[`blast_radius.py`](#blast_radiuspy) (same lines, nearby lines, same file), and a `Compared` line
+with what was compared (`Overlaps: none` with its counts when nothing overlaps). The 30 most
+recently updated other open pull requests are compared by their changed lines (one with 100 or more
+files is skipped and counted), then the open typed issues and the features in progress (at most 10
+pages of issues); at most 20 overlap lines are shown, then `and <n> more`. The pull request's own
+issue and, for a Phase branch, its feature are left out for a branch of the same repository, never
+for a fork. When the overlaps cannot be checked the line says `Overlaps not checked:` with `GitHub
+could not be read.`, `the API budget is low.` (below 300 remaining `core` requests before the
+overlaps, or `core` or `graphql` before the features are read) or `too many open issues.`; the level
+never changes because of it, and the details go to the job log only. Reading the features needs
+`origin/main` in the checkout. The footer and the not-rated text link the workflow run when
+`GITHUB_SERVER_URL`, `GITHUB_REPOSITORY` and `GITHUB_RUN_ID` are all set and well formed.
 
 Exit codes: `0` the comment was printed or written, or skipped because the pull request changed
 while it was rated; `1` bad pull request number, or `--apply` or `--not-rated` outside GitHub
