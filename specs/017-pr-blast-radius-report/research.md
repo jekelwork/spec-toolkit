@@ -60,6 +60,7 @@ Each decision lists what was chosen, why, and what else was considered. The spec
      request is rated high without reading more file pages (FR-018). The `graphql` resource gets
      the same 300 reserve before the feature queries. The first live run records that
      `GITHUB_TOKEN` sees the repository's shared quota there.
+     A failed or malformed `rate_limit` read is a read error (exit 2) and nothing is written.
   1. `GET /pulls/{n}`: head commit H1, `changed_files`, head repository, branch name, body.
   2. When `changed_files >= 3000`, it reads no file pages: the list counts as incomplete (high).
      Otherwise `GET /pulls/{n}/files` (every page, 100 per page) gives `filename`,
@@ -83,8 +84,8 @@ Each decision lists what was chosen, why, and what else was considered. The spec
 
 - **Decision**: One function `rate(files, complete, config, config_error)` returns the level, the
   reason and the profile. The first rule that applies wins:
-  1. The file list is incomplete → high, "could not read every changed file"; or the API budget
-     is below the lower reserve (R3) → high, "the API budget is low".
+  1. The API budget is below the lower reserve (R3) → high, "the API budget is low"; otherwise
+     an incomplete file list → high, "could not read every changed file".
   2. The configuration could not be read → high, "the risk configuration could not be read".
   3. A changed path (new or previous) is a level-setting file (R5) → high, naming the files.
   4. A changed path matches an irreversible failure's `paths` → high, naming the failures.
@@ -138,9 +139,12 @@ Each decision lists what was chosen, why, and what else was considered. The spec
 
 ## R7. One comment, advice for people
 
-- **Decision**: The script reads the pull request's issue comments from the last page backwards
-  (the `Link: rel="last"` header), at most 10 pages, so comments added after the report cannot push
-  it out of reach. It keeps those whose author is `github-actions[bot]`, whose body starts with
+- **Decision**: The script works out the number of comment pages (100 per page) from the
+  `comments` count of its second pull request read (H2, the freshest). It reads page 1, then the
+  last pages backwards, at most 10 pages in all, so comments added after the report cannot push
+  it out of reach, and a report on page 1 (where the first run writes it) is always found. A
+  comment added after H2 can only be newer than the report, so missing it is harmless. It keeps
+  those whose author is `github-actions[bot]`, whose body starts with
   `## Blast radius:` and whose last line fullmatches the marker (contracts/comment-format.md). It
   updates the newest (`PATCH`) and deletes the others it read, or creates one (`POST`) when there
   is none. Comments by any other author are

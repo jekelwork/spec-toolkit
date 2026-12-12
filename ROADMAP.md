@@ -764,7 +764,9 @@ progress; see [docs/roadmap-format.md](docs/roadmap-format.md) for the format.
   change that principle V sends to `security-auditor` (permissions, tokens, secrets, workflow
   triggers) is never low.
 - **Scope (in):** A constitution amendment (see Notes) proposed through the constitution process.
-  The merge rule reads 017's CI level, never a value the author sets. Ruleset or approval
+  The merge rule rates the pull request again with 017's rules and the default branch's code at
+  merge time, with the changed files and line ranges taken for the head commit it merges; it never
+  uses 017's comment or its marker, and never a value the author sets. Ruleset or approval
   exceptions for adopters whose `[review] required_approvals` is above 0. Excluding outside
   contributors. An audit trail on each auto-merged pull request. A way to turn it off per
   repository. Documentation for adopters.
