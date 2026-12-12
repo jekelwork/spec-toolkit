@@ -65,11 +65,13 @@ for a personal account, where a GitHub App cannot work.
 
 - The GitHub App is preferred on an organization. The user opens `details.app_registration_url`
   (the form is filled in; the name can be changed when it is taken), creates the App, generates the
-  private key on the App's page and downloads it in the browser, and installs the App with "Only
-  select repositories", this repository. When the organization already has the App from another
-  repository, the user does not create a second one but adds this repository to its installation.
+  private key from the link in the banner at the top of the App's page (or its Private keys
+  section) and downloads it in the browser, and installs the App with "Only select repositories",
+  this repository. When the organization already has the App from another repository, the user
+  does not create a second one but adds this repository to its installation.
 - The App needs the secrets `PROJECT_BOARD_APP_PRIVATE_KEY` together with `PROJECT_STATUS_APP_ID`
-  (an identifier, but still set by the user). The step's `action.command` sets the App ID, and
+  (an identifier, but still set by the user). The step's `action.command` sets
+  `PROJECT_STATUS_APP_ID` (it prompts "Paste your secret": the user pastes the App's Client ID), and
   `action.key_command` sets the key: it ends where the user adds the downloaded key file's path (by
   dragging the file into the terminal). It works in a macOS, Linux, WSL or Git Bash terminal; in
   PowerShell, or without a terminal, the user sets the secrets on GitHub's page. Show both commands
