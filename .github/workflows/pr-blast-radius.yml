@@ -49,8 +49,9 @@ jobs:
         run: |
           # Features are read from the default branch commit this job checked out.
           git update-ref refs/remotes/origin/main "$GITHUB_SHA"
-          # Hash-based bytecode is always checked, so a planted .pyc cannot replace a script.
-          python3 --check-hash-based-pycs always scripts/pr_blast_radius.py "$PR_NUMBER" --apply
+          # `-I` leaves the working directory out of the import path; unchecked hash-based
+          # bytecode is not trusted; `scripts/` comes after the standard library.
+          python3 -I --check-hash-based-pycs always scripts/pr_blast_radius.py "$PR_NUMBER" --apply
 
       - name: Mark the report not rated when the rating failed
         if: failure() || cancelled()
@@ -58,4 +59,4 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
-        run: python3 --check-hash-based-pycs always scripts/pr_blast_radius.py "$PR_NUMBER" --not-rated
+        run: python3 -I --check-hash-based-pycs always scripts/pr_blast_radius.py "$PR_NUMBER" --not-rated

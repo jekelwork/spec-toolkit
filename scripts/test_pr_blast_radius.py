@@ -356,7 +356,8 @@ class LevelSettingFilesTest(unittest.TestCase):
         for path in ("scripts/json/__init__.py", "scripts/json.pyc", "scripts/json.so",
                      "scripts/blast_radius.abi3.so", "scripts/blast_radius/x.py",
                      "scripts/path_globs.cpython-312-darwin.so", "scripts/re/sub/deep.py",
-                     "scripts/json.pyd", "scripts/blast_radius.pyc"):
+                     "scripts/json.pyd", "scripts/blast_radius.pyc", "scripts/json.txt",
+                     "scripts/json", "scripts/blast_radius", "scripts/re.d"):
             for status in ("added", "modified", "renamed"):
                 rating = level_of(changed(path, status=status))
                 self.assertEqual("high", rating.level, (path, status))
@@ -374,7 +375,7 @@ class LevelSettingFilesTest(unittest.TestCase):
     def test_names_that_shadow_nothing_are_not_level_setting(self):
         for path in ("scripts/fixtures/x.txt", "scripts/fixtures/__init__.py",
                      "scripts/not_a_module_name.so", "scripts/not_a_module_name/x.py",
-                     "scripts/data.json", "scripts/json.txt", "docs/json/__init__.py",
+                     "scripts/data.json", "docs/json/__init__.py",
                      "scripts/sub/json/x.py"):
             self.assertEqual("low", level_of(changed(path, status="added")).level, path)
 
@@ -383,7 +384,6 @@ class LevelSettingFilesTest(unittest.TestCase):
         self.assertEqual("low", level_of(changed("scripts/json.py", status="modified")).level)
         self.assertEqual("low", level_of(changed("scripts/sub/json.py", status="added")).level)
         self.assertEqual("low", level_of(changed("other/json.py", status="added")).level)
-        self.assertEqual("low", level_of(changed("scripts/json.txt", status="added")).level)
 
     def test_the_listed_files_exist(self):
         # project-context.toml is not in the published template; a project creates it.
@@ -796,6 +796,22 @@ class ReadOrderTest(RunTestCase):
         self.run_main("7", "--apply")
         self.assertIn(pr_blast_radius.DOOR_NOTE, self.bodies()[0])
 
+    def test_any_unexpected_error_exits_two_with_a_fixed_phrase_and_no_traceback(self):
+        self.add_pr([entry("docs/a.md")])
+        for error in (KeyboardInterrupt(), MemoryError(), RuntimeError("boom")):
+            with patch.object(pr_blast_radius, "read_remaining", side_effect=error):
+                code, out, err = self.run_main("7")
+            self.assertEqual(2, code, repr(error))
+            self.assertTrue(err.startswith("Error: something went wrong"), err)
+            self.assertNotIn("Traceback", err)
+
+    def test_a_system_exit_is_not_turned_into_an_error(self):
+        self.add_pr([entry("docs/a.md")])
+        with patch.object(pr_blast_radius, "read_remaining", side_effect=SystemExit(5)):
+            with self.assertRaises(SystemExit) as raised:
+                self.run_main("7")
+        self.assertEqual(5, raised.exception.code)
+
     def test_a_pull_request_that_cannot_be_read_exits_two_and_writes_nothing(self):
         self.add_pr([entry("docs/a.md")])
         self.fake.fail_on = lambda args: "repos/o/r/pulls/7" in args
@@ -806,6 +822,17 @@ class ReadOrderTest(RunTestCase):
 
     def test_a_missing_pull_request_exits_two(self):
         self.assertEqual(2, self.run_main("7")[0])
+
+
+class IsolatedRunTest(unittest.TestCase):
+    def test_the_script_runs_under_isolated_mode_from_another_directory(self):
+        with tempfile.TemporaryDirectory() as elsewhere:
+            done = subprocess.run(
+                [sys.executable, "-I", "--check-hash-based-pycs", "always",
+                 str(SCRIPTS / "pr_blast_radius.py"), "--help"],
+                cwd=elsewhere, capture_output=True, text=True, check=False)
+        self.assertEqual(0, done.returncode, done.stderr)
+        self.assertIn("PR_NUMBER", done.stdout)
 
 
 class BoundsTest(RunTestCase):
@@ -958,6 +985,31 @@ class CommentWritingTest(RunTestCase):
         self.assertEqual([1, 15, 14, 13, 12, 11, 10, 9, 8, 7], self.comment_pages())
         self.assertEqual([], [c for c in self.fake.calls if "POST" in c])
         self.assertEqual("## Blast radius: low", self.fake.comments[self.PR][1]["body"].split("\n")[0])
+
+    def test_the_newest_report_is_the_one_updated_even_when_an_older_one_is_on_page_one(self):
+        self.add_pr([entry("docs/a.md")])
+        old = self.comment(self.report("1" * 40))  # page 1
+        for _ in range(130):
+            self.comment("filler", login="someone")
+        newer = self.comment(self.report("2" * 40))  # page 2
+        code, out, err = self.run_main("7", "--apply")
+        self.assertEqual(0, code, err)
+        comments = self.fake.comments[self.PR]
+        self.assertIsNone(comments[old - 1])
+        self.assertTrue(comments[newer - 1]["body"].startswith("## Blast radius: low"))
+        self.assertEqual([], [c for c in self.fake.calls if "POST" in c])
+
+    def test_not_rated_reads_the_newest_report_too(self):
+        head = self.add_pr([entry("docs/a.md")])
+        old = self.comment(self.report(head))  # rates the current head, but is the older one
+        for _ in range(130):
+            self.comment("filler", login="someone")
+        newer = self.comment(self.report("2" * 40))
+        self.assertEqual(0, self.run_main("7", "--not-rated")[0])
+        comments = self.fake.comments[self.PR]
+        self.assertEqual(pr_blast_radius.render_not_rated(head, self.rules),
+                         comments[newer - 1]["body"])
+        self.assertTrue(comments[old - 1]["body"].startswith("## Blast radius: normal"))
 
     def test_up_to_ten_pages_are_all_read(self):
         self.add_pr([entry("docs/a.md")])

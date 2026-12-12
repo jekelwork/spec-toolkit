@@ -20,10 +20,13 @@ import sys
 import tempfile
 from typing import NamedTuple
 
-import blast_radius
-import display_text
-import path_globs
-import pr_conventions
+# Last on the path, so the standard library comes first (`python3 -I` does not add this directory).
+sys.path.append(str(Path(__file__).resolve().parent))
+
+import blast_radius  # noqa: E402
+import display_text  # noqa: E402
+import path_globs  # noqa: E402
+import pr_conventions  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -152,7 +155,6 @@ NON_LEVEL_FILES = (
 # Statuses of a file that appears under a new path.
 NEW_PATH_STATUSES = ("added", "renamed", "copied")
 SCRIPT_MODULE = re.compile(r"scripts/([^/]+)\.py")
-IMPORTABLE_FILES = (".pyc", ".pyd", ".so")  # what Python imports besides `.py` and packages
 SCRIPT_ENTRY = re.compile(r"scripts/([^/]+)(/.*)?")
 # Names a script can import: the standard library's and this report's own scripts.
 SHADOWED_MODULES = frozenset(sys.stdlib_module_names) | {
@@ -190,9 +192,9 @@ def names_text(paths):
 def shadows_module(path):
     """True when `path` under `scripts/` could be imported in place of a module a script imports.
 
-    A package directory, a bytecode file (`.pyc`), an extension module (`.so`, `.pyd`) or anything
-    under `__pycache__` counts, not only `scripts/<name>.py`; the name is what comes before the
-    first `.`.
+    Any entry directly under `scripts/` other than a plain `.py` file counts (a package, bytecode,
+    an extension module, a symlink), and so does anything under `__pycache__` or a directory; the
+    name is what comes before the first `.`.
     """
     entry = SCRIPT_ENTRY.fullmatch(path)
     if not entry:
@@ -200,8 +202,8 @@ def shadows_module(path):
     first, nested = entry.group(1), entry.group(2)
     if first == "__pycache__":
         return True
-    if not nested and not first.endswith(IMPORTABLE_FILES):
-        return False  # a plain `scripts/<name>.py` (only a new one shadows, see below) or data
+    if not nested and first.endswith(".py"):
+        return False  # a plain `scripts/<name>.py`: only a new one shadows, see below
     return first.split(".", 1)[0] in SHADOWED_MODULES
 
 
@@ -482,8 +484,8 @@ def find_reports(api, number, comment_count):
     reports = []
     for page in comment_pages(comment_count):
         comments = read_comment_page(api, number, page)
-        reports += [report for report in map(as_report, reversed(comments)) if report]
-    return reports
+        reports += [report for report in map(as_report, comments) if report]
+    return sorted(reports, key=lambda found: found.id, reverse=True)
 
 
 def send_comment(method, path, body):
@@ -638,7 +640,9 @@ def main(argv=None, root=ROOT):
     except (blast_radius.ReadError, blast_radius.WriteError) as error:
         print(blast_radius.error_text(f"Error: {error}"), file=sys.stderr)
         return 2
-    except Exception as error:  # never show a traceback to the user
+    except SystemExit:
+        raise
+    except BaseException as error:  # never show a traceback; KeyboardInterrupt counts too
         print(blast_radius.error_text(f"Error: something went wrong: {error}"), file=sys.stderr)
         return 2
 

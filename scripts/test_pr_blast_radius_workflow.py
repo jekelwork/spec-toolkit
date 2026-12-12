@@ -24,8 +24,9 @@ SCRIPT_PATH = re.compile(r"scripts/[\w.-]+\.py")
 FORBIDDEN_TEXT = ("head.sha", "head.ref", "refs/pull/", "merge_commit_sha")
 FORBIDDEN_ACTIONS = ("cache", "artifact")
 
-# Hash-based bytecode that is always checked: a planted .pyc cannot stand in for a script.
-PYTHON = "python3 --check-hash-based-pycs always"
+# `-I` leaves the working directory and user site out of the import path; unchecked hash-based
+# bytecode is not trusted.
+PYTHON = "python3 -I --check-hash-based-pycs always"
 MAIN_COMMAND = f'{PYTHON} scripts/pr_blast_radius.py "$PR_NUMBER" --apply'
 CLEANUP_COMMAND = f'{PYTHON} scripts/pr_blast_radius.py "$PR_NUMBER" --not-rated'
 CLEANUP_CONDITION = "failure() || cancelled()"
@@ -342,12 +343,18 @@ BREAKS = [
      lambda text: text.replace("    steps:\n", "    steps:\n      - uses: actions/cache@" + "0" * 40 + "\n", 1)),
     ("run_steps", "a third run step", lambda text: text + "      - run: echo extra\n"),
     ("run_steps", "no cleanup condition", replace_once("if: failure() || cancelled()", "if: failure()")),
+    ("run_steps", "no isolated mode in the main step",
+     replace_once("python3 -I --check-hash-based-pycs always scripts/pr_blast_radius.py \"$PR_NUMBER\" --apply",
+                  "python3 --check-hash-based-pycs always scripts/pr_blast_radius.py \"$PR_NUMBER\" --apply")),
+    ("run_steps", "no isolated mode in the cleanup step",
+     replace_once("run: python3 -I --check",
+                  "run: python3 --check")),
     ("run_steps", "no hash-based pyc check in the main step",
-     replace_once("python3 --check-hash-based-pycs always scripts/pr_blast_radius.py \"$PR_NUMBER\" --apply",
-                  "python3 scripts/pr_blast_radius.py \"$PR_NUMBER\" --apply")),
+     replace_once("python3 -I --check-hash-based-pycs always scripts/pr_blast_radius.py \"$PR_NUMBER\" --apply",
+                  "python3 -I scripts/pr_blast_radius.py \"$PR_NUMBER\" --apply")),
     ("run_steps", "no hash-based pyc check in the cleanup step",
-     replace_once("run: python3 --check-hash-based-pycs always scripts",
-                  "run: python3 scripts")),
+     replace_once("run: python3 -I --check-hash-based-pycs always scripts",
+                  "run: python3 -I scripts")),
     ("run_steps", "no env token in the main step",
      replace_once("        GH_TOKEN: ${{ github.token }}\n", "", )),
     ("timeouts", "no job timeout", replace_once("    timeout-minutes: 6\n", "")),
