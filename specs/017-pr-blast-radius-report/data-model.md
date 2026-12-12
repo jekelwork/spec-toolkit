@@ -10,6 +10,7 @@ One entry of the pull request's files list.
 | --- | --- |
 | `path` | The file's path at the head. |
 | `previous_path` | The path before a rename, else none. |
+| `status` | GitHub's file status: `added`, `modified`, `removed` or `renamed` (default `modified`); the rule for new scripts named like standard modules needs it. |
 | `ranges` | Old-side line ranges `(start, end)` that changed, belonging to `previous_path` when there is one; empty means the whole file (no `patch`, or more than 50 ranges). |
 
 Rules: both `path` and `previous_path` count for every level rule (R4). A path that does not
@@ -39,7 +40,7 @@ The result of the level rules (research R4).
 | `level` | `low`, `normal` or `high`. |
 | `profile` | `critical-review` when high; else the deciding route's profile; else `implementation`. |
 | `reason` | One plain sentence: which rule decided and the files, failures or route behind it. |
-| `in_reach` | The failures in reach (possibly none), or "none configured" when the project sets no failure list. |
+| `in_reach` | The failures in reach (possibly none), "none configured" when the project sets no failure list, or "not checked" when the files were not all read or the configuration could not be read. |
 
 Level order: low < normal < high. Profile → level: `default` → low, `critical-review` → high,
 any other → normal.
