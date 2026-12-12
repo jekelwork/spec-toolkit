@@ -1,0 +1,1014 @@
+"""Tests for pr_blast_radius.py, the pull request blast radius report.
+
+Every `gh` call is answered by `fake_github.FakeGitHub`; nothing reaches the network.
+"""
+
+import ast
+import contextlib
+import io
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+import blast_radius  # noqa: E402
+from blast_radius import BlastConfig, Failure  # noqa: E402
+from fake_github import FakeGitHub, is_mutating  # noqa: E402
+import pr_blast_radius  # noqa: E402
+from pr_blast_radius import ChangedFile, FileList  # noqa: E402
+
+SCRIPTS = Path(__file__).resolve().parent
+ROOT = SCRIPTS.parent
+
+
+def hunk(*lines):
+    """A patch as the files API returns it: the lines joined by line feeds."""
+    return "\n".join(lines)
+
+
+# -- diff parsing (T003) ------------------------------------------------------------------------
+
+
+class DiffParsingTest(unittest.TestCase):
+    def ranges(self, *lines):
+        return pr_blast_radius.old_side_ranges(hunk(*lines))
+
+    def test_a_run_of_removed_lines_is_an_old_side_range(self):
+        ranges = self.ranges("@@ -10,5 +10,3 @@", " keep", "-gone one", "-gone two", " keep", " tail")
+        self.assertEqual(((11, 12),), ranges)
+
+    def test_added_lines_next_to_removed_lines_do_not_widen_the_range(self):
+        ranges = self.ranges("@@ -10,3 +10,4 @@", " keep", "-old", "+new one", "+new two", " tail")
+        self.assertEqual(((11, 11),), ranges)
+        ranges = self.ranges("@@ -10,3 +10,4 @@", " keep", "+new one", "-old", " tail")
+        self.assertEqual(((11, 11),), ranges)
+
+    def test_added_lines_alone_are_a_one_line_range_at_the_old_line_they_follow(self):
+        ranges = self.ranges("@@ -20,2 +20,4 @@", " first", " second", "+added", "+added too")
+        self.assertEqual(((21, 21),), ranges)
+
+    def test_added_lines_at_the_top_follow_line_one(self):
+        self.assertEqual(((1, 1),), self.ranges("@@ -1,2 +1,3 @@", "+added", " first", " second"))
+        self.assertEqual(((1, 1),), self.ranges("@@ -0,0 +1,2 @@", "+added", "+added too"))
+
+    def test_context_lines_are_not_counted(self):
+        ranges = self.ranges("@@ -1,7 +1,6 @@", " a", " b", "-c", " d", " e", " f", " g")
+        self.assertEqual(((3, 3),), ranges)
+
+    def test_every_hunk_and_every_block_gives_its_own_range(self):
+        ranges = self.ranges("@@ -1,4 +1,3 @@", " a", "-b", " c", "-d",
+                             "@@ -40,2 +39,3 @@", " x", " y", "+z")
+        self.assertEqual(((2, 2), (4, 4), (41, 41)), ranges)
+
+    def test_a_note_about_a_missing_final_line_feed_is_ignored(self):
+        ranges = self.ranges("@@ -1,2 +1,2 @@", " a", "-b", "\\ No newline at end of file",
+                             "+c", "\\ No newline at end of file")
+        self.assertEqual(((2, 2),), ranges)
+
+    def test_a_file_without_a_patch_is_a_whole_file_change(self):
+        for entry in ({"filename": "a.bin", "status": "modified"},
+                      {"filename": "a.bin", "status": "modified", "patch": ""},
+                      {"filename": "b.py", "previous_filename": "a.py", "status": "renamed"}):
+            changed = pr_blast_radius.changed_file(entry)
+            self.assertEqual((), changed.ranges, entry)
+            self.assertTrue(changed.whole_file, entry)
+
+    def test_more_than_fifty_ranges_make_a_whole_file_change(self):
+        def many(count):
+            lines = [f"@@ -1,{2 * count} +1,{count} @@"]
+            for _ in range(count):
+                lines += [" keep", "-gone"]
+            return hunk(*lines)
+
+        fifty = pr_blast_radius.changed_file({"filename": "a.py", "patch": many(50)})
+        self.assertEqual(50, len(fifty.ranges))
+        self.assertFalse(fifty.whole_file)
+        fifty_one = pr_blast_radius.changed_file({"filename": "a.py", "patch": many(51)})
+        self.assertEqual((), fifty_one.ranges)
+        self.assertTrue(fifty_one.whole_file)
+
+    def test_a_renamed_files_ranges_belong_to_its_previous_path(self):
+        changed = pr_blast_radius.changed_file({
+            "filename": "new/name.py", "previous_filename": "old/name.py", "status": "renamed",
+            "patch": hunk("@@ -3,2 +3,2 @@", " keep", "-old", "+new")})
+        self.assertEqual(ChangedFile("new/name.py", "old/name.py", ((4, 4),), "renamed"), changed)
+        self.assertEqual(("new/name.py", "old/name.py"), changed.paths)
+
+    def test_a_file_that_was_not_renamed_has_one_path(self):
+        changed = pr_blast_radius.changed_file({"filename": "a.py", "status": "modified",
+                                                "patch": "@@ -1 +1 @@\n-a\n+b"})
+        self.assertIsNone(changed.previous_path)
+        self.assertEqual(("a.py",), changed.paths)
+        self.assertEqual(((1, 1),), changed.ranges)
+
+    def test_a_file_list_is_complete_only_when_every_changed_file_was_read(self):
+        entries = [{"filename": f"f{n}.py"} for n in range(3)]
+        self.assertTrue(pr_blast_radius.file_list(entries, 3).complete)
+        self.assertFalse(pr_blast_radius.file_list(entries, 4).complete)
+        self.assertFalse(pr_blast_radius.file_list(entries, 3000).complete)
+        self.assertEqual(FileList([], False), pr_blast_radius.file_list([], 3000))
+        self.assertEqual(3, len(pr_blast_radius.file_list(entries, 3).files))
+
+
+# -- rating (T004) ------------------------------------------------------------------------------
+
+
+def changed(path, previous=None, status="modified"):
+    return ChangedFile(path, previous, (), status)
+
+
+CONFIG = BlastConfig(
+    {"docs": "default", "code": "implementation", "ops": "critical-review", "notes": "default",
+     "strict": "critical-review", "empty": "critical-review"},
+    [Failure("data-loss", "rows are deleted for good", ["db/**"]),
+     Failure("key-leak", "a signing key is exposed", ["keys/*"])],
+    {"docs": ["docs/**", "**/*.md"], "code": ["src/**"], "ops": ["ops/**"],
+     "notes": ["notes/**"], "strict": ["notes/secret/**"], "empty": []},
+)
+
+
+def rate(files, config=CONFIG, complete=True, **options):
+    return pr_blast_radius.rate(files, complete, config, **options)
+
+
+class RatingTest(unittest.TestCase):
+    def test_an_incomplete_file_list_is_high(self):
+        rating = rate([changed("docs/a.md")], complete=False)
+        self.assertEqual("high", rating.level)
+        self.assertEqual("critical-review", rating.profile)
+        self.assertEqual("High: GitHub did not list every changed file, so the whole change counts.",
+                         rating.reason)
+
+    def test_a_low_api_budget_is_high(self):
+        rating = rate([], complete=False, budget_low=True)
+        self.assertEqual("high", rating.level)
+        self.assertEqual("High: the API budget is low, so the files were not read.", rating.reason)
+
+    def test_an_unreadable_configuration_is_high(self):
+        rating = rate([changed("docs/a.md")], config=None, config_error=True)
+        self.assertEqual(("high", "critical-review"), (rating.level, rating.profile))
+        self.assertEqual("High: the risk configuration in project-context.toml could not be read.",
+                         rating.reason)
+        self.assertIsNone(rating.in_reach)
+
+    def test_a_level_setting_file_is_high_and_named(self):
+        rating = rate([changed("docs/a.md"), changed("project-context.toml"),
+                       changed("scripts/pr_blast_radius.py")])
+        self.assertEqual("high", rating.level)
+        self.assertEqual("High: it changes files that set the level: `project-context.toml`, "
+                         "`scripts/pr_blast_radius.py`.", rating.reason)
+
+    def test_a_failure_in_reach_is_high_and_named(self):
+        rating = rate([changed("docs/a.md"), changed("db/schema.sql")])
+        self.assertEqual("high", rating.level)
+        self.assertEqual("High: it changes `db/schema.sql`, in reach of data-loss.", rating.reason)
+        self.assertEqual(["data-loss"], [failure.name for failure in rating.in_reach])
+
+    def test_several_failures_are_joined_by_and_in_configuration_order(self):
+        rating = rate([changed("keys/a.pem"), changed("db/schema.sql")])
+        self.assertEqual("High: it changes `keys/a.pem`, `db/schema.sql`, in reach of data-loss "
+                         "and key-leak.", rating.reason)
+        self.assertEqual(["data-loss", "key-leak"], [failure.name for failure in rating.in_reach])
+
+    def test_a_previous_path_counts_like_a_new_one(self):
+        rating = rate([changed("docs/new.md", "db/old.sql", "renamed")])
+        self.assertEqual("High: it changes `db/old.sql`, in reach of data-loss.", rating.reason)
+        rating = rate([changed("docs/new.md", "project-context.toml", "renamed")])
+        self.assertIn("`project-context.toml`", rating.reason)
+        self.assertEqual("high", rating.level)
+        rating = rate([changed("src/b.py", "docs/old.md", "renamed")])
+        self.assertEqual("normal", rating.level)
+
+    def test_the_rules_apply_in_order(self):
+        everything = [changed("project-context.toml"), changed("db/schema.sql"), changed("src/a.py")]
+        rating = rate(everything, complete=False, budget_low=True)
+        self.assertIn("API budget", rating.reason)
+        rating = rate(everything, complete=False)
+        self.assertIn("did not list every changed file", rating.reason)
+        rating = rate(everything, config_error=True)
+        self.assertIn("could not be read", rating.reason)
+        rating = rate(everything)
+        self.assertIn("set the level", rating.reason)
+        rating = rate(everything[1:])
+        self.assertIn("in reach of", rating.reason)
+        rating = rate(everything[2:])
+        self.assertIn("route", rating.reason)
+
+    def test_a_route_gives_its_profiles_level(self):
+        cases = (("docs/a.md", "Low", "docs", "default"),
+                 ("src/a.py", "Normal", "code", "implementation"),
+                 ("ops/a.tf", "High", "ops", "critical-review"))
+        for path, level, route, profile in cases:
+            rating = rate([changed(path)])
+            self.assertEqual((level.lower(), profile), (rating.level, rating.profile), path)
+            self.assertEqual(f"{level}: `{path}` is in the {route} route.", rating.reason)
+
+    def test_a_profile_other_than_the_three_known_ones_is_normal(self):
+        config = BlastConfig({"web": "web-review"}, [], {"web": ["web/**"]})
+        rating = rate([changed("web/a.js")], config=config)
+        self.assertEqual(("normal", "web-review"), (rating.level, rating.profile))
+
+    def test_a_path_in_no_route_is_normal_with_the_implementation_profile(self):
+        rating = rate([changed("other/a.txt")])
+        self.assertEqual(("normal", "implementation"), (rating.level, rating.profile))
+        self.assertEqual("Normal: `other/a.txt` is in no route.", rating.reason)
+
+    def test_a_route_without_paths_matches_no_file(self):
+        rating = rate([changed("other/a.txt")])
+        self.assertIn("no route", rating.reason)
+
+    def test_the_highest_level_wins_and_the_first_file_at_that_level_decides(self):
+        rating = rate([changed("docs/a.md"), changed("src/b.py"), changed("src/c.py")])
+        self.assertEqual("Normal: `src/b.py` is in the code route.", rating.reason)
+        rating = rate([changed("src/b.py"), changed("ops/a.tf"), changed("ops/b.tf")])
+        self.assertEqual(("high", "critical-review"), (rating.level, rating.profile))
+        self.assertEqual("High: `ops/a.tf` is in the ops route.", rating.reason)
+
+    def test_the_route_giving_the_higher_level_wins_when_a_file_matches_two(self):
+        rating = rate([changed("notes/secret/a.txt")])
+        self.assertEqual("High: `notes/secret/a.txt` is in the strict route.", rating.reason)
+
+    def test_on_a_tie_between_routes_the_first_in_file_order_wins(self):
+        rating = rate([changed("notes/a.md")])  # docs (**/*.md) and notes, both default
+        self.assertEqual("Low: `notes/a.md` is in the docs route.", rating.reason)
+        config = BlastConfig({"second": "default", "first": "default"}, [],
+                             {"second": ["x/**"], "first": ["x/**"]})
+        self.assertIn("second route", rate([changed("x/a")], config=config).reason)
+
+    def test_no_files_is_low(self):
+        rating = rate([])
+        self.assertEqual(("low", "default"), (rating.level, rating.profile))
+        self.assertEqual("Low: the pull request changes no files.", rating.reason)
+
+    def test_without_a_route_table_every_file_is_normal(self):
+        rating = rate([changed("docs/a.md")], config=BlastConfig({}, []))
+        self.assertEqual(("normal", "implementation"), (rating.level, rating.profile))
+        self.assertEqual("Normal: `docs/a.md` is in no route.", rating.reason)
+
+    def test_the_profile_is_critical_review_whenever_the_level_is_high(self):
+        for files, options in (([changed("db/a")], {}), ([changed("ops/a")], {}),
+                               ([changed("project-context.toml")], {}),
+                               ([], {"complete": False})):
+            self.assertEqual("critical-review", rate(files, **options).profile)
+
+    def test_in_reach_is_none_without_a_failure_list_and_empty_when_none_is_in_reach(self):
+        self.assertIsNone(rate([changed("a")], config=BlastConfig({}, [])).in_reach)
+        self.assertEqual([], rate([changed("docs/a.md")]).in_reach)
+
+    def test_failures_are_listed_even_when_an_earlier_rule_decided(self):
+        rating = rate([changed("project-context.toml"), changed("db/a.sql")])
+        self.assertIn("set the level", rating.reason)
+        self.assertEqual(["data-loss"], [failure.name for failure in rating.in_reach])
+
+    def test_at_most_five_names_are_shown_then_the_rest_are_counted(self):
+        files = [changed(f"db/f{n}.sql") for n in range(7)]
+        rating = rate(files)
+        self.assertEqual("High: it changes `db/f0.sql`, `db/f1.sql`, `db/f2.sql`, `db/f3.sql`, "
+                         "`db/f4.sql` and 2 more, in reach of data-loss.", rating.reason)
+
+
+# -- the level-setting files (T005) -------------------------------------------------------------
+
+STDLIB_FREE_CONFIG = BlastConfig({"all": "default"}, [], {"all": ["**/*"]})
+
+
+def level_of(*files):
+    return pr_blast_radius.rate(list(files), True, STDLIB_FREE_CONFIG)
+
+
+def imported_modules(path):
+    """The names an `ast` walk finds imported in the file, nested imports included."""
+    names = set()
+    for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+        if isinstance(node, ast.Import):
+            names.update(alias.name.split(".")[0] for alias in node.names)
+        elif isinstance(node, ast.ImportFrom) and node.module and not node.level:
+            names.add(node.module.split(".")[0])
+            if node.module == "scripts":
+                names.update(alias.name for alias in node.names)
+    return names
+
+
+def script_closure():
+    """`scripts/<name>.py` of the report script and of every script it imports, directly or not."""
+    found, queue = set(), ["pr_blast_radius"]
+    while queue:
+        name = queue.pop()
+        path = SCRIPTS / f"{name}.py"
+        if name in found or not path.is_file():
+            continue
+        found.add(name)
+        queue.extend(imported_modules(path))
+    return sorted(found)
+
+
+FILE_NAME_LITERAL = re.compile(r"\.?[A-Za-z0-9_][A-Za-z0-9_./-]*\.[A-Za-z0-9]+")
+
+
+def file_name_literals(path):
+    """Strings in the file that look like a file name with an extension other than `.py`."""
+    found = set()
+    for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+        if (isinstance(node, ast.Constant) and isinstance(node.value, str)
+                and FILE_NAME_LITERAL.fullmatch(node.value.lstrip("/"))
+                and not node.value.endswith(".py")):
+            found.add(node.value.lstrip("/"))
+    return found
+
+
+class LevelSettingFilesTest(unittest.TestCase):
+    def test_every_change_under_workflows_or_actions_is_high(self):
+        for path in (".github/workflows/ci.yml", ".github/workflows/sub/deep.yml",
+                     ".github/workflows/pr-blast-radius.yml", ".github/actions/setup/action.yml",
+                     ".github/actions/a/b/c.sh"):
+            for status in ("added", "modified", "removed", "renamed"):
+                rating = level_of(changed(path, status=status))
+                self.assertEqual("high", rating.level, (path, status))
+                self.assertIn(f"`{path}`", rating.reason)
+
+    def test_a_workflow_renamed_away_or_a_file_renamed_into_one_is_high(self):
+        self.assertEqual("high", level_of(changed("docs/a.yml", ".github/workflows/a.yml",
+                                                  "renamed")).level)
+        self.assertEqual("high", level_of(changed(".github/workflows/a.yml", "docs/a.yml",
+                                                  "renamed")).level)
+
+    def test_other_files_under_dot_github_are_not_level_setting_by_themselves(self):
+        self.assertEqual("low", level_of(changed(".github/pull_request_template.md")).level)
+
+    def test_an_added_script_named_like_a_standard_module_is_high(self):
+        for name in ("json", "re", "subprocess", "tomllib", "argparse"):
+            self.assertIn(name, sys.stdlib_module_names)
+            for status in ("added", "renamed"):
+                path = f"scripts/{name}.py"
+                self.assertEqual("high", level_of(changed(path, status=status)).level,
+                                 (path, status))
+        rating = level_of(changed("scripts/json.py", "scripts/old.py", "renamed"))
+        self.assertIn("`scripts/json.py`", rating.reason)
+
+    def test_other_scripts_and_other_places_are_not_shadowing(self):
+        self.assertEqual("low", level_of(changed("scripts/not_a_module_name.py", status="added")).level)
+        self.assertEqual("low", level_of(changed("scripts/json.py", status="modified")).level)
+        self.assertEqual("low", level_of(changed("scripts/sub/json.py", status="added")).level)
+        self.assertEqual("low", level_of(changed("other/json.py", status="added")).level)
+        self.assertEqual("low", level_of(changed("scripts/json.txt", status="added")).level)
+
+    def test_the_listed_files_exist(self):
+        # project-context.toml is not in the published template; a project creates it.
+        for path in set(pr_blast_radius.LEVEL_FILES) - {"project-context.toml"}:
+            self.assertTrue((ROOT / path).is_file(), path)
+
+    def test_every_script_the_report_imports_is_listed(self):
+        closure = script_closure()
+        self.assertIn("blast_radius", closure)
+        self.assertIn("check_roadmap_dependencies", closure)  # imported two steps away
+        missing = [name for name in closure
+                   if f"scripts/{name}.py" not in pr_blast_radius.LEVEL_FILES]
+        self.assertEqual([], missing)
+
+    def test_every_listed_script_changes_the_level(self):
+        for path in pr_blast_radius.LEVEL_FILES:
+            self.assertEqual("high", level_of(changed(path)).level, path)
+
+    def test_every_file_name_the_scripts_mention_is_listed_or_known_not_to_set_the_level(self):
+        known = set(pr_blast_radius.LEVEL_FILES) | set(pr_blast_radius.NON_LEVEL_FILES)
+        unlisted = {}
+        for name in script_closure():
+            for literal in file_name_literals(SCRIPTS / f"{name}.py"):
+                if literal not in known:
+                    unlisted.setdefault(literal, []).append(f"{name}.py")
+        self.assertEqual({}, unlisted)
+
+    def test_a_file_name_that_is_listed_as_not_setting_the_level_is_not_also_a_level_file(self):
+        both = set(pr_blast_radius.LEVEL_FILES) & set(pr_blast_radius.NON_LEVEL_FILES)
+        self.assertEqual(set(), both)
+
+    def test_the_literal_scan_finds_the_names_it_is_meant_to_find(self):
+        found = file_name_literals(SCRIPTS / "project_context.py")
+        self.assertIn("agent-definitions/agents.toml", found)
+        self.assertIn("project-context.toml", found)
+
+
+# -- rendering (T006) ---------------------------------------------------------------------------
+
+HEAD = "a" * 40
+RULES = "b" * 40
+MARKER = re.compile(
+    r"<!-- pr-blast-radius: level=(low|normal|high|none) profile=([a-z0-9-]+|none) "
+    r"rules=[0-9a-f]{40} head=[0-9a-f]{40} -->")
+
+
+def rating_of(*paths, **options):
+    return pr_blast_radius.rate([changed(path) for path in paths], True, CONFIG, **options)
+
+
+class RenderingTest(unittest.TestCase):
+    def test_the_rated_comment_has_these_lines_in_this_order(self):
+        rating = rating_of("db/schema.sql")
+        text = pr_blast_radius.render_report(rating, HEAD, RULES)
+        self.assertEqual("\n".join([
+            "## Blast radius: high",
+            "",
+            "High: it changes `db/schema.sql`, in reach of data-loss.",
+            "",
+            "- Irreversible failures:",
+            "  - data-loss \u2014 rows are deleted for good",
+            "- Review profile: critical-review",
+            "",
+            "Rated aaaaaaa with the rules at bbbbbbb. The level is worked out by CI from the diff; "
+            "it never blocks the merge.",
+            "",
+            f"<!-- pr-blast-radius: level=high profile=critical-review rules={RULES} head={HEAD} -->",
+        ]), text)
+
+    def test_every_failure_in_reach_has_its_own_line(self):
+        text = pr_blast_radius.render_report(rating_of("db/a", "keys/b"), HEAD, RULES)
+        self.assertIn("- Irreversible failures:\n  - data-loss \u2014 rows are deleted for good\n"
+                      "  - key-leak \u2014 a signing key is exposed\n- Review profile:", text)
+
+    def test_none_in_reach_and_none_configured_read_differently(self):
+        text = pr_blast_radius.render_report(rating_of("docs/a.md"), HEAD, RULES)
+        self.assertIn("- Irreversible failures: none in reach\n", text)
+        self.assertIn("## Blast radius: low\n\nLow: `docs/a.md` is in the docs route.", text)
+        unconfigured = pr_blast_radius.rate([changed("a.txt")], True, BlastConfig({}, []))
+        text = pr_blast_radius.render_report(unconfigured, HEAD, RULES)
+        self.assertIn("- Irreversible failures: none configured\n", text)
+        self.assertIn("- Review profile: implementation\n", text)
+
+    def test_a_configuration_that_could_not_be_read_says_none_configured(self):
+        rating = pr_blast_radius.rate([], True, None, config_error=True)
+        text = pr_blast_radius.render_report(rating, HEAD, RULES)
+        self.assertIn("- Irreversible failures: none configured\n", text)
+
+    def test_at_most_five_names_then_the_count_reach_the_comment(self):
+        text = pr_blast_radius.render_report(
+            rating_of(*[f"db/f{n}.sql" for n in range(9)]), HEAD, RULES)
+        self.assertIn("`db/f4.sql` and 4 more, in reach of data-loss.", text)
+        self.assertNotIn("db/f5.sql", text)
+
+    def test_the_phase_one_comment_has_no_overlaps_or_compared_line(self):
+        text = pr_blast_radius.render_report(rating_of("docs/a.md"), HEAD, RULES)
+        self.assertNotIn("Overlaps", text)
+        self.assertNotIn("Compared", text)
+
+    def test_the_marker_line_is_the_last_line_and_fullmatches_the_contract(self):
+        for rating in (rating_of("docs/a.md"), rating_of("src/a.py"), rating_of("db/a"),
+                       rating_of(), pr_blast_radius.rate([], True, None, config_error=True)):
+            last = pr_blast_radius.render_report(rating, HEAD, RULES).split("\n")[-1]
+            found = MARKER.fullmatch(last)
+            self.assertTrue(found, last)
+            self.assertEqual((rating.level, rating.profile), found.groups())
+        self.assertTrue(pr_blast_radius.REPORT_MARKER.fullmatch(last))
+
+    def test_a_profile_the_marker_cannot_hold_is_written_as_none(self):
+        config = BlastConfig({"web": "Web_Review"}, [], {"web": ["web/**"]})
+        rating = pr_blast_radius.rate([changed("web/a.js")], True, config)
+        text = pr_blast_radius.render_report(rating, HEAD, RULES)
+        self.assertIn("- Review profile: Web_Review\n", text)
+        self.assertRegex(text.split("\n")[-1], r" profile=none ")
+
+    def test_the_door_note_follows_the_review_profile_line(self):
+        text = pr_blast_radius.render_report(rating_of("db/a"), HEAD, RULES, door_mismatch=True)
+        self.assertIn("- Review profile: critical-review\n\n"
+                      "The pull request says two-way; this change is rated high.\n\nRated ", text)
+        text = pr_blast_radius.render_report(rating_of("db/a"), HEAD, RULES)
+        self.assertNotIn("two-way", text)
+
+    def test_the_not_rated_form_replaces_the_whole_body(self):
+        text = pr_blast_radius.render_not_rated(HEAD, RULES)
+        self.assertEqual("\n".join([
+            "## Blast radius: not rated",
+            "",
+            "The latest run could not rate aaaaaaa; see the workflow run. The next push rates it again.",
+            "",
+            f"<!-- pr-blast-radius: level=none profile=none rules={RULES} head={HEAD} -->",
+        ]), text)
+        self.assertTrue(MARKER.fullmatch(text.split("\n")[-1]))
+
+
+class DoorNoteTest(unittest.TestCase):
+    def mismatch(self, body, level="high"):
+        return pr_blast_radius.door_mismatch(body, level)
+
+    def test_a_two_way_door_and_a_high_level_is_a_mismatch(self):
+        self.assertTrue(self.mismatch("## Merge danger\n\nDoor: two-way\n"))
+        self.assertTrue(self.mismatch("- **Door:** two-way \u2014 easy to revert"))
+
+    def test_no_mismatch_for_another_level_or_door(self):
+        self.assertFalse(self.mismatch("Door: two-way", level="normal"))
+        self.assertFalse(self.mismatch("Door: two-way", level="low"))
+        self.assertFalse(self.mismatch("Door: one-way"))
+        self.assertFalse(self.mismatch("nothing about a door"))
+        self.assertFalse(self.mismatch(""))
+        self.assertFalse(self.mismatch(None))
+
+    def test_a_door_line_in_a_comment_or_code_block_does_not_count(self):
+        self.assertFalse(self.mismatch("<!-- Door: two-way -->\ntext"))
+        self.assertFalse(self.mismatch("```\nDoor: two-way\n```"))
+        self.assertFalse(self.mismatch("~~~\nDoor: two-way\n~~~\n"))
+
+    def test_the_first_visible_door_line_decides_like_the_door_check(self):
+        self.assertFalse(self.mismatch("Door: one-way\nDoor: two-way"))
+        self.assertTrue(self.mismatch("<!-- Door: one-way -->\nDoor: two-way"))
+
+
+# -- file names the author chose (T007) ---------------------------------------------------------
+
+UNSAFE_NAMES = ("src/a`b.py", "src/<!--x.py", "src/@team.py", "src/#123.py", "src/[x](y).py",
+                "src/a b.py", "src/\u00e9.py", "src/a\nb.py", "src/a.py\n", "src/*.py", "src/a|b.py")
+NO_NAME = "a file whose name cannot be shown"
+
+
+class SafeNameTest(unittest.TestCase):
+    def test_a_name_of_letters_digits_and_allowed_marks_is_shown_in_backticks(self):
+        for name in ("src/a.py", "A-b_c.d+e/f", ".github/workflows/x.yml", "a" * 300):
+            self.assertEqual(f"`{name}`", pr_blast_radius.shown_path(name))
+
+    def test_any_other_name_is_not_shown(self):
+        for name in UNSAFE_NAMES:
+            self.assertEqual(NO_NAME, pr_blast_radius.shown_path(name), repr(name))
+
+    def test_an_unsafe_name_in_a_failure_reason_is_not_shown_and_still_counts(self):
+        for name in UNSAFE_NAMES:
+            if not name.startswith("src/"):
+                continue
+            path = "db/" + name.removeprefix("src/")
+            rating = rating_of(path)
+            self.assertEqual(f"High: it changes {NO_NAME}, in reach of data-loss.", rating.reason)
+            self.assertEqual("high", rating.level)
+
+    def test_an_unsafe_name_in_a_route_reason_is_not_shown_and_still_counts(self):
+        rating = rating_of("src/@team.py")
+        self.assertEqual(f"Normal: {NO_NAME} is in the code route.", rating.reason)
+
+    def test_an_unsafe_level_setting_name_is_not_shown_and_still_counts(self):
+        rating = rating_of(".github/workflows/a b.yml", "project-context.toml")
+        self.assertEqual(f"High: it changes files that set the level: {NO_NAME}, "
+                         "`project-context.toml`.", rating.reason)
+
+    def test_an_unsafe_previous_name_is_not_shown_and_still_counts(self):
+        rating = pr_blast_radius.rate([changed("docs/a.md", "db/@x.sql", "renamed")], True, CONFIG)
+        self.assertEqual(f"High: it changes {NO_NAME}, in reach of data-loss.", rating.reason)
+
+    def test_unsafe_names_never_reach_the_comment(self):
+        for name in UNSAFE_NAMES:
+            if name.startswith("src/"):
+                path = "db/" + name.removeprefix("src/")
+                text = pr_blast_radius.render_report(rating_of(path), HEAD, RULES)
+                self.assertNotIn(path, text)
+                self.assertNotIn(path.split("/", 1)[1], text)
+
+    def test_the_names_beyond_five_are_counted_whether_or_not_they_can_be_shown(self):
+        paths = [f"db/{n}.sql" for n in range(3)] + [f"db/a b{n}.sql" for n in range(4)]
+        rating = rating_of(*paths)
+        self.assertEqual(f"High: it changes `db/0.sql`, `db/1.sql`, `db/2.sql`, {NO_NAME}, "
+                         f"{NO_NAME} and 2 more, in reach of data-loss.", rating.reason)
+
+
+# -- running the command (T008, T009) -----------------------------------------------------------
+
+CONTEXT = """[project]
+name = "example"
+description = "An example."
+
+[github_project]
+owner = "example-org"
+number = 1
+
+[review]
+required_approvals = 0
+
+[blast_radius.routes]
+docs = { profile = "default", paths = ["docs/**"] }
+code = { profile = "implementation", paths = ["src/**"] }
+
+[[blast_radius.irreversible_failures]]
+name = "data-loss"
+outcome = "rows are deleted for good"
+paths = ["db/**"]
+"""
+GIT_ENV = {**os.environ, "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}
+
+
+def make_rules_repo(root, context=CONTEXT):
+    """A Git repository with a commit holding the configuration; returns its HEAD id."""
+    (root / "agent-definitions").mkdir()
+    (root / "agent-definitions" / "agents.toml").write_text(
+        (ROOT / "agent-definitions" / "agents.toml").read_text(encoding="utf-8"), encoding="utf-8")
+    (root / "project-context.toml").write_text(context, encoding="utf-8")
+    for command in (["init", "-q", "-b", "main"], ["add", "-A"],
+                    ["-c", "user.name=t", "-c", "user.email=t@example.com",
+                     "-c", "commit.gpgsign=false", "commit", "-q", "-m", "rules"]):
+        subprocess.run(["git", "-C", str(root), *command], check=True, capture_output=True,
+                       env=GIT_ENV)
+    done = subprocess.run(["git", "-C", str(root), "rev-parse", "HEAD"], check=True,
+                          capture_output=True, text=True, env=GIT_ENV)
+    return done.stdout.strip()
+
+
+def entry(path, status="modified", patch="@@ -1 +1 @@\n-a\n+b", **more):
+    return {"filename": path, "status": status, "patch": patch, **more}
+
+
+class RunTestCase(unittest.TestCase):
+    PR = 7
+
+    def setUp(self):
+        self.fake = FakeGitHub(login="github-actions[bot]")
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.root = Path(directory.name)
+        self.rules = make_rules_repo(self.root)
+        for patcher in (patch.object(blast_radius, "gh", self.fake),
+                        patch.dict(os.environ, {"GITHUB_REPOSITORY": "o/r",
+                                                "GITHUB_ACTIONS": "true"})):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def add_pr(self, files=(), **options):
+        self.fake.add_pull_request(self.PR, "Title", files=list(files), **options)
+        return self.fake.pull_requests[self.PR]["head"]["sha"]
+
+    def run_main(self, *argv):
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = pr_blast_radius.main([*argv], root=self.root)
+        return code, out.getvalue(), err.getvalue()
+
+    def endpoints(self):
+        """The API endpoints called, in order, without the repository or the query string."""
+        found = []
+        for call in self.fake.calls:
+            if call[0] == "api":
+                path = next(arg for arg in call[1:] if arg.startswith(("repos/", "rate_limit")))
+                found.append(path.split("?")[0].removeprefix("repos/o/r/"))
+        return found
+
+    def writes(self):
+        return [call for call in self.fake.calls if is_mutating(call)]
+
+    def bodies(self):
+        return [comment["body"] if isinstance(comment, dict) else comment
+                for comment in self.fake.comments.get(self.PR, []) if comment is not None]
+
+
+class ArgumentsTest(RunTestCase):
+    def test_a_pull_request_number_must_be_a_positive_integer(self):
+        for value in ("abc", "0", "-3", "+5", "1.5", "", " 7", "7 ", "\u0663", "0x10", "1" * 12):
+            code, out, err = self.run_main(value)
+            self.assertEqual(1, code, repr(value))
+            self.assertTrue(err.startswith("Error:"), err)
+        self.assertEqual([], self.fake.calls)
+
+    def test_apply_and_not_rated_cannot_be_combined(self):
+        self.assertEqual(1, self.run_main("7", "--apply", "--not-rated")[0])
+        self.assertEqual([], self.fake.calls)
+
+    def test_the_repository_is_taken_from_the_environment_else_from_gh(self):
+        self.add_pr()
+        self.run_main("7")
+        self.assertNotIn(("repo", "view", "--json", "nameWithOwner", "--jq", ".nameWithOwner"),
+                         self.fake.calls)
+        del os.environ["GITHUB_REPOSITORY"]
+        self.fake.calls.clear()
+        self.assertEqual(0, self.run_main("7")[0])
+        self.assertEqual(("repo", "view", "--json", "nameWithOwner", "--jq", ".nameWithOwner"),
+                         self.fake.calls[0])
+        os.environ["GITHUB_REPOSITORY"] = "not a repository"
+        self.assertEqual(1, self.run_main("7")[0])
+
+
+class ReadOrderTest(RunTestCase):
+    def test_the_reads_happen_in_this_order(self):
+        self.add_pr([entry("docs/a.md")])
+        code, out, err = self.run_main("7")
+        self.assertEqual(0, code, err)
+        self.assertEqual(["rate_limit", "pulls/7", "pulls/7/files", "pulls/7"], self.endpoints())
+
+    def test_a_run_without_apply_prints_the_comment_and_writes_nothing(self):
+        head = self.add_pr([entry("docs/a.md")])
+        del os.environ["GITHUB_ACTIONS"]
+        code, out, err = self.run_main("7")
+        self.assertEqual(0, code, err)
+        self.assertEqual([], self.fake.mutations())
+        self.assertTrue(out.startswith("## Blast radius: low\n"), out)
+        self.assertIn(f"head={head} -->", out.rstrip("\n").split("\n")[-1])
+        self.assertIn(f"rules={self.rules} ", out)
+
+    def test_a_pull_request_that_moved_while_it_was_rated_writes_nothing(self):
+        self.add_pr([entry("docs/a.md")])
+        reads = []
+
+        def move(args):
+            if "repos/o/r/pulls/7" in args:
+                reads.append(args)
+                if len(reads) == 2:
+                    self.fake.pull_requests[7]["head"]["sha"] = "f" * 40
+
+        self.fake.before_call = move
+        code, out, err = self.run_main("7", "--apply")
+        self.assertEqual(0, code, err)
+        self.assertEqual([], self.fake.mutations())
+        self.assertEqual([], self.bodies())
+        self.assertIn("changed while it was rated", out + err)
+
+    def test_the_comment_names_the_head_read_first(self):
+        head = self.add_pr([entry("docs/a.md")])
+        self.run_main("7", "--apply")
+        self.assertIn(f"head={head} -->", self.bodies()[0])
+
+    def test_the_diff_is_rated_with_the_rules_of_the_checkout(self):
+        self.add_pr([entry("db/schema.sql")])
+        self.run_main("7", "--apply")
+        self.assertIn("## Blast radius: high", self.bodies()[0])
+        self.assertIn("in reach of data-loss", self.bodies()[0])
+
+    def test_a_pull_request_that_changes_no_files_is_low(self):
+        self.add_pr([])
+        self.run_main("7", "--apply")
+        self.assertEqual(["rate_limit", "pulls/7", "pulls/7"], self.endpoints()[:3])
+        self.assertIn("## Blast radius: low\n\nLow: the pull request changes no files.",
+                      self.bodies()[0])
+
+    def test_a_configuration_that_cannot_be_read_makes_the_level_high(self):
+        (self.root / "project-context.toml").write_text("this is [not toml", encoding="utf-8")
+        self.add_pr([entry("docs/a.md")])
+        self.run_main("7", "--apply")
+        self.assertIn("High: the risk configuration in project-context.toml could not be read.",
+                      self.bodies()[0])
+
+    def test_a_missing_configuration_means_nothing_is_configured(self):
+        (self.root / "project-context.toml").unlink()
+        self.add_pr([entry("docs/a.md")])
+        self.run_main("7", "--apply")
+        self.assertIn("## Blast radius: normal", self.bodies()[0])
+        self.assertIn("- Irreversible failures: none configured", self.bodies()[0])
+
+    def test_the_door_note_is_added_for_a_two_way_door_and_a_high_level(self):
+        self.add_pr([entry("db/schema.sql")], body="## Merge danger\n\nDoor: two-way\n")
+        self.run_main("7", "--apply")
+        self.assertIn(pr_blast_radius.DOOR_NOTE, self.bodies()[0])
+
+    def test_a_pull_request_that_cannot_be_read_exits_two_and_writes_nothing(self):
+        self.add_pr([entry("docs/a.md")])
+        self.fake.fail_on = lambda args: "repos/o/r/pulls/7" in args
+        code, out, err = self.run_main("7", "--apply")
+        self.assertEqual(2, code)
+        self.assertTrue(err.startswith("Error:"), err)
+        self.assertEqual([], self.fake.mutations())
+
+    def test_a_missing_pull_request_exits_two(self):
+        self.assertEqual(2, self.run_main("7")[0])
+
+
+class BoundsTest(RunTestCase):
+    def test_three_thousand_changed_files_read_no_file_page_and_are_high(self):
+        self.add_pr([entry("docs/a.md")], changed_files=3000)
+        self.run_main("7", "--apply")
+        self.assertNotIn("pulls/7/files", self.endpoints())
+        self.assertIn("High: GitHub did not list every changed file, so the whole change counts.",
+                      self.bodies()[0])
+
+    def test_fewer_entries_than_changed_files_are_high(self):
+        self.add_pr([entry("docs/a.md")], changed_files=2)
+        self.run_main("7", "--apply")
+        self.assertIn("High: GitHub did not list every changed file", self.bodies()[0])
+
+    def test_every_file_page_is_read_and_all_files_count(self):
+        files = [entry(f"docs/f{n}.md") for n in range(250)] + [entry("db/last.sql")]
+        self.add_pr(files)
+        self.run_main("7", "--apply")
+        pages = [call for call in self.fake.calls if "pulls/7/files" in " ".join(call)]
+        self.assertEqual(3, len(pages))
+        self.assertTrue(all("per_page=100" in " ".join(call) for call in pages))
+        self.assertIn("in reach of data-loss", self.bodies()[0])
+
+    def test_below_one_hundred_remaining_requests_no_file_page_is_read(self):
+        self.add_pr([entry("docs/a.md")])
+        self.fake.rate_limit["core"] = 99
+        self.run_main("7", "--apply")
+        self.assertNotIn("pulls/7/files", self.endpoints())
+        self.assertIn("High: the API budget is low, so the files were not read.", self.bodies()[0])
+
+    def test_exactly_one_hundred_remaining_requests_still_read_the_files(self):
+        self.add_pr([entry("docs/a.md")])
+        self.fake.rate_limit["core"] = 100
+        self.run_main("7", "--apply")
+        self.assertIn("pulls/7/files", self.endpoints())
+        self.assertIn("## Blast radius: low", self.bodies()[0])
+
+    def test_the_quota_is_read_again_before_every_page_after_the_first(self):
+        self.add_pr([entry(f"docs/f{n}.md") for n in range(250)])
+        self.run_main("7", "--apply")
+        files = [i for i, name in enumerate(self.endpoints()) if name == "pulls/7/files"]
+        limits = [i for i, name in enumerate(self.endpoints()) if name == "rate_limit"]
+        self.assertEqual(3, len(files))
+        self.assertEqual(3, len(limits))  # once at the start, then before pages two and three
+        self.assertTrue(files[0] < limits[1] < files[1] < limits[2] < files[2])
+
+    def test_a_quota_that_runs_low_between_pages_stops_the_reading(self):
+        self.add_pr([entry(f"docs/f{n}.md") for n in range(250)])
+        reads = []
+
+        def drain(args):
+            if "rate_limit" in args:
+                reads.append(args)
+                if len(reads) == 2:
+                    self.fake.rate_limit["core"] = 50
+
+        self.fake.before_call = drain
+        self.run_main("7", "--apply")
+        self.assertEqual(1, self.endpoints().count("pulls/7/files"))
+        self.assertIn("High: the API budget is low, so the files were not read.", self.bodies()[0])
+
+
+class CommentWritingTest(RunTestCase):
+    def report(self, head="1" * 40, level="normal"):
+        rating = pr_blast_radius.Rating(level, "implementation", f"{level.capitalize()}: x.", [])
+        return pr_blast_radius.render_report(rating, head, self.rules)
+
+    def comment(self, body, login="github-actions[bot]"):
+        self.fake.add_comment(self.PR, body, login=login)
+        return len(self.fake.comments[self.PR])
+
+    def patches(self):
+        return [call for call in self.fake.calls if "PATCH" in call]
+
+    def comment_pages(self):
+        """The page numbers of the comment listings read, in order."""
+        pages = []
+        for call in self.fake.calls:
+            endpoint = next((arg for arg in call if arg.startswith("repos/o/r/issues/7/comments?")),
+                            None)
+            if endpoint and "-X" not in call:
+                pages.append(int(re.search(r"[?&]page=(\d+)", endpoint).group(1)))
+        return pages
+
+    def test_a_new_report_is_created_when_there_is_none(self):
+        self.add_pr([entry("docs/a.md")])
+        code, out, err = self.run_main("7", "--apply")
+        self.assertEqual(0, code, err)
+        self.assertEqual(1, len(self.bodies()))
+        self.assertTrue(self.bodies()[0].startswith("## Blast radius: low"))
+        self.assertEqual(1, len([c for c in self.fake.calls if "POST" in c]))
+
+    def test_the_log_gets_one_summary_line_and_not_the_comment(self):
+        head = self.add_pr([entry("docs/a.md")])
+        code, out, err = self.run_main("7", "--apply")
+        self.assertEqual(f"level=low profile=default head={head}\n", out)
+        self.assertNotIn("Blast radius", out + err)
+
+    def test_the_newest_report_is_updated_and_the_others_deleted(self):
+        self.add_pr([entry("docs/a.md")])
+        oldest = self.comment(self.report("1" * 40))
+        self.comment("a human comment", login="reviewer")
+        middle = self.comment(self.report("2" * 40))
+        newest = self.comment(self.report("3" * 40))
+        code, out, err = self.run_main("7", "--apply")
+        self.assertEqual(0, code, err)
+        comments = self.fake.comments[self.PR]
+        self.assertIsNone(comments[oldest - 1])
+        self.assertIsNone(comments[middle - 1])
+        self.assertTrue(comments[newest - 1]["body"].startswith("## Blast radius: low"))
+        self.assertEqual("a human comment", comments[1]["body"])
+        self.assertEqual(1, len(self.patches()))
+        self.assertEqual(2, len([c for c in self.fake.calls if "DELETE" in c]))
+        self.assertEqual([], [c for c in self.fake.calls if "POST" in c])
+
+    def test_comments_that_are_not_the_report_are_neither_updated_nor_deleted(self):
+        self.add_pr([entry("docs/a.md")])
+        forged = self.comment(self.report("1" * 40), login="mallory")
+        quoted = self.comment("## Blast radius: high\n\n" + self.report().split("\n")[-1]
+                              + "\n\nsome other workflow's text")
+        headless = self.comment("Blast radius is fine\n\n" + self.report().split("\n")[-1])
+        trailing = self.comment(self.report() + "\n\nmore text")
+        before = [dict(c) for c in self.fake.comments[self.PR]]
+        code, out, err = self.run_main("7", "--apply")
+        self.assertEqual(0, code, err)
+        after = self.fake.comments[self.PR]
+        for number in (forged, quoted, headless, trailing):
+            self.assertEqual(before[number - 1]["body"], after[number - 1]["body"])
+        self.assertEqual([], self.patches())
+        self.assertEqual([], [c for c in self.fake.calls if "DELETE" in c])
+        self.assertEqual(5, len(after))  # a new report was created
+        self.assertTrue(after[-1]["body"].startswith("## Blast radius: low"))
+
+    def test_a_report_whose_line_endings_are_crlf_still_counts(self):
+        self.add_pr([entry("docs/a.md")])
+        number = self.comment(self.report().replace("\n", "\r\n") + "\r\n")
+        self.run_main("7", "--apply")
+        self.assertEqual(1, len(self.patches()))
+        self.assertTrue(self.fake.comments[self.PR][number - 1]["body"].startswith("## Blast"))
+
+    def test_comments_are_read_from_the_last_page_backwards_at_most_ten_pages(self):
+        self.add_pr([entry("docs/a.md")])
+        self.comment(self.report("1" * 40))  # on page 1: out of reach
+        for _ in range(1499):
+            self.comment("filler", login="someone")  # 1,500 comments: 15 pages of 100
+        self.run_main("7", "--apply")
+        # Page 1 is read once to learn how many pages there are; then the last ten are read.
+        self.assertEqual(list(range(6, 16)), sorted(set(self.comment_pages()) - {1}))
+        self.assertEqual(1, len([c for c in self.fake.calls if "POST" in c]))  # not found: new one
+        self.assertEqual("## Blast radius: normal", self.fake.comments[self.PR][0]["body"].split("\n")[0])
+
+    def test_a_report_on_a_late_page_is_found(self):
+        self.add_pr([entry("docs/a.md")])
+        for _ in range(700):
+            self.comment("filler", login="someone")
+        found = self.comment(self.report())
+        for _ in range(100):
+            self.comment("filler", login="someone")
+        code, out, err = self.run_main("7", "--apply")
+        self.assertEqual(0, code, err)
+        self.assertTrue(self.fake.comments[self.PR][found - 1]["body"].startswith(
+            "## Blast radius: low"))
+        self.assertEqual([], [c for c in self.fake.calls if "POST" in c])
+
+    def test_apply_and_not_rated_exit_one_outside_github_actions(self):
+        self.add_pr([entry("docs/a.md")])
+        for value in (None, "false", "True", "1", ""):
+            if value is None:
+                del os.environ["GITHUB_ACTIONS"]
+            else:
+                os.environ["GITHUB_ACTIONS"] = value
+            for option in ("--apply", "--not-rated"):
+                code, out, err = self.run_main("7", option)
+                self.assertEqual(1, code, (value, option))
+                self.assertIn("only CI writes", err)
+        self.assertEqual([], self.fake.calls)
+
+    def test_a_failed_update_writes_the_not_rated_form_and_exits_two(self):
+        head = self.add_pr([entry("docs/a.md")])
+        number = self.comment(self.report("1" * 40))
+        failures = []
+
+        def fail_first_patch(args):
+            if "PATCH" in args:
+                failures.append(args)
+                return len(failures) == 1
+            return False
+
+        self.fake.fail_on = fail_first_patch
+        code, out, err = self.run_main("7", "--apply")
+        self.assertEqual(2, code)
+        self.assertTrue(err.startswith("Error:"), err)
+        self.assertEqual(pr_blast_radius.render_not_rated(head, self.rules),
+                         self.fake.comments[self.PR][number - 1]["body"])
+
+    def test_a_failure_to_write_the_not_rated_form_still_exits_two(self):
+        self.add_pr([entry("docs/a.md")])
+        self.comment(self.report("1" * 40))
+        self.fake.fail_on = lambda args: "PATCH" in args
+        self.assertEqual(2, self.run_main("7", "--apply")[0])
+
+    def test_a_failed_create_exits_two(self):
+        self.add_pr([entry("docs/a.md")])
+        self.fake.fail_on = lambda args: "POST" in args
+        self.assertEqual(2, self.run_main("7", "--apply")[0])
+        self.assertEqual([], self.bodies())
+
+    def test_a_failed_read_of_the_comments_exits_two_and_writes_nothing(self):
+        self.add_pr([entry("docs/a.md")])
+        self.fake.fail_on = lambda args: any("issues/7/comments" in arg for arg in args)
+        self.assertEqual(2, self.run_main("7", "--apply")[0])
+        self.assertEqual([], self.fake.mutations())
+
+    def test_not_rated_replaces_a_report_of_another_head(self):
+        head = self.add_pr([entry("docs/a.md")])
+        number = self.comment(self.report("1" * 40))
+        code, out, err = self.run_main("7", "--not-rated")
+        self.assertEqual(0, code, err)
+        self.assertEqual(pr_blast_radius.render_not_rated(head, self.rules),
+                         self.fake.comments[self.PR][number - 1]["body"])
+        self.assertEqual("pulls/7", self.endpoints()[0])
+        self.assertNotIn("pulls/7/files", self.endpoints())
+
+    def test_not_rated_skips_when_the_report_already_rates_the_current_head(self):
+        head = self.add_pr([entry("docs/a.md")])
+        number = self.comment(self.report(head))
+        code, out, err = self.run_main("7", "--not-rated")
+        self.assertEqual(0, code, err)
+        self.assertEqual([], self.fake.mutations())
+        self.assertTrue(self.fake.comments[self.PR][number - 1]["body"].startswith(
+            "## Blast radius: normal"))
+
+    def test_not_rated_without_a_report_writes_nothing(self):
+        self.add_pr([entry("docs/a.md")])
+        self.comment("a human comment", login="reviewer")
+        self.assertEqual(0, self.run_main("7", "--not-rated")[0])
+        self.assertEqual([], self.fake.mutations())
+
+    def test_not_rated_ignores_a_marker_comment_by_someone_else(self):
+        head = self.add_pr([entry("docs/a.md")])
+        self.comment(self.report("1" * 40), login="mallory")
+        self.assertEqual(0, self.run_main("7", "--not-rated")[0])
+        self.assertEqual([], self.fake.mutations())
+
+
+if __name__ == "__main__":
+    unittest.main()

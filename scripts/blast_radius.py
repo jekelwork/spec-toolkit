@@ -468,6 +468,7 @@ class Failure(NamedTuple):
 class BlastConfig(NamedTuple):
     routes: dict  # route name -> profile name; empty: no route table set
     failures: list  # of Failure; empty: no list set
+    route_paths: dict = {}  # route name -> path patterns; empty list for a route without paths
 
 
 class Report(NamedTuple):
@@ -490,7 +491,13 @@ def blast_config(context):
     section = context.get("blast_radius", {})
     failures = [Failure(f["name"], f["outcome"], list(f["paths"]))
                 for f in section.get("irreversible_failures", [])]
-    return BlastConfig(dict(section.get("routes", {})), failures)
+    routes = section.get("routes", {})
+    return BlastConfig(
+        {name: project_context.route_profile(value) for name, value in routes.items()},
+        failures,
+        {name: list(value.get("paths", [])) if isinstance(value, dict) else []
+         for name, value in routes.items()},
+    )
 
 
 def load_blast_config(root):

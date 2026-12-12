@@ -730,6 +730,45 @@ class BlastRadiusSectionTest(unittest.TestCase):
                     f"blast_radius.irreversible_failures[0].paths: invalid pattern '{pattern}': {reason}",
                 )
 
+    def test_a_route_may_be_a_table_with_a_profile_and_paths(self):
+        for routes in ('docs = "default"\ncode = { profile = "implementation", paths = ["scripts/**", "*.md"] }',
+                       'code = { profile = "implementation" }',
+                       'code = { profile = "implementation", paths = [] }'):
+            with self.subTest(routes=routes):
+                context = self.module.parse_context(VALID + f"\n[blast_radius.routes]\n{routes}\n")
+                self.assertIn("code" if "code" in routes else "docs", context["blast_radius"]["routes"])
+
+    def test_a_table_route_needs_a_non_empty_profile(self):
+        for table in ('{ paths = ["a"] }', '{ profile = "" }', '{ profile = " " }', "{ profile = 5 }",
+                      '{ profile = "a\\u0001b" }'):
+            with self.subTest(table=table):
+                self.rejected(f"\n[blast_radius.routes]\ncode = {table}\n",
+                              "blast_radius.routes.code.profile must be a non-empty profile name")
+
+    def test_a_table_route_rejects_other_keys_naming_them(self):
+        self.rejected('\n[blast_radius.routes]\ncode = { profile = "default", glob = ["a"] }\n',
+                      "blast_radius.routes.code.glob is not a known field")
+
+    def test_a_table_routes_paths_are_a_list_of_strings(self):
+        for value in ('"a"', "[1]", '[""]', '[" "]'):
+            with self.subTest(value=value):
+                self.rejected(f'\n[blast_radius.routes]\ncode = {{ profile = "default", paths = {value} }}\n',
+                              "blast_radius.routes.code.paths must be a list of path patterns")
+
+    def test_a_table_routes_paths_are_checked_like_the_failures_paths(self):
+        route = '\n[blast_radius.routes]\ncode = {{ profile = "default", paths = [{}] }}\n'
+        for value in ('"/etc/**"', '"../x"', '"a\\u0007b"'):
+            with self.subTest(value=value):
+                self.rejected(route.format(value), "blast_radius.routes.code.paths must be relative")
+        for pattern, value in (("./x", '"./x"'), ("migrations/", '"migrations/"'), ("a\\b", '"a\\\\b"'),
+                               (" x", '" x"')):
+            with self.subTest(pattern=pattern):
+                self.rejected(route.format(value),
+                              f'blast_radius.routes.code.paths: "{pattern}" must not have an empty or "." '
+                              'segment, a trailing "/", a backslash, or leading or trailing whitespace')
+        self.rejected(route.format('"a[b"'),
+                      "blast_radius.routes.code.paths: invalid pattern 'a[b': unterminated")
+
     def test_parsing_never_reads_a_file(self):
         # A profile that agents.toml does not define must not matter, and no file is opened.
         from unittest import mock
@@ -883,6 +922,26 @@ class RouteProfilesCommandTest(unittest.TestCase):
         )
 
 
+class TableRouteProfileTest(unittest.TestCase):
+    def check(self, routes, profiles=AGENTS):
+        import project_context
+
+        context = project_context.parse_context(VALID + f"\n[blast_radius.routes]\n{routes}\n")
+        with tempfile.TemporaryDirectory() as directory:
+            (Path(directory) / "agent-definitions").mkdir()
+            (Path(directory) / "agent-definitions" / "agents.toml").write_text(profiles, encoding="utf-8")
+            project_context.check_route_profiles(context, directory)
+
+    def test_the_profile_of_a_table_route_is_checked(self):
+        self.check('docs = "default"\ncode = { profile = "implementation", paths = ["a"] }')
+        with self.assertRaises(ValueError) as raised:
+            self.check('code = { profile = "nope", paths = ["a"] }')
+        self.assertEqual(
+            str(raised.exception),
+            'blast_radius.routes.code: profile "nope" is not defined in agent-definitions/agents.toml')
+
+
+
 TWO_FAILURES = FAILURE + """
 [[blast_radius.irreversible_failures]]
 name = "leak"
@@ -898,7 +957,7 @@ class UnmatchedPathWarningTest(unittest.TestCase):
     HERMETIC_GIT = {"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}
 
     def run_command(self, content, *args, tracked=("migrations/m.sql", "scripts/a.py"),
-                    git=True, env=None):
+                    git=True, env=None, agents=None):
         git_env = {**os.environ, **self.HERMETIC_GIT}
         env = git_env if env is None else env
         with tempfile.TemporaryDirectory() as directory:
@@ -906,6 +965,9 @@ class UnmatchedPathWarningTest(unittest.TestCase):
             config = root / "context.toml"
             config.write_text(content, encoding="utf-8")
             (root / "ROADMAP.md").write_text("# Roadmap\n", encoding="utf-8")
+            if agents:
+                (root / "agent-definitions").mkdir()
+                (root / "agent-definitions" / "agents.toml").write_text(agents, encoding="utf-8")
             if git:
                 subprocess.run(["git", "init", "-q", str(root)], check=True, env=git_env)
                 for name in tracked:
@@ -926,6 +988,15 @@ class UnmatchedPathWarningTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stderr, self.warning(1, "docs/**") + self.warning(1, "gone/**"))
         self.assertIn("blast_radius", json.loads(result.stdout))
+
+    def test_a_route_pattern_matching_no_tracked_file_is_warned_about(self):
+        content = VALID + (
+            '\n[blast_radius.routes]\ncode = { profile = "default", paths = ["scripts/**", "gone/**"] }\n'
+            'docs = "default"\nlib = { profile = "default" }\n')
+        result = self.run_command(content, agents=AGENTS)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stderr,
+                         'Warning: blast_radius.routes.code.paths: "gone/**" matches no tracked file.\n')
 
     def test_a_pattern_matching_only_a_non_ascii_tracked_path_is_not_warned_about(self):
         content = VALID + FAILURE.replace('"migrations/**"', '"donn\u00e9es/**"')
