@@ -109,7 +109,7 @@ repository.
 
 - [x] T026 [US4] Document the report in `docs/ci-and-conventions.md`: what the comment says, the level rules, the route `paths` setting, what happens without `[blast_radius]`, fork pull requests, the comment is advice and never proof, never a required check, keep "Allow GitHub Actions to create and approve pull requests" off, and that a low quota or many open issues turn overlaps off, and a drained quota makes pull requests high
 - [x] T027 [US4] Show a route with `paths` in `project-context.example.toml` with neutral values, until T025 passes
-- [ ] T028 [US4] Run the quickstart's fork steps on a pilot repository and record the results in the Phase pull request, including that `/rate_limit` and the `linkedBranches` query work with `GITHUB_TOKEN`, and the run times of this repository's report runs against the 4-minute step limit (SC-001, SC-006)
+- [x] T028 [US4] Run the quickstart's fork steps on a pilot repository and record the results in the Phase pull request, including that `/rate_limit` and the `linkedBranches` query work with `GITHUB_TOKEN`, and the run times of this repository's report runs against the 4-minute step limit (SC-001, SC-006)
 
 **Checkpoint**: the feature is documented for adopters and verified live.
 
