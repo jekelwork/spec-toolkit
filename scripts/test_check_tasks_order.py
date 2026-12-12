@@ -151,6 +151,33 @@ class CheckTasksOrderTest(unittest.TestCase):
 
         self.assertEqual(0, code, err)
 
+    def test_test_paths_of_other_languages_are_recognised(self):
+        paths = (
+            "web/a.spec.ts", "spec_helper/a_spec.rb", "web/__tests__/a.js", "spec/a.rb",
+            "Tests/AppTests/BoardTests.swift", "src/Test/a.java", "src/main/BoardTest.java",
+            "BoardTest.java", "BoardTests.swift",
+        )
+        for path in paths:
+            with self.subTest(path=path):
+                impl = "- [ ] T001 [US1] Implement `src/a.py`"
+                test = f"- [ ] T002 [US1] Write `{path}`"
+
+                code, _, err = self.check(tasks(impl, test))
+
+                self.assertEqual(1, code, err)
+                self.assertIn("T002", err)
+
+    def test_names_that_only_end_in_test_letters_are_not_test_paths(self):
+        for path in ("scripts/latest.py", "src/contest.py", "src/Attest.py"):
+            with self.subTest(path=path):
+                impl = f"- [ ] T001 [US1] Implement `{path}`"
+                test = "- [ ] T002 [US1] Write `scripts/test_a.py`"
+
+                code, _, err = self.check(tasks(impl, test))
+
+                self.assertEqual(1, code, err)
+                self.assertIn("implementation task T001", err)
+
     def test_a_capitalised_bare_name_is_not_a_path(self):
         vague = "- [ ] T001 [US1] Install Node.js"
         test = "- [ ] T002 [US1] Write a test in `tests/a.py`"

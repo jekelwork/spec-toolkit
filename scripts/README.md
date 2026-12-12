@@ -570,7 +570,8 @@ Exit `0`: done or nothing to do; `1`: `spec.md` cannot be read or written.
 
 Checks that for each user story of a `tasks.md` (its `[USn]` tag, or a "User Story" Phase heading)
 a test task comes before the implementation tasks. A task's subject is the first file it names: a
-test path (`test_*`, `*_test.*`, `*.test.*`, `tests/`, `fixtures/`, `testdata/`, `fake_*`) makes it
+test path (`test_*`, `*_test.*`, `*.test.*`, `*.spec.*`, `*Test.*`, `tests/`, `__tests__/`,
+`fixtures/`, `testdata/`, `fake_*`) makes it
 a test task, another source file (`.py`, `.js`, `.sh` and similar; not config or documents) an
 implementation task. Stories are compared within a `## Phase` section. Tasks it cannot classify only
 print a warning. The "Spec and plan merge before tasks" job runs it on each changed `tasks.md`.

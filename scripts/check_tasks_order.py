@@ -7,10 +7,11 @@ Stories are compared within a `## Phase` section. Tasks are grouped by their `[U
 without a tag, by the Phase they are in when its heading names a "User Story".
 
 The first test or source file a task names is its subject. A task is a test task when its subject
-is a test path (`test_*`, `*_test.*`, `*.test.*`, `tests/`, `testdata/`, `fixtures/`, `fake_*`,
-`conftest.py`). It is an implementation task when its subject is another source file (`.py`,
-`.js`, `.ts`, `.sh`, ...) and it does not say "test" outside its paths. Config, docs and tasks
-naming no file are not classified.
+is a test path: `test_*`, `*_test.*`, `*.test.*`, `*_spec.*`, `*.spec.*`, `*Test.*`, `*Tests.*`,
+`tests/`, `__tests__/`, `spec/`, `testdata/`, `fixtures/`, `fake_*` or `conftest.py`. It is an
+implementation task when its subject is another source file (`.py`, `.js`, `.ts`, `.sh`, ...) and
+it does not say "test" outside its paths. Config, docs and tasks naming no file are not
+classified.
 
 Exit 1: a group's first certain implementation task comes before its first certain test task
 (both IDs are printed), or a file cannot be read. Tasks it cannot classify only print a warning.
@@ -24,10 +25,18 @@ TASK = re.compile(r"[-*] \[[ xX]\] (T\d+)\b(.*)")
 STORY_TAG = re.compile(r"\[(US\d+)\]")
 STORY_HEADING = re.compile(r"user stor(?:y|ies)", re.IGNORECASE)
 PATH = re.compile(r"[\w.@-]+(?:/[\w.@-]+)+/?|[\w-]+\.[A-Za-z]\w*")
-TEST_PATH = re.compile(
-    r"(^|/)(test_[^/]*|[^/]*_test\.[^/]*|[^/]*\.test\.[^/]*|tests?/.*"
-    r"|(testdata|fixtures)/.*|fake_[^/]*|conftest\.py)$"
+TEST_NAME = re.compile(  # case-sensitive: `latest.py` is not a test, `BoardTest.java` is
+    r"(^|/)(test_[^/]*|[^/]*_test\.[^/]*|[^/]*\.test\.[^/]*|[^/]*_spec\.[^/]*|[^/]*\.spec\.[^/]*"
+    r"|(testdata|fixtures)/.*|fake_[^/]*|conftest\.py|[^/]*Tests?\.\w+)$"
 )
+TEST_DIRECTORY = re.compile(r"(^|/)(tests?|__tests__|spec)/", re.IGNORECASE)
+
+
+def is_test_path(path):
+    """Whether the path is a test file, a fixture or a test helper."""
+    return bool(TEST_NAME.search(path) or TEST_DIRECTORY.search(path))
+
+
 SOURCE_EXTENSIONS = {
     "py", "js", "mjs", "cjs", "ts", "tsx", "jsx", "sh", "bash", "go", "rs", "rb", "java", "kt",
     "swift", "c", "h", "cpp",
@@ -37,9 +46,10 @@ SAYS_TEST = re.compile(r"(?<![a-z])tests?(?![a-z])", re.IGNORECASE)
 
 def paths_in(text):
     """Paths named in a task, with or without backticks. A bare name (no `/`) that starts with an
-    uppercase letter, such as "Node.js", is a name, not a path."""
+    uppercase letter, such as "Node.js", is a name, not a path (unless it names a test file, such
+    as `BoardTest.java`)."""
     found = [match.rstrip(".,:;)") for match in PATH.findall(text)]
-    return [path for path in found if "/" in path or not path[0].isupper()]
+    return [p for p in found if "/" in p or not p[0].isupper() or is_test_path(p)]
 
 
 def is_source(path):
@@ -52,10 +62,10 @@ def classify(text):
     names is its subject: a task whose subject is a test file is a test task, with or without the
     word "test". A task whose subject is a source file is implementation, unless it says "test"
     outside its paths (then it is not classified)."""
-    subject = next((p for p in paths_in(text) if TEST_PATH.search(p) or is_source(p)), None)
+    subject = next((p for p in paths_in(text) if is_test_path(p) or is_source(p)), None)
     if subject is None:
         return None
-    if TEST_PATH.search(subject):
+    if is_test_path(subject):
         return "test"
     return None if SAYS_TEST.search(PATH.sub(" ", text)) else "implementation"
 
