@@ -24,7 +24,7 @@ python3 scripts/pr_blast_radius.py <pr-number> [--apply | --not-rated]
 | --- | --- |
 | 0 | The comment was printed or written, or skipped because the head moved. |
 | 1 | Usage error: a bad pull request number, or `--apply` or `--not-rated` outside GitHub Actions. |
-| 2 | The pull request or its files could not be read, or the comment could not be written. |
+| 2 | The API budget, the pull request or its files could not be read (nothing is written then), or the comment could not be written. |
 
 A failure to read the open items for overlaps is not an exit 2: the comment says "Overlaps not
 checked" and the level stands (FR-023). An invalid configuration is not an exit code either: it

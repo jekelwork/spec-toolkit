@@ -125,9 +125,9 @@ Irreversible failure in reach: leak-to-template — a published file names this 
 - Files: `scripts/blast_radius.py`, `scripts/project_context.py`, `scripts/test_blast_radius.py`, `scripts/test_project_context.py`, `scripts/README.md`, `./project-context.toml`, `./project-context.example.toml`, `docs/ci-and-conventions.md`
 - Route: github-write · profile: critical-review
 - Overlaps: #45 changes the same file `scripts/README.md`: fine in parallel, expect merge conflicts; #221 changes the same file `scripts/README.md`: fine in parallel, expect merge conflicts; specs/005-github-app-as-the-preferred-board-credential changes the same file `scripts/README.md`: fine in parallel, expect merge conflicts
-- Compared: 11 issues and 4 features in progress (7 name no files; skipped 0 from outside contributors)
+- Compared: 10 issues and 4 features in progress (7 name no files; skipped 0 from outside contributors)
 
-<!-- blast-radius: route=github-write profile=critical-review compared=15 -->
+<!-- blast-radius: route=github-write profile=critical-review compared=14 -->
 
 ## Complexity Tracking
 

@@ -64,6 +64,10 @@ can decide how carefully to review."
   below 100 it rates the pull request high without reading more file pages; issue and comment
   lists are read at most 10 pages each. A cancelled or timed-out run marks the comment "not rated" through a second
   workflow step (review round 3, decided under the maintainer's delegation).
+- Q: What does the comment say about irreversible failures when the files were not all read or
+  the configuration could not be read? → A: "not checked", so it never claims "none in reach" or
+  "none configured" for something it did not check (Phase 1 review, decided under the
+  maintainer's delegation).
 
 ## User Scenarios & Testing *(mandatory)*
 
@@ -263,7 +267,9 @@ without a `[blast_radius]` section, and get the expected comment on a test pull 
 **Comment**
 
 - **FR-014**: The comment MUST give the level and the reason for it, the irreversible failures in
-  reach with their outcomes (or "none", or "none configured"), the review profile, the overlaps,
+  reach with their outcomes (or "none", or "none configured", or "not checked" when the file list
+  is incomplete, the API budget is low or the configuration could not be read), the review
+  profile, the overlaps,
   and the counts of what was compared, in the plain words of 003's report, and end with a hidden
   provenance line giving the level, the profile, the rules commit and the head commit it rated. The
   provenance line is a hint for people and tools; nothing may treat it as proof of the level.

@@ -12,7 +12,7 @@ pull request itself.
 
 <reason sentence>
 
-- Irreversible failures: <none in reach | none configured | one line per failure: name — outcome>
+- Irreversible failures: <none in reach | none configured | not checked | one line per failure: name — outcome>
 - Review profile: <profile>
 - Overlaps: <none | Overlaps not checked: <GitHub could not be read. / the API budget is low. / too many open issues.> | up to 20 overlap lines joined by "; ", then "and <n> more">
 - Compared: <p> pull requests, <i> issues and <f> features in progress (<k> name no files; <x> pull requests not compared[; older open pull requests may not be compared]; skipped <s> from outside contributors)
@@ -43,8 +43,8 @@ Exactly one, from the first rule that applies (research R4):
 
 | Rule | Sentence |
 | --- | --- |
-| Incomplete file list | `High: GitHub did not list every changed file, so the whole change counts.` |
 | API budget low | `High: the API budget is low, so the files were not read.` |
+| Incomplete file list | `High: GitHub did not list every changed file, so the whole change counts.` |
 | Configuration unreadable | `High: the risk configuration in project-context.toml could not be read.` |
 | Level-setting file | ``High: it changes files that set the level: `a`, `b`.`` |
 | Failure in reach | ``High: it changes `a`, in reach of <name>.`` (several names joined by "and") |
@@ -53,6 +53,9 @@ Exactly one, from the first rule that applies (research R4):
 | No files | `Low: the pull request changes no files.` |
 
 At most five file names are shown, then `and <n> more`.
+
+The Irreversible failures line says `not checked` when one of the first three rules decided:
+the files were not all read or the configuration could not be read, so nothing was checked.
 
 ## File names
 
