@@ -426,9 +426,9 @@ DOC_STATEMENTS = (
     "Overlaps: none", "Compared:", "Overlaps not checked", "advice", "never proof",
     "required check", "Allow GitHub Actions to create and approve pull requests",
     "fork", "default branch",
-    "a route names a profile that `agent-definitions/agents.toml` does not define",
-    "files in `scripts/` that could stand in for them",
-    "it never says `Overlaps: none`",
+    "profile that `agent-definitions/agents.toml` does not define",
+    "stand in for them",
+    "never says `Overlaps: none`",
 )
 
 

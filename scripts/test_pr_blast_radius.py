@@ -109,6 +109,15 @@ class DiffParsingTest(unittest.TestCase):
         self.assertEqual(("a.py",), changed.paths)
         self.assertEqual(((1, 1),), changed.ranges)
 
+    def test_a_copied_file_has_no_previous_path_and_is_a_whole_file_change(self):
+        changed = pr_blast_radius.changed_file({
+            "filename": "new.py", "previous_filename": "src/old.py", "status": "copied",
+            "patch": "@@ -1 +1 @@\n-a\n+b"})
+        self.assertEqual("copied", changed.status)
+        self.assertIsNone(changed.previous_path)
+        self.assertEqual((), changed.ranges)
+        self.assertEqual(("new.py",), changed.paths)
+
     def test_a_file_list_is_complete_only_when_every_changed_file_was_read(self):
         entries = [{"filename": f"f{n}.py"} for n in range(3)]
         self.assertTrue(pr_blast_radius.file_list(entries, 3).complete)
@@ -386,6 +395,21 @@ class LevelSettingFilesTest(unittest.TestCase):
         self.assertEqual("low", level_of(changed("scripts/sub/json.py", status="added")).level)
         self.assertEqual("low", level_of(changed("other/json.py", status="added")).level)
 
+    def test_a_copied_file_counts_at_its_new_path_and_not_its_source(self):
+        copy = pr_blast_radius.changed_file({
+            "filename": "docs/a.md", "previous_filename": "scripts/json/__init__.py",
+            "status": "copied", "patch": "@@ -1 +1 @@\n-a\n+b"})
+        self.assertEqual("low", level_of(copy).level)
+        copy = pr_blast_radius.changed_file({
+            "filename": "scripts/json.py", "previous_filename": "docs/a.md", "status": "copied"})
+        rating = level_of(copy)
+        self.assertEqual("high", rating.level)
+        self.assertIn("`scripts/json.py`", rating.reason)
+        copy = pr_blast_radius.changed_file({
+            "filename": ".github/workflows/ci.yml", "previous_filename": "docs/a.md",
+            "status": "copied", "patch": "@@ -1 +1 @@\n-a\n+b"})
+        self.assertEqual("high", level_of(copy).level)
+
     def test_the_listed_files_exist(self):
         # project-context.toml is not in the published template; a project creates it.
         for path in set(pr_blast_radius.LEVEL_FILES) - {"project-context.toml"}:
@@ -521,6 +545,63 @@ class RenderingTest(unittest.TestCase):
                       "The pull request says two-way; this change is rated high.\n\nRated ", text)
         text = pr_blast_radius.render_report(rating_of("db/a"), HEAD, RULES)
         self.assertNotIn("two-way", text)
+
+    def test_the_rated_footer_links_the_run_when_there_is_a_run_url(self):
+        url = "https://github.com/o/r/actions/runs/42"
+        text = pr_blast_radius.render_report(rating_of("docs/a.md"), HEAD, RULES, run_url=url)
+        self.assertIn(f"Rated aaaaaaa with the rules at {RULES[:7]} in [this run]({url}). "
+                      "The level is worked out by CI from the diff; it never blocks the merge.",
+                      text)
+        self.assertTrue(MARKER.fullmatch(text.split("\n")[-1]))
+        plain = pr_blast_radius.render_report(rating_of("docs/a.md"), HEAD, RULES)
+        self.assertIn(f"with the rules at {RULES[:7]}. The level is worked out", plain)
+        self.assertNotIn("this run", plain)
+
+    def test_the_not_rated_form_links_the_run_when_there_is_a_run_url(self):
+        url = "https://github.com/o/r/actions/runs/42"
+        text = pr_blast_radius.render_not_rated(HEAD, RULES, run_url=url)
+        self.assertIn(f"could not rate aaaaaaa; see [the workflow run]({url}). The next push",
+                      text)
+        self.assertTrue(MARKER.fullmatch(text.split("\n")[-1]))
+
+    def test_the_run_url_needs_all_three_variables_well_formed(self):
+        good = {"GITHUB_SERVER_URL": "https://github.com", "GITHUB_REPOSITORY": "o/r.x_y-z",
+                "GITHUB_RUN_ID": "123"}
+        self.assertEqual("https://github.com/o/r.x_y-z/actions/runs/123",
+                         pr_blast_radius.run_url(good))
+        self.assertEqual("https://ghe.example.com/o/r/actions/runs/1",
+                         pr_blast_radius.run_url({**good, "GITHUB_SERVER_URL":
+                                                  "https://ghe.example.com",
+                                                  "GITHUB_REPOSITORY": "o/r",
+                                                  "GITHUB_RUN_ID": "1"}))
+        self.assertIsNone(pr_blast_radius.run_url({}))
+        bad = {"GITHUB_SERVER_URL": ["http://github.com", "https://github.com/x",
+                                     "https://github.com:8080", "https://", "https://a b",
+                                     "https://github.com/", ""],
+               "GITHUB_REPOSITORY": ["o", "o/r/s", "o/r )", "/r", "", "../..", "./x", "o/.r"],
+               "GITHUB_RUN_ID": ["abc", "12 3", "-1", "1\n", ""]}
+        for name, values in bad.items():
+            for value in values:
+                self.assertIsNone(pr_blast_radius.run_url({**good, name: value}), (name, value))
+            missing = {key: val for key, val in good.items() if key != name}
+            self.assertIsNone(pr_blast_radius.run_url(missing), name)
+
+    def test_the_compared_line_says_one_not_1_plural(self):
+        one = pr_blast_radius.PrCounts(1, 1, 1, 1, 1, 0, False)
+        self.assertEqual(
+            "- Compared: 1 pull request, 1 issue and 1 feature in progress (1 names no files; "
+            "1 pull request not compared; skipped 0 from outside contributors)",
+            pr_blast_radius.compared_text(one))
+        zero = pr_blast_radius.PrCounts(0, 0, 0, 0, 0, 0, False)
+        self.assertEqual(
+            "- Compared: 0 pull requests, 0 issues and 0 features in progress (0 name no files; "
+            "0 pull requests not compared; skipped 0 from outside contributors)",
+            pr_blast_radius.compared_text(zero))
+        two = pr_blast_radius.PrCounts(2, 2, 2, 2, 2, 3, True)
+        self.assertEqual(
+            "- Compared: 2 pull requests, 2 issues and 2 features in progress (2 name no files; "
+            "2 pull requests not compared; older open pull requests may not be compared; "
+            "skipped 3 from outside contributors)", pr_blast_radius.compared_text(two))
 
     def test_the_not_rated_form_replaces_the_whole_body(self):
         text = pr_blast_radius.render_not_rated(HEAD, RULES)
@@ -672,6 +753,8 @@ class RunTestCase(unittest.TestCase):
                                                 "GITHUB_ACTIONS": "true"})):
             patcher.start()
             self.addCleanup(patcher.stop)
+        for name in ("GITHUB_SERVER_URL", "GITHUB_RUN_ID"):  # a real run sets them
+            os.environ.pop(name, None)
 
     def add_pr(self, files=(), **options):
         self.fake.add_pull_request(self.PR, "Title", files=list(files), **options)
@@ -806,6 +889,51 @@ class ReadOrderTest(RunTestCase):
             self.assertEqual(2, code, repr(error))
             self.assertTrue(err.startswith("Error: something went wrong"), err)
             self.assertNotIn("Traceback", err)
+
+    def test_an_error_without_a_message_shows_its_type_name(self):
+        self.add_pr([entry("docs/a.md")])
+        with patch.object(pr_blast_radius, "read_remaining", side_effect=KeyboardInterrupt()):
+            code, out, err = self.run_main("7")
+        self.assertEqual(2, code)
+        self.assertEqual("Error: something went wrong: KeyboardInterrupt\n", err)
+        with patch.object(pr_blast_radius, "read_remaining", side_effect=RuntimeError("boom")):
+            self.assertEqual("Error: something went wrong: boom\n", self.run_main("7")[2])
+
+    def test_the_run_link_is_built_from_the_environment_and_written(self):
+        self.add_pr([entry("docs/a.md")])
+        env = {"GITHUB_SERVER_URL": "https://github.com", "GITHUB_RUN_ID": "99"}
+        with patch.dict(os.environ, env):
+            self.assertEqual(0, self.run_main("7", "--apply")[0])
+        self.assertIn("in [this run](https://github.com/o/r/actions/runs/99). The level",
+                      self.bodies()[0])
+        self.assertEqual(0, self.run_main("7", "--apply")[0])
+        self.assertNotIn("this run", self.bodies()[0])
+
+    def test_a_printed_report_has_no_run_link(self):
+        self.add_pr([entry("docs/a.md")])
+        env = {"GITHUB_SERVER_URL": "https://github.com", "GITHUB_RUN_ID": "99"}
+        with patch.dict(os.environ, env):
+            code, out, _ = self.run_main("7")
+        self.assertEqual(0, code)
+        self.assertIn("Rated ", out)
+        self.assertNotIn("this run", out)
+
+    def test_a_malformed_run_environment_gives_no_link(self):
+        self.add_pr([entry("docs/a.md")])
+        env = {"GITHUB_SERVER_URL": "http://github.com", "GITHUB_RUN_ID": "99"}
+        with patch.dict(os.environ, env):
+            self.assertEqual(0, self.run_main("7", "--apply")[0])
+        self.assertNotIn("this run", self.bodies()[0])
+
+    def test_a_not_rated_comment_links_the_run(self):
+        self.add_pr([entry("docs/a.md")])
+        self.run_main("7", "--apply")
+        self.fake.pull_requests[self.PR]["head"]["sha"] = "2" * 40
+        env = {"GITHUB_SERVER_URL": "https://github.com", "GITHUB_RUN_ID": "99"}
+        with patch.dict(os.environ, env):
+            self.assertEqual(0, self.run_main("7", "--not-rated")[0])
+        self.assertIn("see [the workflow run](https://github.com/o/r/actions/runs/99).",
+                      self.bodies()[0])
 
     def test_a_system_exit_is_not_turned_into_an_error(self):
         self.add_pr([entry("docs/a.md")])
@@ -1310,8 +1438,8 @@ class OtherPullRequestsTest(OverlapTestCase):
         text = self.comment_text()
         self.assertEqual("- Overlaps: PR #9 changes the same lines in `src/x.py` (10-12): "
                          "don't work on both at once", self.overlaps(text))
-        self.assertEqual("- Compared: 1 pull requests, 0 issues and 0 features in progress "
-                         "(0 name no files; 1 pull requests not compared; skipped 0 from outside "
+        self.assertEqual("- Compared: 1 pull request, 0 issues and 0 features in progress "
+                         "(0 name no files; 1 pull request not compared; skipped 0 from outside "
                          "contributors)", self.compared(text))
         files_page = [call for call in self.fake.calls if "pulls/8/files" in " ".join(call)]
         self.assertIn("per_page=100", " ".join(files_page[0]))
@@ -1398,12 +1526,12 @@ class OtherPullRequestsTest(OverlapTestCase):
         self.other(8, [entry("src/y.py")])
         text = self.comment_text()
         self.assertEqual("- Overlaps: none", self.overlaps(text))
-        self.assertIn("1 pull requests", self.compared(text))
+        self.assertIn("1 pull request", self.compared(text))
         self.fake.pull_requests[8]["files"] = []
         text = self.comment_text()
         self.assertEqual("- Overlaps: none",
                          self.overlaps(text))
-        self.assertIn("(1 name no files;", self.compared(text))
+        self.assertIn("(1 names no files;", self.compared(text))
 
     def test_a_pull_request_that_changes_no_files_has_no_overlap_and_reads_nothing(self):
         self.add_pr([])
@@ -1472,7 +1600,7 @@ class IssuesAndFeaturesTest(OverlapTestCase):
             "- Overlaps: #20 changes the same lines in `src/x.py` (11-14): don't work on both at once"
             "; specs/900-example changes the same file `src/y.py`: fine in parallel, expect merge "
             "conflicts", self.overlaps(text))
-        self.assertEqual("- Compared: 0 pull requests, 1 issues and 1 features in progress "
+        self.assertEqual("- Compared: 0 pull requests, 1 issue and 1 feature in progress "
                          "(0 name no files; 0 pull requests not compared; skipped 0 from outside "
                          "contributors)", self.compared(text))
 
@@ -1492,7 +1620,7 @@ class IssuesAndFeaturesTest(OverlapTestCase):
         text = self.comment_text()
         self.assertIn("- Overlaps: #21 changes", self.overlaps(text))
         self.assertNotIn("#20", text)
-        self.assertIn("1 issues", self.compared(text))
+        self.assertIn("1 issue", self.compared(text))
 
     def test_a_same_repository_phase_branch_leaves_out_its_feature(self):
         self.add_pr([entry("src/y.py", patch=LINES_10_12)], head_ref="31-phase-2-overlaps")
