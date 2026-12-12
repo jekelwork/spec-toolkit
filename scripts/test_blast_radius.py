@@ -347,6 +347,20 @@ class ClassificationTest(unittest.TestCase):
         self.assertEqual(overlap.path, "y.py")
         self.assertEqual(overlap.evidence, (lines("y.py", 10, 20), lines("y.py", 15, 25)))
 
+    def test_the_first_of_two_equally_tight_pairs_is_the_evidence(self):
+        a = [lines("y.py", 10, 20), lines("y.py", 12, 14)]
+        b = [lines("y.py", 11, 13), lines("y.py", 15, 16)]
+        [overlap] = self.overlap(a, b)
+        self.assertEqual(overlap.evidence, (lines("y.py", 10, 20), lines("y.py", 11, 13)))
+
+    def test_many_citations_on_mostly_different_paths_are_compared_quickly(self):
+        first = [Citation(f"first/{n}.py", 1, 2) for n in range(50_000)] + [lines("y.py", 1, 5)]
+        second = [Citation(f"second/{n}.py", 1, 2) for n in range(5_000)] + [lines("y.py", 3, 8)]
+        started = time.monotonic()
+        overlap = blast_radius.tightest_overlap(item("#1", *first), item("#2", *second))
+        self.assertLess(time.monotonic() - started, 1.0)
+        self.assertEqual((overlap.cls, overlap.path), ("same-lines", "y.py"))
+
     def test_lines_name_items_in_id_order_with_their_own_ranges(self):
         [overlap] = blast_radius.find_overlaps([
             item("specs/011-x", lines("a.py", 420, 431)), item("#90", lines("a.py", 380, 388))])
@@ -652,6 +666,15 @@ class ReadItemsTest(unittest.TestCase):
         items, counts = blast_radius.read_items(API, self.root, max_pages=2)
         self.assertEqual([item.id for item in items], ["#3"])
         self.assertEqual(counts.skipped_untrusted, 1)
+
+    def test_an_issue_number_that_is_not_a_count_is_a_read_error(self):
+        for number in (True, "5", -1, 1.5, None):
+            issue = {"number": number, "title": "FIX: x", "body": "`scripts/a.py`",
+                     "author": "a", "author_association": "OWNER", "labels": []}
+            with self.subTest(number=number), \
+                    patch.object(blast_radius, "list_open_issues", return_value=[issue]):
+                with self.assertRaises(blast_radius.ReadError):
+                    blast_radius.read_items(API, self.root)
 
     def test_the_default_stays_unlimited_for_the_other_commands(self):
         self.fake.page_size = 1

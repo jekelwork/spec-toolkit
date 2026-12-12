@@ -201,14 +201,17 @@ def classify_citations(a, b):
 
 def tightest_overlap(first, second):
     """The tightest overlap between two items, or None."""
+    by_path = {}
+    for b in second.citations:
+        by_path.setdefault(b.path, []).append(b)  # only same-path pairs can overlap
     best = None
     for a in first.citations:
-        for b in second.citations:
-            if a.path != b.path:
-                continue
+        for b in by_path.get(a.path, ()):
             cls = classify_citations(a, b)
             if best is None or CLASSES.index(cls) < CLASSES.index(best.cls):
                 best = Overlap((first.id, second.id), cls, a.path, (a, b))
+                if cls == SAME_LINES:
+                    return best  # no later pair is tighter, and the first of equals wins
     return best
 
 
@@ -275,6 +278,10 @@ class TooManyPagesError(ReadError):
 
 
 ISSUES_PER_PAGE = 100
+
+
+def is_issue_number(value):
+    return isinstance(value, int) and not isinstance(value, bool) and value >= 0
 
 
 def issue_fields(issue):
@@ -399,6 +406,8 @@ def read_items(api, root=ROOT, tracked=None, max_pages=None, before_features=Non
     tracked = tracked_files(root) if tracked is None else tracked
     typed, features, skipped = [], {}, 0
     for issue in list_open_issues(api, max_pages):
+        if not is_issue_number(issue.get("number")):
+            raise ReadError("could not read the open issues: unexpected answer")
         body = issue.get("body") or ""
         marker = PHASE_MARKER.search(body)
         if not (marker or issue["title"].startswith(TYPED_PREFIXES)):
@@ -479,9 +488,14 @@ def shown(path):
     return path if "/" in path else f"./{path}"
 
 
-def overlap_line(overlap, me=None, name=None):
+def path_phrase(path, cls):
+    """What follows the class label: the path in backticks, after "in" unless the class is the file."""
+    return f" `{shown(path)}`" if cls == SAME_FILE else f" in `{shown(path)}`"
+
+
+def overlap_line(overlap, me=None, name=path_phrase):
     """One overlap as a line. With `me`, only the other item is named, with its own range.
-    `name` turns the path into the text written for it (default: the path in backticks)."""
+    `name(path, cls)` is the text after the class label that names the path (default: `path_phrase`)."""
     overlap = in_id_order(overlap)
     if me:
         index = 1 if overlap.items[0] == me else 0
@@ -490,10 +504,9 @@ def overlap_line(overlap, me=None, name=None):
     else:
         who, verb = " and ".join(overlap.items), "change"
         ranges = list(overlap.evidence)
-    path_text = name(overlap.path) if name else f"`{shown(overlap.path)}`"
-    place = f"{LABELS[overlap.cls]} {path_text}"
+    place = f"{LABELS[overlap.cls]}{name(overlap.path, overlap.cls)}"
     if overlap.cls != SAME_FILE:
-        place = f"{LABELS[overlap.cls]} in {path_text} ({' and '.join(map(span, ranges))})"
+        place += f" ({' and '.join(map(span, ranges))})"
     return f"{who} {verb} {place}: {ADVICE[overlap.cls]}"
 
 

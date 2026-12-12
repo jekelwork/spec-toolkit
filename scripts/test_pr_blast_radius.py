@@ -1294,7 +1294,7 @@ class OtherPullRequestsTest(OverlapTestCase):
     def test_this_pull_request_is_not_compared_with_itself(self):
         self.add_pr([entry("src/x.py", patch=LINES_10_12)])
         text = self.comment_text()
-        self.assertEqual("- Overlaps: nothing compared: no other open work names a file.",
+        self.assertEqual("- Overlaps: none",
                          self.overlaps(text))
         self.assertIn("0 pull requests", self.compared(text))
 
@@ -1339,6 +1339,60 @@ class OtherPullRequestsTest(OverlapTestCase):
         self.assertEqual("- Overlaps: PR #8 changes the same file `src/x.py`: fine in parallel, "
                          "expect merge conflicts", self.overlaps())
 
+    def test_a_copied_file_is_cited_at_its_new_path_and_not_its_source(self):
+        self.add_pr([entry("src/y.py", status="copied", previous_filename="src/x.py",
+                           patch=LINES_10_12)])
+        self.other(8, [entry("src/x.py", patch=LINES_10_12)])
+        self.assertEqual("- Overlaps: none", self.overlaps())
+
+    def test_a_renamed_file_is_cited_at_its_previous_path(self):
+        self.add_pr([entry("src/y.py", status="renamed", previous_filename="src/x.py",
+                           patch=LINES_10_12)])
+        self.other(8, [entry("src/x.py", patch=LINES_10_12)])
+        self.assertIn("PR #8 changes the same lines in `src/x.py` (10-12)", self.overlaps())
+
+    def test_the_same_file_with_an_unsafe_name_reads_one_whose_name_cannot_be_shown(self):
+        bad = "src/we ird.py"
+        self.add_pr([entry(bad, patch=LINES_10_12)])
+        self.other(8, [{"filename": bad, "status": "modified"}])
+        self.assertEqual("- Overlaps: PR #8 changes the same file, one whose name cannot be shown: "
+                         "fine in parallel, expect merge conflicts", self.overlaps())
+
+    def test_an_incomplete_file_list_is_not_compared(self):
+        self.add_pr([entry("src/x.py")], changed_files=2)
+        self.other(8, [entry("src/x.py")])
+        code, out, err = self.run_main("7")
+        self.assertEqual(0, code, err)
+        self.assertEqual(f"- Overlaps: {UNREADABLE}", self.line(out, "- Overlaps: "))
+        self.assertNotIn("- Compared:", out)
+        self.assertNotIn("pulls", self.endpoints())
+
+    def test_the_rating_is_worked_out_before_the_overlaps_are_read(self):
+        self.add_pr([entry("docs/a.md")])
+        order = []
+        real_rate = pr_blast_radius.rate
+
+        def spy(*args, **options):
+            order.append("rate")
+            return real_rate(*args, **options)
+
+        self.fake.before_call = lambda args: order.append("list") if any(
+            "/pulls?state=open" in arg for arg in args) else None
+        with patch.object(pr_blast_radius, "rate", spy):
+            self.run_main("7")
+        self.assertEqual(["rate", "list"], order)
+
+    def test_a_base_branch_that_is_missing_is_a_read_error(self):
+        self.add_pr([entry("docs/a.md")], base_ref=None)
+        code, out, err = self.run_main("7")
+        self.assertEqual(0, code, err)
+        self.assertEqual(f"- Overlaps: {UNREADABLE}", self.line(out, "- Overlaps: "))
+        self.assertNotIn("pulls", self.endpoints())
+
+    def test_a_base_branch_that_is_not_text_is_a_read_error(self):
+        self.add_pr([entry("docs/a.md")], base_ref=5)
+        self.assertEqual(f"- Overlaps: {UNREADABLE}", self.overlaps())
+
     def test_no_overlap_and_nothing_compared_read_differently(self):
         self.add_pr([entry("src/x.py", patch=LINES_10_12)])
         self.other(8, [entry("src/y.py")])
@@ -1347,15 +1401,18 @@ class OtherPullRequestsTest(OverlapTestCase):
         self.assertIn("1 pull requests", self.compared(text))
         self.fake.pull_requests[8]["files"] = []
         text = self.comment_text()
-        self.assertEqual("- Overlaps: nothing compared: no other open work names a file.",
+        self.assertEqual("- Overlaps: none",
                          self.overlaps(text))
         self.assertIn("(1 name no files;", self.compared(text))
 
-    def test_a_pull_request_that_changes_no_files_has_nothing_to_compare_and_reads_nothing(self):
+    def test_a_pull_request_that_changes_no_files_has_no_overlap_and_reads_nothing(self):
         self.add_pr([])
         self.other(8, [entry("src/y.py")])
-        self.assertEqual("- Overlaps: nothing compared: the pull request changes no files.",
-                         self.overlaps())
+        text = self.comment_text()
+        self.assertEqual("- Overlaps: none", self.overlaps(text))
+        self.assertEqual("- Compared: 0 pull requests, 0 issues and 0 features in progress "
+                         "(0 name no files; 0 pull requests not compared; skipped 0 from outside "
+                         "contributors)", self.compared(text))
         self.assertNotIn("pulls", self.endpoints())
 
     def test_at_most_twenty_lines_are_shown_then_the_rest_are_counted(self):
@@ -1424,7 +1481,7 @@ class IssuesAndFeaturesTest(OverlapTestCase):
         self.fake.add_issue(20, "`src/x.py`", title="FIX: thing", author="out",
                             author_association="NONE")
         text = self.comment_text()
-        self.assertEqual("- Overlaps: nothing compared: no other open work names a file.",
+        self.assertEqual("- Overlaps: none",
                          self.overlaps(text))
         self.assertIn("skipped 1 from outside contributors", self.compared(text))
 
@@ -1443,7 +1500,7 @@ class IssuesAndFeaturesTest(OverlapTestCase):
         self.fake.add_issue(31, phase_issue(key="phase-2"), title="Phase 2: y")
         text = self.comment_text()
         self.assertNotIn(FEATURE_DIR, text)
-        self.assertEqual("- Overlaps: nothing compared: no other open work names a file.",
+        self.assertEqual("- Overlaps: none",
                          self.overlaps(text))
         self.assertIn("0 features", self.compared(text))
 
@@ -1511,7 +1568,7 @@ class OverlapFailureTest(OverlapTestCase):
     def test_exactly_three_hundred_still_checks_the_overlaps(self):
         self.add_pr([entry("docs/a.md")])
         self.fake.rate_limit["core"] = 300
-        self.assertIn("- Overlaps: nothing compared", self.comment_text())
+        self.assertIn("- Overlaps: none\n- Compared:", self.comment_text())
 
     def test_the_quota_is_read_again_before_the_overlaps(self):
         self.add_pr([entry("docs/a.md")])
@@ -1558,10 +1615,33 @@ class OverlapFailureTest(OverlapTestCase):
         self.assert_unchecked(BUDGET_LOW)
         self.assertFalse([call for call in self.fake.calls if "graphql" in call])
 
+    def test_the_core_quota_is_checked_again_before_the_feature_reads(self):
+        (self.root / FEATURE_DIR).mkdir(parents=True)
+        (self.root / FEATURE_DIR / "tasks.md").write_text("- [ ] T001 `docs/a.md`\n",
+                                                          encoding="utf-8")
+        for command in (["add", "-A"], ["-c", "user.name=t", "-c", "user.email=t@e.com",
+                                        "-c", "commit.gpgsign=false", "commit", "-q", "-m", "m"],
+                        ["update-ref", "refs/remotes/origin/main", "HEAD"]):
+            subprocess.run(["git", "-C", str(self.root), *command], check=True,
+                           capture_output=True, env=GIT_ENV)
+        self.add_pr([entry("docs/a.md")])
+        self.fake.add_issue(30, phase_issue(), title="Phase 1: x")
+        reads = []
+
+        def drain(args):
+            if "rate_limit" in args:
+                reads.append(args)
+                if len(reads) == 3:  # start, before the overlaps, before the features
+                    self.fake.rate_limit["core"] = 250
+
+        self.fake.before_call = drain
+        self.assert_unchecked(BUDGET_LOW)
+        self.assertFalse([call for call in self.fake.calls if "graphql" in call])
+
     def test_a_low_graphql_quota_does_not_matter_without_features(self):
         self.add_pr([entry("docs/a.md")])
         self.fake.rate_limit["graphql"] = 0
-        self.assertIn("- Overlaps: nothing compared", self.comment_text())
+        self.assertIn("- Overlaps: none\n- Compared:", self.comment_text())
 
     def test_more_than_ten_issue_pages_say_there_are_too_many_open_issues(self):
         self.add_pr([entry("docs/a.md")])
@@ -1573,7 +1653,7 @@ class OverlapFailureTest(OverlapTestCase):
         self.add_pr([entry("docs/a.md")])
         for number in range(100, 1099):  # with the pull request, exactly 1,000 entries
             self.fake.add_issue(number, "a question", title="Question")
-        self.assertIn("- Overlaps: nothing compared", self.comment_text())
+        self.assertIn("- Overlaps: none\n- Compared:", self.comment_text())
 
     def test_no_text_from_githubs_answers_reaches_the_comment(self):
         evil = "<!-- x --> @team #99 [a](b) `c`"
