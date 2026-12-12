@@ -47,6 +47,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
         run: |
+          env | sort
           # Features are read from the default branch commit this job checked out.
           git update-ref refs/remotes/origin/main "$GITHUB_SHA"
           # `-I` leaves the working directory out of the import path; unchecked hash-based
