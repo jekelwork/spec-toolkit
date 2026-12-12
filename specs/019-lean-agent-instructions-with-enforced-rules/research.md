@@ -183,11 +183,14 @@ questions. These are the design decisions behind the plan, revised after the cri
 
 - **Decision**: `work_status.py` is read-only and prints: branch and its issue, the open pull
   request for the branch, the "Open decisions" items, `git status --short`, and the unchecked
-  `T###` lines of the feature's `tasks.md` (Phase branches); `--json` gives the same data. Comment
-  text comes only from `OWNER`, `MEMBER` or `COLLABORATOR` authors and is printed as quoted data.
-  `open_decisions.py set ISSUE --file ITEMS` creates or edits the one comment marked
-  `<!-- open-decisions -->` by such an author, and deletes it when the file is empty; when two
-  exist, it refuses and names both.
+  `T###` lines of the feature's `tasks.md` (Phase branches); `--json` gives the same data. The
+  Open decisions comment is the one whose body starts with `<!-- open-decisions -->` and that was
+  written by the user `gh` is logged in as; other comments are ignored, and its text is printed as
+  quoted data. `open_decisions.py set ISSUE --file ITEMS` (at most 64 KB) creates or edits that
+  comment, and deletes it when the file is empty; when two exist, it refuses and names both. Both
+  commands refuse (exit 1) when `origin` and `gh` name different repositories.
+  The toolkit user owns the comment, so one rule decides it without a permission lookup, and
+  nobody else's comment can stand in for it or block the command.
 - **Rationale**: the comment format stays free text, and the helper only owns the marker and the
   one-comment rule. Keeping security findings out stays a judgment rule; a word filter would block
   harmless items and give false comfort.
