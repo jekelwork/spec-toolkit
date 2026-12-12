@@ -746,7 +746,12 @@ progress; see [docs/roadmap-format.md](docs/roadmap-format.md) for the format.
   and `security-auditor` decide how the rule applies. Open questions for clarify: the exact level
   rules (a size threshold, which routes count as normal); how low, normal and high map to 003's
   routes and profiles; whether the level is also set as a label or a check status; whether the
-  comment lists overlaps with open pull requests as well as issues and features.
+  comment lists overlaps with open pull requests as well as issues and features. The pull request
+  template (#246, merged in #252) has the author state a merge danger door, one-way or two-way, in
+  every PR body; the PR conventions job checks only that the line is there. Open question for
+  clarify: should the report flag a body that says two-way when CI rates the change high? Neither
+  017 nor 018 trusts the declared door, or the bootstrap pull request's branch-name exemption from
+  that check, as a gate.
 
 ### 018 — Auto-merge for low blast radius pull requests [status: deferred]
 
