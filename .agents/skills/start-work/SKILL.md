@@ -76,8 +76,8 @@ that enforce part of it are named in `docs/rule-map.md`.
 - **Implement only after the spec-and-plan pull request merged and the user approved.** After
   `speckit-analyze`, report its findings and resolve the CRITICAL ones. Verify the merge with `git`
   and `gh` before starting. Do not require a GitHub Phase sync first: the Phase issues sync after the
-  implementation pull request merges. `T###` tasks never become issues; never run
-  `speckit-taskstoissues` or the Spec Kit `github` extension's `speckit-github-taskstoissues`.
+  implementation pull request merges. `T###` tasks never become issues (`agent_setup.py check`
+  fails when a `taskstoissues` skill or extension is installed).
 - **Direct `tasks.md` maintenance is allowed in reviewed implementation pull requests.** Rerun
   `speckit-analyze` after structural edits (Phases, tasks, dependencies), not after checkbox-only or
   wording changes. Mark only the finished task done, and prefer completing a whole phase at once;
