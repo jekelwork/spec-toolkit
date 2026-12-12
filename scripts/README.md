@@ -492,6 +492,30 @@ that could not run is reported and ignored), assigns you, and installs the tooli
 GitHub failed (or the issue could not be read); the message lists what was already done and the
 commands still to run.
 
+## pr_blast_radius.py
+
+Rates a pull request low, normal or high from its changed files and line ranges and keeps one
+report comment on it. The level comes only from the default branch's code and `project-context.toml`
+(`[blast_radius]` routes and `irreversible_failures`); the pull request's own files are read as data
+through the GitHub API and never run. The report is advice: it never blocks a merge and must never
+be a required check. The [PR blast radius workflow](../.github/workflows/pr-blast-radius.yml) runs it.
+
+```bash
+python3 scripts/pr_blast_radius.py <pr-number> [--apply | --not-rated]
+python3 -m unittest scripts/test_pr_blast_radius.py scripts/test_pr_blast_radius_workflow.py
+```
+
+- No option: prints the comment and writes nothing. It needs `gh` logged in.
+- `--apply`: creates or updates the report comment. Only in GitHub Actions; elsewhere it says that
+  only CI writes the report.
+- `--not-rated`: marks an existing report "not rated". Only in GitHub Actions. The workflow runs it
+  when the rating step fails, is cancelled or times out.
+- `<pr-number>` must be a positive whole number.
+
+Exit codes: `0` the comment was printed or written, or skipped because the pull request changed
+while it was rated; `1` bad pull request number, or `--apply` or `--not-rated` outside GitHub
+Actions; `2` the pull request or its files could not be read, or the comment could not be written.
+
 ## pr_ready.py
 
 Checks the mechanical parts of "ready for a pull request" on the current branch. It changes no

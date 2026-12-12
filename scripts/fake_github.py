@@ -101,6 +101,8 @@ class FakeGitHub:
         # Forces the items per page of every listing when set (tests lower it to span pages).
         # Left None, the size follows the request's `per_page` like GitHub: 30 by default, max 100.
         self.page_size = None
+        # Remaining requests per `gh api rate_limit` resource (`core`, `graphql`).
+        self.rate_limit = {"core": 5000, "graphql": 5000}
         self.project_owner = project_owner
         self.project_number = project_number
         self.project_owner_kind = project_owner_kind
@@ -150,14 +152,20 @@ class FakeGitHub:
              "user": {"login": login}, "created_at": created_at})
 
     def add_pull_request(self, number, title, body="", head_ref="topic", head_repo=None,
-                         author_association="OWNER", author="tester"):
+                         author_association="OWNER", author="tester", head_sha=None, files=(),
+                         changed_files=None):
+        """A pull request. `files` are the entries `pulls/<n>/files` lists (`filename`, `status`,
+        `patch`, ...); `changed_files` is what `pulls/<n>` says (default: how many `files`)."""
         self.pull_requests[number] = {
             "number": number,
             "title": title,
             "body": body,
-            "head": {"ref": head_ref, "repo": {"full_name": head_repo or f"{OWNER}/{REPO}"}},
+            "head": {"ref": head_ref, "repo": {"full_name": head_repo or f"{OWNER}/{REPO}"},
+                     "sha": head_sha or f"{number:040x}"},
             "author_association": author_association,
             "user": {"login": author},
+            "files": list(files),
+            "changed_files": changed_files,
         }
 
     @staticmethod
@@ -232,6 +240,12 @@ class FakeGitHub:
             return max(1, min(int(match.group(1)), 100))
         return 30
 
+    def _requested_page(self, args):
+        """The `page=N` of the endpoint, or None."""
+        path = next((arg for arg in args[1:] if arg.startswith("repos/")), "")
+        match = re.search(r"[?&]page=(\d+)", path)
+        return int(match.group(1)) if match else None
+
     def _emit(self, args, data, listing=False):
         """Print `data` like `gh api` does, running a `--jq` filter through the real jq.
 
@@ -250,12 +264,17 @@ class FakeGitHub:
             raise AssertionError(
                 f"gh: the `--slurp` option is not supported with `--jq` or `--template`: {args}")
         size = self._request_page_size(args) if listing else None
-        if listing and not paginate:
+        # A request for one page (`page=N` in the endpoint) is not a truncated listing: it asks
+        # for that page.
+        page = self._requested_page(args) if listing and not paginate else None
+        if listing and not paginate and page is None:
             raise AssertionError(
                 f"Listing read without `--paginate` (GitHub returns one page of at most "
                 f"{size} items): {args}")
         if listing:
             pages = [data[start:start + size] for start in range(0, len(data), size)] or [[]]
+            if page is not None:
+                pages = [pages[page - 1] if page <= len(pages) else []]
         else:
             pages = [data]
         documents = [pages] if "--slurp" in args else pages
@@ -369,10 +388,15 @@ class FakeGitHub:
 
     def _api(self, args):
         method = self._option(args, "-X") or "GET"
-        path = next(arg for arg in args[1:] if arg.startswith(("repos/", "user", "graphql")))
+        path = next(arg for arg in args[1:]
+                    if arg.startswith(("repos/", "user", "graphql", "rate_limit")))
         fields = self._fields(args)
         if path == "user":
             return self._emit(args, {"login": self.login})
+        if path == "rate_limit":
+            resources = {name: {"limit": 5000, "remaining": remaining, "used": 5000 - remaining}
+                         for name, remaining in self.rate_limit.items()}
+            return self._emit(args, {"resources": resources})
         if path == "graphql":
             query = fields.get("query", "")
             if "lastEditedAt" in query:
@@ -483,6 +507,23 @@ class FakeGitHub:
                      for pr in self.pull_requests.values()
                      if wanted is None or pr["head"]["ref"] == wanted]
             return self._emit(args, pulls, listing=True)
+        pull = re.match(rf"{API}/pulls/(\d+)(/files)?(\?.*)?$", path)
+        if pull and method == "GET":
+            pr = self.pull_requests.get(int(pull.group(1)))
+            if pr is None:
+                return self._result(1, stderr="gh: Not Found (HTTP 404)", args=args,
+                                    check=self._check)
+            if pull.group(2):
+                return self._emit(args, pr["files"], listing=True)
+            changed = pr["changed_files"] if pr["changed_files"] is not None else len(pr["files"])
+            # `comments` counts the issue comments; a test can override it with a `comments` key.
+            counted = len([c for c in self.comments.get(pr["number"], []) if c is not None])
+            return self._emit(args, {"number": pr["number"], "title": pr["title"],
+                                     "comments": pr.get("comments", counted),
+                                     "body": pr["body"], "state": "open", "head": pr["head"],
+                                     "base": {"ref": "main"}, "user": pr["user"],
+                                     "author_association": pr["author_association"],
+                                     "changed_files": changed})
         contents = re.match(rf"{API}/contents/(.+)\?ref=(.+)$", path)
         if contents:
             key = (unquote(contents.group(2)), unquote(contents.group(1)))

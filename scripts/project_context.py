@@ -50,6 +50,7 @@ SCHEMA = {
 IGNORED_KEYS = {"project": {"description"}}
 NAME_PATTERN = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
 BLAST_RADIUS_KEYS = ("routes", "irreversible_failures")
+ROUTE_KEYS = ("profile", "paths")
 FAILURE_KEYS = ("name", "outcome", "paths")
 MAX_IRREVERSIBLE_FAILURES = 5
 MISSING_REVIEW_MESSAGE = (
@@ -208,14 +209,15 @@ def validate_blast_radius(section):
     routes = section.get("routes", {})
     if not isinstance(routes, dict):
         raise ValueError("blast_radius.routes must be a table")
-    for route, profile in routes.items():
+    for route, value in routes.items():
         if not NAME_PATTERN.fullmatch(route):
             raise ValueError(
                 f"blast_radius.routes: route name {display_text.quoted(route)} must be lowercase "
                 "words joined by hyphens"
             )
-        if (not isinstance(profile, str) or not profile.strip()
-                or any(display_text.is_input_forbidden(char) for char in profile)):
+        if isinstance(value, dict):
+            validate_route_table(route, value)
+        elif not is_profile_name(value):
             raise ValueError(f"blast_radius.routes.{route} must be a non-empty profile name")
     failures = section.get("irreversible_failures", [])
     if not isinstance(failures, list):
@@ -249,24 +251,47 @@ def validate_blast_radius(section):
         if re.search(r"[<>@]", outcome):
             raise ValueError(f'{where}.outcome: "{outcome}" must not contain <, > or @')
         paths = failure["paths"]
-        if (not isinstance(paths, list) or not paths
-                or not all(isinstance(path, str) and path.strip() for path in paths)):
+        if not isinstance(paths, list) or not paths:
             raise ValueError(f"{where}.paths must be a non-empty list of path patterns")
-        if not all(is_relative_pattern(path) for path in paths):
+        validate_path_patterns(where, paths, "a non-empty list of path patterns")
+
+
+def is_profile_name(value):
+    return (isinstance(value, str) and bool(value.strip())
+            and not any(display_text.is_input_forbidden(char) for char in value))
+
+
+def validate_route_table(route, table):
+    """Check a route written as `{ profile = "...", paths = [...] }`."""
+    where = f"blast_radius.routes.{route}"
+    for key in table:
+        if key not in ROUTE_KEYS:
+            raise ValueError(f"{where}.{display_text.cut(key)} is not a known field")
+    if not is_profile_name(table.get("profile")):
+        raise ValueError(f"{where}.profile must be a non-empty profile name")
+    if "paths" in table:
+        validate_path_patterns(where, table["paths"], "a list of path patterns")
+
+
+def validate_path_patterns(where, paths, expected):
+    """Check the `paths` of a failure or a route: each a plain relative glob."""
+    if not isinstance(paths, list) or not all(isinstance(path, str) and path.strip() for path in paths):
+        raise ValueError(f"{where}.paths must be {expected}")
+    if not all(is_relative_pattern(path) for path in paths):
+        raise ValueError(
+            f'{where}.paths must be relative patterns without ".." or control characters'
+        )
+    for path in paths:
+        if (path != path.strip() or "\\" in path or path.endswith("/")
+                or any(part in ("", ".") for part in path.split("/"))):
             raise ValueError(
-                f'{where}.paths must be relative patterns without ".." or control characters'
+                f'{where}.paths: "{path}" must not have an empty or "." segment, a trailing '
+                '"/", a backslash, or leading or trailing whitespace'
             )
-        for path in paths:
-            if (path != path.strip() or "\\" in path or path.endswith("/")
-                    or any(part in ("", ".") for part in path.split("/"))):
-                raise ValueError(
-                    f'{where}.paths: "{path}" must not have an empty or "." segment, a trailing '
-                    '"/", a backslash, or leading or trailing whitespace'
-                )
-            try:
-                path_globs.compile_pattern(path)
-            except path_globs.GlobError as error:
-                raise ValueError(f"{where}.paths: invalid pattern {display_text.quoted(path)}: {error}") from None
+        try:
+            path_globs.compile_pattern(path)
+        except path_globs.GlobError as error:
+            raise ValueError(f"{where}.paths: invalid pattern {display_text.quoted(path)}: {error}") from None
 
 
 def is_relative_pattern(path):
@@ -302,12 +327,26 @@ def profile_names(root=ROOT):
         raise AgentsFileError(f"cannot read {AGENTS_FILE}: {error.strerror or error}") from None
 
 
+def route_profile(value):
+    """The profile of a route written as a profile name or as a table."""
+    return value["profile"] if isinstance(value, dict) else value
+
+
+def pattern_lists(section):
+    """(where, patterns) for each `paths` list of the failures and the table routes."""
+    for route, value in section.get("routes", {}).items():
+        if isinstance(value, dict) and value.get("paths"):
+            yield f"blast_radius.routes.{route}.paths", value["paths"]
+    for index, failure in enumerate(section.get("irreversible_failures", [])):
+        yield f"blast_radius.irreversible_failures[{index}].paths", failure["paths"]
+
+
 def unmatched_path_warnings(context, root=ROOT):
-    """`Warning:` lines for the `irreversible_failures` path patterns that match no tracked file.
-    Nothing when there is no such list, or when the tracked files cannot be listed (not a Git
-    checkout, `git` missing): the warning is advice and never fails validation."""
-    failures = context.get("blast_radius", {}).get("irreversible_failures", [])
-    if not failures:
+    """`Warning:` lines for the route and `irreversible_failures` path patterns that match no
+    tracked file. Nothing when there is no such pattern, or when the tracked files cannot be
+    listed (not a Git checkout, `git` missing): the warning is advice and never fails validation."""
+    lists = list(pattern_lists(context.get("blast_radius", {})))
+    if not lists:
         return []
     try:
         # -z keeps every path as it is, not quoted. A path that is not UTF-8 is kept as escaped
@@ -322,10 +361,9 @@ def unmatched_path_warnings(context, root=ROOT):
         return []
     tracked = [path for path in listing.stdout.split("\0") if path]
     return [
-        f'Warning: blast_radius.irreversible_failures[{index}].paths: "{pattern}" '
-        "matches no tracked file."
-        for index, failure in enumerate(failures)
-        for pattern in failure["paths"]
+        f'Warning: {where}: "{pattern}" matches no tracked file.'
+        for where, patterns in lists
+        for pattern in patterns
         if not any(path_globs.matches(pattern, path) for path in tracked)
     ]
 
@@ -337,7 +375,8 @@ def check_route_profiles(context, root=ROOT):
     if not routes:
         return
     defined = profile_names(root)
-    for route, profile in routes.items():
+    for route, value in routes.items():
+        profile = route_profile(value)
         if profile not in defined:
             raise ValueError(
                 f'blast_radius.routes.{route}: profile "{profile}" is not defined in '

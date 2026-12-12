@@ -1086,6 +1086,18 @@ class LoadConfigTest(unittest.TestCase):
         cfg = blast_radius.blast_config({})
         self.assertEqual((cfg.routes, cfg.failures), ({}, []))
 
+    def test_table_routes_give_their_profile_and_their_paths(self):
+        context = ('[blast_radius.routes]\ndocs = "default"\n'
+                   'code = { profile = "implementation", paths = ["scripts/**", "*.py"] }\n'
+                   'lib = { profile = "implementation" }\n')
+        cfg = blast_radius.blast_config(tomllib.loads(context))
+        self.assertEqual(cfg.routes, {"docs": "default", "code": "implementation",
+                                      "lib": "implementation"})
+        self.assertEqual(cfg.route_paths, {"docs": [], "code": ["scripts/**", "*.py"], "lib": []})
+
+    def test_a_context_without_routes_has_no_route_paths(self):
+        self.assertEqual(blast_radius.blast_config({}).route_paths, {})
+
 
 ROUTE_TABLE = """
 [blast_radius.routes]
@@ -1203,6 +1215,44 @@ class LoadBlastConfigTest(unittest.TestCase):
                           wraps=blast_radius.project_context.load_context) as load:
             blast_radius.load_blast_config(root)
         self.assertEqual(load.call_count, 1)
+
+
+class TableRouteCommandsTest(unittest.TestCase):
+    """`issue-block`, `plan-section` and `recheck` read only the profile of a table route."""
+
+    TABLE_ROUTES = ROUTE_TABLE.replace(
+        'docs = "default"', 'docs = { profile = "default", paths = ["docs/**", "*.md"] }')
+
+    def output(self, routes_context, command, *args):
+        root, directory = make_repo({
+            "scripts/a.py": "", "docs/d.md": "",
+            "project-context.toml": CONTEXT + routes_context,
+            "agent-definitions/agents.toml": AGENTS,
+            f"{FEATURE}/tasks.md": "- [ ] T001 Edit `scripts/a.py`\n",
+            f"{FEATURE}/plan.md": "Plan\n\n" + COMPLEXITY,
+        })
+        self.addCleanup(directory.cleanup)
+        set_origin_main(root)
+        fake = FakeGitHub()
+        fake.add_issue(1, "`scripts/a.py:10`", title="FIX: thing")
+        fake.add_issue(5, "Plan")
+        out, err = io.StringIO(), io.StringIO()
+        with patch.object(blast_radius, "gh", fake), contextlib.redirect_stdout(out), \
+                contextlib.redirect_stderr(err):
+            code = blast_radius.main([command, *args], root=root)
+        return code, out.getvalue(), err.getvalue()
+
+    def test_each_command_gives_the_same_output_as_with_string_routes(self):
+        for command, args in (
+            ("issue-block", ("5", "--route", "docs", "--files", "scripts/a.py:10-20")),
+            ("plan-section", (FEATURE, "--route", "docs", "--files", "scripts/a.py:10-20")),
+            ("recheck", ("--feature", FEATURE)),
+        ):
+            with self.subTest(command):
+                with_strings = self.output(ROUTE_TABLE, command, *args)
+                with_tables = self.output(self.TABLE_ROUTES, command, *args)
+                self.assertEqual(with_strings[0], 0, with_strings[2])
+                self.assertEqual(with_tables, with_strings)
 
 
 class CountsTextTest(unittest.TestCase):
