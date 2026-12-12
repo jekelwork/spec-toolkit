@@ -36,8 +36,9 @@ Each decision lists what was chosen, why, and what else was considered. The spec
     number passed through `env`, never `${{ }}` inside `run:`;
   - has a second step, `if: failure() || cancelled()`, that runs the same script with
     `--not-rated` (R7);
-  - has `permissions: {contents: read, issues: read, pull-requests: write}`, no secrets,
-    `timeout-minutes: 5`, and a concurrency group per pull request with `cancel-in-progress`. The
+  - has `timeout-minutes: 4` on the main step, `1` on the `--not-rated` step and `6` on the job,
+    so a slow main step fails while the cleanup step still has time;
+  - has `permissions: {contents: read, issues: read, pull-requests: write}`, no secrets, and a concurrency group per pull request with `cancel-in-progress`. The
     concurrency setting carries a comment saying the head check (R3) relies on it: the files API
     cannot be pinned to a commit, so a force-push from A to B and back to A during a run is safe
     only because the newest run is the one that finishes.
@@ -53,9 +54,12 @@ Each decision lists what was chosen, why, and what else was considered. The spec
 ## R3. Reading the diff, in a fixed order
 
 - **Decision**: The run reads, in this order (FR-004):
-  0. `GET /rate_limit` (does not count against the quota): below 300 remaining requests the
-     overlaps are skipped; below 100 the pull request is rated high without reading its file
-     pages (FR-018).
+  0. `GET /rate_limit` (does not count against the quota), read again before the file pages
+     after the first and before the overlaps, because runs for different pull requests are not
+     serialised: below 300 remaining `core` requests the overlaps are skipped; below 100 the pull
+     request is rated high without reading more file pages (FR-018). The `graphql` resource gets
+     the same 300 reserve before the feature queries. The first live run records that
+     `GITHUB_TOKEN` sees the repository's shared quota there.
   1. `GET /pulls/{n}`: head commit H1, `changed_files`, head repository, branch name, body.
   2. When `changed_files >= 3000`, it reads no file pages: the list counts as incomplete (high).
      Otherwise `GET /pulls/{n}/files` (every page, 100 per page) gives `filename`,
@@ -134,14 +138,16 @@ Each decision lists what was chosen, why, and what else was considered. The spec
 
 ## R7. One comment, advice for people
 
-- **Decision**: The script lists every page of the pull request's issue comments and keeps those
-  whose author is `github-actions[bot]`, whose body starts with `## Blast radius:` and whose last
-  line fullmatches the marker (contracts/comment-format.md). It updates the oldest (`PATCH`) and
-  deletes any others, or creates one (`POST`) when there is none. Comments by any other author are
-  never read or changed. Comment pages are read up to 10; past that, the comment is created anew
-  rather than searched further. When a run fails after it found the comment, it replaces the body
-  with the "not rated" form (FR-017), best effort, and still exits 2; when the job is cancelled or
-  times out, the workflow's second step does the same with `--not-rated`. Tests: a bot comment
+- **Decision**: The script reads the pull request's issue comments from the last page backwards
+  (the `Link: rel="last"` header), at most 10 pages, so comments added after the report cannot push
+  it out of reach. It keeps those whose author is `github-actions[bot]`, whose body starts with
+  `## Blast radius:` and whose last line fullmatches the marker (contracts/comment-format.md). It
+  updates the newest (`PATCH`) and deletes the others it read, or creates one (`POST`) when there
+  is none. Comments by any other author are
+  never read or changed. When a run fails after it found the comment, it replaces the body with
+  the "not rated" form (FR-017), best effort, and still exits 2; when the job is cancelled or
+  times out, the workflow's second step does the same with `--not-rated`, which skips when the
+  report already rates the current head (a newer run finished first). Tests: a bot comment
   from another workflow that only quotes a marker line in its middle is neither updated nor
   deleted. `sync-roadmap-preview.yml`'s find-
   and-update step is the model; `ensure_issue_comment` is not used, since it never updates.
@@ -156,8 +162,8 @@ Each decision lists what was chosen, why, and what else was considered. The spec
 
 - **Decision**:
   - Other pull requests: `GET /pulls?state=open&base=<default>&sort=updated&direction=desc&per_page=31`
-    (one page), minus this one, keeping at most 30. When more remain, the Compared line says that
-    older open pull requests were not compared. For each, one page of its files (`per_page=100`);
+    (one page), minus this one, keeping at most 30. When the page is full (31 entries), the
+    Compared line says that older open pull requests may not have been compared. For each, one page of its files (`per_page=100`);
     a full page means 100 or more files, so it is skipped and counted as not compared. Each read
     pull request becomes a work item `PR #n` with its old-side ranges.
   - Typed issues and features come from `blast_radius.read_items`, with the issue list capped at
@@ -213,7 +219,7 @@ Each decision lists what was chosen, why, and what else was considered. The spec
   `if:` only), `github.sha` (as the checkout `ref` only) and `github.token` (in `env:` only); one
   SHA-pinned `actions/checkout` with `persist-credentials: false`; exactly two `run:` steps, the
   second with `if: failure() || cancelled()`; no `head.sha`, `head.ref`, `refs/pull/` or
-  `merge_commit_sha`; no cache or artifact action; `timeout-minutes`; concurrency with
+  `merge_commit_sha`; no cache or artifact action; the three `timeout-minutes` values; concurrency with
   `cancel-in-progress`; the script it runs is in `LEVEL_FILES`. Guard tests are shown
   failing with their rule removed (principle IV). Live verification: this repository's own pull
   requests after the merge, and one fork pull request on a pilot repository (quickstart).
@@ -227,5 +233,6 @@ Each decision lists what was chosen, why, and what else was considered. The spec
   repository. `project-context.example.toml` shows a route with `paths`. Adopter docs go in
   `docs/ci-and-conventions.md` (what the comment says, the rules, the settings, forks, never a
   required check, keep "Allow GitHub Actions to create and approve pull requests" off) and
-  `scripts/README.md` (the command).
+  `scripts/README.md` (the command). The docs also say that a drained API quota or a flood of
+  issues turns the overlaps off and can make every pull request high: both fail closed.
 - **Rationale**: Principle VI; adopters configure everything in `project-context.toml`.

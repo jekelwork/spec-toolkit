@@ -12,7 +12,8 @@ python3 scripts/pr_blast_radius.py <pr-number> [--apply | --not-rated]
   only CI writes the report. It creates or updates the report comment (comment-format.md), unless
   the pull request's head moved while it ran, and logs one summary line instead of the comment.
 - With `--not-rated`: only in GitHub Actions, like `--apply`; reads the pull request's head and
-  replaces the report comment, if there is one, with the "not rated" form. The workflow runs it
+  replaces the report comment, if there is one and it does not already rate that head, with the
+  "not rated" form. The workflow runs it
   when the main step fails, is cancelled or times out.
 - Repository: `GITHUB_REPOSITORY` when set, else the `gh` default repository.
 - `<pr-number>` must be a positive integer; it is the only value from outside put into API paths.

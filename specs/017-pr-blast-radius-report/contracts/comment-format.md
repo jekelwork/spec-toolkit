@@ -15,7 +15,7 @@ pull request itself.
 - Irreversible failures: <none in reach | none configured | one line per failure: name — outcome>
 - Review profile: <profile>
 - Overlaps: <none | Overlaps not checked: <GitHub could not be read. / the API budget is low. / too many open issues.> | up to 20 overlap lines joined by "; ", then "and <n> more">
-- Compared: <p> pull requests, <i> issues and <f> features in progress (<k> name no files; <x> pull requests not compared[, and older open pull requests]; skipped <s> from outside contributors)
+- Compared: <p> pull requests, <i> issues and <f> features in progress (<k> name no files; <x> pull requests not compared[; older open pull requests may not be compared]; skipped <s> from outside contributors)
 
 <door note, only when the body says two-way and the level is high>
 
@@ -73,8 +73,9 @@ Other pull requests appear as `PR #<n>`.
 ## Which comment is the report
 
 A comment is the report only when all hold: its author is `github-actions[bot]`, its body starts
-with `## Blast radius:`, and its last line fullmatches the marker regex. The oldest such comment is
-updated; any others are deleted.
+with `## Blast radius:`, and its last line fullmatches the marker regex. The newest such comment is
+updated; any others are deleted. Comments are read from the last page backwards, at most 10
+pages.
 
 ## Marker
 

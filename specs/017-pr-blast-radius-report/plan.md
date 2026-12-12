@@ -39,7 +39,7 @@ fake `gh` for GitHub calls; run by the Repository tools job
 items finishes in under a minute
 
 **Constraints**: no pull request code runs; no secrets; least-privilege `GITHUB_TOKEN`
-(`contents: read`, `issues: read`, `pull-requests: write`); a 5-minute job limit; at most about 100 API
+(`contents: read`, `issues: read`, `pull-requests: write`); a 6-minute job limit; at most about 100 API
 requests per run, and about 3 when the hourly quota runs low; never fails a check because of the level; deterministic output for the
 same inputs
 
@@ -125,9 +125,9 @@ Irreversible failure in reach: leak-to-template — a published file names this 
 - Files: `scripts/blast_radius.py`, `scripts/project_context.py`, `scripts/test_blast_radius.py`, `scripts/test_project_context.py`, `scripts/README.md`, `./project-context.toml`, `./project-context.example.toml`, `docs/ci-and-conventions.md`
 - Route: github-write · profile: critical-review
 - Overlaps: #45 changes the same file `scripts/README.md`: fine in parallel, expect merge conflicts; #221 changes the same file `scripts/README.md`: fine in parallel, expect merge conflicts; specs/005-github-app-as-the-preferred-board-credential changes the same file `scripts/README.md`: fine in parallel, expect merge conflicts
-- Compared: 10 issues and 4 features in progress (7 name no files; skipped 0 from outside contributors)
+- Compared: 11 issues and 4 features in progress (7 name no files; skipped 0 from outside contributors)
 
-<!-- blast-radius: route=github-write profile=critical-review compared=14 -->
+<!-- blast-radius: route=github-write profile=critical-review compared=15 -->
 
 ## Complexity Tracking
 

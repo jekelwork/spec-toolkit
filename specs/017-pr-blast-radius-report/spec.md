@@ -59,10 +59,10 @@ can decide how carefully to review."
   Phase branch its feature, are left out only for a branch of the same repository, because a fork
   chooses its branch name freely.
 - Q: How does the report keep repeated pushes from using up the repository's hourly API quota, and
-  what happens when a run is cancelled or times out? → A: Each run first checks the remaining
-  quota (a free request): below 300 it skips the overlaps ("the API budget is low"), below 100 it
-  rates the pull request high without reading its file pages; issue and comment lists are read at
-  most 10 pages each. A cancelled or timed-out run marks the comment "not rated" through a second
+  what happens when a run is cancelled or times out? → A: Each run checks the remaining quota (a
+  free request) before each phase: below 300 it skips the overlaps ("the API budget is low"),
+  below 100 it rates the pull request high without reading more file pages; issue and comment
+  lists are read at most 10 pages each. A cancelled or timed-out run marks the comment "not rated" through a second
   workflow step (review round 3, decided under the maintainer's delegation).
 
 ## User Scenarios & Testing *(mandatory)*
@@ -275,9 +275,10 @@ without a `[blast_radius]` section, and get the expected comment on a test pull 
   reasons in the comment MUST be fixed phrases, never text from GitHub's answers.
 - **FR-017**: A run that fails, is cancelled or times out MUST mark the report comment "not rated"
   when it still can.
-- **FR-018**: A run MUST check the remaining API quota before reading: below 300 requests it skips
-  the overlaps and says the API budget is low; below 100 it rates the pull request high without
-  reading its file pages. Issue and comment lists are read at most 10 pages each.
+- **FR-018**: A run MUST check the remaining API quota before reading its file pages and again
+  before the overlaps: below 300 requests it skips the overlaps and says the API budget is low;
+  below 100 it rates the pull request high without reading more file pages. Issue and comment
+  lists are read at most 10 pages each.
 - **FR-019**: When the pull request body's `Door:` line says two-way and the level is high, the
   comment MUST say so; the declared door is never used to set the level.
 

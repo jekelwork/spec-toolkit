@@ -67,7 +67,7 @@ What the comment shows.
 
 - **Absent** → the first run creates it.
 - **Rated** (author `github-actions[bot]`, starts with `## Blast radius:`, marker as last line) →
-  each run updates the oldest in place and deletes any others.
+  each run updates the newest in place and deletes any others it read.
 - **Not rated** → a run that failed after finding it replaced it, best effort; the next good run
   rates it again.
 - A comment with the marker from any other author is never read or changed.
