@@ -432,13 +432,14 @@ their values.
 1. Open the link and create the App. The suggested name is based on your project; App names are
    unique on GitHub, so change it if it is taken. The form asks for repository Issues: read and
    organization Projects: write and nothing else, with no webhook.
-2. On the App's page, generate a private key. Your browser downloads it; do not open it or share it.
+2. On the App's page, follow the "generate a private key" link in the banner at the top and click
+   **Generate a private key**. Your browser downloads it; do not open it or share it.
 3. Install the App on your organization with "Only select repositories" and choose this repository.
    "All repositories" would widen Issues: read to every repository of the organization. The token is
    requested for the repository by name, so the repository must be in the installation.
-4. In a separate terminal window, set the two secrets with the commands from `check` (the App ID,
-   then the key with the key file's path added), or on the repository's Settings → Secrets and
-   variables → Actions page.
+4. In a separate terminal window, set the two secrets with the commands from `check`, or on the
+   repository's Settings → Secrets and variables → Actions page. The first command says "Paste
+   your secret": paste the App's Client ID. For the second, add the key file's path at the end.
 5. Run `python3 scripts/bootstrap.py check` and see that the credential is configured, then delete
    the downloaded key file and empty the trash. The workflows read the key only from the secret. A
    new key can be generated on the App's page whenever one is needed.
