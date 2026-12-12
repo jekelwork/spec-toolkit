@@ -10,7 +10,7 @@ number = 2
 required_approvals = 0
 
 [blast_radius.routes]
-docs = { profile = "default", paths = ["docs/**", ".agents/skills/**", "**/*.md"] }
+docs = { profile = "default", paths = ["docs/**", "specs/**", "README.md", "ROADMAP.md"] }
 code = { profile = "implementation", paths = ["scripts/**", "evals/**"] }
 github-write = { profile = "critical-review", paths = [".github/**"] }
 

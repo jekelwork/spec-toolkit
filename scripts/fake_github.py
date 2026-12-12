@@ -246,23 +246,6 @@ class FakeGitHub:
         match = re.search(r"[?&]page=(\d+)", path)
         return int(match.group(1)) if match else None
 
-    def _page_headers(self, args, page, last):
-        """The headers `gh api -i` prints before a page: a status line and, when the listing has
-        more than one page, a `Link` header with the next and last page."""
-        if "-i" not in args:
-            return ""
-        path = next(arg for arg in args[1:] if arg.startswith("repos/"))
-        base = "https://api.github.com/" + re.sub(r"([?&])page=\d+&?", r"\1", path).rstrip("?&")
-        joiner = "&" if "?" in base else "?"
-        links = []
-        if page < last:
-            links.append(f'<{base}{joiner}page={page + 1}>; rel="next"')
-            links.append(f'<{base}{joiner}page={last}>; rel="last"')
-        lines = ["HTTP/2.0 200 OK", "Content-Type: application/json; charset=utf-8"]
-        if links:
-            lines.append("Link: " + ", ".join(links))
-        return "\n".join(lines) + "\n\n"
-
     def _emit(self, args, data, listing=False):
         """Print `data` like `gh api` does, running a `--jq` filter through the real jq.
 
@@ -282,24 +265,21 @@ class FakeGitHub:
                 f"gh: the `--slurp` option is not supported with `--jq` or `--template`: {args}")
         size = self._request_page_size(args) if listing else None
         # A request for one page (`page=N` in the endpoint) is not a truncated listing: it asks
-        # for that page, and `-i` adds the headers, with a `Link` header when there are more pages.
+        # for that page.
         page = self._requested_page(args) if listing and not paginate else None
         if listing and not paginate and page is None:
             raise AssertionError(
                 f"Listing read without `--paginate` (GitHub returns one page of at most "
                 f"{size} items): {args}")
-        headers = ""
         if listing:
             pages = [data[start:start + size] for start in range(0, len(data), size)] or [[]]
             if page is not None:
-                headers = self._page_headers(args, page, len(pages))
                 pages = [pages[page - 1] if page <= len(pages) else []]
         else:
             pages = [data]
         documents = [pages] if "--slurp" in args else pages
         if jq is None:
-            return self._result(stdout=headers
-                                + "".join(json.dumps(doc) + "\n" for doc in documents))
+            return self._result(stdout="".join(json.dumps(doc) + "\n" for doc in documents))
         binary = shutil.which("jq")
         if binary is None:
             raise AssertionError("fake_github needs the `jq` binary to apply --jq filters")
@@ -536,7 +516,10 @@ class FakeGitHub:
             if pull.group(2):
                 return self._emit(args, pr["files"], listing=True)
             changed = pr["changed_files"] if pr["changed_files"] is not None else len(pr["files"])
+            # `comments` counts the issue comments; a test can override it with a `comments` key.
+            counted = len([c for c in self.comments.get(pr["number"], []) if c is not None])
             return self._emit(args, {"number": pr["number"], "title": pr["title"],
+                                     "comments": pr.get("comments", counted),
                                      "body": pr["body"], "state": "open", "head": pr["head"],
                                      "base": {"ref": "main"}, "user": pr["user"],
                                      "author_association": pr["author_association"],

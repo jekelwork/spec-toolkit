@@ -23,6 +23,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+from types import MappingProxyType
 from typing import NamedTuple
 from urllib.parse import quote
 
@@ -468,7 +469,9 @@ class Failure(NamedTuple):
 class BlastConfig(NamedTuple):
     routes: dict  # route name -> profile name; empty: no route table set
     failures: list  # of Failure; empty: no list set
-    route_paths: dict = {}  # route name -> path patterns; empty list for a route without paths
+    # route name -> path patterns; empty list for a route without paths. The default is read-only,
+    # so no two configurations share a mutable dict.
+    route_paths: dict = MappingProxyType({})
 
 
 class Report(NamedTuple):

@@ -57,7 +57,7 @@ in this repository get the levels in quickstart.md's table.
 - [x] T014 [US1] Add `LEVEL_FILES`, `LEVEL_GLOBS`, the stdlib-shadowing rule and `rate()` to `scripts/pr_blast_radius.py` until T004 and T005 pass
 - [x] T015 [US1] Add the comment rendering, the safe-name formatter and the door note to `scripts/pr_blast_radius.py` until T006 and T007 pass
 - [x] T016 [US1] Add `main` to `scripts/pr_blast_radius.py`: argument parsing, the quota checks, the read order with the head check, comment selection and writing, `--not-rated`, the `GITHUB_ACTIONS` guard and the one-line log, until T008 and T009 pass; extend `scripts/fake_github.py` only as the tests need
-- [x] T017 [US1] Give this repository's routes `paths` in `project-context.toml` (`docs`: documentation, skills and Markdown; `code`: scripts and evals; `github-write`: `.github/**`), and check `python3 scripts/project_context.py` passes without warnings
+- [x] T017 [US1] Give this repository's routes `paths` in `project-context.toml` (`docs`: `docs/**`, `specs/**`, `README.md` and `ROADMAP.md`, so agent instructions, skills and the constitution are not low; `code`: scripts and evals; `github-write`: `.github/**`), and check `python3 scripts/project_context.py` passes without warnings
 - [x] T018 [US1] Add the `pr_blast_radius.py` section to `scripts/README.md` (command, options, exit codes, never a required check)
 - [x] T019 [US3] Create `.github/workflows/pr-blast-radius.yml` last, as research R2 describes, until T010 passes; run `npx prettier --check` on it; the Phase pull request records the principle V reading of FR-020 (plan.md, Complexity Tracking)
 

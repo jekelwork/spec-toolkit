@@ -6,6 +6,7 @@ Every `gh` call is answered by `fake_github.FakeGitHub`; nothing reaches the net
 import ast
 import contextlib
 import io
+import json
 import os
 from pathlib import Path
 import re
@@ -351,6 +352,32 @@ class LevelSettingFilesTest(unittest.TestCase):
         rating = level_of(changed("scripts/json.py", "scripts/old.py", "renamed"))
         self.assertIn("`scripts/json.py`", rating.reason)
 
+    def test_a_package_bytecode_or_extension_that_shadows_a_module_is_high(self):
+        for path in ("scripts/json/__init__.py", "scripts/json.pyc", "scripts/json.so",
+                     "scripts/blast_radius.abi3.so", "scripts/blast_radius/x.py",
+                     "scripts/path_globs.cpython-312-darwin.so", "scripts/re/sub/deep.py",
+                     "scripts/json.pyd", "scripts/blast_radius.pyc"):
+            for status in ("added", "modified", "renamed"):
+                rating = level_of(changed(path, status=status))
+                self.assertEqual("high", rating.level, (path, status))
+                self.assertIn(f"`{path}`", rating.reason)
+
+    def test_anything_under_pycache_is_high(self):
+        for path in ("scripts/__pycache__/json.cpython-312.pyc", "scripts/__pycache__/x.txt"):
+            self.assertEqual("high", level_of(changed(path, status="added")).level, path)
+
+    def test_a_previous_path_that_shadowed_a_module_is_high(self):
+        rating = level_of(changed("docs/a.md", "scripts/json/__init__.py", "renamed"))
+        self.assertEqual("high", rating.level)
+        self.assertIn("`scripts/json/__init__.py`", rating.reason)
+
+    def test_names_that_shadow_nothing_are_not_level_setting(self):
+        for path in ("scripts/fixtures/x.txt", "scripts/fixtures/__init__.py",
+                     "scripts/not_a_module_name.so", "scripts/not_a_module_name/x.py",
+                     "scripts/data.json", "scripts/json.txt", "docs/json/__init__.py",
+                     "scripts/sub/json/x.py"):
+            self.assertEqual("low", level_of(changed(path, status="added")).level, path)
+
     def test_other_scripts_and_other_places_are_not_shadowing(self):
         self.assertEqual("low", level_of(changed("scripts/not_a_module_name.py", status="added")).level)
         self.assertEqual("low", level_of(changed("scripts/json.py", status="modified")).level)
@@ -440,10 +467,25 @@ class RenderingTest(unittest.TestCase):
         self.assertIn("- Irreversible failures: none configured\n", text)
         self.assertIn("- Review profile: implementation\n", text)
 
-    def test_a_configuration_that_could_not_be_read_says_none_configured(self):
+    def test_a_configuration_that_could_not_be_read_says_not_checked(self):
         rating = pr_blast_radius.rate([], True, None, config_error=True)
         text = pr_blast_radius.render_report(rating, HEAD, RULES)
-        self.assertIn("- Irreversible failures: none configured\n", text)
+        self.assertIn("- Irreversible failures: not checked\n", text)
+        self.assertNotIn("none configured", text)
+
+    def test_an_incomplete_file_list_or_a_low_budget_says_not_checked_even_with_a_partial_reach(self):
+        for options in ({"complete": False}, {"budget_low": True}):
+            rating = rate([changed("db/schema.sql")], **options)
+            text = pr_blast_radius.render_report(rating, HEAD, RULES)
+            self.assertIn("- Irreversible failures: not checked\n- Review profile:", text, options)
+            self.assertNotIn("data-loss", text.split("Rated ")[0].split("- Irreversible")[1])
+        rating = rate([], complete=False, budget_low=True)
+        self.assertIn("- Irreversible failures: not checked\n",
+                      pr_blast_radius.render_report(rating, HEAD, RULES))
+
+    def test_a_checked_rating_still_lists_or_says_none(self):
+        rating = rate([changed("db/schema.sql"), changed("project-context.toml")])
+        self.assertIn("  - data-loss —", pr_blast_radius.render_report(rating, HEAD, RULES))
 
     def test_at_most_five_names_then_the_count_reach_the_comment(self):
         text = pr_blast_radius.render_report(
@@ -473,7 +515,7 @@ class RenderingTest(unittest.TestCase):
         self.assertRegex(text.split("\n")[-1], r" profile=none ")
 
     def test_the_door_note_follows_the_review_profile_line(self):
-        text = pr_blast_radius.render_report(rating_of("db/a"), HEAD, RULES, door_mismatch=True)
+        text = pr_blast_radius.render_report(rating_of("db/a"), HEAD, RULES, door_note=True)
         self.assertIn("- Review profile: critical-review\n\n"
                       "The pull request says two-way; this change is rated high.\n\nRated ", text)
         text = pr_blast_radius.render_report(rating_of("db/a"), HEAD, RULES)
@@ -905,16 +947,76 @@ class CommentWritingTest(RunTestCase):
         self.assertEqual(1, len(self.patches()))
         self.assertTrue(self.fake.comments[self.PR][number - 1]["body"].startswith("## Blast"))
 
-    def test_comments_are_read_from_the_last_page_backwards_at_most_ten_pages(self):
+    def test_comments_are_read_from_page_one_and_the_last_pages_backwards_at_most_ten_pages(self):
         self.add_pr([entry("docs/a.md")])
-        self.comment(self.report("1" * 40))  # on page 1: out of reach
-        for _ in range(1499):
+        self.comment("filler", login="someone")
+        self.comment(self.report("1" * 40))  # on page 1: it counts, the first report lives there
+        for _ in range(1498):
             self.comment("filler", login="someone")  # 1,500 comments: 15 pages of 100
         self.run_main("7", "--apply")
-        # Page 1 is read once to learn how many pages there are; then the last ten are read.
-        self.assertEqual(list(range(6, 16)), sorted(set(self.comment_pages()) - {1}))
-        self.assertEqual(1, len([c for c in self.fake.calls if "POST" in c]))  # not found: new one
-        self.assertEqual("## Blast radius: normal", self.fake.comments[self.PR][0]["body"].split("\n")[0])
+        # Page 1, then the last nine pages: ten in all, newest last pages first.
+        self.assertEqual([1, 15, 14, 13, 12, 11, 10, 9, 8, 7], self.comment_pages())
+        self.assertEqual([], [c for c in self.fake.calls if "POST" in c])
+        self.assertEqual("## Blast radius: low", self.fake.comments[self.PR][1]["body"].split("\n")[0])
+
+    def test_up_to_ten_pages_are_all_read(self):
+        self.add_pr([entry("docs/a.md")])
+        for _ in range(1000):
+            self.comment("filler", login="someone")  # 10 pages
+        self.run_main("7", "--apply")
+        self.assertEqual([1, 10, 9, 8, 7, 6, 5, 4, 3, 2], self.comment_pages())
+
+    def test_one_page_is_read_once_and_no_comments_still_read_page_one(self):
+        self.add_pr([entry("docs/a.md")])
+        self.run_main("7", "--apply")
+        self.assertEqual([1], self.comment_pages())
+
+    def test_the_comment_pages_come_from_the_comment_count_not_a_link_header(self):
+        self.add_pr([entry("docs/a.md")])
+        for _ in range(250):
+            self.comment("filler", login="someone")
+        self.run_main("7", "--apply")
+        self.assertEqual([1, 3, 2], self.comment_pages())
+        for call in self.fake.calls:
+            if any("issues/7/comments?" in arg for arg in call):
+                self.assertNotIn("-i", call)
+
+    def test_the_comment_count_is_taken_from_the_second_pull_request_read(self):
+        self.add_pr([entry("docs/a.md")])
+        reads = []
+
+        def grow(args):
+            if "repos/o/r/pulls/7" in args:
+                reads.append(args)
+                if len(reads) == 2:  # comments arrive while the files are read
+                    for _ in range(250):
+                        self.comment("filler", login="someone")
+
+        self.fake.before_call = grow
+        self.run_main("7", "--apply")
+        self.assertEqual([1, 3, 2], self.comment_pages())
+
+    def test_a_comment_count_that_is_missing_or_not_a_count_exits_two_and_writes_nothing(self):
+        self.add_pr([entry("docs/a.md")])
+        real = self.fake
+
+        def without_count(*args, check=True):
+            result = real(*args, check=check)
+            if args[:1] == ("api",) and args[1].endswith("/pulls/7"):
+                answer = json.loads(result.stdout)
+                answer.pop("comments")
+                result.stdout = json.dumps(answer)
+            return result
+
+        with patch.object(blast_radius, "gh", without_count):
+            code, out, err = self.run_main("7", "--apply")
+        self.assertEqual(2, code)
+        self.assertTrue(err.startswith("Error:"), err)
+        self.assertEqual([], real.mutations())
+        for value in (None, "3", -1, 1.5, True):
+            real.pull_requests[7]["comments"] = value
+            self.assertEqual(2, self.run_main("7", "--apply")[0], repr(value))
+            self.assertEqual([], real.mutations())
 
     def test_a_report_on_a_late_page_is_found(self):
         self.add_pr([entry("docs/a.md")])
@@ -977,6 +1079,70 @@ class CommentWritingTest(RunTestCase):
         self.fake.fail_on = lambda args: any("issues/7/comments" in arg for arg in args)
         self.assertEqual(2, self.run_main("7", "--apply")[0])
         self.assertEqual([], self.fake.mutations())
+
+    def test_a_failed_delete_of_an_old_duplicate_exits_two_and_keeps_the_rated_text(self):
+        self.add_pr([entry("docs/a.md")])
+        self.comment(self.report("1" * 40))
+        newest = self.comment(self.report("2" * 40))
+        self.fake.fail_on = lambda args: "DELETE" in args
+        code, out, err = self.run_main("7", "--apply")
+        self.assertEqual(2, code)
+        self.assertTrue(err.startswith("Error:"), err)
+        body = self.fake.comments[self.PR][newest - 1]["body"]
+        self.assertTrue(body.startswith("## Blast radius: low"), body)
+        self.assertNotIn("not rated", body)
+
+    def test_a_failed_quota_read_exits_two_and_writes_nothing(self):
+        self.add_pr([entry("docs/a.md")])
+        self.fake.fail_on = lambda args: "rate_limit" in args
+        code, out, err = self.run_main("7", "--apply")
+        self.assertEqual(2, code)
+        self.assertTrue(err.startswith("Error:"), err)
+        self.assertEqual([], self.fake.mutations())
+
+    def test_a_malformed_quota_answer_exits_two_and_writes_nothing(self):
+        self.add_pr([entry("docs/a.md")])
+        self.fake.rate_limit = {}  # the answer has no `core` resource
+        code, out, err = self.run_main("7", "--apply")
+        self.assertEqual(2, code)
+        self.assertTrue(err.startswith("Error:"), err)
+        self.assertEqual([], self.fake.mutations())
+
+    def test_a_failed_second_pull_request_read_exits_two_and_writes_nothing(self):
+        self.add_pr([entry("docs/a.md")])
+        reads = []
+
+        def fail_second(args):
+            if "repos/o/r/pulls/7" in args:
+                reads.append(args)
+                return len(reads) == 2
+            return False
+
+        self.fake.fail_on = fail_second
+        code, out, err = self.run_main("7", "--apply")
+        self.assertEqual(2, code)
+        self.assertTrue(err.startswith("Error:"), err)
+        self.assertEqual([], self.fake.mutations())
+
+    def test_a_report_that_already_has_the_new_text_is_not_written_again(self):
+        head = self.add_pr([entry("docs/a.md")])
+        self.run_main("7", "--apply")
+        self.fake.calls.clear()
+        code, out, err = self.run_main("7", "--apply")
+        self.assertEqual(0, code, err)
+        self.assertEqual([], self.fake.mutations())
+        self.assertIn(f"head={head}", out)
+
+    def test_an_equal_newest_report_still_has_its_duplicates_deleted(self):
+        self.add_pr([entry("docs/a.md")])
+        text = self.run_main("7")[1].rstrip("\n")  # without --apply the comment is printed
+        old = self.comment(self.report("1" * 40))
+        self.comment(text)
+        code, out, err = self.run_main("7", "--apply")
+        self.assertEqual(0, code, err)
+        self.assertEqual([], self.patches())
+        self.assertEqual(1, len([c for c in self.fake.calls if "DELETE" in c]))
+        self.assertIsNone(self.fake.comments[self.PR][old - 1])
 
     def test_not_rated_replaces_a_report_of_another_head(self):
         head = self.add_pr([entry("docs/a.md")])

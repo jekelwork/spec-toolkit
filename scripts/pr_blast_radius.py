@@ -99,6 +99,9 @@ def old_side_ranges(patch):
 def changed_file(entry):
     """A `ChangedFile` from one entry of the files API (`filename`, `previous_filename`,
     `status`, `patch`). No patch, or more than `MAX_RANGES` ranges, makes it a whole-file change."""
+    names = (entry["filename"], entry.get("previous_filename"))
+    if not isinstance(names[0], str) or not isinstance(names[1], (str, type(None))):
+        raise TypeError("a file name is not text")
     ranges = old_side_ranges(entry["patch"]) if entry.get("patch") else ()
     if len(ranges) > MAX_RANGES:
         ranges = ()
@@ -149,6 +152,11 @@ NON_LEVEL_FILES = (
 # Statuses of a file that appears under a new path.
 NEW_PATH_STATUSES = ("added", "renamed", "copied")
 SCRIPT_MODULE = re.compile(r"scripts/([^/]+)\.py")
+IMPORTABLE_FILES = (".pyc", ".pyd", ".so")  # what Python imports besides `.py` and packages
+SCRIPT_ENTRY = re.compile(r"scripts/([^/]+)(/.*)?")
+# Names a script can import: the standard library's and this report's own scripts.
+SHADOWED_MODULES = frozenset(sys.stdlib_module_names) | {
+    match.group(1) for path in LEVEL_FILES if (match := SCRIPT_MODULE.fullmatch(path))}
 
 MAX_NAMES = 5
 
@@ -158,6 +166,7 @@ class Rating(NamedTuple):
     profile: str
     reason: str
     in_reach: list | None  # failures in reach; None when the project sets no failure list
+    checked: bool = True  # False when the failures were not fully checked
 
 
 # Only these names are shown: the author chooses file names, and the comment is markdown written
@@ -178,8 +187,27 @@ def names_text(paths):
     return shown if len(paths) <= MAX_NAMES else f"{shown} and {len(paths) - MAX_NAMES} more"
 
 
+def shadows_module(path):
+    """True when `path` under `scripts/` could be imported in place of a module a script imports.
+
+    A package directory, a bytecode file (`.pyc`), an extension module (`.so`, `.pyd`) or anything
+    under `__pycache__` counts, not only `scripts/<name>.py`; the name is what comes before the
+    first `.`.
+    """
+    entry = SCRIPT_ENTRY.fullmatch(path)
+    if not entry:
+        return False
+    first, nested = entry.group(1), entry.group(2)
+    if first == "__pycache__":
+        return True
+    if not nested and not first.endswith(IMPORTABLE_FILES):
+        return False  # a plain `scripts/<name>.py` (only a new one shadows, see below) or data
+    return first.split(".", 1)[0] in SHADOWED_MODULES
+
+
 def is_level_setting(changed, path):
-    if path in LEVEL_FILES or any(path_globs.matches(glob, path) for glob in LEVEL_GLOBS):
+    if (path in LEVEL_FILES or any(path_globs.matches(glob, path) for glob in LEVEL_GLOBS)
+            or shadows_module(path)):
         return True
     # A new `scripts/<name>.py` named like a standard module shadows it for every script.
     shadow = SCRIPT_MODULE.fullmatch(path)
@@ -190,16 +218,17 @@ def is_level_setting(changed, path):
 def route_of(config, changed):
     """(level, route, profile, path) of the best route for a file: the highest level, then the first
     route in the file, then the first path. A file in no route is normal."""
-    best = None
+    best = None  # (-level index, route index, level index, route, profile, path)
     for path in changed.paths:
         for index, (route, profile) in enumerate(config.routes.items()):
             if any(path_globs.matches(pattern, path) for pattern in config.route_paths.get(route, ())):
-                key = (-LEVELS.index(PROFILE_LEVELS.get(profile, NORMAL)), index)
-                if best is None or key < best[0]:
-                    best = (key, route, profile, path)
+                level_index = LEVELS.index(PROFILE_LEVELS.get(profile, NORMAL))
+                found = (-level_index, index, level_index, route, profile, path)
+                if best is None or found[:2] < best[:2]:
+                    best = found
     if best is None:
         return NORMAL, None, None, changed.path
-    return LEVELS[-best[0][0]], best[1], best[2], best[3]
+    return LEVELS[best[2]], best[3], best[4], best[5]
 
 
 def rate(files, complete, config, config_error=False, budget_low=False):
@@ -216,15 +245,17 @@ def rate(files, complete, config, config_error=False, budget_low=False):
     if not config_error and config.failures:
         reach = blast_radius.failures_in_reach(config, [blast_radius.Citation(p) for p in paths], ())
 
-    def high(reason):
-        return Rating(HIGH, blast_radius.ESCALATED_PROFILE, reason, reach)
+    def high(reason, checked=True):
+        return Rating(HIGH, blast_radius.ESCALATED_PROFILE, reason, reach, checked)
 
     if budget_low:
-        return high("High: the API budget is low, so the files were not read.")
+        return high("High: the API budget is low, so the files were not read.", checked=False)
     if not complete:
-        return high("High: GitHub did not list every changed file, so the whole change counts.")
+        return high("High: GitHub did not list every changed file, so the whole change counts.",
+                    checked=False)
     if config_error:
-        return high("High: the risk configuration in project-context.toml could not be read.")
+        return high("High: the risk configuration in project-context.toml could not be read.",
+                    checked=False)
     setting = [path for changed in files for path in changed.paths if is_level_setting(changed, path)]
     if setting:
         return high(f"High: it changes files that set the level: {names_text(setting)}.")
@@ -275,7 +306,10 @@ def door_mismatch(body, level):
     return False
 
 
-def failure_lines(in_reach):
+def failure_lines(rating):
+    in_reach = rating.in_reach
+    if not rating.checked:
+        return ["- Irreversible failures: not checked"]
     if in_reach is None:
         return ["- Irreversible failures: none configured"]
     if not in_reach:
@@ -284,11 +318,11 @@ def failure_lines(in_reach):
                                            for failure in in_reach]
 
 
-def render_report(rating, head, rules, door_mismatch=False):
+def render_report(rating, head, rules, door_note=False):
     """The rated comment; `head` and `rules` are 40-character commit ids."""
     lines = [f"{HEADING} {rating.level}", "", rating.reason, "",
-             *failure_lines(rating.in_reach), f"- Review profile: {rating.profile}", ""]
-    if door_mismatch:
+             *failure_lines(rating), f"- Review profile: {rating.profile}", ""]
+    if door_note:
         lines += [DOOR_NOTE, ""]
     lines += [f"Rated {head[:7]} with the rules at {rules[:7]}. The level is worked out by CI from "
               "the diff; it never blocks the merge.", "",
@@ -319,6 +353,7 @@ class PullRequest(NamedTuple):
     head: str  # the head commit id
     changed_files: int
     body: str
+    comments: int  # the number of issue comments
 
 
 def read_json(what, *args):
@@ -342,17 +377,22 @@ def read_remaining():
     return remaining
 
 
+def is_count(value):
+    return isinstance(value, int) and not isinstance(value, bool) and value >= 0
+
+
 def read_pull_request(api, number):
     answer = read_json("the pull request", "api", f"{api}/pulls/{number}")
     try:
         head, changed_files, body = answer["head"]["sha"], answer["changed_files"], answer["body"]
+        comments = answer["comments"]
     except (KeyError, TypeError):
         head = None
     if (not isinstance(head, str) or not COMMIT_ID.fullmatch(head)
-            or not isinstance(changed_files, int) or isinstance(changed_files, bool)
-            or changed_files < 0 or not isinstance(body, (str, type(None)))):
+            or not is_count(changed_files) or not isinstance(body, (str, type(None)))
+            or not is_count(comments)):
         raise blast_radius.ReadError("could not read the pull request: unexpected answer")
-    return PullRequest(head, changed_files, body or "")
+    return PullRequest(head, changed_files, body or "", comments)
 
 
 def read_files(api, number, changed_files, remaining):
@@ -388,8 +428,6 @@ def read_files(api, number, changed_files, remaining):
 
 REPORT_AUTHOR = "github-actions[bot]"
 MARKER_HEAD = re.compile(r" head=([0-9a-f]{40}) -->")
-HEADER_END = re.compile(r"\r?\n\r?\n")
-LAST_PAGE = re.compile(r'<[^>]*[?&]page=(\d+)[^>]*>\s*;\s*rel="last"')
 
 
 class ReportComment(NamedTuple):
@@ -423,30 +461,27 @@ def marker_head(body):
 
 
 def read_comment_page(api, number, page):
-    """(comments on the page, the number of the last page); `gh api -i` shows the `Link` header."""
-    text = blast_radius.gh_read(
-        "the comments", "api", "-i",
+    comments = read_json(
+        "the comments", "api",
         f"{api}/issues/{number}/comments?per_page={COMMENTS_PER_PAGE}&page={page}")
-    parts = HEADER_END.split(text, maxsplit=1)
-    if len(parts) != 2:
-        raise blast_radius.ReadError("could not read the comments: unexpected answer")
-    try:
-        comments = json.loads(parts[1])
-    except ValueError:
-        comments = None
     if not isinstance(comments, list):
         raise blast_radius.ReadError("could not read the comments: unexpected answer")
-    last = LAST_PAGE.search(parts[0])
-    return comments, int(last.group(1)) if last else page
+    return comments
 
 
-def find_reports(api, number):
-    """The report comments, newest first. The comments are read from the last page backwards, at
-    most ten pages, so comments added after the report cannot push it out of reach."""
-    first, last = read_comment_page(api, number, 1)
+def comment_pages(count):
+    """The comment pages to read, in order: page 1, then the last pages backwards, ten at most."""
+    last = max(-(-count // COMMENTS_PER_PAGE), 1)
+    return [1] + list(range(last, max(last - (MAX_COMMENT_PAGES - 1), 1), -1))
+
+
+def find_reports(api, number, comment_count):
+    """The report comments, newest first. Page 1 (where the first report usually is) and the last
+    pages backwards are read, ten pages at most, so comments added after the report cannot push it
+    out of reach. `comment_count` is the pull request's `comments`."""
     reports = []
-    for page in range(last, max(last - MAX_COMMENT_PAGES, 0), -1):
-        comments = first if page == 1 else read_comment_page(api, number, page)[0]
+    for page in comment_pages(comment_count):
+        comments = read_comment_page(api, number, page)
         reports += [report for report in map(as_report, reversed(comments)) if report]
     return reports
 
@@ -473,24 +508,13 @@ def delete_comment(api, comment_id):
             f"could not delete an old report comment: {result.stderr.strip()}")
 
 
-def publish(api, number, reports, text):
-    """Update the newest report in place (or create one) and delete the other reports read.
-
-    When the write fails after a report was found, the report is replaced with `fallback` by the
-    caller; a failed delete leaves a correct report and only fails the run.
-    """
-    if reports:
-        send_comment("PATCH", f"{api}/issues/comments/{reports[0].id}", text)
-    else:
+def publish(api, number, newest, text):
+    """Write the report: update the newest one in place (`newest`, a `ReportComment` or None) or
+    create one. Nothing is written when the newest report already has this text."""
+    if newest is None:
         send_comment("POST", f"{api}/issues/{number}/comments", text)
-    failed = None
-    for old in reports[1:]:
-        try:
-            delete_comment(api, old.id)
-        except blast_radius.WriteError as error:
-            failed = failed or error
-    if failed:
-        raise failed
+    elif newest.body != text:
+        send_comment("PATCH", f"{api}/issues/comments/{newest.id}", text)
 
 
 # -- the command --------------------------------------------------------------------------------
@@ -555,7 +579,7 @@ def load_config(root):
 def mark_not_rated(api, number, rules):
     """`--not-rated`: replace the report with the "not rated" form unless it rates this head."""
     pull = read_pull_request(api, number)
-    reports = find_reports(api, number)
+    reports = find_reports(api, number, pull.comments)
     if not reports:
         print("No report comment to mark.")
     elif marker_head(reports[0].body) == pull.head:
@@ -572,7 +596,8 @@ def report(args, api, root, rules):
     remaining = read_remaining()
     first = read_pull_request(api, args.number)
     files, budget_low = read_files(api, args.number, first.changed_files, remaining)
-    if read_pull_request(api, args.number).head != first.head:
+    second = read_pull_request(api, args.number)
+    if second.head != first.head:
         print(CHANGED_MESSAGE)
         return 0
     config, config_error = load_config(root)
@@ -581,9 +606,9 @@ def report(args, api, root, rules):
     if not args.apply:
         print(text)
         return 0
-    reports = find_reports(api, args.number)
+    reports = find_reports(api, args.number, second.comments)
     try:
-        publish(api, args.number, reports[:1], text)
+        publish(api, args.number, reports[0] if reports else None, text)
     except blast_radius.WriteError:
         if reports:  # best effort: the run failed, so the report must not claim to rate this head
             try:
