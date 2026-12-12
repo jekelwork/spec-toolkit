@@ -9,9 +9,9 @@ One entry of the pull request's files list.
 | Field | Meaning |
 | --- | --- |
 | `path` | The file's path at the head. |
-| `previous_path` | The path before a rename, else none. |
-| `status` | GitHub's file status: `added`, `modified`, `removed` or `renamed` (default `modified`); the rule for new scripts named like standard modules needs it. |
-| `ranges` | Old-side line ranges `(start, end)` that changed, belonging to `previous_path` when there is one; empty means the whole file (no `patch`, or more than 50 ranges). |
+| `previous_path` | The path before a rename, else none. A copy has none: its source is not changed. |
+| `status` | GitHub's file status: `added`, `modified`, `removed`, `renamed` or `copied` (default `modified`); the rule for new scripts named like standard modules needs it. |
+| `ranges` | Old-side line ranges `(start, end)` that changed, belonging to `previous_path` when there is one; empty means the whole file (no `patch`, more than 50 ranges, or a copy). |
 
 Rules: both `path` and `previous_path` count for every level rule (R4). A path that does not
 fullmatch `[A-Za-z0-9._/+-]+` is never printed (R10).

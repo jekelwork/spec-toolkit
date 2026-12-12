@@ -68,6 +68,15 @@ can decide how carefully to review."
   the configuration could not be read? → A: "not checked", so it never claims "none in reach" or
   "none configured" for something it did not check (Phase 1 review, decided under the
   maintainer's delegation).
+- Q: How can a reviewer find the run that wrote the report? → A: The report and the "not rated"
+  comment link to the workflow run that wrote them; a run outside GitHub Actions prints no link
+  (follow-up after the feature shipped, decided under the maintainer's delegation).
+- Q: How does the report count a copied file? → A: As a new file at its new path, changed as a
+  whole; the source is not changed, so its path and its line ranges are not counted (follow-up,
+  decided under the maintainer's delegation).
+- Q: How does the `Compared` line write a count of one? → A: In the singular ("1 pull request",
+  "1 issue", "1 feature", "1 names no files") (follow-up, decided under the maintainer's
+  delegation).
 
 ## User Scenarios & Testing *(mandatory)*
 
@@ -197,6 +206,8 @@ without a `[blast_radius]` section, and get the expected comment on a test pull 
   file, and gives high.
 - A renamed or deleted file is matched against the failures' `paths` by both its old and new path;
   its changed line ranges belong to the old path.
+- A copied file is a new file at its new path, changed as a whole; its source is not changed, so
+  the source path and the source's line ranges are not counted.
 - A file name with characters that could change how the comment reads (a backtick, `<`, `@`, a
   link) is never shown, only counted.
 - Many open pull requests: only the 30 most recently updated are compared; one with 100 or more
@@ -267,13 +278,15 @@ without a `[blast_radius]` section, and get the expected comment on a test pull 
 **Comment**
 
 - **FR-014**: The comment MUST give the level and the reason for it, the irreversible failures in
-  reach with their outcomes (or "none", or "none configured", or "not checked" when the file list
+  reach with their outcomes (or "none in reach", or "none configured", or "not checked" when the file list
   is incomplete, the API budget was too low to read the files or the configuration could not be
   read), the review
   profile, the overlaps,
   and the counts of what was compared, in the plain words of 003's report, and end with a hidden
   provenance line giving the level, the profile, the rules commit and the head commit it rated. The
-  provenance line is a hint for people and tools; nothing may treat it as proof of the level.
+  provenance line is a hint for people and tools; nothing may treat it as proof of the level. In
+  GitHub Actions the comment links to the workflow run that wrote it. A count of one is written
+  in the singular.
 - **FR-015**: There MUST be exactly one report comment per pull request, written by the workflow
   and updated in place on every run; a comment carrying the report's marker from any author other
   than `github-actions[bot]` MUST be ignored, and extra report comments by that author removed.
@@ -281,7 +294,7 @@ without a `[blast_radius]` section, and get the expected comment on a test pull 
   name is shown as "a file whose name cannot be shown" and still counts for every rule. Error
   reasons in the comment MUST be fixed phrases, never text from GitHub's answers.
 - **FR-017**: A run that fails, is cancelled or times out MUST mark the report comment "not rated"
-  when it still can.
+  when it still can, with a link to that workflow run.
 - **FR-018**: A run MUST check the remaining API quota before reading its file pages and again
   before the overlaps: below 300 requests it skips the overlaps and says the API budget is low;
   below 100 it rates the pull request high without reading more file pages. Issue and comment
@@ -325,7 +338,8 @@ without a `[blast_radius]` section, and get the expected comment on a test pull 
 ### Key Entities
 
 - **Changed file**: a path in the pull request's diff, with its previous path for a rename, and its
-  changed line ranges on the old file, or "whole file" when the API gives none.
+  changed line ranges on the old file, or "whole file" when the API gives none or the file is a
+  copy.
 - **Level**: low, normal or high, with the reason that set it (a failure in reach, a level-setting
   file, or the route that matched the file).
 - **Route paths**: optional globs on a route in `[blast_radius.routes]` that map changed files to
