@@ -52,8 +52,8 @@ The pull request body line `**Rule change:** <value>`; see
 
 ## Open decisions comment
 
-One issue comment marked `<!-- open-decisions -->` by an `OWNER`, `MEMBER` or `COLLABORATOR`,
-holding one line per item (label, state, reason). Created, edited in place, deleted when empty.
+One issue comment whose body starts with `<!-- open-decisions -->`, written by the user `gh` is
+logged in as (other comments are ignored), holding one line per item (label, state, reason). Created, edited in place, deleted when empty.
 
 ## Clarifications record
 
