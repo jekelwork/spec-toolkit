@@ -765,10 +765,11 @@ progress; see [docs/roadmap-format.md](docs/roadmap-format.md) for the format.
   triggers) is never low.
 - **Scope (in):** A constitution amendment (see Notes) proposed through the constitution process.
   The merge rule rates the pull request again with 017's rules and the default branch's code at
-  merge time, with the file list taken for the head commit it merges; it never uses 017's comment
-  or its marker, and never a value the author sets. Ruleset or approval exceptions for adopters
-  whose `[review] required_approvals` is above 0. Excluding outside contributors. An audit trail on
-  each auto-merged pull request. A way to turn it off per repository. Documentation for adopters.
+  merge time, with the changed files and line ranges taken for the head commit it merges; it never
+  uses 017's comment or its marker, and never a value the author sets. Ruleset or approval
+  exceptions for adopters whose `[review] required_approvals` is above 0. Excluding outside
+  contributors. An audit trail on each auto-merged pull request. A way to turn it off per
+  repository. Documentation for adopters.
 - **Scope (out):** auto-merging normal or high pull requests; letting an agent approve or merge
   outside this rule; changing how the level is computed (017).
 - **Depends on:** 013, 017
