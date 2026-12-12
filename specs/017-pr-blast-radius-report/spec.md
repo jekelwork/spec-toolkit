@@ -32,7 +32,33 @@ can decide how carefully to review."
   by their 003 citations.
 - Q: Besides the comment, should the level also be set as a label or a check status? → A: No,
   comment only: no label or check that could be changed by hand or made required by mistake; 018
-  reads the comment's hidden provenance line.
+  reads the comment's hidden provenance line (superseded in part below: 018 re-rates).
+- Q: Can the report comment be trusted as proof of the level? → A: No, it is advice for people.
+  Checking that `github-actions[bot]` wrote it stops only people without write access, since any
+  workflow or anyone with write access can write as or edit that author; 018 must re-rate the pull
+  request itself, never trust the marker. Every change under `.github/workflows/` or
+  `.github/actions/` sets the level (high), because any workflow can rewrite the comment. The job
+  fails only when it cannot read or write, and is never made a required check (code-reviewer and
+  security-auditor review, decided under the maintainer's delegation).
+- Q: How are file names, which the pull request author chooses, shown in the comment? → A: Only
+  when the name uses letters, digits and `._/+-`; any other name is shown as "a file whose name
+  cannot be shown" and still counts for every rule, in the reason and in overlap lines alike.
+- Q: Which commit's rules rate a pull request, and how does a run avoid rating one commit and
+  stamping another? → A: The rules and code come from the default branch's latest commit (the one
+  the workflow file itself comes from). A run reads the pull request's head, then its files and the
+  overlaps, then the head again; it writes only when the head did not move, and stamps that head.
+  A run that fails after finding the comment marks it "not rated". A renamed file's line ranges
+  belong to its previous path.
+- Q: What bounds keep a run cheap when a pull request or the open work is huge? → A: A pull request
+  with 3,000 or more changed files is high without reading its file pages; at most the 30 most
+  recently updated other open pull requests are compared, each with one page of its files, and one
+  with 100 or more changed files is skipped and counted as not compared (about 50 API requests a
+  run, well inside the token's hourly limit); at most 20 overlap lines are shown; the job has a time
+  limit; editing the pull request body does not start a run.
+- Q: When may the script write, and whose issue or feature is left out of the overlaps? → A: It
+  writes only inside GitHub Actions (locally it prints). The pull request's own issue, and for a
+  Phase branch its feature, are left out only for a branch of the same repository, because a fork
+  chooses its branch name freely.
 
 ## User Scenarios & Testing *(mandatory)*
 
@@ -63,12 +89,12 @@ and failures; pushing again to (b) updates the same comment instead of adding on
    or rule that computes the level, **When** CI runs, **Then** the comment says high and says the
    change touches the files that set the level.
 3. **Given** a pull request whose changed files match no failure and no level-setting file,
-   **When** CI runs, **Then** the comment gives low or normal by the level rules (FR-007) and
+   **When** CI runs, **Then** the comment gives low or normal by the level rules (FR-009) and
    says that no irreversible failure is in reach.
 4. **Given** a pull request that already has the report comment, **When** a new commit is pushed,
    **Then** the same comment is updated and no second report comment appears.
 5. **Given** the pull request's head changes the level rules or the failure list to make itself
-   low, **When** CI runs, **Then** the level is computed with the base branch's rules and
+   low, **When** CI runs, **Then** the level is computed with the default branch's rules and
    configuration, and the change itself makes the level high.
 
 ---
@@ -104,7 +130,9 @@ the other pull request as "same lines" and the issue in its class, with the coun
 
 An outside contributor opens a pull request from a fork. The report still appears, but no code
 from the pull request runs with a write token or a secret, nothing the pull request saves is
-trusted, and nobody but the workflow can write or fake the report comment.
+trusted, the contributor cannot fake or edit the report comment, and file names they choose cannot
+change how the comment reads. The comment stays advice for people: someone with write access, or a
+workflow, could still change it, so nothing automatic trusts it.
 
 **Why this priority**: The toolkit is published as a template, and every adopter inherits the
 workflow; a weakness here spreads to every project (principle V). It ranks after stories 1 and 2
@@ -112,19 +140,22 @@ only because it hardens them rather than adding what the reviewer sees.
 
 **Independent Test**: From a fork of a pilot repository, open a pull request that edits the
 report workflow, the level rules and the failure list, and adds a step that prints the
-environment. The report comes from the base branch's code and says high; no secret or write token
+environment. The report comes from the default branch's code and says high; no secret or write token
 reaches the fork's code; a comment typed by the contributor with the report's hidden marker is
 not taken as the report.
 
 **Acceptance Scenarios**:
 
 1. **Given** a fork pull request, **When** CI runs, **Then** no pull request code runs, the report
-   is computed with base-branch code and configuration, and no secret is available to the run.
+   is computed with default-branch code and configuration, and no secret is available to the run.
 2. **Given** a comment with the report's hidden marker that the workflow did not write, **When** CI
    runs, **Then** that comment is neither updated nor read as the report, and the workflow writes
    its own.
 3. **Given** a fork pull request from an outside contributor, **When** it is opened, **Then** the
-   report is posted right away, without waiting for maintainer approval (FR-015).
+   report is posted right away, without waiting for maintainer approval (FR-019).
+4. **Given** a changed file whose name holds a backtick, `<`, `@` or a markdown link, **When** CI
+   runs, **Then** the comment shows "a file whose name cannot be shown" in its place, and the file
+   still counts for the level.
 
 ---
 
@@ -152,18 +183,24 @@ without a `[blast_radius]` section, and get the expected comment on a test pull 
 
 - The files API leaves out a file's line ranges (a binary file, a very large diff, a rename
   without changes): the file counts as changed as a whole.
-- A pull request changes more files than the files API can list (3000): the report fails closed,
-  says it could not read every file, and gives high.
-- A renamed or deleted file is matched against the failures' `paths` by both its old and new path.
-- The base branch's `project-context.toml` is invalid: the comment says the configuration could not
+- A pull request changes 3,000 files or more (the files API lists at most 3,000), or the API lists
+  fewer files than the pull request has: the report fails closed, says it could not read every
+  file, and gives high.
+- A renamed or deleted file is matched against the failures' `paths` by both its old and new path;
+  its changed line ranges belong to the old path.
+- A file name with characters that could change how the comment reads (a backtick, `<`, `@`, a
+  link) is never shown, only counted.
+- Many open pull requests: only the 30 most recently updated are compared; one with 100 or more
+  changed files is skipped; both are counted as not compared.
+- The default branch's `project-context.toml` is invalid: the comment says the configuration could not
   be read, and the level is high.
-- Two pushes in quick succession: only the latest run's report stays; an older run never
-  overwrites a newer head's report.
+- Two pushes in quick succession: only the latest run's report stays; a run whose head moved while
+  it ran writes nothing, so an older run never overwrites a newer head's report.
 - A draft pull request gets the report like any other.
 - The pull request body says `Door: two-way` and the level is high: the comment points out the
-  mismatch; it never changes the body or fails a check.
-- The workflow cannot post the comment (permissions, API failure): the run fails visibly, and no
-  stale report from an older head is left looking current.
+  mismatch on the next run; it never changes the body or fails a check.
+- A run fails after the comment exists (the API fails): it marks the comment "not rated" when it
+  still can, and the job fails visibly; the comment always names the commit it rated.
 
 ## Requirements *(mandatory)*
 
@@ -172,53 +209,69 @@ without a `[blast_radius]` section, and get the expected comment on a test pull 
 **Trigger and trust**
 
 - **FR-001**: On every pull request to the default branch (opened, reopened, a new push, or ready
-  for review), CI MUST compute the blast radius report and post it on the pull request.
-- **FR-002**: The report MUST be computed only from base-branch code and configuration and from the
-  pull request's changed files and line ranges read through the GitHub API; no code or file from
-  the pull request's head is run or read as configuration.
-- **FR-003**: The workflow MUST have no secrets and least-privilege permissions (principle V), and
-  no pull request code MUST run with a write token. It MUST be one `pull_request_target` workflow
-  that checks out only the base commit and reads the diff through the API, the pattern
-  `pr-conventions.yml` already uses.
+  for review; not a body edit), CI MUST compute the blast radius report and post it on the pull
+  request.
+- **FR-002**: The report MUST be computed only from the default branch's code and configuration
+  (the latest commit, which the workflow file also comes from) and from the pull request's changed
+  files and line ranges read through the GitHub API; no code or file from the pull request's head
+  is run or read as configuration.
+- **FR-003**: The workflow MUST have no secrets, least-privilege permissions (principle V) and a
+  time limit, and no pull request code MUST run with a write token. It MUST be one
+  `pull_request_target` workflow that checks out only default-branch code and reads the diff
+  through the API, the pattern `pr-conventions.yml` already uses.
+- **FR-004**: A run MUST read the pull request's head commit before its files and again after all
+  reads, write only when the two match, and stamp that commit in the comment.
+- **FR-005**: The script MUST write to GitHub only when it runs in GitHub Actions; elsewhere it
+  only prints the comment.
 
 **Level**
 
-- **FR-004**: The report MUST give one level: low, normal or high.
-- **FR-005**: The level MUST be high when any changed file matches the `paths` of an irreversible
-  failure in the base branch's `[blast_radius]` list.
-- **FR-006**: The level MUST be high when the pull request changes any file that sets the level:
-  `project-context.toml`, the report workflow, and the scripts and rule files that compute the
-  level, listed in one place in base-branch code.
-- **FR-007**: Otherwise each changed file MUST take its level from the profile of the route whose
+- **FR-006**: The report MUST give one level: low, normal or high.
+- **FR-007**: The level MUST be high when any changed file matches the `paths` of an irreversible
+  failure in the default branch's `[blast_radius]` list.
+- **FR-008**: The level MUST be high when the pull request changes any file that sets the level:
+  `project-context.toml`, every file under `.github/workflows/` and `.github/actions/`, and the
+  scripts and data files that compute the level, listed in one place in default-branch code and
+  kept complete by a test.
+- **FR-009**: Otherwise each changed file MUST take its level from the profile of the route whose
   `paths` match it: `default` gives low, `implementation` gives normal, `critical-review` gives
   high; a file that matches no route is normal, and the pull request takes the highest level of its
   files. There is no size threshold. These rules MUST be kept in one place and tested.
-- **FR-008**: Each route in `[blast_radius.routes]` MUST be able to carry optional `paths` globs,
+- **FR-010**: Each route in `[blast_radius.routes]` MUST be able to carry optional `paths` globs,
   checked like the failures' `paths` (003 FR-002); a route without `paths` matches no file, so
   existing configurations stay valid and give normal. When a file matches more than one route, the
-  route with the stronger profile wins.
-- **FR-009**: The report's review profile MUST be `critical-review` when the level is high, and
+  route giving the higher level wins, and on a tie the first route in the file.
+- **FR-011**: The report's review profile MUST be `critical-review` when the level is high, and
   otherwise the profile of the route that set the level (`implementation` for a file in no route).
-- **FR-010**: A file whose line ranges the API leaves out MUST count as a whole-file change, and a
-  pull request whose files the API cannot all list MUST be high.
-- **FR-011**: The level MUST never block a merge or fail a check; it only informs the reviewer. It
-  MUST be posted only in the comment: no label and no check status.
+- **FR-012**: A file whose line ranges the API leaves out MUST count as a whole-file change, and a
+  pull request with 3,000 or more changed files, or whose files the API does not all list, MUST be
+  high without reading further pages.
+- **FR-013**: The level MUST never block a merge or fail a check; it only informs the reviewer. It
+  MUST be posted only in the comment: no label and no check status. The job fails only when it
+  cannot read the pull request or write the comment, and the documentation says never to make it a
+  required check.
 
 **Comment**
 
-- **FR-012**: The comment MUST give the level and the reason for it, the irreversible failures in
+- **FR-014**: The comment MUST give the level and the reason for it, the irreversible failures in
   reach with their outcomes (or "none", or "none configured"), the review profile, the overlaps,
   and the counts of what was compared, in the plain words of 003's report, and end with a hidden
-  provenance line giving the level, the profile, the base commit and the head commit it rated.
-- **FR-013**: There MUST be exactly one report comment per pull request, written only by the
-  workflow and updated in place on every run; a comment carrying the report's marker from any
-  other author MUST be ignored.
-- **FR-014**: When the pull request body's `Door:` line says two-way and the level is high, the
+  provenance line giving the level, the profile, the rules commit and the head commit it rated. The
+  provenance line is a hint for people and tools; nothing may treat it as proof of the level.
+- **FR-015**: There MUST be exactly one report comment per pull request, written by the workflow
+  and updated in place on every run; a comment carrying the report's marker from any author other
+  than `github-actions[bot]` MUST be ignored, and extra report comments by that author removed.
+- **FR-016**: A file name MUST be shown only when it uses letters, digits and `._/+-`; any other
+  name is shown as "a file whose name cannot be shown" and still counts for every rule. Error
+  reasons in the comment MUST be fixed phrases, never text from GitHub's answers.
+- **FR-017**: A run that fails after finding the report comment MUST mark it "not rated" when it
+  still can.
+- **FR-018**: When the pull request body's `Door:` line says two-way and the level is high, the
   comment MUST say so; the declared door is never used to set the level.
 
 **Forks**
 
-- **FR-015**: Fork pull requests MUST be handled safely and consistently with principle V's rule
+- **FR-019**: Fork pull requests MUST be handled safely and consistently with principle V's rule
   that outside contributors' fork pull requests need maintainer approval before their workflows
   run. The report MUST run on a fork pull request right away, without that approval, because it
   runs no pull request code: the rule guards running untrusted code, and this run reads the diff
@@ -228,35 +281,37 @@ without a `[blast_radius]` section, and get the expected comment on a test pull 
 
 **Overlaps**
 
-- **FR-016**: The comment MUST list overlaps between the pull request's changed files and lines and
-  the other open work, using 003's collision classes and thresholds, leaving out the pull request's
-  own issue or feature.
-- **FR-017**: Other open pull requests MUST be compared by their changed files and line ranges, and
-  open typed issues and features with open Phases by 003's citations.
-- **FR-018**: When the open items cannot be read, the comment MUST say the overlaps could not be
+- **FR-020**: The comment MUST list overlaps between the pull request's changed files and lines and
+  the other open work, using 003's collision classes and thresholds, at most 20 lines. For a branch
+  of the same repository it leaves out the pull request's own issue and, for a Phase branch, its
+  feature.
+- **FR-021**: Other open pull requests MUST be compared by their changed files and line ranges (at
+  most the 30 most recently updated; one with 100 or more changed files is skipped; both counted as
+  not compared), and open typed issues and features with open Phases by 003's citations.
+- **FR-022**: When the open items cannot be read, the comment MUST say the overlaps could not be
   checked and why, and still give the level.
 
 **Documentation and tests**
 
-- **FR-019**: The workflow, the comment, the level rules, the settings read and the fork behaviour
+- **FR-023**: The workflow, the comment, the level rules, the settings read and the fork behaviour
   MUST be documented for adopters, in published files that name no adopter or this repository
   (principle VI).
-- **FR-020**: Each behaviour MUST have automated tests that run without network access, written
+- **FR-024**: Each behaviour MUST have automated tests that run without network access, written
   before the code (principle IV), including guard tests showing that a head change to the
   level-setting files cannot lower the level.
-- **FR-021**: The workflow change MUST get a `security-auditor` pass before its pull request
+- **FR-025**: The workflow change MUST get a `security-auditor` pass before its pull request
   (principle V).
 
 ### Key Entities
 
-- **Changed file**: a path in the pull request's diff, with its previous path for a rename, its
-  status, and its changed line ranges, or "whole file" when the API gives none.
+- **Changed file**: a path in the pull request's diff, with its previous path for a rename, and its
+  changed line ranges on the old file, or "whole file" when the API gives none.
 - **Level**: low, normal or high, with the reason that set it (a failure in reach, a level-setting
   file, or the route that matched the file).
 - **Route paths**: optional globs on a route in `[blast_radius.routes]` that map changed files to
   the route and its profile.
-- **Level-setting files**: the configuration, workflow, scripts and rules that compute the level;
-  any change to them is high.
+- **Level-setting files**: the configuration, every workflow and action, and the scripts and data
+  files that compute the level; any change to them is high.
 - **PR blast radius report**: the level and reason, the failures in reach, the profile, the
   overlaps, the counts and the hidden provenance line, posted as one comment.
 - **Open item**: another open pull request (by its changed lines) or an open typed issue or feature
@@ -270,14 +325,14 @@ without a `[blast_radius]` section, and get the expected comment on a test pull 
   minutes of each push, and it names the head commit it rated.
 - **SC-002**: On a fixture of diffs with known expected levels, 100% get the expected level, and no
   diff that touches a failure's `paths` or a level-setting file is rated below high.
-- **SC-003**: No change in a pull request's head (code, configuration or comment) lowers the level
-  its own report gives, shown by guard tests and one fork pull request on a pilot repository.
+- **SC-003**: No change in a pull request's head (code or configuration) lowers the level its own
+  report gives, and no fork contributor can fake or edit the report, shown by guard tests and one
+  fork pull request on a pilot repository.
 - **SC-004**: A reader can tell "no overlap" from "nothing compared" from the comment alone in 100%
   of reports.
 - **SC-005**: No report ever blocks a merge or fails a required check.
-- **SC-006**: The first 30 rated pull requests in this repository give 018 the evidence its entry
-  asks for: the maintainer can record, per pull request, whether the level matched the review it
-  needed.
+- **SC-006**: A run with 50 open items and a 1,000-file pull request finishes within the job's time
+  limit, and every report names the rules commit and head commit it rated.
 
 ## Assumptions
 

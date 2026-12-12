@@ -1,91 +1,109 @@
 # Research: PR blast radius report
 
 Each decision lists what was chosen, why, and what else was considered. The spec's clarifications
-(2026-12-12) are taken as given.
+(2026-12-12, both rounds) are taken as given. FR numbers refer to `spec.md`.
 
 ## R1. One script, one workflow
 
 - **Decision**: A new script `scripts/pr_blast_radius.py` with one command,
   `python3 scripts/pr_blast_radius.py <pr-number> [--apply]`, run by a new workflow
-  `.github/workflows/pr-blast-radius.yml`. Without `--apply` it prints the comment; with it, it
-  writes the comment. The pure parts (diff parsing, level, rendering) are plain functions that the
-  tests call directly; only `main` talks to GitHub.
+  `.github/workflows/pr-blast-radius.yml`. Without `--apply` it prints the comment; with it, and
+  only inside GitHub Actions (`GITHUB_ACTIONS=true`, FR-005), it writes the comment. The pure parts
+  (diff parsing, level, rendering, comment selection) are plain functions that the tests call
+  directly; only `main` talks to GitHub.
 - **Rationale**: Same shape as `blast_radius.py`: a maintainer can run the exact report locally
-  (`gh` logged in) and see what CI would post. One workflow keeps the trust boundary in one file.
-- **Alternatives**: A step in `pr-conventions.yml` (rejected: that job is required and fails
-  pull requests; this report must never fail a check, FR-011, and mixing them makes a failure in
-  one hide the other); a subcommand of `blast_radius.py` (rejected: that file is already 1,200
-  lines, and keeping the PR report separate makes the level-setting file list smaller to reason
-  about).
+  (`gh` logged in) and see what CI would post, but cannot post a report computed from a local
+  checkout that may hold a pull request's own code.
+- **Alternatives**: A step in `pr-conventions.yml` (rejected: that job is a required check; this
+  report must never fail one because of the level, FR-013, and a failure in one would hide the
+  other); a subcommand of `blast_radius.py` (rejected: that file is already 1,200 lines, and a
+  separate module keeps the level-setting file list small).
 
-## R2. Trust boundary: `pull_request_target` on the base commit
+## R2. Trust boundary: `pull_request_target` on the default branch's code
 
 - **Decision**: `on: pull_request_target` with `types: [opened, reopened, synchronize,
-  ready_for_review, edited]` and `branches: [main]`. The job checks out
-  `github.event.pull_request.base.sha` with `persist-credentials: false`, sets
-  `refs/remotes/origin/main` to that commit locally (`git update-ref`), and runs only Python from
-  that checkout. Permissions: `contents: read`, `issues: read`, `pull-requests: write`. No
-  secrets; only `GITHUB_TOKEN` through `GH_TOKEN`. Concurrency group per pull request with
-  `cancel-in-progress: true`. `edited` is included so a changed `Door:` line refreshes the
-  mismatch note (FR-014).
-- **Rationale**: Clarified in the spec. `pr-conventions.yml` already uses the pattern, so adopters
-  see one trust model. Setting `origin/main` to the base commit lets `blast_radius.read_items`
-  read features' `tasks.md` and `plan.md` from "main" without a second fetch, which would need
-  credentials on a private repository.
-- **Alternatives**: `pull_request` plus `workflow_run` (rejected in clarify); fetching
-  `origin/main` (rejected: needs credentials on private repositories, and the base commit is
-  `main` as the pull request sees it).
+  ready_for_review]` (no `edited`: a body edit costs API budget and only refreshes the door note,
+  which the next push refreshes), and a job `if:` that the pull request's base is
+  `github.event.repository.default_branch`. The job:
+  - checks out `github.sha`, the default branch's latest commit, which is also where GitHub reads
+    the workflow file for `pull_request_target`, with `persist-credentials: false`, so rules,
+    code and workflow come from one commit;
+  - sets `refs/remotes/origin/main` to that commit locally (`git update-ref`) so
+    `blast_radius.read_items` reads features from it without a second fetch;
+  - runs one `run:` step, `python3 scripts/pr_blast_radius.py "$PR_NUMBER" --apply`, with the
+    number passed through `env`, never `${{ }}` inside `run:`;
+  - has `permissions: {contents: read, issues: read, pull-requests: write}`, no secrets,
+    `timeout-minutes: 5`, and a concurrency group per pull request with `cancel-in-progress`.
+- **Rationale**: Clarified in the spec. Checking out `github.sha` rather than
+  `pull_request.base.sha` keeps the scripts in step with the workflow file GitHub runs, and rates
+  every pull request against the current rules. The diff's line numbers are relative to the pull
+  request's own base, which may lag `main` by a few commits; for overlap advice that drift is
+  acceptable.
+- **Alternatives**: `pull_request` plus `workflow_run` (rejected in clarify); `base.sha` as in
+  `pr-conventions.yml` (rejected: it can differ from the workflow file's commit); fetching
+  `origin/main` (rejected: needs credentials on private repositories).
 
-## R3. Reading the diff
+## R3. Reading the diff, in a fixed order
 
-- **Decision**: `GET /repos/{repo}/pulls/{n}/files` (paginated, 100 per page) gives `filename`,
-  `previous_filename`, `status` and `patch`. Changed line ranges come from the `patch`, on the
-  **base side** (line numbers of the file on `main`), counting only `-` lines and the positions of
-  `+` lines, not context lines: a run of removed lines `a..b` is a range; added lines with no
-  removed line are a one-line range at the base line they follow (line 1 for the top of the
-  file). A file without `patch` (binary, too large, a pure rename) is a whole-file change
-  (FR-010). A removed or renamed file is matched by both names. When the number of files read
-  differs from the pull request's `changed_files`, or exceeds 3,000 (the API limit), the list is
-  incomplete and the level is high.
-- **Rationale**: Base-side line numbers are what 003's citations use (they cite files on `main`),
-  so a diff range and a citation can be compared directly. Leaving out context lines avoids
-  false "same lines" from the three lines of context. Comparing `changed_files` is the only way to
-  know the list is complete; failing closed keeps a huge pull request from looking low.
+- **Decision**: The run reads, in this order (FR-004):
+  1. `GET /pulls/{n}`: head commit H1, `changed_files`, head repository, branch name, body.
+  2. When `changed_files >= 3000`, it reads no file pages: the list counts as incomplete (high).
+     Otherwise `GET /pulls/{n}/files` (every page, 100 per page) gives `filename`,
+     `previous_filename`, `status` and `patch`. The list is incomplete when fewer entries come back
+     than `changed_files`.
+  3. The overlap reads (R8).
+  4. `GET /pulls/{n}` again: head commit H2. When H2 differs from H1, nothing is written and the
+     run exits 0 ("the pull request changed while it was rated; the next run rates it").
+  Line ranges come from the `patch` on the **old side**: a run of removed lines `a..b` is a range,
+  and added lines with no removed line are a one-line range at the old line they follow (line 1 at
+  the top). Context lines are not counted. A renamed file's ranges belong to `previous_filename`.
+  A file without `patch` (binary, too large, a pure rename) is a whole-file change (FR-012). More
+  than 50 ranges in one file make it a whole-file change, which keeps `find_overlaps` bounded.
+- **Rationale**: Old-side line numbers are what 003's citations use (they cite files on `main`).
+  Reading the head before and after makes sure the files rated belong to the head stamped.
 - **Alternatives**: Head-side line numbers (rejected: other items cite `main`); whole hunks with
-  context (rejected: too many false same-lines overlaps); cloning the head (rejected: runs no
-  pull request code, but brings untrusted files onto the runner for no gain).
+  context (rejected: false "same lines" overlaps); cloning the head (rejected: brings untrusted
+  files onto the runner for no gain).
 
 ## R4. The level rules, in order
 
-- **Decision**: One function `rate(files, config, config_error)` returns the level, the reason
-  and the profile. The first rule that applies wins:
+- **Decision**: One function `rate(files, complete, config, config_error)` returns the level, the
+  reason and the profile. The first rule that applies wins:
   1. The file list is incomplete → high, "could not read every changed file".
-  2. The base configuration could not be read → high, "the risk configuration could not be read".
+  2. The configuration could not be read → high, "the risk configuration could not be read".
   3. A changed path (new or previous) is a level-setting file (R5) → high, naming the files.
   4. A changed path matches an irreversible failure's `paths` → high, naming the failures.
   5. Otherwise each path takes the level of its route's profile (`default` low,
      `critical-review` high, any other profile normal); a path in no route is normal; the pull
-     request takes the highest. The reason names the route that decided it.
+     request takes the highest, and the first file (in API order) at that level decides the
+     reason and the profile.
   A pull request with no changed files is low. The profile is `critical-review` when high, else
-  the deciding route's profile, else `implementation` (a file in no route).
+  the deciding route's profile, else `implementation`.
 - **Rationale**: Ordered rules give one deterministic answer and one reason. Profiles, not route
   names, decide, so an adopter's own route names work without code changes.
 - **Alternatives**: A size threshold (rejected in clarify); a score that adds up signals
   (rejected: harder to explain and to test).
 
-## R5. Level-setting files: one list, guarded by a test
+## R5. Level-setting files: one list, kept complete by tests
 
-- **Decision**: A constant `LEVEL_FILES` in `pr_blast_radius.py`: `project-context.toml`,
-  `agent-definitions/agents.toml` (route profiles are checked against it),
-  `.github/workflows/pr-blast-radius.yml`, `scripts/pr_blast_radius.py`, and every module under
-  `scripts/` that it imports, directly or not. A test walks the imports with `ast` from
-  `pr_blast_radius.py` and fails when a module under `scripts/` is missing from the list, and
-  another fails when the workflow runs a script that is not in it.
-- **Rationale**: FR-006 says "listed in one place"; the import-walking test makes the list
-  impossible to forget when someone adds an import (principle VIII: a check, not a rule in
-  prose). The whole of `project-context.toml` counts (spec assumption).
-- **Alternatives**: A glob like `scripts/**` (rejected: makes most code pull requests high and the
-  level useless); prose in docs (rejected: not enforced).
+- **Decision**: Two constants in `pr_blast_radius.py`:
+  - `LEVEL_FILES`: `project-context.toml`, `agent-definitions/agents.toml`,
+    `scripts/pr_blast_radius.py` and every module under `scripts/` it imports, directly or not;
+  - `LEVEL_GLOBS`: `.github/workflows/**` and `.github/actions/**`, because any workflow can write
+    as `github-actions[bot]` and rewrite the comment.
+
+  An added or renamed-to `scripts/<name>.py` whose `<name>` is in `sys.stdlib_module_names` is
+  also level-setting, since it would shadow a standard module for every script in `scripts/`.
+  Tests keep the list complete:
+  - walking the imports with `ast` from `pr_blast_radius.py` finds no module under `scripts/`
+    missing from `LEVEL_FILES`;
+  - every `.toml` or `.json` file name written as a string in those modules is in `LEVEL_FILES`;
+  - the workflow runs only scripts in `LEVEL_FILES`.
+- **Rationale**: FR-008 says "listed in one place and kept complete by a test"; the tests make the
+  list impossible to forget (principle VIII). Workflows are high whatever an adopter's routes say.
+- **Alternatives**: `scripts/**` as a glob (rejected: most code pull requests would be high and the
+  level useless); running Python with `-I` or `PYTHONSAFEPATH` (rejected: the scripts import their
+  siblings by name, so they would need path changes everywhere).
 
 ## R6. Route `paths` in `project-context.toml`
 
@@ -93,45 +111,54 @@ Each decision lists what was chosen, why, and what else was considered. The spec
   inline table `docs = { profile = "default", paths = ["docs/**", "**/*.md"] }`. `paths` is
   optional and checked with the same rules as the failures' `paths` (003 FR-002, `path_globs`);
   unknown keys are errors. A route without `paths` matches no changed file. When a path matches
-  several routes, the stronger profile (by the level it gives) wins, and within the same level the
-  first route in file order. `blast_config` keeps `routes` as name → profile, so 003's commands
-  need no change, and adds `route_paths` as name → patterns.
-- **Rationale**: Backward compatible with every existing `project-context.toml`; one place holds
-  a route's profile and its files.
+  several routes, the one giving the higher level wins, and on a tie the first in file order.
+  `blast_config` keeps `routes` as name → profile, so 003's commands need no change, and adds
+  `route_paths` as name → patterns.
+- **Rationale**: Backward compatible with every existing `project-context.toml`; one place holds a
+  route's profile and its files.
 - **Alternatives**: A separate `[blast_radius.route_paths]` table (rejected: two places to keep in
   step); table-only routes (rejected: breaks today's files for no gain).
 
-## R7. One comment, written only by the workflow
+## R7. One comment, advice for people
 
-- **Decision**: The comment ends with the hidden marker line
-  `<!-- pr-blast-radius: level=<level> profile=<profile> base=<sha> head=<sha> -->`. The script
-  lists the pull request's issue comments and takes the first whose author is
-  `github-actions[bot]` and whose body has a line matching the marker; it updates that comment
-  (`PATCH`) or creates one (`POST`). Comments by anyone else are ignored, marker or not. Before
-  writing, it reads the pull request again; when its head commit changed, it writes nothing and
-  exits 0 with "a newer push will be rated" (the newer run writes).
-- **Rationale**: The author check is what makes the comment unforgeable (FR-013); the head check
-  keeps an older run from overwriting a newer report (edge case), on top of `cancel-in-progress`.
-- **Alternatives**: `ensure_issue_comment` from `github_issue_comments.py` (rejected: it creates
-  once and never updates, and does not check the author); a check run's summary (rejected in
-  clarify: comment only).
+- **Decision**: The script lists every page of the pull request's issue comments and keeps those
+  whose author is `github-actions[bot]`, whose body starts with `## Blast radius:` and whose last
+  line fullmatches the marker (contracts/comment-format.md). It updates the oldest (`PATCH`) and
+  deletes any others, or creates one (`POST`) when there is none. Comments by any other author are
+  never read or changed. When a run fails after it found the comment, it replaces the body with
+  the "not rated" form (FR-017), best effort, and still exits 2. `sync-roadmap-preview.yml`'s find-
+  and-update step is the model; `ensure_issue_comment` is not used, since it never updates.
+- **Rationale**: The author check stops forgery by anyone without write access, which covers fork
+  contributors. Someone with write access, or another workflow, can still write as that author;
+  that is why every workflow change is high (R5) and why nothing automatic may trust the marker
+  (FR-014): 018 re-rates the pull request itself.
+- **Alternatives**: A check run's summary (rejected in clarify: comment only); signing the marker
+  (rejected: needs a secret, which this workflow must not have).
 
-## R8. Overlaps
+## R8. Overlaps, with bounds
 
-- **Decision**: The open pull requests to `main` other than this one are read (`GET
-  /pulls?state=open&base=main`), and each one's files as in R3; each becomes a work item `PR #n`
-  whose citations are its base-side ranges. Open typed issues and features come from
-  `blast_radius.read_items` unchanged. The pull request itself is a work item with its own ranges;
-  `blast_radius.find_overlaps` classifies the pairs that involve it, with 003's thresholds. Its own
-  issue (from the branch name, `pr_conventions.parse_branch`) and, for a Phase or spec branch, its
-  own feature are left out. `WorkItem` gets an optional `issues` field (the Phase issue numbers of
-  a feature) so a Phase branch's feature can be found. Read failures leave the level intact and
-  print "Overlaps not checked: <reason>." (FR-018).
-- **Rationale**: Reuses 003's comparison and wording, so the report reads like the issue block.
-  A diff is a fact, so other pull requests are compared whoever opened them; their paths are
-  printed only when `display_text.has_unsafe` allows (the same filter `tracked_files` applies).
-- **Alternatives**: Skipping outside contributors' pull requests like their issues (rejected: a
-  diff cannot plant a false citation, and a real collision is still useful).
+- **Decision**:
+  - Other pull requests: `GET /pulls?state=open&base=<default>&sort=updated&direction=desc&per_page=30`
+    (one page: the 30 most recently updated), minus this one. For each, one page of its files
+    (`per_page=100`); a full page means 100 or more files, so it is skipped and counted as not
+    compared. Each read pull request becomes a work item `PR #n` with its old-side ranges.
+  - Typed issues and features come from `blast_radius.read_items`, unchanged.
+  - The pull request itself is a work item; `blast_radius.find_overlaps` classifies the pairs that
+    involve it with 003's thresholds; at most 20 overlap lines are shown, then "and <n> more".
+  - Left out, for a branch of the same repository only: its issue (`pr_conventions.parse_branch`)
+    and, for a Phase branch, the feature whose Phase issues include it. `WorkItem` gets an optional
+    `issues` field (the Phase issue numbers of a feature) for that.
+  - A read failure keeps the level and shows the fixed phrase "Overlaps not checked: GitHub could
+    not be read." (FR-022); the details go to the job log through `display_text.printable`.
+  - Pull request ids sort by number (`PR #9` before `PR #10`).
+- **Rationale**: About 50 API requests a run in the worst case (30 pull requests, the issue list,
+  the linked-branch queries of features in progress), well inside the `GITHUB_TOKEN` limit of
+  1,000 an hour per repository. The `linkedBranches` GraphQL query is checked with `GITHUB_TOKEN`
+  in the first live run; if the token cannot read it, overlaps show the fixed phrase, and the level
+  is unaffected.
+- **Alternatives**: Every open pull request with every page (rejected: one fork could use up the
+  hourly budget of every workflow in the repository); skipping outside contributors' pull requests
+  (rejected: a diff cannot plant a false citation).
 
 ## R9. The door note
 
@@ -140,23 +167,31 @@ Each decision lists what was chosen, why, and what else was considered. The spec
   "The pull request says two-way; this change is rated high." The body is never echoed.
 - **Rationale**: Reuses the parser the Door check already uses, so both read the same line.
 
-## R10. Unsafe file names
+## R10. File names in the comment and the log
 
-- **Decision**: A changed path with a character `display_text.has_unsafe` rejects is never printed;
-  it still counts for every rule, and the reason says "a file whose name cannot be shown".
+- **Decision**: A path is shown only when it fullmatches `[A-Za-z0-9._/+-]+`; anything else is
+  "a file whose name cannot be shown" and still counts for every rule (FR-016). The same function
+  formats paths in the reason, the failure lines and the overlap lines (the comment builds its
+  overlap lines through its own formatter, using 003's classes and advice). With `--apply` the
+  script logs one summary line (`level=<level> profile=<profile> head=<sha>`), not the comment.
 - **Rationale**: File names are chosen by the pull request author, and the comment is markdown
-  written with a write token.
+  written with a write token; a backtick, `<`, `@` or `[` would let a name end the code span and
+  add mentions, links or an HTML comment. With the allowlist no log line can start with `::`.
+- **Alternatives**: `display_text.has_unsafe` (rejected: it blocks only control characters);
+  escaping markdown (rejected: harder to get right than an allowlist).
 
 ## R11. Tests and verification
 
-- **Decision**: `scripts/test_pr_blast_radius.py` (unit tests of parsing, rating, rendering,
-  comment selection, with a fake `gh`), and `scripts/test_pr_blast_radius_workflow.py` (parses the
-  workflow YAML text: trigger, `branches`, permissions, checkout of the base commit,
-  `persist-credentials: false`, no `secrets.` reference, concurrency, the script it runs is in
-  `LEVEL_FILES`). Both run in the Repository tools job with the other `scripts/test_*.py`. Guard
-  tests are shown failing with the rule removed (principle IV). Live verification: this
-  repository's own pull requests after the merge, and one fork pull request on a pilot repository
-  (quickstart).
+- **Decision**: `scripts/test_pr_blast_radius.py` (diff parsing, rating, rendering, names, comment
+  selection, read order, bounds, with a fake `gh`), and `scripts/test_pr_blast_radius_workflow.py`,
+  which reads the workflow text and checks: the trigger and its types; the default-branch `if:`;
+  permissions exactly `contents: read`, `issues: read`, `pull-requests: write`; no `secrets.`; no
+  `${{` inside `run:`; `${{ }}` only for the pull request number, `github.sha` and the token; one
+  SHA-pinned `actions/checkout` with `ref: ${{ github.sha }}` and `persist-credentials: false`; no
+  `head.sha`, `head.ref`, `refs/pull/` or `merge_commit_sha`; no cache or artifact action;
+  `timeout-minutes`; concurrency; the script it runs is in `LEVEL_FILES`. Guard tests are shown
+  failing with their rule removed (principle IV). Live verification: this repository's own pull
+  requests after the merge, and one fork pull request on a pilot repository (quickstart).
 - **Rationale**: Offline, deterministic tests for every rule; live checks only for what needs
   GitHub.
 
@@ -165,6 +200,7 @@ Each decision lists what was chosen, why, and what else was considered. The spec
 - **Decision**: The workflow and script are published to the template (they match the export's
   `.github/workflows/*.yml` and `scripts/*.py` includes) and name nothing specific to this
   repository. `project-context.example.toml` shows a route with `paths`. Adopter docs go in
-  `docs/ci-and-conventions.md` (what the comment says, the rules, the settings, forks) and
+  `docs/ci-and-conventions.md` (what the comment says, the rules, the settings, forks, never a
+  required check, keep "Allow GitHub Actions to create and approve pull requests" off) and
   `scripts/README.md` (the command).
 - **Rationale**: Principle VI; adopters configure everything in `project-context.toml`.

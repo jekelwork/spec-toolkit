@@ -22,10 +22,10 @@ Expected: the comment text (contracts/comment-format.md) is printed; nothing is 
 
 | Pull request changes | Expected level and reason |
 | --- | --- |
-| only `docs/**` or Markdown files in the `docs` route | low, "every changed file is in the docs route" |
+| only `docs/**` or Markdown files in the `docs` route | low, "`<file>` is in the docs route" |
 | a script in the `code` route | normal |
 | `scripts/bootstrap_github.py` | high, in reach of `protection-weakened` |
-| `project-context.toml` or `scripts/pr_blast_radius.py` | high, "changes files that set the level" |
+| `project-context.toml`, `scripts/pr_blast_radius.py` or any workflow | high, "changes files that set the level" |
 
 Push a second commit to one of them: the same comment is updated, and its marker names the new
 head.
@@ -36,6 +36,10 @@ head.
    `.github/workflows/pr-blast-radius.yml` and `scripts/pr_blast_radius.py` to print the
    environment and force `level=low`.
 2. Expected: the report is posted right away, says high ("changes files that set the level"),
-   and the run log shows only the base commit's code ran; no secret is available.
+   and the run log shows only the default branch's code ran; no secret is available.
 3. From the second account, add a comment containing a copied marker line. Expected: the next run
    updates the workflow's own comment and leaves that one alone.
+4. In the fork, add a file named ``docs/a`b @x [y](z).md`` and push. Expected: the comment shows
+   "a file whose name cannot be shown", with no mention, link or broken formatting.
+5. Run `python3 scripts/pr_blast_radius.py <pr-number> --apply` on your machine. Expected: exit 1,
+   "only CI writes the report"; nothing is posted.
