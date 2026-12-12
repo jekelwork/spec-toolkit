@@ -347,6 +347,20 @@ class ClassificationTest(unittest.TestCase):
         self.assertEqual(overlap.path, "y.py")
         self.assertEqual(overlap.evidence, (lines("y.py", 10, 20), lines("y.py", 15, 25)))
 
+    def test_the_first_of_two_equally_tight_pairs_is_the_evidence(self):
+        a = [lines("y.py", 10, 20), lines("y.py", 12, 14)]
+        b = [lines("y.py", 11, 13), lines("y.py", 15, 16)]
+        [overlap] = self.overlap(a, b)
+        self.assertEqual(overlap.evidence, (lines("y.py", 10, 20), lines("y.py", 11, 13)))
+
+    def test_many_citations_on_mostly_different_paths_are_compared_quickly(self):
+        first = [Citation(f"first/{n}.py", 1, 2) for n in range(50_000)] + [lines("y.py", 1, 5)]
+        second = [Citation(f"second/{n}.py", 1, 2) for n in range(5_000)] + [lines("y.py", 3, 8)]
+        started = time.monotonic()
+        overlap = blast_radius.tightest_overlap(item("#1", *first), item("#2", *second))
+        self.assertLess(time.monotonic() - started, 1.0)
+        self.assertEqual((overlap.cls, overlap.path), ("same-lines", "y.py"))
+
     def test_lines_name_items_in_id_order_with_their_own_ranges(self):
         [overlap] = blast_radius.find_overlaps([
             item("specs/011-x", lines("a.py", 420, 431)), item("#90", lines("a.py", 380, 388))])
@@ -617,6 +631,57 @@ class ReadItemsTest(unittest.TestCase):
         self.fake.add_issue(10, phase_body(feature="specs/901-other"), title="Phase 1: o")
         items, _ = blast_radius.read_items(API, self.root)
         self.assertEqual(items[0].citations, [])
+
+    def test_a_feature_has_its_phase_issue_numbers_and_other_items_have_none(self):
+        self.fake.add_issue(10, phase_body(key="phase-1"), title="Phase 1: x")
+        self.fake.add_issue(11, phase_body(key="phase-2"), title="Phase 2: y")
+        self.fake.add_issue(12, "`scripts/a.py`", title="FIX: z")
+        items, _ = self.read()
+        self.assertEqual(items[FEATURE].issues, (10, 11))
+        self.assertEqual(items["#12"].issues, ())
+
+    def test_a_work_item_made_without_issues_has_none(self):
+        self.assertEqual(blast_radius.WorkItem("#1", "typed-issue", [], "").issues, ())
+
+    def test_a_page_cap_stops_at_that_many_pages_and_names_the_cap(self):
+        for number in range(1, 252):
+            self.fake.add_issue(number, "`scripts/a.py`", title="FIX: thing")
+        with self.assertRaises(blast_radius.ReadError) as raised:
+            blast_radius.read_items(API, self.root, max_pages=2)
+        self.assertIn("more than 2 pages", str(raised.exception))
+        pages = [call for call in self.fake.calls if any("issues?state=open" in a for a in call)]
+        self.assertEqual(len(pages), 3)  # two pages, then one more to see that there is another
+
+    def test_a_listing_that_fits_the_cap_is_read_in_full(self):
+        for number in range(1, 201):
+            self.fake.add_issue(number, "`scripts/a.py`", title="FIX: thing")
+        items, _ = blast_radius.read_items(API, self.root, max_pages=2)
+        self.assertEqual(len(items), 200)
+
+    def test_pull_requests_do_not_count_as_issues_under_a_cap(self):
+        self.fake.add_pull_request(1, "FIX: from a pull request", body="`scripts/a.py`")
+        self.fake.add_issue(2, "`scripts/a.py`", title="FIX: x", author="outsider",
+                            author_association="NONE")
+        self.fake.add_issue(3, "`scripts/b.py`", title="FIX: y")
+        items, counts = blast_radius.read_items(API, self.root, max_pages=2)
+        self.assertEqual([item.id for item in items], ["#3"])
+        self.assertEqual(counts.skipped_untrusted, 1)
+
+    def test_an_issue_number_that_is_not_a_count_is_a_read_error(self):
+        for number in (True, "5", -1, 1.5, None):
+            issue = {"number": number, "title": "FIX: x", "body": "`scripts/a.py`",
+                     "author": "a", "author_association": "OWNER", "labels": []}
+            with self.subTest(number=number), \
+                    patch.object(blast_radius, "list_open_issues", return_value=[issue]):
+                with self.assertRaises(blast_radius.ReadError):
+                    blast_radius.read_items(API, self.root)
+
+    def test_the_default_stays_unlimited_for_the_other_commands(self):
+        self.fake.page_size = 1
+        for number in range(1, 15):
+            self.fake.add_issue(number, "`scripts/a.py`", title="FIX: thing")
+        items, _ = blast_radius.read_items(API, self.root)
+        self.assertEqual(len(items), 14)
 
 
 CONTEXT = """\

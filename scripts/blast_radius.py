@@ -179,6 +179,7 @@ class WorkItem(NamedTuple):
     kind: str  # "typed-issue", "feature" or "draft"
     citations: list
     source: str  # where it was read, for the report
+    issues: tuple = ()  # the Phase issue numbers of a feature; empty for other kinds
 
 
 class Overlap(NamedTuple):
@@ -200,14 +201,17 @@ def classify_citations(a, b):
 
 def tightest_overlap(first, second):
     """The tightest overlap between two items, or None."""
+    by_path = {}
+    for b in second.citations:
+        by_path.setdefault(b.path, []).append(b)  # only same-path pairs can overlap
     best = None
     for a in first.citations:
-        for b in second.citations:
-            if a.path != b.path:
-                continue
+        for b in by_path.get(a.path, ()):
             cls = classify_citations(a, b)
             if best is None or CLASSES.index(cls) < CLASSES.index(best.cls):
                 best = Overlap((first.id, second.id), cls, a.path, (a, b))
+                if cls == SAME_LINES:
+                    return best  # no later pair is tighter, and the first of equals wins
     return best
 
 
@@ -269,8 +273,52 @@ def gh_read(what, *args):
     return result.stdout
 
 
-def list_open_issues(api):
-    """Open issues, pull requests dropped, every page read."""
+class TooManyPagesError(ReadError):
+    """A listing has more pages than the caller allows."""
+
+
+ISSUES_PER_PAGE = 100
+
+
+def is_issue_number(value):
+    return isinstance(value, int) and not isinstance(value, bool) and value >= 0
+
+
+def issue_fields(issue):
+    """The fields of `ISSUE_FIELDS`, taken from a raw issue of the REST API."""
+    return {"number": issue["number"], "title": issue["title"], "body": issue["body"],
+            "author": (issue.get("user") or {}).get("login"),
+            "author_association": issue.get("author_association"),
+            "labels": [label["name"] for label in issue.get("labels") or []]}
+
+
+def list_open_issues_capped(api, max_pages):
+    """Open issues, pull requests dropped, at most `max_pages` pages of them read."""
+    issues = []
+    for page in range(1, max_pages + 2):
+        text = gh_read("the open issues", "api",
+                       f"{api}/issues?state=open&per_page={ISSUES_PER_PAGE}&page={page}")
+        try:
+            batch = json.loads(text)
+            if not isinstance(batch, list):
+                raise ValueError("not a list")
+            if page > max_pages:
+                if batch:
+                    raise TooManyPagesError(
+                        f"could not read the open issues: more than {max_pages} pages")
+                break
+            issues += [issue_fields(issue) for issue in batch if not issue.get("pull_request")]
+        except (ValueError, KeyError, TypeError, AttributeError):
+            raise ReadError("could not read the open issues: unexpected answer") from None
+        if len(batch) < ISSUES_PER_PAGE:
+            break
+    return issues
+
+
+def list_open_issues(api, max_pages=None):
+    """Open issues, pull requests dropped, every page read (at most `max_pages` when given)."""
+    if max_pages is not None:
+        return list_open_issues_capped(api, max_pages)
     output = gh_read("the open issues", "api", "--paginate", f"{api}/issues?state=open&per_page=100",
                      "--jq", f".[] | select(.pull_request == null) | {ISSUE_FIELDS}")
     return [json.loads(line) for line in output.splitlines()]
@@ -348,11 +396,18 @@ def feature_citations(api, root, feature, numbers, tracked):
     return list(citations)
 
 
-def read_items(api, root=ROOT, tracked=None):
-    """The open typed issues and features in progress, with the counts of the comparison."""
+def read_items(api, root=ROOT, tracked=None, max_pages=None, before_features=None):
+    """The open typed issues and features in progress, with the counts of the comparison.
+
+    `max_pages` caps the pages of issues read (a `ReadError` past it; default: unlimited).
+    `before_features`, when given, is called once before the first feature is read from GitHub
+    (it may raise to stop the read, for example when a quota is low).
+    """
     tracked = tracked_files(root) if tracked is None else tracked
     typed, features, skipped = [], {}, 0
-    for issue in list_open_issues(api):
+    for issue in list_open_issues(api, max_pages):
+        if not is_issue_number(issue.get("number")):
+            raise ReadError("could not read the open issues: unexpected answer")
         body = issue.get("body") or ""
         marker = PHASE_MARKER.search(body)
         if not (marker or issue["title"].startswith(TYPED_PREFIXES)):
@@ -368,9 +423,12 @@ def read_items(api, root=ROOT, tracked=None):
                                   extract_citations(body, tracked), "issue body"))
     if features:
         require_main_ref(root)
+        if before_features:
+            before_features()
     items = typed + [
         WorkItem(feature, "feature", feature_citations(api, root, feature, numbers, tracked),
-                 f"{' and '.join(FEATURE_FILES)} on linked branches and {MAIN_REF}")
+                 f"{' and '.join(FEATURE_FILES)} on linked branches and {MAIN_REF}",
+                 tuple(numbers))
         for feature, numbers in features.items()
     ]
     items.sort(key=lambda item: item_sort_key(item.id))
@@ -399,9 +457,16 @@ NOTHING_COMPARED = (
 )
 
 
+PULL_REQUEST_ID = "PR #"
+
+
 def item_sort_key(item_id):
-    """Issues by number, then features by name."""
-    return (0, int(item_id[1:]), "") if item_id.startswith("#") else (1, 0, item_id)
+    """Issues by number, then pull requests by number (`PR #9` before `PR #10`), then features by name."""
+    if item_id.startswith("#"):
+        return (0, int(item_id[1:]), "")
+    if item_id.startswith(PULL_REQUEST_ID):
+        return (1, int(item_id[len(PULL_REQUEST_ID):]), "")
+    return (2, 0, item_id)
 
 
 def span(citation):
@@ -423,8 +488,14 @@ def shown(path):
     return path if "/" in path else f"./{path}"
 
 
-def overlap_line(overlap, me=None):
-    """One overlap as a line. With `me`, only the other item is named, with its own range."""
+def path_phrase(path, cls):
+    """What follows the class label: the path in backticks, after "in" unless the class is the file."""
+    return f" `{shown(path)}`" if cls == SAME_FILE else f" in `{shown(path)}`"
+
+
+def overlap_line(overlap, me=None, name=path_phrase):
+    """One overlap as a line. With `me`, only the other item is named, with its own range.
+    `name(path, cls)` is the text after the class label that names the path (default: `path_phrase`)."""
     overlap = in_id_order(overlap)
     if me:
         index = 1 if overlap.items[0] == me else 0
@@ -433,9 +504,9 @@ def overlap_line(overlap, me=None):
     else:
         who, verb = " and ".join(overlap.items), "change"
         ranges = list(overlap.evidence)
-    place = f"{LABELS[overlap.cls]} `{shown(overlap.path)}`"
+    place = f"{LABELS[overlap.cls]}{name(overlap.path, overlap.cls)}"
     if overlap.cls != SAME_FILE:
-        place = f"{LABELS[overlap.cls]} in `{shown(overlap.path)}` ({' and '.join(map(span, ranges))})"
+        place += f" ({' and '.join(map(span, ranges))})"
     return f"{who} {verb} {place}: {ADVICE[overlap.cls]}"
 
 

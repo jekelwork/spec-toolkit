@@ -153,7 +153,7 @@ class FakeGitHub:
 
     def add_pull_request(self, number, title, body="", head_ref="topic", head_repo=None,
                          author_association="OWNER", author="tester", head_sha=None, files=(),
-                         changed_files=None):
+                         changed_files=None, base_ref="main"):
         """A pull request. `files` are the entries `pulls/<n>/files` lists (`filename`, `status`,
         `patch`, ...); `changed_files` is what `pulls/<n>` says (default: how many `files`)."""
         self.pull_requests[number] = {
@@ -166,6 +166,7 @@ class FakeGitHub:
             "user": {"login": author},
             "files": list(files),
             "changed_files": changed_files,
+            "base_ref": base_ref,
         }
 
     @staticmethod
@@ -506,6 +507,8 @@ class FakeGitHub:
                                                "author_association", "user")}
                      for pr in self.pull_requests.values()
                      if wanted is None or pr["head"]["ref"] == wanted]
+            if "sort=updated" in path and "direction=desc" in path:
+                pulls.sort(key=lambda pull: pull["number"], reverse=True)  # stands in for "most recently updated first"
             return self._emit(args, pulls, listing=True)
         pull = re.match(rf"{API}/pulls/(\d+)(/files)?(\?.*)?$", path)
         if pull and method == "GET":
@@ -521,7 +524,8 @@ class FakeGitHub:
             return self._emit(args, {"number": pr["number"], "title": pr["title"],
                                      "comments": pr.get("comments", counted),
                                      "body": pr["body"], "state": "open", "head": pr["head"],
-                                     "base": {"ref": "main"}, "user": pr["user"],
+                                     "base": {"ref": pr.get("base_ref", "main")},
+                                     "user": pr["user"],
                                      "author_association": pr["author_association"],
                                      "changed_files": changed})
         contents = re.match(rf"{API}/contents/(.+)\?ref=(.+)$", path)

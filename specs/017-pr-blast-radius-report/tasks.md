@@ -78,14 +78,14 @@ with the fixed phrase when reads fail, the quota is low or there are too many is
 
 ### Tests first (write, run, show failing)
 
-- [ ] T020 [P] [US2] Add tests to `scripts/test_blast_radius.py` that `WorkItem` has an `issues` field (the Phase issue numbers of a feature, empty for other kinds) and that `read_items` stops at `max_pages` pages of issues and raises a read error naming the cap, while its default stays unlimited for 003's commands
-- [ ] T021 [US2] Add overlap tests to `scripts/test_pr_blast_radius.py` (research R8): other pull requests are read with `per_page=31`, this one left out, at most 30 kept, and a full page adds "older open pull requests may not be compared"; a pull request whose one file page is full is skipped and counted as not compared; pull requests become `PR #n` items with old-side ranges and sort by number; overlaps use 003's classes, labels and advice with this pull request as `me`, at most 20 lines then "and <n> more", with unsafe names replaced; for a same-repository branch its issue and, for a Phase branch, its feature are left out, and for a fork nothing is; the Compared line has the counts of contracts/comment-format.md; "no overlap" and "nothing compared" read differently
-- [ ] T022 [US2] Add failure tests to `scripts/test_pr_blast_radius.py`: a read error, a `core` quota below 300 before the overlaps, a `graphql` quota below 300 before the feature queries, and more than 10 issue pages each give their fixed "Overlaps not checked" phrase and keep the level; no text from GitHub's answers reaches the comment
+- [x] T020 [P] [US2] Add tests to `scripts/test_blast_radius.py` that `WorkItem` has an `issues` field (the Phase issue numbers of a feature, empty for other kinds) and that `read_items` stops at `max_pages` pages of issues and raises a read error naming the cap, while its default stays unlimited for 003's commands
+- [x] T021 [US2] Add overlap tests to `scripts/test_pr_blast_radius.py` (research R8): other pull requests are read with `per_page=31`, this one left out, at most 30 kept, and a full page adds "older open pull requests may not be compared"; a pull request whose one file page is full is skipped and counted as not compared; pull requests become `PR #n` items with old-side ranges and sort by number; overlaps use 003's classes, labels and advice with this pull request as `me`, at most 20 lines then "and <n> more", with unsafe names replaced; for a same-repository branch its issue and, for a Phase branch, its feature are left out, and for a fork nothing is; the Compared line has the counts of contracts/comment-format.md; "no overlap" and "nothing compared" read differently
+- [x] T022 [US2] Add failure tests to `scripts/test_pr_blast_radius.py`: a read error, a `core` quota below 300 before the overlaps, a `graphql` quota below 300 before the feature queries, and more than 10 issue pages each give their fixed "Overlaps not checked" phrase and keep the level; no text from GitHub's answers reaches the comment
 
 ### Implementation
 
-- [ ] T023 [US2] Add `WorkItem.issues` and `read_items(max_pages=None)` to `scripts/blast_radius.py` until T020 passes
-- [ ] T024 [US2] Add the overlaps, counts and their failure phrases to `scripts/pr_blast_radius.py` until T021 and T022 pass
+- [x] T023 [US2] Add `WorkItem.issues` and `read_items(max_pages=None)` to `scripts/blast_radius.py` until T020 passes
+- [x] T024 [US2] Add the overlaps, counts and their failure phrases to `scripts/pr_blast_radius.py` until T021 and T022 pass
 
 **Checkpoint**: the comment shows which open work changes the same lines, and never lets an
 overlap read failure change the level.
