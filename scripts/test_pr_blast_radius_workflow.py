@@ -7,11 +7,14 @@ the matching guard reports it, so no guard can pass without checking anything.
 
 import re
 import sys
+import tomllib
 import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import blast_radius  # noqa: E402
 import pr_blast_radius  # noqa: E402
+import project_context  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
 WORKFLOW = ROOT / ".github/workflows/pr-blast-radius.yml"
@@ -397,6 +400,84 @@ class WorkflowGuardsTest(unittest.TestCase):
     def test_workflow_has_no_tabs_or_windows_line_endings(self):
         self.assertNotIn("\t", self.text)
         self.assertNotIn("\r", self.text)
+
+
+DOCS = ROOT / "docs/ci-and-conventions.md"
+EXAMPLE = ROOT / "project-context.example.toml"
+
+# What an adopter must be able to read in the docs: the files, one phrase per reason sentence's
+# rule (contracts/comment-format.md), the settings the report reads and its fixed statements.
+DOC_FILES = (".github/workflows/pr-blast-radius.yml", "scripts/pr_blast_radius.py")
+DOC_RULES = (
+    "the API budget is low",
+    "did not list every changed file",
+    "risk configuration",
+    "files that set the level",
+    "in reach of",
+    "in the <route> route",
+    "is in no route",
+    "changes no files",
+)
+DOC_SETTINGS = (
+    "[blast_radius]", "[blast_radius.routes]", "irreversible_failures", "paths", "profile",
+    "agent-definitions/agents.toml",
+)
+DOC_STATEMENTS = (
+    "Overlaps: none", "Compared:", "Overlaps not checked", "advice", "never proof",
+    "required check", "Allow GitHub Actions to create and approve pull requests",
+    "fork", "default branch",
+    "a route names a profile that `agent-definitions/agents.toml` does not define",
+    "files in `scripts/` that could stand in for them",
+    "it never says `Overlaps: none`",
+)
+
+
+class AdopterDocsTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        text = DOCS.read_text(encoding="utf-8")
+        start = text.index("\n## PR blast radius report")
+        end = text.find("\n## ", start + 1)
+        cls.docs = " ".join(text[start:end if end != -1 else None].split())
+
+    def test_docs_name_the_files_rules_settings_and_statements(self):
+        for group in (DOC_FILES, DOC_RULES, DOC_SETTINGS, DOC_STATEMENTS):
+            for phrase in group:
+                with self.subTest(phrase=phrase):
+                    self.assertIn(phrase, self.docs)
+
+    def test_each_doc_rule_phrase_is_in_the_reason_the_script_gives(self):
+        changed = pr_blast_radius.ChangedFile
+        config = blast_radius.BlastConfig(
+            {"docs": "default"}, [blast_radius.Failure("loss", "x", ["db/**"])],
+            {"docs": ["docs/**"]})
+        reasons = {
+            "the API budget is low": pr_blast_radius.rate([], True, config, budget_low=True),
+            "did not list every changed file": pr_blast_radius.rate([], False, config),
+            "risk configuration": pr_blast_radius.rate([], True, config, config_error=True),
+            "files that set the level": pr_blast_radius.rate(
+                [changed("project-context.toml", None, ())], True, config),
+            "in reach of": pr_blast_radius.rate([changed("db/a.sql", None, ())], True, config),
+            "in the <route> route": pr_blast_radius.rate(
+                [changed("docs/a.md", None, ())], True, config),
+            "is in no route": pr_blast_radius.rate([changed("x/a.md", None, ())], True, config),
+            "changes no files": pr_blast_radius.rate([], True, config),
+        }
+        self.assertEqual(set(reasons), set(DOC_RULES))
+        for phrase, rating in reasons.items():
+            with self.subTest(phrase=phrase):
+                self.assertIn(phrase.replace("<route>", "docs"), rating.reason)
+
+    def test_example_has_a_route_with_paths_that_project_context_accepts(self):
+        section = tomllib.loads(EXAMPLE.read_text(encoding="utf-8"))["blast_radius"]
+        tables = [route for route in section["routes"].values() if isinstance(route, dict)]
+        self.assertTrue(any(route.get("paths") for route in tables))
+        project_context.validate_blast_radius(section)
+
+    def test_example_comment_says_how_the_pull_request_report_uses_routes(self):
+        text = " ".join(EXAMPLE.read_text(encoding="utf-8").replace("# ", "").split())
+        self.assertIn("matches files only by a route's `paths`", text)
+        self.assertIn("a file in no route is rated normal", text)
 
 
 if __name__ == "__main__":
