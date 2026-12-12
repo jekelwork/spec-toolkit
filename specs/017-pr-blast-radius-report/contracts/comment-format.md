@@ -19,7 +19,7 @@ pull request itself.
 
 <door note, only when the body says two-way and the level is high>
 
-Rated <head short sha> with the rules at <rules short sha>. The level is worked out by CI from the diff; it never blocks the merge.
+Rated <head short sha> with the rules at <rules short sha>[ in [this run](<run url>)]. The level is worked out by CI from the diff; it never blocks the merge.
 
 <!-- pr-blast-radius: level=<level> profile=<profile> rules=<40-hex sha> head=<40-hex sha> -->
 ```
@@ -32,10 +32,19 @@ body:
 ```markdown
 ## Blast radius: not rated
 
-The latest run could not rate <head short sha>; see the workflow run. The next push rates it again.
+The latest run could not rate <head short sha>; see [the workflow run](<run url>). The next push rates it again.
 
 <!-- pr-blast-radius: level=none profile=none rules=<40-hex sha> head=<40-hex sha> -->
 ```
+
+In the `Compared` line a count of one takes the singular: `1 pull request`, `1 issue`,
+`1 feature`, `1 names no files`.
+
+The run link is `<server>/<owner>/<repo>/actions/runs/<run id>` from `GITHUB_SERVER_URL`,
+`GITHUB_REPOSITORY` and `GITHUB_RUN_ID`. It is shown only when all three are set and well formed
+(an `https://` host name, `owner/repo` in `[A-Za-z0-9._-]`, a run id of digits); otherwise the
+rated footer has no link and the not-rated text says `see the workflow run` without one. A run
+outside GitHub Actions, which only prints, has no link.
 
 ## Reason sentences
 
