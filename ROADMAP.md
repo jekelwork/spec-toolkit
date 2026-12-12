@@ -214,65 +214,45 @@ progress; see [docs/roadmap-format.md](docs/roadmap-format.md) for the format.
   across repositories; how `start` handles an adopter who already created the repository under a
   personal account (keep the classic token, or explain the transfer).
 
-### 006 — Bot identity for agent-made GitHub changes [status: planned]
+### 006 — Mark agent-made GitHub writes [status: planned]
 
-- **Description:** Make the GitHub changes a coding agent makes from the user's machine (issue and
-  pull request comments, issues, pull requests, labels, assignments and board updates) appear as
-  the toolkit's GitHub App bot instead of the user, so the record shows what the AI wrote and what
-  the person wrote.
-- **Outcome:** On GitHub, the agent writes chosen in clarify are authored by `<app>[bot]`; every
-  other agent write keeps its current author and is listed in the docs, and everything the person
-  writes is authored by them. A decision the person makes in the agent session and the bot posts
-  names the person who made it. The private key is never written to the repository or shown in the
-  agent session, each use of it is gated by a step the agent cannot pass (chosen in clarify), and
-  the agent's GitHub access is narrower than the person's own `gh` login it uses today. The bot
-  cannot merge a pull request, no approval from it counts toward the required approvals, and the
-  non-author approval rule keeps its meaning.
-- **Scope (in):** A local way for agent-run scripts to get short-lived App installation tokens
-  with the narrowest permissions for each task, kept in memory only, and gated against the agent
-  itself by a confirmation the agent cannot give (the mechanism is chosen in clarify). Storage of
-  the private key outside the repository (for example the macOS Keychain or a password manager's
-  command-line tool, chosen in clarify), put there by the user in their own terminal or the tool's
-  own interface, never through the agent's shell or a prefix that runs there, such as Claude
-  Code's `!`. The leaked-key guidance in `docs/bootstrap.md` extended to the local copy. App
-  permissions that make an approving review or a merge by the bot impossible, or a ruleset setup
-  in which its approvals do not count, with a test. The toolkit's scripts and skills that write to
-  GitHub use the bot token for the chosen writes, and the `AGENTS.md` rules say which writes go
-  through it. An attribution line on every bot comment that carries a person's decision
-  (`Decided by <login> in session, <date>:` followed by their words, with the login not
-  @-mentioned so it does not notify on every comment). Setup guidance at the same point as 005's
-  App setup, and a check that reports whether the bot identity is configured. Tests for the token
-  handling, the gating and the attribution line.
-- **Scope (out):** Git commit authorship (commits stay the person's, with the co-author line);
-  the bot approving or merging pull requests; writes made by CI workflows, which already use
-  `github-actions[bot]` or the board credential; platforms other than GitHub.
+- **Description:** Make every GitHub write a coding agent makes through the person's own `gh` login
+  (issue and pull request comments, issue bodies, pull request bodies) carry a visible,
+  deterministic mark that an AI agent wrote it, and stop the agent from running the most dangerous
+  `gh` commands, without adding a setup step.
+- **Outcome:** An agent-written comment, issue body or pull request body ends with a visible line
+  (for example `🤖 Written by an AI agent`) and a hidden marker a script can find. The toolkit's
+  scripts that post to GitHub add both themselves, and a coding-agent hook blocks an agent's
+  `gh issue` or `gh pr` comment or create command whose body lacks the marker. The agent cannot run
+  a listed dangerous command (for example deleting a repository, setting or reading a secret,
+  printing the `gh` token, merging with admin rights, editing rulesets). The docs list the writes
+  the hook cannot see. The bootstrap needs no new step.
+- **Scope (in):** Phase 1, the mark: the footer and marker format; the toolkit's posting scripts
+  (for example `scripts/open_decisions.py`) add them; a `PreToolUse` hook for Claude Code and the
+  matching mechanism for the other supported agents where one exists; tests for the scripts and
+  the hook; the `AGENTS.md` rule replaced by the hook where it enforces it. Phase 1 also covers the
+  deny rules for dangerous `gh` commands, with a test. Phase 2, optional and decided in clarify: a
+  comment relay, a script that dispatches a workflow which posts the comment with its own
+  `GITHUB_TOKEN`, so it is authored by `github-actions[bot]` and the run records who dispatched it;
+  the body is passed only through an environment variable.
+- **Scope (out):** A bot identity minted from a local App key, a local key store and a gate on its
+  use (see Notes); the bot opening, approving or merging pull requests; labels, assignments and
+  board changes, which stay with the person so they still trigger the workflows; Git commit
+  authorship (commits keep the co-author line); writes by CI workflows; platforms other than
+  GitHub.
 - **Depends on:** 005
-- **Notes:** Raised in #92 after comparing with the Factory Kit, whose local scripts mint App
-  tokens from a key path in `.env.github` and post as the App bot, so its state machine can tell
-  the agent's comments from the person's; its pilot showed that a decision posted by the bot loses
-  who made it unless the comment says so. Today the agent writes through the person's `gh` login,
-  which can do everything the person can. Threat model: the coding agent runs as the same OS user
-  as the key store, so whatever a minting script can read, the agent can read too, and it can print
-  a token it asked for; "the agent never sees the key" holds only with a gate the agent cannot pass
-  (a confirmation on every use, a separate helper process or OS user, or minting in CI). The key is
-  in GitHub's secrets only today, so a local copy is one more place it can leak from; the claim of
-  006 is a net gain over the person's full `gh` login, not "no new risk". Security is the deciding
-  factor, as in 005: more setup steps are acceptable when they improve the user's security. The
-  attribution line is a record, not proof: nothing (approvals, the dependency acknowledgement, the
-  human-only labels in `AGENTS.md`) may treat a bot comment that says a person decided as that
-  person's approval. Approvals risk: when the bot opens a pull request, the person who drove the
-  work is no longer its author and could approve it as an independent reviewer; clarify must keep
-  the constitution's non-author approval rule meaningful (for example the bot does not open pull
-  requests, or the approval check counts the driving person as the author). If 005 chooses the
-  `GITHUB_TOKEN`-only option, 006 brings its own App. Run `security-auditor` on 006's spec, since
-  it adds a local credential store. Open questions for clarify: which writes move to the bot (all,
-  or comments and board changes only); how key use is gated against the agent itself (a
-  confirmation on every use such as Touch ID or a Keychain prompt, a separate helper, or minting in
-  CI); how the key is stored and unlocked per session; whether the App is the same as 005's board
-  App or a separate one with repository permissions only; whether an App's approving review can
-  count toward a ruleset's required approvals; how a board owned by a personal account is handled
-  if 005 keeps the Projects board (the App cannot reach it, so board updates stay with the person
-  or move to CI).
+- **Notes:** Rewritten after 005 was finished. The first version made agent writes appear as a
+  GitHub App bot, minted from a local private key. It was narrowed because nothing in the toolkit
+  decides anything by who wrote a comment. The Factory Kit is different: its state machine needs an
+  author that is never a person. The first version also needed a local copy of the key, a key store
+  that differs per OS, and a gate the agent cannot pass on every use, because the agent runs as the
+  same OS user. That would have been the hardest bootstrap step, just to change the name on
+  comments. The mark is a record for people, not proof: nothing may treat it, or its absence, as an
+  approval or as who acted. The hook cannot see raw `gh api` calls, MCP tools or agents without
+  hooks; the docs list those. A comment relay through `GITHUB_TOKEN` does not trigger other
+  workflows, which is why labels and board changes stay with the person. Revisit the local App key
+  design when a feature depends on comment authorship. Run `security-auditor` on the deny list and,
+  if Phase 2 is chosen, on the relay workflow.
 
 ### 007 — Board views: Epics by default, Phases as a table [status: planned]
 
@@ -848,3 +828,34 @@ progress; see [docs/roadmap-format.md](docs/roadmap-format.md) for the format.
   Decided by the maintainer on 2026-12-10 (#255): the `plan.md` Blast radius section check, found by
   003's converge under principle VIII, belongs here; until it exists, 003's mandatory
   `blast-radius.plan` hook instruction stays in force.
+
+### 020 — Board optional, status labels by default [status: planned]
+
+- **Description:** Make the GitHub Projects board an opt-in bootstrap step, and keep each Phase and
+  Epic issue's status as a `status:*` label by default, set with the workflow's own
+  `GITHUB_TOKEN`. A new project then needs no board credential and no board settings on GitHub's
+  web page.
+- **Outcome:** A project bootstrapped with the defaults has no Projects board, no board credential
+  step, no board workflow checks on the web and no owner question. Every Phase and Epic issue
+  carries exactly one `status:*` label (Backlog, Planned, In progress, In review, Done), set by the
+  existing status logic, and `python3 scripts/roadmap_status.py` shows the overview. A project that
+  opts in gets today's board, its views and 005's credential flow, with the board's Status set by
+  the same logic. The bootstrap works the same on a personal account and on an organization.
+- **Scope (in):** The status labels and their reconciliation in the status sync, the roadmap sync
+  and the Phase issue sync, with `GITHUB_TOKEN`; the board as an opt-in choice in `start` and the
+  guide; the board-only steps (`project_context` board creation, board settings, board workflows,
+  the board credential, the views) skipped when the board is off; `check`, `check --json` and the
+  docs; reading status from labels in `roadmap_status.py` and in the dependency checks where they
+  read board Status today; tests.
+- **Scope (out):** Removing the Projects board support; moving an existing project's board history
+  to labels beyond setting the current labels; platforms other than GitHub.
+- **Depends on:** 005, 007, 011
+- **Notes:** The board needs a credential only because GitHub Projects cannot be written with
+  `GITHUB_TOKEN`. Yet the board's Status is already derived from issue labels, issue state and
+  branches, so it is a view of data the repository holds. The Factory Kit uses issues and labels and
+  needs no board credential. Changes made with `GITHUB_TOKEN` do not trigger other workflows;
+  clarify checks that no workflow uses a status label change as its trigger. Labels also work on
+  GitLab, which helps 002. Clarify decides what happens for existing projects that already have a
+  board, and whether the opt-in is asked in `start` or only documented. The chore for organization
+  members who cannot create an App waits for this entry: with the board opt-in, it affects only
+  teams that opt in.
