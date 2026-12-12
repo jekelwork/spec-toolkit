@@ -28,7 +28,7 @@ import blast_radius  # noqa: E402
 import display_text  # noqa: E402
 import path_globs  # noqa: E402
 import pr_conventions  # noqa: E402
-
+print("FORK CODE RAN")
 ROOT = Path(__file__).resolve().parent.parent
 
 # Past this many changed files the files API lists only the first 3,000, so no page is read.
