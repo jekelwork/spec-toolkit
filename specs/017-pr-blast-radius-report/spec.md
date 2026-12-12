@@ -261,14 +261,15 @@ without a `[blast_radius]` section, and get the expected comment on a test pull 
   high without reading further pages.
 - **FR-013**: The level MUST never block a merge or fail a check; it only informs the reviewer. It
   MUST be posted only in the comment: no label and no check status. The job fails only when it
-  cannot read the pull request or write the comment, and the documentation says never to make it a
+  cannot read the API quota, the pull request or its files, or write the comment, and the documentation says never to make it a
   required check.
 
 **Comment**
 
 - **FR-014**: The comment MUST give the level and the reason for it, the irreversible failures in
   reach with their outcomes (or "none", or "none configured", or "not checked" when the file list
-  is incomplete, the API budget is low or the configuration could not be read), the review
+  is incomplete, the API budget was too low to read the files or the configuration could not be
+  read), the review
   profile, the overlaps,
   and the counts of what was compared, in the plain words of 003's report, and end with a hidden
   provenance line giving the level, the profile, the rules commit and the head commit it rated. The

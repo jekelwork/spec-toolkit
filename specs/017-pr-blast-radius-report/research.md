@@ -140,9 +140,11 @@ Each decision lists what was chosen, why, and what else was considered. The spec
 ## R7. One comment, advice for people
 
 - **Decision**: The script works out the number of comment pages (100 per page) from the
-  `comments` count of the pull request it already read. It reads page 1, then the last pages
-  backwards, at most 10 pages in all, so comments added after the report cannot push it out of
-  reach, and a report on page 1 (where the first run writes it) is always found. It keeps those whose author is `github-actions[bot]`, whose body starts with
+  `comments` count of its second pull request read (H2, the freshest). It reads page 1, then the
+  last pages backwards, at most 10 pages in all, so comments added after the report cannot push
+  it out of reach, and a report on page 1 (where the first run writes it) is always found. A
+  comment added after H2 can only be newer than the report, so missing it is harmless. It keeps
+  those whose author is `github-actions[bot]`, whose body starts with
   `## Blast radius:` and whose last line fullmatches the marker (contracts/comment-format.md). It
   updates the newest (`PATCH`) and deletes the others it read, or creates one (`POST`) when there
   is none. Comments by any other author are

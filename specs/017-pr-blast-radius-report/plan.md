@@ -9,7 +9,7 @@
 On every pull request to the default branch, one `pull_request_target` workflow checks out the
 default branch's latest commit and runs `scripts/pr_blast_radius.py`. The script reads the pull
 request's head, its changed files and old-side line ranges through the API, rates the change low,
-normal or high with ordered rules (an incomplete file list, an unreadable configuration, a
+normal or high with ordered rules (a low API budget, an incomplete file list, an unreadable configuration, a
 level-setting file such as any workflow, or an irreversible failure in reach make it high;
 otherwise route `paths` and their profiles decide), compares its ranges with other open pull
 requests, typed issues and features using 003's overlap code within fixed bounds, reads the head

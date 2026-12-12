@@ -54,8 +54,9 @@ Exactly one, from the first rule that applies (research R4):
 
 At most five file names are shown, then `and <n> more`.
 
-The Irreversible failures line says `not checked` when one of the first three rules decided:
-the files were not all read or the configuration could not be read, so nothing was checked.
+The Irreversible failures line says `not checked` when the API budget, file list or
+configuration row decided: the files were not all read or the configuration could not be read,
+so nothing was checked.
 
 ## File names
 
@@ -77,8 +78,8 @@ Other pull requests appear as `PR #<n>`.
 
 A comment is the report only when all hold: its author is `github-actions[bot]`, its body starts
 with `## Blast radius:`, and its last line fullmatches the marker regex. The newest such comment is
-updated; any others are deleted. Comments are read from the last page backwards, at most 10
-pages.
+updated; any others are deleted. Comments are read on page 1, then from the last page
+backwards, at most 10 pages in all (research R7).
 
 ## Marker
 
