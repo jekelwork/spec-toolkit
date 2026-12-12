@@ -72,6 +72,8 @@ Each decision lists what was chosen, why, and what else was considered. The spec
   Line ranges come from the `patch` on the **old side**: a run of removed lines `a..b` is a range,
   and added lines with no removed line are a one-line range at the old line they follow (line 1 at
   the top). Context lines are not counted. A renamed file's ranges belong to `previous_filename`.
+  A copied file is a new file at `filename`, changed as a whole: its `previous_filename` and its
+  ranges (the source's) are dropped, since the source does not change.
   A file without `patch` (binary, too large, a pure rename) is a whole-file change (FR-012). More
   than 50 ranges in one file make it a whole-file change, which keeps `find_overlaps` bounded.
 - **Rationale**: Old-side line numbers are what 003's citations use (they cite files on `main`).
