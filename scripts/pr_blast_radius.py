@@ -19,6 +19,7 @@ import re
 import sys
 import tempfile
 from typing import NamedTuple
+from urllib.parse import quote
 
 # Last on the path, so the standard library comes first (`python3 -I` does not add this directory).
 sys.path.append(str(Path(__file__).resolve().parent))
@@ -320,10 +321,12 @@ def failure_lines(rating):
                                            for failure in in_reach]
 
 
-def render_report(rating, head, rules, door_note=False):
-    """The rated comment; `head` and `rules` are 40-character commit ids."""
+def render_report(rating, head, rules, door_note=False, overlaps=None):
+    """The rated comment; `head` and `rules` are 40-character commit ids. `overlaps` is an
+    `OverlapReport`; without one the comment has no Overlaps and Compared lines."""
     lines = [f"{HEADING} {rating.level}", "", rating.reason, "",
-             *failure_lines(rating), f"- Review profile: {rating.profile}", ""]
+             *failure_lines(rating), f"- Review profile: {rating.profile}",
+             *overlap_report_lines(overlaps), ""]
     if door_note:
         lines += [DOOR_NOTE, ""]
     lines += [f"Rated {head[:7]} with the rules at {rules[:7]}. The level is worked out by CI from "
@@ -356,6 +359,9 @@ class PullRequest(NamedTuple):
     changed_files: int
     body: str
     comments: int  # the number of issue comments
+    head_ref: str | None = None  # the branch name; chosen freely by the author of a fork
+    head_repo: str | None = None  # the head repository's full name; None when it was deleted
+    base_ref: str | None = None  # the branch the pull request targets
 
 
 def read_json(what, *args):
@@ -367,11 +373,11 @@ def read_json(what, *args):
         raise blast_radius.ReadError(f"could not read {what}: the answer is not JSON") from None
 
 
-def read_remaining():
-    """Remaining requests of the `core` quota; asking costs nothing."""
+def read_remaining(resource="core"):
+    """Remaining requests of a quota (`core` or `graphql`); asking costs nothing."""
     answer = read_json("the API quota", "api", "rate_limit")
     try:
-        remaining = answer["resources"]["core"]["remaining"]
+        remaining = answer["resources"][resource]["remaining"]
     except (KeyError, TypeError):
         remaining = None
     if not isinstance(remaining, int) or isinstance(remaining, bool):
@@ -394,7 +400,22 @@ def read_pull_request(api, number):
             or not is_count(changed_files) or not isinstance(body, (str, type(None)))
             or not is_count(comments)):
         raise blast_radius.ReadError("could not read the pull request: unexpected answer")
-    return PullRequest(head, changed_files, body or "", comments)
+    return PullRequest(head, changed_files, body or "", comments, *branch_names(answer))
+
+
+def text_or_none(value):
+    return value if isinstance(value, str) else None
+
+
+def branch_names(answer):
+    """(head branch, head repository, base branch) of a pull request answer; None for any that is
+    missing. They only decide what the overlaps leave out and where the other pull requests are
+    listed, and never reach the comment."""
+    head, base = answer.get("head"), answer.get("base")
+    head = head if isinstance(head, dict) else {}
+    repo = head.get("repo") if isinstance(head.get("repo"), dict) else {}
+    return (text_or_none(head.get("ref")), text_or_none(repo.get("full_name")),
+            text_or_none(base.get("ref")) if isinstance(base, dict) else None)
 
 
 def read_files(api, number, changed_files, remaining):
@@ -424,6 +445,222 @@ def read_files(api, number, changed_files, remaining):
         return file_list(entries, changed_files), budget_low
     except (KeyError, TypeError, AttributeError):
         raise blast_radius.ReadError("could not read the changed files: unexpected answer") from None
+
+
+# -- the overlaps -------------------------------------------------------------------------------
+
+# Below this many remaining requests the overlaps are skipped: `core` before the other pull requests
+# and issues are read, `graphql` before the features' linked branches are.
+OVERLAP_RESERVE = 300
+OTHER_PULL_REQUESTS = 30
+PULL_REQUEST_PAGE = OTHER_PULL_REQUESTS + 1  # one more shows whether older ones exist
+FILES_PAGE = 100  # a pull request whose one page of files is full has 100 or more files
+MAX_ISSUE_PAGES = 10
+MAX_OVERLAP_LINES = 20
+
+NOT_CHECKED = "Overlaps not checked: "
+UNREADABLE = f"{NOT_CHECKED}GitHub could not be read."
+BUDGET_LOW = f"{NOT_CHECKED}the API budget is low."
+TOO_MANY_ISSUES = f"{NOT_CHECKED}too many open issues."
+NOTHING_COMPARED = "nothing compared: no other open work names a file."
+NO_FILES = "nothing compared: the pull request changes no files."
+OLDER_MAY_EXIST = "older open pull requests may not be compared"
+
+
+class BudgetLow(Exception):
+    """The API quota is below the reserve the overlaps need."""
+
+
+class PrCounts(NamedTuple):
+    pull_requests: int  # compared
+    typed_issues: int
+    features: int
+    without_files: int  # compared items that name no file
+    not_compared: int  # pull requests with 100 or more files
+    skipped_untrusted: int  # issues from outside contributors
+    older_may_exist: bool  # the page of other pull requests was full
+
+
+class OverlapReport(NamedTuple):
+    lines: list | None  # the overlap lines; None when the overlaps were not checked
+    counts: PrCounts | None
+    note: str | None  # why "none" or "nothing compared" when there are no lines, or the fixed
+    # "Overlaps not checked" phrase when `lines` is None
+
+
+def not_checked(phrase):
+    return OverlapReport(None, None, phrase)
+
+
+def citations_of(files):
+    """Old-side citations of changed files: the previous path of a rename, a whole file when no
+    ranges are known."""
+    found = []
+    for changed in files:
+        path = changed.previous_path or changed.path
+        found += ([blast_radius.Citation(path, start, end) for start, end in changed.ranges]
+                  or [blast_radius.Citation(path)])
+    return found
+
+
+def pull_request_number(entry):
+    number = entry.get("number") if isinstance(entry, dict) else None
+    if not is_count(number) or number == 0:
+        raise blast_radius.ReadError("could not read the open pull requests: unexpected answer")
+    return number
+
+
+def read_other_pull_requests(api, base_ref, own_number):
+    """(items, not compared, older may exist): the other open pull requests as work items.
+
+    One page of 31 is listed, this pull request is left out and at most 30 are kept; each is read
+    through one page of its files, and one with a full page is skipped and counted.
+    """
+    listing = read_json(
+        "the open pull requests", "api",
+        f"{api}/pulls?state=open&base={quote(base_ref or '', safe='')}&sort=updated&direction=desc"
+        f"&per_page={PULL_REQUEST_PAGE}&page=1")
+    if not isinstance(listing, list):
+        raise blast_radius.ReadError("could not read the open pull requests: unexpected answer")
+    numbers = [pull_request_number(entry) for entry in listing]
+    kept = [number for number in numbers if number != own_number][:OTHER_PULL_REQUESTS]
+    items, not_compared = [], 0
+    for number in kept:
+        entries = read_json("the files of a pull request", "api",
+                            f"{api}/pulls/{number}/files?per_page={FILES_PAGE}&page=1")
+        if not isinstance(entries, list):
+            raise blast_radius.ReadError("could not read the files of a pull request: "
+                                         "unexpected answer")
+        if len(entries) >= FILES_PAGE:
+            not_compared += 1
+            continue
+        try:
+            files = [changed_file(item) for item in entries]
+        except (KeyError, TypeError, AttributeError):
+            raise blast_radius.ReadError(
+                "could not read the files of a pull request: unexpected answer") from None
+        items.append(blast_radius.WorkItem(f"{blast_radius.PULL_REQUEST_ID}{number}", "pull-request",
+                                           citations_of(files), "files of the pull request"))
+    items.sort(key=lambda item: blast_radius.item_sort_key(item.id))
+    return items, not_compared, len(listing) >= PULL_REQUEST_PAGE
+
+
+def own_work(pull, api):
+    """(issue number, whether it is a Phase issue) of the branch of a pull request from this
+    repository, else (None, False). A fork chooses its branch name freely, so it leaves out nothing."""
+    if not pull.head_ref or not pull.head_repo or pull.head_repo != api.removeprefix("repos/"):
+        return None, False
+    try:
+        branch = pr_conventions.parse_branch(pull.head_ref)
+    except pr_conventions.ConventionError:
+        return None, False
+    if branch.branch_type == "issue":
+        return branch.issue_number, False
+    if branch.branch_type == "phase":
+        return branch.issue_number, True
+    return None, False
+
+
+def without_own_work(items, issue_number, is_phase):
+    """The items without this pull request's own issue and, for a Phase branch, its feature."""
+    if issue_number is None:
+        return items
+    if is_phase:
+        return [item for item in items if issue_number not in item.issues]
+    return [item for item in items if item.id != f"#{issue_number}"]
+
+
+def overlap_name(path):
+    return shown_path(path)
+
+
+def describe_overlaps(me, others):
+    found = [overlap for other in others if (overlap := blast_radius.tightest_overlap(me, other))]
+    return [blast_radius.overlap_line(overlap, me.id, overlap_name)
+            for overlap in blast_radius.sorted_overlaps(found)]
+
+
+def read_overlaps(api, root, number, pull, files):
+    """The overlaps of this pull request with the other open work, or why they were not checked.
+
+    Raises `BudgetLow` and `blast_radius.ReadError` for the failures `check_overlaps` words.
+    """
+    if read_remaining("core") < OVERLAP_RESERVE:
+        raise BudgetLow()
+    others, not_compared, older = read_other_pull_requests(api, pull.base_ref, number)
+
+    def check_graphql_budget():
+        if read_remaining("graphql") < OVERLAP_RESERVE:
+            raise BudgetLow()
+
+    work, counts = blast_radius.read_items(api, root, max_pages=MAX_ISSUE_PAGES,
+                                           before_features=check_graphql_budget)
+    work = without_own_work(work, *own_work(pull, api))
+    compared = others + work
+    me = blast_radius.WorkItem(f"{blast_radius.PULL_REQUEST_ID}{number}", "pull-request",
+                               citations_of(files), "files of the pull request")
+    totals = PrCounts(
+        len(others), sum(1 for item in work if item.kind == "typed-issue"),
+        sum(1 for item in work if item.kind == "feature"),
+        sum(1 for item in compared if not item.citations), not_compared,
+        counts.skipped_untrusted, older)
+    lines = describe_overlaps(me, compared)
+    if lines:
+        return OverlapReport(lines, totals, None)
+    nothing = len(compared) - totals.without_files == 0
+    return OverlapReport([], totals, NOTHING_COMPARED if nothing else "none")
+
+
+def check_overlaps(api, root, number, pull, files, budget_low):
+    """`read_overlaps`, with every failure turned into its fixed phrase; the level never depends
+    on it, and no text from GitHub's answers is put in the comment (the details go to the log)."""
+    if budget_low:
+        return not_checked(BUDGET_LOW)
+    if not files.complete:
+        return not_checked(UNREADABLE)  # a part of the changed files is unknown: nothing to compare
+    if not files.files:
+        return OverlapReport([], None, NO_FILES)  # nothing to compare, so nothing to read
+    try:
+        return read_overlaps(api, root, number, pull, files.files)
+    except BudgetLow:
+        return not_checked(BUDGET_LOW)
+    except blast_radius.TooManyPagesError as error:
+        print(blast_radius.error_text(f"Note: {error}"), file=sys.stderr)
+        return not_checked(TOO_MANY_ISSUES)
+    except Exception as error:  # nothing about the overlaps may change the level or end the run
+        print(blast_radius.error_text(f"Note: the overlaps were not checked: {error}"),
+              file=sys.stderr)
+        return not_checked(UNREADABLE)
+
+
+def overlaps_text(overlaps):
+    """The Overlaps line of the comment."""
+    if overlaps.lines is None:
+        return f"- Overlaps: {overlaps.note}"
+    if overlaps.lines:
+        shown_lines = overlaps.lines[:MAX_OVERLAP_LINES]
+        more = len(overlaps.lines) - len(shown_lines)
+        text = "; ".join(shown_lines) + (f"; and {more} more" if more else "")
+        return f"- Overlaps: {text}"
+    return f"- Overlaps: {overlaps.note}"
+
+
+def compared_text(counts):
+    older = f"; {OLDER_MAY_EXIST}" if counts.older_may_exist else ""
+    return (f"- Compared: {counts.pull_requests} pull requests, {counts.typed_issues} issues and "
+            f"{counts.features} features in progress ({counts.without_files} name no files; "
+            f"{counts.not_compared} pull requests not compared{older}; "
+            f"skipped {counts.skipped_untrusted} from outside contributors)")
+
+
+def overlap_report_lines(overlaps):
+    """The Overlaps and Compared lines; none in a report made without overlaps."""
+    if overlaps is None:
+        return []
+    found = [overlaps_text(overlaps)]
+    if overlaps.counts:
+        found.append(compared_text(overlaps.counts))
+    return found
 
 
 # -- the report comment -------------------------------------------------------------------------
@@ -598,13 +835,15 @@ def report(args, api, root, rules):
     remaining = read_remaining()
     first = read_pull_request(api, args.number)
     files, budget_low = read_files(api, args.number, first.changed_files, remaining)
+    overlaps = check_overlaps(api, root, args.number, first, files, budget_low)
     second = read_pull_request(api, args.number)
     if second.head != first.head:
         print(CHANGED_MESSAGE)
         return 0
     config, config_error = load_config(root)
     rating = rate(files.files, files.complete, config, config_error, budget_low)
-    text = render_report(rating, first.head, rules, door_mismatch(first.body, rating.level))
+    text = render_report(rating, first.head, rules, door_mismatch(first.body, rating.level),
+                         overlaps)
     if not args.apply:
         print(text)
         return 0

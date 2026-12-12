@@ -506,6 +506,8 @@ class FakeGitHub:
                                                "author_association", "user")}
                      for pr in self.pull_requests.values()
                      if wanted is None or pr["head"]["ref"] == wanted]
+            if "sort=updated" in path and "direction=desc" in path:
+                pulls.sort(key=lambda pull: pull["number"], reverse=True)  # stands in for "most recently updated first"
             return self._emit(args, pulls, listing=True)
         pull = re.match(rf"{API}/pulls/(\d+)(/files)?(\?.*)?$", path)
         if pull and method == "GET":
