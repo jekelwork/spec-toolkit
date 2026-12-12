@@ -7,11 +7,13 @@ the matching guard reports it, so no guard can pass without checking anything.
 
 import re
 import sys
+import tomllib
 import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import pr_blast_radius  # noqa: E402
+import project_context  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
 WORKFLOW = ROOT / ".github/workflows/pr-blast-radius.yml"
@@ -397,6 +399,63 @@ class WorkflowGuardsTest(unittest.TestCase):
     def test_workflow_has_no_tabs_or_windows_line_endings(self):
         self.assertNotIn("\t", self.text)
         self.assertNotIn("\r", self.text)
+
+
+DOCS = ROOT / "docs/ci-and-conventions.md"
+EXAMPLE = ROOT / "project-context.example.toml"
+
+# What an adopter must be able to read in the docs: the files, one phrase per reason sentence's
+# rule (contracts/comment-format.md), the settings the report reads and its fixed statements.
+DOC_FILES = (".github/workflows/pr-blast-radius.yml", "scripts/pr_blast_radius.py")
+DOC_RULES = (
+    "the API budget is low",
+    "did not list every changed file",
+    "risk configuration",
+    "files that set the level",
+    "in reach of",
+    "in the <route> route",
+    "is in no route",
+    "changes no files",
+)
+DOC_SETTINGS = (
+    "[blast_radius]", "[blast_radius.routes]", "irreversible_failures", "paths", "profile",
+    "agent-definitions/agents.toml",
+)
+DOC_STATEMENTS = (
+    "Overlaps: none", "Compared:", "Overlaps not checked", "advice", "never proof",
+    "required check", "Allow GitHub Actions to create and approve pull requests",
+    "fork", "default branch",
+)
+
+
+class AdopterDocsTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.docs = " ".join(DOCS.read_text(encoding="utf-8").split())
+
+    def test_docs_name_the_files_rules_settings_and_statements(self):
+        for group in (DOC_FILES, DOC_RULES, DOC_SETTINGS, DOC_STATEMENTS):
+            for phrase in group:
+                with self.subTest(phrase=phrase):
+                    self.assertIn(phrase, self.docs)
+
+    def test_docs_rules_match_the_script_sentences(self):
+        sentences = {
+            "the API budget is low": "High: the API budget is low, so the files were not read.",
+            "did not list every changed file": "High: GitHub did not list every changed file",
+            "files that set the level": "High: it changes files that set the level",
+        }
+        source = Path(pr_blast_radius.__file__).read_text(encoding="utf-8")
+        for phrase, sentence in sentences.items():
+            with self.subTest(phrase=phrase):
+                self.assertIn(sentence, source)
+                self.assertIn(phrase, DOC_RULES)
+
+    def test_example_has_a_route_with_paths_that_project_context_accepts(self):
+        section = tomllib.loads(EXAMPLE.read_text(encoding="utf-8"))["blast_radius"]
+        tables = [route for route in section["routes"].values() if isinstance(route, dict)]
+        self.assertTrue(any(route.get("paths") for route in tables))
+        project_context.validate_blast_radius(section)
 
 
 if __name__ == "__main__":

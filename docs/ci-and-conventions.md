@@ -69,8 +69,72 @@ All workflows are in [.github/workflows/](../.github/workflows/); each workflow 
 | [Preview Roadmap Sync](../.github/workflows/sync-roadmap-preview.yml)                           | Pull requests to the default branch that change the roadmap or spec artifacts | Dry run only, with read-only permissions, no secrets and no board credential, running the base branch's scripts on the merge commit's roadmap and specs (same-repository pull requests run their own copy of the workflow, so review `.github/` and `scripts/` changes). Writes the planned changes to the job summary and, for same-repository pull requests, to one comment that reruns update in place. |
 | [Sync Phase Issues](../.github/workflows/sync-phase-issues.yml)                    | Default-branch PR merge; daily/manual preview; manual or opt-in scheduled apply | Creates, updates, reopens and closes the Phase (`Story`) issues from `tasks.md` under the roadmap Epic and adds them to the Project as Planned; no `T###` task issues. Uses the least-privilege workflow token; optional Project updates need a board credential (Board App secrets or `PROJECT_BOARD_TOKEN`) and are skipped with a notice without one. See [Creating Phase issues from tasks](spec-workflow.md#creating-phase-issues-from-tasks). |
 | [Sync project status](../.github/workflows/sync-project-status.yml)                             | Phase or spec-plan branch, PR and issue events; daily; manual | Reconciles Phase and Epic statuses on the configured Project. Requires the shared project context and a board credential (App secrets or `PROJECT_BOARD_TOKEN`); skips with a notice without one. Ignores fork PRs from untrusted authors. Documented in [Creating Phase issues from tasks](spec-workflow.md#creating-phase-issues-from-tasks).                                                     |
+| [PR blast radius](../.github/workflows/pr-blast-radius.yml) | Pull requests to the default branch opened, reopened, pushed to or marked ready | Rates the pull request low, normal or high and keeps one report comment on it. Never blocks a merge. See [PR blast radius report](#pr-blast-radius-report). |
 
 Which of these block merging is configured in the ruleset; see [Repository rulesets](#repository-rulesets). Application build, test and deployment workflows are project-specific: add them in their own workflow files, separate from `toolkit.yml`.
+
+## PR blast radius report
+
+The [PR blast radius workflow](../.github/workflows/pr-blast-radius.yml) runs
+[`scripts/pr_blast_radius.py`](../scripts/README.md#pr_blast_radiuspy) on every pull request to the default branch. It keeps one comment on the pull request and updates it on each push. The comment is advice, never proof: anyone with write access can post a comment that looks like it. It never blocks a merge, so never make it a required check.
+
+### What the comment says
+
+- **Heading and reason**: `Blast radius: low`, `normal` or `high`, and one sentence for the first rule below that applies.
+- **Irreversible failures**: the failures from `irreversible_failures` that the changed files are in reach of, or `none in reach`, `none configured` or `not checked`.
+- **Review profile**: the agent profile from `agent-definitions/agents.toml` that suits the change.
+- **Overlaps**: other open pull requests, issues and features in progress that touch the same lines, nearby lines or the same file, with advice. `Overlaps: none` when there are none. When they could not be checked, the line says `Overlaps not checked:` with the reason: GitHub could not be read, the API budget is low, or too many open issues. The level does not change because of it.
+- **Compared:** how many pull requests, issues and features in progress were compared, and how many were skipped.
+- A note when the pull request body says `Door: two-way` and the level is high.
+- When a run fails, is cancelled or times out, the comment says `not rated` until the next push.
+
+The comment names a file only when its name is plain text; any other name is shown as `a file whose name cannot be shown`.
+
+### Level rules
+
+The first rule that applies sets the level and the reason:
+
+| Rule | Level and reason |
+| --- | --- |
+| The API budget is low | High: the files were not read. |
+| GitHub did not list every changed file | High: the whole change counts. |
+| The risk configuration could not be read | High: `project-context.toml` is invalid or unreadable. |
+| The change touches files that set the level | High: `project-context.toml`, `agent-definitions/agents.toml`, the report's own scripts and every workflow. A pull request must not be able to lower its own rating. |
+| The change touches files in reach of an irreversible failure | High: it names the failure. |
+| The change touches files in a route | The level of the route's profile: `default` is low, `critical-review` is high, any other profile is normal. The highest level wins. The reason reads `<file> is in the <route> route`. |
+| The change touches files in no route | Normal: `<file> is in no route`. |
+| The pull request changes no files | Low. |
+
+### Settings
+
+The report reads `[blast_radius]` in `project-context.toml` and the profiles in `agent-definitions/agents.toml`:
+
+- `[blast_radius.routes]` maps a route name to a profile, as a name or as a table with the files of the route. Only a route with `paths` matches files in the report:
+
+  ```toml
+  [blast_radius.routes]
+  docs = { profile = "default", paths = ["docs/**"] }
+  code = { profile = "implementation", paths = ["src/**"] }
+  ```
+
+- `[[blast_radius.irreversible_failures]]` lists outcomes nobody can undo, each with `name`, `outcome` and `paths`. A change to a matching path is high.
+- See [`project-context.example.toml`](../project-context.example.toml) for the whole section.
+
+Without `[blast_radius]`, no route matches, so every pull request is normal (`is in no route`), unless it touches a level-setting file or the report cannot read the files. The comment says `Irreversible failures: none configured`.
+
+### Fork pull requests
+
+The workflow uses `pull_request_target`, so it runs on fork pull requests with the default branch's code only. The pull request's own files are read as data through the GitHub API and never run. A fork that changes the report's scripts or any workflow is rated high.
+
+### Quota and many issues
+
+The report uses the workflow's `GITHUB_TOKEN` API quota. When the quota is nearly used up, overlaps are turned off and the pull request can be rated high (`the API budget is low`). When there are too many open issues, overlaps are turned off, and the level stays the same. Both fail closed.
+
+### Settings to keep
+
+- Keep **Allow GitHub Actions to create and approve pull requests** off (Settings → Actions → General). The workflow does not need it.
+- Do not add the report to the ruleset's required checks.
+- The workflow's token needs `contents: read`, `issues: read` and `pull-requests: write`; the workflow sets these itself.
 
 ## Repository rulesets
 
