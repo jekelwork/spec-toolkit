@@ -518,6 +518,83 @@ Git cannot run (for example `git fetch origin` fails). The `code-reviewer` revie
 passes (the `open-pull-request` skill). The bootstrap ruleset also requires branches to be up to
 date at merge time.
 
+## work_status.py
+
+Read-only: shows where the work on the current branch stands, to resume after a context reset. It
+prints the branch and its issue, the open pull request and its checks, the items of the issue's
+"Open decisions" comment, `git status --short`, and for a Phase branch the unchecked tasks of the
+feature's `tasks.md`. A missing part prints `none`. The Open decisions items come only from the `gh` user's
+own marked comment and are printed as quoted data.
+
+```bash
+python3 scripts/work_status.py [--json]
+python3 -m unittest scripts.test_work_status
+```
+
+Exit `0`; `1` when `origin` and `gh` name different repositories; `2` when Git or GitHub cannot be
+read.
+
+## open_decisions.py
+
+Keeps the one "Open decisions" comment of an issue (format:
+[Keeping the "Open decisions" comment](../docs/review-and-approvals.md#keeping-the-open-decisions-comment)).
+`set` creates the comment, marked `<!-- open-decisions -->`, with the file's text or edits the
+existing one in place; an empty file deletes it. `show` prints the items. Only a comment that starts with the marker and was written by the
+user `gh` is logged in as counts; all others are ignored. With two such comments the command
+refuses and names both. The items file may be at most 64 KB.
+
+```bash
+python3 scripts/open_decisions.py set 123 --file ITEMS.md
+python3 scripts/open_decisions.py show 123
+python3 -m unittest scripts.test_open_decisions
+```
+
+Exit `0`; `1` refused; `2` Git or GitHub failed.
+
+## clarify_record.py
+
+Makes sure a feature's `spec.md` records that clarify ran. When it has no `## Clarifications`
+section, it adds one after the header block: `- None (no questions, <date>)`, or with `--spike`
+`- Skipped (spike, per user, <date>)`. An existing section is left unchanged. Without `--apply` it
+only prints what it would add. The mandatory `after_clarify` hook `clarify-record.ensure` runs it
+through the `clarify-record` skill.
+
+```bash
+python3 scripts/clarify_record.py specs/<feature> [--spike] [--apply]
+python3 -m unittest scripts.test_clarify_record
+```
+
+Exit `0`: done or nothing to do; `1`: `spec.md` cannot be read or written.
+
+## check_tasks_order.py
+
+Checks that for each user story of a `tasks.md` (its `[USn]` tag, or a "User Story" Phase heading)
+a test task comes before the implementation tasks. A task's subject is the first file it names: a
+test path (`test_*`, `*_test.*`, `*.test.*`, `tests/`, `fixtures/`, `testdata/`, `fake_*`) makes it
+a test task, another source file (`.py`, `.js`, `.sh` and similar; not config or documents) an
+implementation task. Stories are compared within a `## Phase` section. Tasks it cannot classify only
+print a warning. The "Spec and plan merge before tasks" job runs it on each changed `tasks.md`.
+
+```bash
+python3 scripts/check_tasks_order.py specs/<feature>/tasks.md ...
+python3 -m unittest scripts.test_check_tasks_order
+```
+
+Exit `1` prints both task IDs when a Phase's first certain implementation task comes before its
+first certain test task, or when a file cannot be read.
+
+## spec_kit_hooks.py
+
+The one reader of `.specify/extensions.yml` and the two checks `agent_setup.py check` runs on it:
+every hook the toolkit ships as mandatory (listed in `MANDATORY_HOOKS`) is present under its
+expected event, enabled and `optional: false` (adopters may add hooks), and no skill or extension named `taskstoissues` is
+installed.
+
+```bash
+python3 scripts/spec_kit_hooks.py
+python3 -m unittest scripts.test_spec_kit_hooks
+```
+
 ## repository_checks.py
 
 Runs the checks of the Toolkit workflow's "Repository tools" job, in order, and stops at the first
@@ -945,7 +1022,7 @@ python3 -m unittest scripts/test_sync_task_issues.py scripts/test_sync_roadmap_i
 
 ## check_spec_pr_phases.py
 
-Enforces that a feature's spec and plan merge before its tasks. `plan-merged --feature specs/<feature>` is run by the `before_tasks` hook (`plan-merged.check`); `pr-files` is run by the [Spec PR phases workflow](../.github/workflows/spec-pr-phases.yml) and fails a PR that adds a new `tasks.md` together with `spec.md` or `plan.md`, or whose feature lacks `spec.md` or `plan.md` on the base branch (`--base-ref`), unless it has the `combined-spec-pr-approved` label. Tests: `python3 -m unittest scripts/test_check_spec_pr_phases.py`.
+Enforces that a feature's spec and plan merge before its tasks. `plan-merged --feature specs/<feature>` is run by the `before_tasks` hook (`plan-merged.check`); `pr-files` is run by the [Spec PR phases workflow](../.github/workflows/spec-pr-phases.yml) and fails a PR that adds a new `tasks.md` together with `spec.md` or `plan.md`, or whose feature lacks `spec.md` or `plan.md` on the base branch (`--base-ref`), unless it has the `combined-spec-pr-approved` label. Two more CI checks read the same `<status>\t<path>` lines on stdin: `clarify-recorded` fails a PR that adds a `plan.md` whose `spec.md` has no `## Clarifications` section (see [clarify_record.py](#clarify_recordpy)), and `blast-radius-section [--base-ref REF]` fails when an added `plan.md`, or a modified one whose base version has the section, lacks a well formed `## Blast radius` section (see [plan-section](#plan-section)). Tests: `python3 -m unittest scripts/test_check_spec_pr_phases.py`.
 
 ## pr_conventions.py
 
@@ -989,6 +1066,7 @@ Keeps one copy of each agent skill and sub-agent and one Spec Kit version (see [
 - a file listed in `.specify/integrations/*.manifest.json` is missing or edited;
 - a shell script the skills run under `.specify/` is not executable (Spec Kit 1.2.0 `integration switch` drops the bit);
 - an extension skill is missing from `.agents/skills/`;
+- a mandatory hook in `.specify/extensions.yml` is missing, under the wrong event, disabled or `optional: true`, or a skill or extension named `taskstoissues` is installed (see [spec_kit_hooks.py](#spec_kit_hookspy));
 - `.claude/skills` is not the expected symlink, or `.claude/agents` is a symlink;
 - `.github/skills/` exists;
 - an integration other than Codex is installed or default;

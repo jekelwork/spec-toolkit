@@ -247,42 +247,42 @@ implementation task before its test task, a mandatory hook removed, a `taskstois
 
 ### Tests first
 
-- [ ] T041 [P] [US4] Write `scripts/test_clarify_record.py`: adds `## Clarifications` with
+- [x] T041 [P] [US4] Write `scripts/test_clarify_record.py`: adds `## Clarifications` with
   `- None (no questions, YYYY-MM-DD)` after the header block, or `- Skipped (spike, per user,
   YYYY-MM-DD)` with `--spike`; a second run changes nothing; without `--apply` prints only
-- [ ] T042 [P] [US4] Add tests in `scripts/test_check_spec_pr_phases.py` for `clarify-recorded`
+- [x] T042 [P] [US4] Add tests in `scripts/test_check_spec_pr_phases.py` for `clarify-recorded`
   (added `plan.md` with no `## Clarifications` in `spec.md` fails, message names
   `clarify_record.py`) and `blast-radius-section` (added `plan.md`, or modified one whose base has
   the section, fails when the section is missing or not well formed by
   `blast_radius.classify_block`; older plans without the section pass; message names the
   `blast-radius-plan` skill)
-- [ ] T043 [P] [US4] Write `scripts/test_check_tasks_order.py`: fails when a story's first certain
+- [x] T043 [P] [US4] Write `scripts/test_check_tasks_order.py`: fails when a story's first certain
   implementation task precedes its first certain test task (prints both IDs); warns on tasks it
   cannot classify (R6)
-- [ ] T044 [P] [US4] Write `scripts/test_spec_kit_hooks.py` and add tests in
+- [x] T044 [P] [US4] Write `scripts/test_spec_kit_hooks.py` and add tests in
   `scripts/test_agent_setup.py`: each toolkit-mandatory hook present, enabled and
   `optional: false`; no skill or extension with `taskstoissues` in its name (R11)
-- [ ] T045 [P] [US4] Write `scripts/test_work_status.py` and `scripts/test_open_decisions.py` per
+- [x] T045 [P] [US4] Write `scripts/test_work_status.py` and `scripts/test_open_decisions.py` per
   `contracts/resume-and-open-decisions-cli.md`: read-only output and `--json`; comment text only
   from trusted authors, printed as quoted data; one comment created, edited, deleted when empty;
   refuses with two marked comments (R12)
-- [ ] T046 [US4] Run T041–T045 and record them failing
+- [x] T046 [US4] Run T041–T045 and record them failing
 
 ### Implementation
 
-- [ ] T047 [US4] Implement `scripts/clarify_record.py` and `.agents/skills/clarify-record/SKILL.md`;
+- [x] T047 [US4] Implement `scripts/clarify_record.py` and `.agents/skills/clarify-record/SKILL.md`;
   register the mandatory `after_clarify` hook `clarify-record.ensure` in `.specify/extensions.yml`
-- [ ] T048 [US4] Implement `clarify-recorded` and `blast-radius-section` in
+- [x] T048 [US4] Implement `clarify-recorded` and `blast-radius-section` in
   `scripts/check_spec_pr_phases.py` and add both steps to `.github/workflows/spec-pr-phases.yml`
-- [ ] T049 [US4] Implement `scripts/check_tasks_order.py` and add its step to the "Spec and plan
+- [x] T049 [US4] Implement `scripts/check_tasks_order.py` and add its step to the "Spec and plan
   merge before tasks" job
-- [ ] T050 [US4] Implement `scripts/spec_kit_hooks.py`, use it in `scripts/agent_setup.py` and
+- [x] T050 [US4] Implement `scripts/spec_kit_hooks.py`, use it in `scripts/agent_setup.py` and
   `scripts/test_roadmap_dependency_workflow.py` (replacing the test-only reader)
-- [ ] T051 [US4] Implement `scripts/work_status.py` and `scripts/open_decisions.py`
-- [ ] T052 [US4] Delete the prose these checks replace in `AGENTS.md` (including the
+- [x] T051 [US4] Implement `scripts/work_status.py` and `scripts/open_decisions.py`
+- [x] T052 [US4] Delete the prose these checks replace in `AGENTS.md` (including the
   `blast-radius.plan` hook instruction 003 kept in force), update `docs/rule-map.md`,
   `scripts/README.md`, `scripts/toolkit-export.toml`
-- [ ] T053 [US4] Run the full suite and QS-6 and QS-7; Phase 4 wrap-up with `code-reviewer` on the
+- [x] T053 [US4] Run the full suite and QS-6 and QS-7; Phase 4 wrap-up with `code-reviewer` on the
   final diff
 
 **Checkpoint**: every rule the spec lists as checkable is enforced (SC-004).

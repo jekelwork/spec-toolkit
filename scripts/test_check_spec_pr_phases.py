@@ -232,5 +232,144 @@ class RealGitTest(unittest.TestCase):
         self.assertEqual(0, code, err)
 
 
+GOOD_SECTION = (
+    "## Blast radius\n\n- Files: scripts/a.py\n- Route: code\n\n"
+    "<!-- blast-radius: route=code profile=default compared=3 -->\n"
+)
+
+
+class SpecKitSectionsTest(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.root = Path(directory.name)
+        (self.root / FEATURE).mkdir(parents=True)
+
+    def write(self, name, text):
+        (self.root / FEATURE / name).write_text(text)
+
+    def run_check(self, command, stdin, base_plan=None):
+        """Run a subcommand; base_plan is the base version of plan.md (None: not on the base)."""
+        runner = {"clarify-recorded": check.run_clarify_recorded,
+                  "blast-radius-section": check.run_blast_radius_section}[command]
+        args = type("A", (), {"base_ref": "origin/main"})()
+        out, err = io.StringIO(), io.StringIO()
+        with patch("sys.stdin", io.StringIO(stdin)), patch("sys.stdout", out), patch(
+            "sys.stderr", err
+        ), patch.object(check, "read_on_ref", return_value=base_plan), patch.object(
+            check, "ROOT", self.root
+        ):
+            code = runner(args)
+        return code, out.getvalue(), err.getvalue()
+
+    def test_clarify_recorded_fails_for_added_plan_without_clarifications(self):
+        self.write("spec.md", "# Spec\n\n## Stories\n")
+
+        code, _, err = self.run_check("clarify-recorded", f"added\t{FEATURE}/plan.md\n")
+
+        self.assertEqual(1, code)
+        self.assertIn("clarify_record.py", err)
+        self.assertIn(FEATURE, err)
+
+    def test_clarify_recorded_passes_with_the_section(self):
+        self.write("spec.md", "# Spec\n\n## Clarifications\n\n- None (no questions, 2026-12-11)\n")
+
+        code, _, err = self.run_check("clarify-recorded", f"added\t{FEATURE}/plan.md\n")
+
+        self.assertEqual(0, code, err)
+
+    def test_clarify_recorded_ignores_a_heading_in_a_code_fence(self):
+        self.write("spec.md", "# Spec\n\n```\n## Clarifications\n```\n")
+
+        code, _, _ = self.run_check("clarify-recorded", f"added\t{FEATURE}/plan.md\n")
+
+        self.assertEqual(1, code)
+
+    def test_renamed_and_copied_plans_are_checked_like_added_ones(self):
+        self.write("spec.md", "# Spec\n")
+        self.write("plan.md", "# Plan\n")
+        for status in ("renamed", "copied"):
+            with self.subTest(status=status):
+                stdin = f"{status}\t{FEATURE}/plan.md\n"
+                self.assertEqual(1, self.run_check("clarify-recorded", stdin)[0])
+                self.assertEqual(1, self.run_check("blast-radius-section", stdin)[0])
+
+    def test_clarify_recorded_ignores_a_modified_plan(self):
+        self.write("spec.md", "# Spec\n")
+
+        code, _, _ = self.run_check("clarify-recorded", f"modified\t{FEATURE}/plan.md\n")
+
+        self.assertEqual(0, code)
+
+    def test_clarify_recorded_fails_when_spec_is_missing(self):
+        code, _, err = self.run_check("clarify-recorded", f"added\t{FEATURE}/plan.md\n")
+
+        self.assertEqual(1, code)
+        self.assertIn("clarify_record.py", err)
+
+    def test_blast_radius_fails_for_added_plan_without_the_section(self):
+        self.write("plan.md", "# Plan\n")
+
+        code, _, err = self.run_check("blast-radius-section", f"added\t{FEATURE}/plan.md\n")
+
+        self.assertEqual(1, code)
+        self.assertIn("blast-radius-plan", err)
+
+    def test_blast_radius_passes_for_added_plan_with_a_good_section(self):
+        self.write("plan.md", "# Plan\n\n" + GOOD_SECTION)
+
+        code, _, err = self.run_check("blast-radius-section", f"added\t{FEATURE}/plan.md\n")
+
+        self.assertEqual(0, code, err)
+
+    def test_blast_radius_fails_for_a_section_with_a_line_the_script_did_not_write(self):
+        self.write("plan.md", "# Plan\n\n" + GOOD_SECTION.replace("- Route", "Hand written\n- Route"))
+
+        code, _, err = self.run_check("blast-radius-section", f"added\t{FEATURE}/plan.md\n")
+
+        self.assertEqual(1, code)
+        self.assertIn("blast-radius-plan", err)
+
+    def test_blast_radius_fails_for_a_section_without_its_provenance_line(self):
+        self.write("plan.md", "# Plan\n\n## Blast radius\n\n- Files: scripts/a.py\n")
+
+        code, _, _ = self.run_check("blast-radius-section", f"added\t{FEATURE}/plan.md\n")
+
+        self.assertEqual(1, code)
+
+    def test_blast_radius_fails_for_a_modified_plan_whose_base_has_the_section(self):
+        self.write("plan.md", "# Plan\n\nBlast radius removed.\n")
+
+        code, _, err = self.run_check(
+            "blast-radius-section", f"modified\t{FEATURE}/plan.md\n", base_plan="# Plan\n\n" + GOOD_SECTION
+        )
+
+        self.assertEqual(1, code)
+        self.assertIn("blast-radius-plan", err)
+
+    def test_blast_radius_passes_for_a_modified_older_plan_without_the_section(self):
+        self.write("plan.md", "# Plan\n\nTypo fixed.\n")
+
+        code, _, err = self.run_check(
+            "blast-radius-section", f"modified\t{FEATURE}/plan.md\n", base_plan="# Plan\n\nTypo.\n"
+        )
+
+        self.assertEqual(0, code, err)
+
+    def test_blast_radius_passes_for_a_modified_plan_with_a_good_section(self):
+        self.write("plan.md", "# Plan\n\nMore.\n\n" + GOOD_SECTION)
+
+        code, _, err = self.run_check(
+            "blast-radius-section", f"modified\t{FEATURE}/plan.md\n", base_plan="# Plan\n\n" + GOOD_SECTION
+        )
+
+        self.assertEqual(0, code, err)
+
+    def test_blast_radius_ignores_other_files(self):
+        code, _, _ = self.run_check("blast-radius-section", f"added\t{FEATURE}/spec.md\n")
+
+        self.assertEqual(0, code)
+
+
 if __name__ == "__main__":
     unittest.main()

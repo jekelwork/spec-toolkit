@@ -6,34 +6,11 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import blast_radius  # noqa: E402
+from spec_kit_hooks import read_hook_entries  # noqa: E402
 from skill_text_helpers import remove_phrase  # noqa: E402
 
 
 ROOT = Path(__file__).resolve().parent.parent
-def read_hook_entries(path):
-    events = {}
-    event = None
-    entry = None
-    for line in path.read_text(encoding="utf-8").splitlines():
-        event_match = re.fullmatch(r"  (before_\w+|after_\w+):", line)
-        if event_match:
-            event = event_match.group(1)
-            if event in events:
-                raise AssertionError(f"Duplicate hook event: {event}")
-            events[event] = []
-            entry = None
-            continue
-        entry_match = re.fullmatch(r" {2,4}- extension: (\S+)", line)
-        if entry_match and event:
-            entry = {"extension": entry_match.group(1)}
-            events[event].append(entry)
-            continue
-        field_match = re.fullmatch(
-            r" {4,6}(command|condition|enabled|optional|priority): (.*)", line
-        )
-        if field_match and entry is not None:
-            entry[field_match.group(1)] = field_match.group(2)
-    return events
 
 
 class RoadmapDependencyWorkflowTest(unittest.TestCase):

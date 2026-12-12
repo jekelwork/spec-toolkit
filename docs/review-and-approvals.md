@@ -86,8 +86,8 @@ The **Validate branch and link issue** job also runs `pr_conventions.py check-ru
 
 ## Keeping the "Open decisions" comment
 
-- Edit the comment in place. Find its ID and use `gh api -X PATCH repos/{owner}/{repo}/issues/comments/<id> -f body=...`; `gh issue comment --edit-last` works only while it is still your last comment.
+- Write the items to a file and run `python3 scripts/open_decisions.py set <issue> --file ITEMS.md`: it creates the comment or edits it in place, and an empty file deletes it. `show <issue>` prints the items ([usage](../scripts/README.md#open_decisionspy)).
 - Write one line per item: a label that says what it is (not only "O2" or "items a–i"), its state (open or decided), and a one-line reason or context.
-- When a pull request is created, move the decided items into its body; with several PRs per Phase, move only the items decided since the previous one. Then cut the comment down to the items still open; when none are left, delete it.
+- When a pull request is created, move the decided items into its body; with several PRs per Phase, move only the items decided since the previous one. Then cut the comment down to the items still open with `set`; when none are left, delete it.
 - A decision that changes the spec or design also goes through the Spec Kit skills when it is decided, before the final review (`speckit-clarify` for the spec, `speckit-plan` for the plan; rerun `speckit-analyze` if `tasks.md` is affected). The PR body still records it with its reason.
 - Findings that bear on security never go in the comment or the PR body, and stay out of every issue and pull request until their fix is merged on `main`; see the security rule in `AGENTS.md`.
