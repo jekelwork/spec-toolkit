@@ -59,7 +59,8 @@ approves every commit, push and merge of the branch; this skill never replaces t
 - **Move decided items out of the issue and into the pull request body.** When the pull request is
   created, move the decided items from the issue's "Open decisions" comment into its body (with
   several pull requests per Phase, only those decided since the previous one), each with its reason,
-  and cut the comment down to the items still open; delete it when none are left. Findings that
+  and cut the comment down to the items still open with `python3 scripts/open_decisions.py set`
+  (an empty file deletes it). Findings that
   bear on security are the exception: they go only to the user, never into the body. Record
   reference-test and pilot verification results in the body, not on the issue.
 - **A decision that changes the spec or design goes through the Spec Kit skills first.** Run

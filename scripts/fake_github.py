@@ -75,6 +75,8 @@ class FakeGitHub:
         self.blockers = {}
         self.project_items = {}
         self.pull_requests = {}
+        # Check runs by commit SHA: [{"name", "status", "conclusion"}].
+        self.check_runs = {}
         self.branches = []
         self.calls = []
         self.fail_on = None
@@ -470,10 +472,16 @@ class FakeGitHub:
         if re.match(rf"{API}/branches\?", path):
             branches = [{"name": name} for name in self.branches]
             return self._emit(args, branches, listing=True)
+        runs = re.match(rf"{API}/commits/([^/]+)/check-runs\?", path)
+        if runs:
+            return self._emit(args, {"check_runs": self.check_runs.get(runs.group(1), [])})
         if re.match(rf"{API}/pulls\?state=open", path):
+            head = re.search(r"[?&]head=([^&]+)", path)
+            wanted = unquote(head.group(1)).split(":", 1)[-1] if head else None
             pulls = [{key: pr[key] for key in ("number", "title", "body", "head",
                                                "author_association", "user")}
-                     for pr in self.pull_requests.values()]
+                     for pr in self.pull_requests.values()
+                     if wanted is None or pr["head"]["ref"] == wanted]
             return self._emit(args, pulls, listing=True)
         contents = re.match(rf"{API}/contents/(.+)\?ref=(.+)$", path)
         if contents:
@@ -499,6 +507,21 @@ class FakeGitHub:
             role = self.permissions.get(permission.group(1), "write")
             return self._emit(args, {"permission": "write" if role == "maintain" else role,
                                      "role_name": role})
+        comment_path = re.match(rf"{API}/issues/comments/(\d+)$", path)
+        if comment_path and method in ("PATCH", "DELETE"):
+            number, index = divmod(int(comment_path.group(1)), 1000)
+            comments = self.comments.get(number, [])
+            if not 1 <= index <= len(comments) or comments[index - 1] is None:
+                return self._result(1, stderr="gh: Not Found (HTTP 404)", args=args,
+                                    check=self._check)
+            if method == "DELETE":
+                comments[index - 1] = None
+                return self._result(stdout="")
+            comment = comments[index - 1]
+            if not isinstance(comment, dict):
+                comment = comments[index - 1] = {"body": comment}
+            comment["body"] = fields["body"]
+            return self._emit(args, {"id": int(comment_path.group(1)), "body": fields["body"]})
         match = re.match(rf"{API}/issues/(\d+)(/.*)?$", path)
         if not match:
             return None
@@ -531,13 +554,16 @@ class FakeGitHub:
             self.blockers.get(number, set()).discard(self.by_id(rest.rsplit("/", 1)[1])["number"])
             return self._result(stdout="")
         if rest.startswith("/comments") and method == "GET":
-            comments = [{"id": index + 1, **(comment if isinstance(comment, dict)
-                                              else {"body": comment})}
-                        for index, comment in enumerate(self.comments.get(number, []))]
+            # A deleted comment leaves a None, so the ids of the others stay the same.
+            comments = [{"id": number * 1000 + index + 1,
+                         **(comment if isinstance(comment, dict) else {"body": comment})}
+                        for index, comment in enumerate(self.comments.get(number, []))
+                        if comment is not None]
             return self._emit(args, comments, listing=True)
         if rest == "/comments" and method == "POST":
-            self.comments.setdefault(number, []).append(fields["body"])
-            return self._emit(args, {"id": len(self.comments[number]), "body": fields["body"]})
+            self.add_comment(number, fields["body"], login=self.login)
+            return self._emit(args, {"id": number * 1000 + len(self.comments[number]),
+                                     "body": fields["body"]})
         if rest == "" and method == "GET":
             if number not in self.issues and number in self.pull_requests:
                 return self._emit(args, self.raw_pull_request(self.pull_requests[number]))
