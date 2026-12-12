@@ -76,7 +76,7 @@ Which of these block merging is configured in the ruleset; see [Repository rules
 ## PR blast radius report
 
 The [PR blast radius workflow](../.github/workflows/pr-blast-radius.yml) runs
-[`scripts/pr_blast_radius.py`](../scripts/README.md#pr_blast_radiuspy) on every pull request to the default branch. It keeps one comment on the pull request and updates it on each push. The comment is advice, never proof: anyone with write access can post a comment that looks like it. It never blocks a merge, so never make it a required check.
+[`scripts/pr_blast_radius.py`](../scripts/README.md#pr_blast_radiuspy) on every pull request to the default branch. It keeps one comment on the pull request and updates it on each push. The comment is advice, never proof: anyone with write access, or any workflow, can post a comment that looks like it. It never blocks a merge, so never make it a required check.
 
 ### What the comment says
 
@@ -98,8 +98,8 @@ The first rule that applies sets the level and the reason:
 | --- | --- |
 | The API budget is low | High: the files were not read. |
 | GitHub did not list every changed file | High: the whole change counts. |
-| The risk configuration could not be read | High: `project-context.toml` is invalid or unreadable. |
-| The change touches files that set the level | High: `project-context.toml`, `agent-definitions/agents.toml`, the report's own scripts and every workflow. A pull request must not be able to lower its own rating. |
+| The risk configuration could not be read | High: `project-context.toml` is invalid or unreadable, or a route names a profile that `agent-definitions/agents.toml` does not define. |
+| The change touches files that set the level | High: `project-context.toml`, `agent-definitions/agents.toml`, the scripts it runs or imports, files in `scripts/` that could stand in for them, every workflow and `.github/actions/`. A pull request must not be able to lower its own rating. |
 | The change touches files in reach of an irreversible failure | High: it names the failure. |
 | The change touches files in a route | The level of the route's profile: `default` is low, `critical-review` is high, any other profile is normal. The highest level wins. The reason reads `<file> is in the <route> route`. |
 | The change touches files in no route | Normal: `<file> is in no route`. |
@@ -120,7 +120,7 @@ The report reads `[blast_radius]` in `project-context.toml` and the profiles in 
 - `[[blast_radius.irreversible_failures]]` lists outcomes nobody can undo, each with `name`, `outcome` and `paths`. A change to a matching path is high.
 - See [`project-context.example.toml`](../project-context.example.toml) for the whole section.
 
-Without `[blast_radius]`, no route matches, so every pull request is normal (`is in no route`), unless it touches a level-setting file or the report cannot read the files. The comment says `Irreversible failures: none configured`.
+Without `[blast_radius]`, no route matches, so every pull request is normal (`is in no route`), unless it changes no files (low), touches a level-setting file, or the report cannot read the files or the configuration (high). The comment says `Irreversible failures: none configured`.
 
 ### Fork pull requests
 
@@ -128,7 +128,7 @@ The workflow uses `pull_request_target`, so it runs on fork pull requests with t
 
 ### Quota and many issues
 
-The report uses the workflow's `GITHUB_TOKEN` API quota. When the quota is nearly used up, overlaps are turned off and the pull request can be rated high (`the API budget is low`). When there are too many open issues, overlaps are turned off, and the level stays the same. Both fail closed.
+The report uses the workflow's `GITHUB_TOKEN` API quota. When the quota is nearly used up, overlaps are turned off and the pull request can be rated high (`the API budget is low`). When there are too many open issues, overlaps are turned off, and the level stays the same. Either way the comment says the overlaps were not checked; it never says `Overlaps: none`.
 
 ### Settings to keep
 
