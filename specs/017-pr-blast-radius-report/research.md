@@ -10,10 +10,12 @@ Each decision lists what was chosen, why, and what else was considered. The spec
   `.github/workflows/pr-blast-radius.yml`. Without `--apply` it prints the comment; with it, and
   only inside GitHub Actions (`GITHUB_ACTIONS=true`, FR-005), it writes the comment. The pure parts
   (diff parsing, level, rendering, comment selection) are plain functions that the tests call
-  directly; only `main` talks to GitHub.
+  directly; only `main` talks to GitHub. `--not-rated` writes only the "not rated" form for the
+  current head (R7).
 - **Rationale**: Same shape as `blast_radius.py`: a maintainer can run the exact report locally
-  (`gh` logged in) and see what CI would post, but cannot post a report computed from a local
-  checkout that may hold a pull request's own code.
+  (`gh` logged in) and see what CI would post. The `GITHUB_ACTIONS` check prevents accidental posts
+  from a local checkout; it is not a security boundary (anyone can set the variable), which is
+  fine because only comments by `github-actions[bot]` count as the report.
 - **Alternatives**: A step in `pr-conventions.yml` (rejected: that job is a required check; this
   report must never fail one because of the level, FR-013, and a failure in one would hide the
   other); a subcommand of `blast_radius.py` (rejected: that file is already 1,200 lines, and a
@@ -32,8 +34,13 @@ Each decision lists what was chosen, why, and what else was considered. The spec
     `blast_radius.read_items` reads features from it without a second fetch;
   - runs one `run:` step, `python3 scripts/pr_blast_radius.py "$PR_NUMBER" --apply`, with the
     number passed through `env`, never `${{ }}` inside `run:`;
+  - has a second step, `if: failure() || cancelled()`, that runs the same script with
+    `--not-rated` (R7);
   - has `permissions: {contents: read, issues: read, pull-requests: write}`, no secrets,
-    `timeout-minutes: 5`, and a concurrency group per pull request with `cancel-in-progress`.
+    `timeout-minutes: 5`, and a concurrency group per pull request with `cancel-in-progress`. The
+    concurrency setting carries a comment saying the head check (R3) relies on it: the files API
+    cannot be pinned to a commit, so a force-push from A to B and back to A during a run is safe
+    only because the newest run is the one that finishes.
 - **Rationale**: Clarified in the spec. Checking out `github.sha` rather than
   `pull_request.base.sha` keeps the scripts in step with the workflow file GitHub runs, and rates
   every pull request against the current rules. The diff's line numbers are relative to the pull
@@ -46,6 +53,9 @@ Each decision lists what was chosen, why, and what else was considered. The spec
 ## R3. Reading the diff, in a fixed order
 
 - **Decision**: The run reads, in this order (FR-004):
+  0. `GET /rate_limit` (does not count against the quota): below 300 remaining requests the
+     overlaps are skipped; below 100 the pull request is rated high without reading its file
+     pages (FR-018).
   1. `GET /pulls/{n}`: head commit H1, `changed_files`, head repository, branch name, body.
   2. When `changed_files >= 3000`, it reads no file pages: the list counts as incomplete (high).
      Otherwise `GET /pulls/{n}/files` (every page, 100 per page) gives `filename`,
@@ -69,7 +79,8 @@ Each decision lists what was chosen, why, and what else was considered. The spec
 
 - **Decision**: One function `rate(files, complete, config, config_error)` returns the level, the
   reason and the profile. The first rule that applies wins:
-  1. The file list is incomplete → high, "could not read every changed file".
+  1. The file list is incomplete → high, "could not read every changed file"; or the API budget
+     is below the lower reserve (R3) → high, "the API budget is low".
   2. The configuration could not be read → high, "the risk configuration could not be read".
   3. A changed path (new or previous) is a level-setting file (R5) → high, naming the files.
   4. A changed path matches an irreversible failure's `paths` → high, naming the failures.
@@ -97,7 +108,9 @@ Each decision lists what was chosen, why, and what else was considered. The spec
   Tests keep the list complete:
   - walking the imports with `ast` from `pr_blast_radius.py` finds no module under `scripts/`
     missing from `LEVEL_FILES`;
-  - every `.toml` or `.json` file name written as a string in those modules is in `LEVEL_FILES`;
+  - every file name with an extension other than `.py` written as a string literal in those
+    modules is in `LEVEL_FILES` or on a short list of files that are data for overlaps only (for
+    example `tasks.md`, `plan.md`);
   - the workflow runs only scripts in `LEVEL_FILES`.
 - **Rationale**: FR-008 says "listed in one place and kept complete by a test"; the tests make the
   list impossible to forget (principle VIII). Workflows are high whatever an adopter's routes say.
@@ -125,8 +138,12 @@ Each decision lists what was chosen, why, and what else was considered. The spec
   whose author is `github-actions[bot]`, whose body starts with `## Blast radius:` and whose last
   line fullmatches the marker (contracts/comment-format.md). It updates the oldest (`PATCH`) and
   deletes any others, or creates one (`POST`) when there is none. Comments by any other author are
-  never read or changed. When a run fails after it found the comment, it replaces the body with
-  the "not rated" form (FR-017), best effort, and still exits 2. `sync-roadmap-preview.yml`'s find-
+  never read or changed. Comment pages are read up to 10; past that, the comment is created anew
+  rather than searched further. When a run fails after it found the comment, it replaces the body
+  with the "not rated" form (FR-017), best effort, and still exits 2; when the job is cancelled or
+  times out, the workflow's second step does the same with `--not-rated`. Tests: a bot comment
+  from another workflow that only quotes a marker line in its middle is neither updated nor
+  deleted. `sync-roadmap-preview.yml`'s find-
   and-update step is the model; `ensure_issue_comment` is not used, since it never updates.
 - **Rationale**: The author check stops forgery by anyone without write access, which covers fork
   contributors. Someone with write access, or another workflow, can still write as that author;
@@ -138,22 +155,27 @@ Each decision lists what was chosen, why, and what else was considered. The spec
 ## R8. Overlaps, with bounds
 
 - **Decision**:
-  - Other pull requests: `GET /pulls?state=open&base=<default>&sort=updated&direction=desc&per_page=30`
-    (one page: the 30 most recently updated), minus this one. For each, one page of its files
-    (`per_page=100`); a full page means 100 or more files, so it is skipped and counted as not
-    compared. Each read pull request becomes a work item `PR #n` with its old-side ranges.
-  - Typed issues and features come from `blast_radius.read_items`, unchanged.
+  - Other pull requests: `GET /pulls?state=open&base=<default>&sort=updated&direction=desc&per_page=31`
+    (one page), minus this one, keeping at most 30. When more remain, the Compared line says that
+    older open pull requests were not compared. For each, one page of its files (`per_page=100`);
+    a full page means 100 or more files, so it is skipped and counted as not compared. Each read
+    pull request becomes a work item `PR #n` with its old-side ranges.
+  - Typed issues and features come from `blast_radius.read_items`, with the issue list capped at
+    10 pages (a `max_pages` argument, default unlimited for 003's commands); past the cap the
+    overlaps show "Overlaps not checked: too many open issues.".
   - The pull request itself is a work item; `blast_radius.find_overlaps` classifies the pairs that
     involve it with 003's thresholds; at most 20 overlap lines are shown, then "and <n> more".
   - Left out, for a branch of the same repository only: its issue (`pr_conventions.parse_branch`)
     and, for a Phase branch, the feature whose Phase issues include it. `WorkItem` gets an optional
     `issues` field (the Phase issue numbers of a feature) for that.
   - A read failure keeps the level and shows the fixed phrase "Overlaps not checked: GitHub could
-    not be read." (FR-022); the details go to the job log through `display_text.printable`.
+    not be read." (FR-023); the details go to the job log through `display_text.printable`.
   - Pull request ids sort by number (`PR #9` before `PR #10`).
-- **Rationale**: About 50 API requests a run in the worst case (30 pull requests, the issue list,
-  the linked-branch queries of features in progress), well inside the `GITHUB_TOKEN` limit of
-  1,000 an hour per repository. The `linkedBranches` GraphQL query is checked with `GITHUB_TOKEN`
+- **Rationale**: A run costs at most about 100 requests: 30 file pages of its own, 31 for other
+  pull requests, 10 issue pages, 10 comment pages and the linked-branch queries of features in
+  progress. The `GITHUB_TOKEN` quota is 1,000 an hour per repository and shared by every workflow,
+  so the reserves in R3 keep a stream of pushes from starving the others: a run in the reserve
+  costs about 3 requests. The `linkedBranches` GraphQL query is checked with `GITHUB_TOKEN`
   in the first live run; if the token cannot read it, overlaps show the fixed phrase, and the level
   is unaffected.
 - **Alternatives**: Every open pull request with every page (rejected: one fork could use up the
@@ -184,12 +206,15 @@ Each decision lists what was chosen, why, and what else was considered. The spec
 
 - **Decision**: `scripts/test_pr_blast_radius.py` (diff parsing, rating, rendering, names, comment
   selection, read order, bounds, with a fake `gh`), and `scripts/test_pr_blast_radius_workflow.py`,
-  which reads the workflow text and checks: the trigger and its types; the default-branch `if:`;
-  permissions exactly `contents: read`, `issues: read`, `pull-requests: write`; no `secrets.`; no
-  `${{` inside `run:`; `${{ }}` only for the pull request number, `github.sha` and the token; one
-  SHA-pinned `actions/checkout` with `ref: ${{ github.sha }}` and `persist-credentials: false`; no
-  `head.sha`, `head.ref`, `refs/pull/` or `merge_commit_sha`; no cache or artifact action;
-  `timeout-minutes`; concurrency; the script it runs is in `LEVEL_FILES`. Guard tests are shown
+  which reads the workflow text and checks: the trigger and its types; permissions exactly
+  `contents: read`, `issues: read`, `pull-requests: write`; no `secrets.`; no `${{` inside `run:`;
+  `${{ }}` only for `github.event.pull_request.number` (in `env:` and the concurrency group),
+  `github.event.pull_request.base.ref` and `github.event.repository.default_branch` (in the job
+  `if:` only), `github.sha` (as the checkout `ref` only) and `github.token` (in `env:` only); one
+  SHA-pinned `actions/checkout` with `persist-credentials: false`; exactly two `run:` steps, the
+  second with `if: failure() || cancelled()`; no `head.sha`, `head.ref`, `refs/pull/` or
+  `merge_commit_sha`; no cache or artifact action; `timeout-minutes`; concurrency with
+  `cancel-in-progress`; the script it runs is in `LEVEL_FILES`. Guard tests are shown
   failing with their rule removed (principle IV). Live verification: this repository's own pull
   requests after the merge, and one fork pull request on a pilot repository (quickstart).
 - **Rationale**: Offline, deterministic tests for every rule; live checks only for what needs

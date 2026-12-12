@@ -14,8 +14,8 @@ pull request itself.
 
 - Irreversible failures: <none in reach | none configured | one line per failure: name — outcome>
 - Review profile: <profile>
-- Overlaps: <none | Overlaps not checked: GitHub could not be read. | up to 20 overlap lines joined by "; ", then "and <n> more">
-- Compared: <p> pull requests, <i> issues and <f> features in progress (<k> name no files; <x> not compared; skipped <s> from outside contributors)
+- Overlaps: <none | Overlaps not checked: <GitHub could not be read. / the API budget is low. / too many open issues.> | up to 20 overlap lines joined by "; ", then "and <n> more">
+- Compared: <p> pull requests, <i> issues and <f> features in progress (<k> name no files; <x> pull requests not compared[, and older open pull requests]; skipped <s> from outside contributors)
 
 <door note, only when the body says two-way and the level is high>
 
@@ -26,12 +26,13 @@ Rated <head short sha> with the rules at <rules short sha>. The level is worked 
 
 ## Not rated
 
-Written, best effort, when a run fails after it found the comment (FR-017):
+Written, best effort, when a run fails, is cancelled or times out (FR-017). It replaces the whole
+body:
 
 ```markdown
 ## Blast radius: not rated
 
-The latest run could not rate <head short sha>; see the workflow run. Nothing below this line is current.
+The latest run could not rate <head short sha>; see the workflow run. The next push rates it again.
 
 <!-- pr-blast-radius: level=none profile=none rules=<40-hex sha> head=<40-hex sha> -->
 ```
@@ -43,6 +44,7 @@ Exactly one, from the first rule that applies (research R4):
 | Rule | Sentence |
 | --- | --- |
 | Incomplete file list | `High: GitHub did not list every changed file, so the whole change counts.` |
+| API budget low | `High: the API budget is low, so the files were not read.` |
 | Configuration unreadable | `High: the risk configuration in project-context.toml could not be read.` |
 | Level-setting file | ``High: it changes files that set the level: `a`, `b`.`` |
 | Failure in reach | ``High: it changes `a`, in reach of <name>.`` (several names joined by "and") |

@@ -39,8 +39,8 @@ fake `gh` for GitHub calls; run by the Repository tools job
 items finishes in under a minute
 
 **Constraints**: no pull request code runs; no secrets; least-privilege `GITHUB_TOKEN`
-(`contents: read`, `issues: read`, `pull-requests: write`); a 5-minute job limit; about 50 API
-requests per run at most; never fails a check because of the level; deterministic output for the
+(`contents: read`, `issues: read`, `pull-requests: write`); a 5-minute job limit; at most about 100 API
+requests per run, and about 3 when the hourly quota runs low; never fails a check because of the level; deterministic output for the
 same inputs
 
 **Scale/Scope**: up to 3,000 changed files per pull request (API limit), tens of open items
@@ -55,7 +55,7 @@ same inputs
 | II. Spec-driven | Pass: planned roadmap entry 017; spec and plan merge before tasks. |
 | III. Traceable work | Pass: Phases come from `tasks.md` on the Phase 1 branch (#224). |
 | IV. Test-first | Pass: every rule gets an offline test first; guard tests for the level-setting list and the workflow's trust settings are shown failing with the rule removed. |
-| V. Security | Pass, with one reading recorded in Complexity Tracking: least-privilege permissions, no secrets, no pull request code runs, safe file names, bounded API use. A `security-auditor` reviewed this design; the implementation pull request gets its own pass (FR-025). |
+| V. Security | Pass, with one reading recorded in Complexity Tracking: least-privilege permissions, no secrets, no pull request code runs, safe file names, bounded API use. A `security-auditor` reviewed this design; the implementation pull request gets its own pass (FR-026). |
 | VI. Neutrality | Pass: no names of this repository in published files; settings come from `project-context.toml`. |
 | VII. Git workflow | Pass. |
 | VIII. Automated enforcement | Pass: the level is computed by a script in CI; the level-setting list is guarded by a test that walks the imports; no new instruction-only rule. |
@@ -104,8 +104,9 @@ repository; one new workflow file.
 ## Phases (input for `speckit-tasks`)
 
 1. **Rating, safely (US1 and US3, P1)**: route `paths` in the configuration; diff parsing; the
-   level rules; `LEVEL_FILES`, `LEVEL_GLOBS` and their guard tests; safe file names; the read
-   order and head check; comment selection, "not rated" and `--apply` only in CI; the door note;
+   level rules; `LEVEL_FILES`, `LEVEL_GLOBS` and their guard tests; safe file names; the quota
+   check, the read order and head check; comment selection, "not rated" (`--not-rated`) and writing
+   only in CI; the door note;
    the workflow and its lockdown test. The workflow file is added last in this Phase, after every
    safety behaviour it relies on has its test, and the Phase pull request gets the
    `security-auditor` pass. After this Phase every pull request gets a comment with a level.
@@ -124,12 +125,12 @@ Irreversible failure in reach: leak-to-template — a published file names this 
 - Files: `scripts/blast_radius.py`, `scripts/project_context.py`, `scripts/test_blast_radius.py`, `scripts/test_project_context.py`, `scripts/README.md`, `./project-context.toml`, `./project-context.example.toml`, `docs/ci-and-conventions.md`
 - Route: github-write · profile: critical-review
 - Overlaps: #45 changes the same file `scripts/README.md`: fine in parallel, expect merge conflicts; #221 changes the same file `scripts/README.md`: fine in parallel, expect merge conflicts; specs/005-github-app-as-the-preferred-board-credential changes the same file `scripts/README.md`: fine in parallel, expect merge conflicts
-- Compared: 11 issues and 4 features in progress (7 name no files; skipped 0 from outside contributors)
+- Compared: 10 issues and 4 features in progress (7 name no files; skipped 0 from outside contributors)
 
-<!-- blast-radius: route=github-write profile=critical-review compared=15 -->
+<!-- blast-radius: route=github-write profile=critical-review compared=14 -->
 
 ## Complexity Tracking
 
 | Reading | Why needed | Simpler alternative rejected because |
 | --- | --- | --- |
-| Principle V says outside contributors' fork pull requests need maintainer approval before their workflows run; this workflow runs on them right away (FR-019). | The rule guards against running untrusted code; this workflow runs only default-branch code and reads the diff as data, as `pr-conventions.yml` already does, and GitHub does not hold `pull_request_target` runs for approval anyway. Waiting would leave fork pull requests without a report, which is when the reviewer needs it most. | Holding the report until a maintainer approves adds a manual step and a label or re-run to manage. A PATCH amendment of principle V to say "workflows that run pull request code" is possible later; it is not needed for this reading. |
+| Principle V says outside contributors' fork pull requests need maintainer approval before their workflows run; this workflow runs on them right away (FR-020). | The rule guards against running untrusted code; this workflow runs only default-branch code and reads the diff as data, as `pr-conventions.yml` already does, and GitHub does not hold `pull_request_target` runs for approval anyway. Waiting would leave fork pull requests without a report, which is when the reviewer needs it most. | Holding the report until a maintainer approves adds a manual step and a label or re-run to manage. A PATCH amendment of principle V to say "workflows that run pull request code" is possible later; it is not needed for this reading. |

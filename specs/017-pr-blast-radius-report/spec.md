@@ -52,13 +52,18 @@ can decide how carefully to review."
 - Q: What bounds keep a run cheap when a pull request or the open work is huge? → A: A pull request
   with 3,000 or more changed files is high without reading its file pages; at most the 30 most
   recently updated other open pull requests are compared, each with one page of its files, and one
-  with 100 or more changed files is skipped and counted as not compared (about 50 API requests a
-  run, well inside the token's hourly limit); at most 20 overlap lines are shown; the job has a time
+  with 100 or more changed files is skipped and counted as not compared; at most 20 overlap lines are shown; the job has a time
   limit; editing the pull request body does not start a run.
 - Q: When may the script write, and whose issue or feature is left out of the overlaps? → A: It
   writes only inside GitHub Actions (locally it prints). The pull request's own issue, and for a
   Phase branch its feature, are left out only for a branch of the same repository, because a fork
   chooses its branch name freely.
+- Q: How does the report keep repeated pushes from using up the repository's hourly API quota, and
+  what happens when a run is cancelled or times out? → A: Each run first checks the remaining
+  quota (a free request): below 300 it skips the overlaps ("the API budget is low"), below 100 it
+  rates the pull request high without reading its file pages; issue and comment lists are read at
+  most 10 pages each. A cancelled or timed-out run marks the comment "not rated" through a second
+  workflow step (review round 3, decided under the maintainer's delegation).
 
 ## User Scenarios & Testing *(mandatory)*
 
@@ -152,7 +157,7 @@ not taken as the report.
    runs, **Then** that comment is neither updated nor read as the report, and the workflow writes
    its own.
 3. **Given** a fork pull request from an outside contributor, **When** it is opened, **Then** the
-   report is posted right away, without waiting for maintainer approval (FR-019).
+   report is posted right away, without waiting for maintainer approval (FR-020).
 4. **Given** a changed file whose name holds a backtick, `<`, `@` or a markdown link, **When** CI
    runs, **Then** the comment shows "a file whose name cannot be shown" in its place, and the file
    still counts for the level.
@@ -199,8 +204,12 @@ without a `[blast_radius]` section, and get the expected comment on a test pull 
 - A draft pull request gets the report like any other.
 - The pull request body says `Door: two-way` and the level is high: the comment points out the
   mismatch on the next run; it never changes the body or fails a check.
-- A run fails after the comment exists (the API fails): it marks the comment "not rated" when it
-  still can, and the job fails visibly; the comment always names the commit it rated.
+- A run fails, is cancelled or times out after the comment exists: it marks the comment "not
+  rated" when it still can, and the job fails visibly; the comment always names the commit it
+  rated.
+- The repository's hourly API quota is nearly used up: the run skips the overlaps, or rates the
+  pull request high without reading its files, rather than spending the quota other workflows
+  need.
 
 ## Requirements *(mandatory)*
 
@@ -264,14 +273,17 @@ without a `[blast_radius]` section, and get the expected comment on a test pull 
 - **FR-016**: A file name MUST be shown only when it uses letters, digits and `._/+-`; any other
   name is shown as "a file whose name cannot be shown" and still counts for every rule. Error
   reasons in the comment MUST be fixed phrases, never text from GitHub's answers.
-- **FR-017**: A run that fails after finding the report comment MUST mark it "not rated" when it
-  still can.
-- **FR-018**: When the pull request body's `Door:` line says two-way and the level is high, the
+- **FR-017**: A run that fails, is cancelled or times out MUST mark the report comment "not rated"
+  when it still can.
+- **FR-018**: A run MUST check the remaining API quota before reading: below 300 requests it skips
+  the overlaps and says the API budget is low; below 100 it rates the pull request high without
+  reading its file pages. Issue and comment lists are read at most 10 pages each.
+- **FR-019**: When the pull request body's `Door:` line says two-way and the level is high, the
   comment MUST say so; the declared door is never used to set the level.
 
 **Forks**
 
-- **FR-019**: Fork pull requests MUST be handled safely and consistently with principle V's rule
+- **FR-020**: Fork pull requests MUST be handled safely and consistently with principle V's rule
   that outside contributors' fork pull requests need maintainer approval before their workflows
   run. The report MUST run on a fork pull request right away, without that approval, because it
   runs no pull request code: the rule guards running untrusted code, and this run reads the diff
@@ -281,25 +293,25 @@ without a `[blast_radius]` section, and get the expected comment on a test pull 
 
 **Overlaps**
 
-- **FR-020**: The comment MUST list overlaps between the pull request's changed files and lines and
+- **FR-021**: The comment MUST list overlaps between the pull request's changed files and lines and
   the other open work, using 003's collision classes and thresholds, at most 20 lines. For a branch
   of the same repository it leaves out the pull request's own issue and, for a Phase branch, its
   feature.
-- **FR-021**: Other open pull requests MUST be compared by their changed files and line ranges (at
+- **FR-022**: Other open pull requests MUST be compared by their changed files and line ranges (at
   most the 30 most recently updated; one with 100 or more changed files is skipped; both counted as
   not compared), and open typed issues and features with open Phases by 003's citations.
-- **FR-022**: When the open items cannot be read, the comment MUST say the overlaps could not be
+- **FR-023**: When the open items cannot be read, the comment MUST say the overlaps could not be
   checked and why, and still give the level.
 
 **Documentation and tests**
 
-- **FR-023**: The workflow, the comment, the level rules, the settings read and the fork behaviour
+- **FR-024**: The workflow, the comment, the level rules, the settings read and the fork behaviour
   MUST be documented for adopters, in published files that name no adopter or this repository
   (principle VI).
-- **FR-024**: Each behaviour MUST have automated tests that run without network access, written
+- **FR-025**: Each behaviour MUST have automated tests that run without network access, written
   before the code (principle IV), including guard tests showing that a head change to the
   level-setting files cannot lower the level.
-- **FR-025**: The workflow change MUST get a `security-auditor` pass before its pull request
+- **FR-026**: The workflow change MUST get a `security-auditor` pass before its pull request
   (principle V).
 
 ### Key Entities
