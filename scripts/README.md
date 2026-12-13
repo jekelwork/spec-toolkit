@@ -629,8 +629,8 @@ first certain test task, or when a file cannot be read.
 
 The one reader of `.specify/extensions.yml` and the two checks `agent_setup.py check` runs on it:
 every hook the toolkit ships as mandatory (listed in `MANDATORY_HOOKS`) is present under its
-expected event, enabled, `optional: false` and without a `condition` (adopters may add hooks), and no skill or extension named `taskstoissues` is
-installed.
+expected event, enabled, `optional: false` and without a `condition` (adopters may add hooks), and
+no skill or extension named `taskstoissues` is installed.
 
 ```bash
 python3 scripts/spec_kit_hooks.py

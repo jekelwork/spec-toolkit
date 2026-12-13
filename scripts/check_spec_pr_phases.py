@@ -30,7 +30,7 @@ ALLOW_LABEL = "combined-spec-pr-approved"
 DESIGN_FILES = ("spec.md", "plan.md")
 ROOT = Path(__file__).resolve().parent.parent
 PLAN_PATH = re.compile(r"(specs/[^/]+)/plan\.md")
-NEW_STATUSES = ("added", "renamed", "copied")  # a plan.md that is new at its path
+NEW_STATUSES = ("added", "renamed", "copied")  # a file that is new at its path
 CLARIFICATIONS = re.compile(r" {0,3}## Clarifications[ \t]*")
 
 

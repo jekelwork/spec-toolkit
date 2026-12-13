@@ -125,7 +125,7 @@ class SpecKitHooksTest(unittest.TestCase):
         self.assertIn("condition", problems[0])
 
     def test_an_empty_condition_passes(self):
-        for empty in ("null", "~", '""', "''", ""):
+        for empty in ("null", "Null", "NULL", "~", '""', "''", ""):
             with self.subTest(condition=empty):
                 text = hook_text().replace(
                     "command: plan-merged.check\n",

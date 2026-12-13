@@ -312,6 +312,7 @@ class RealGitTest(unittest.TestCase):
     def test_blast_radius_section_reads_the_base_plan_from_origin_main_by_default(self):
         # The feature is not in this repository's checkout, so a modified plan is judged by its base.
         feature = "specs/999-cli-probe"
+        self.assertFalse((check.ROOT / feature).exists(), "the probe folder must not exist here")
         stdin = f"modified\t{feature}/plan.md\n"
         self.publish(f"{feature}/plan.md")
         self.assertEqual(0, self.cli("blast-radius-section", stdin=stdin)[0])
@@ -395,7 +396,7 @@ class SpecKitSectionsTest(unittest.TestCase):
         for line in ("No irreversible failure is in reach.", "No irreversible-failure list is set."):
             with self.subTest(line=line):
                 self.write("plan.md", "# Plan\n\n" + GOOD_SECTION.replace(
-                    "- Route: code\n", f"- Route: code\n\n{line}\n"))
+                    "## Blast radius\n\n", f"## Blast radius\n\n{line}\n"))
 
                 code, _, err = self.run_check("blast-radius-section", f"added\t{FEATURE}/plan.md\n")
 
