@@ -1073,11 +1073,16 @@ def recheck(args, root, api):
 
 def parse_files(entries, tracked):
     """The citations of `--files` entries. Each must be exactly one tracked file, optionally with a
-    line range, so the block never lists a file the report would ignore."""
+    line range, so the block never lists a file the report would ignore. A bare name that is a
+    tracked root file names it even when other files share its name; any other bare name must be
+    unique."""
+    known = set(tracked)
     citations = {}
     for entry in entries:
         token = TOKEN.fullmatch(entry)
-        found = extract_citations(entry, tracked) if token else []
+        path = entry.split(":", 1)[0].rstrip(".")
+        exact = "/" not in path and path in known
+        found = extract_citations("./" + entry if exact else entry, tracked) if token else []
         if len(found) != 1:
             raise UsageError(f"--files {display_text.quoted(entry)}: not exactly one tracked file "
                              "(write PATH, PATH:N or PATH:N-M)")
