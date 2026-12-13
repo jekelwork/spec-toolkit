@@ -127,17 +127,22 @@ Decisions for the plan. Each names what was chosen, why, and what else was consi
 
 - **Decision:**
   - A plain text file, one entry per line, sorted, tab-separated: `rule<TAB>file<TAB>name`, with
-    `name` empty for `bare-role-file` and `module-size`, and `#` comment lines allowed at the top.
-  - The check runs with no arguments.
+    `name` set to `-` for `bare-role-file` and `module-size` (no trailing tab for an editor to
+    strip), and `#` comment lines allowed at the top.
+  - The check runs with no arguments and compares with `origin/main`; `--base-ref <ref>` names
+    another base. Local output and CI output are the same.
   - `--init-baseline` writes the first baseline and refuses when the file exists.
   - `--prune-baseline` removes stale entries, and rewrites the path of an entry whose file Git
     reports as renamed against the base branch (`git diff --find-renames --name-status
     <base>...HEAD`). It never adds an entry.
-  - In CI the check also runs with `--base-ref <base>`: it reads the base branch's baseline with
-    `git show <base>:scripts/discoverable_code_baseline.txt` and fails on any entry not in it,
-    unless the entry's file is the target of a Git-reported rename from a file a base entry names
-    (FR-003a). When the base has no baseline yet (the pull request that adds the check), the
-    comparison is skipped.
+  - The base comparison reads `git show <base>:scripts/discoverable_code_baseline.txt` and fails on
+    any entry not in it. The one exception (FR-003a): an added entry `(rule, new file, name)` passes
+    only when the base has `(rule, old file, name)` and Git reports `old file` renamed to `new
+    file`. A test pins that a new entry for a renamed file fails. When the base has no baseline yet
+    (the pull request that adds the check), the comparison is skipped.
+  - Rename detection uses Git's similarity rule, so Phase 3 renames the sync scripts in their own
+    pull request with no other edits to those files; otherwise Git may report a delete and an add,
+    and the size entries could not follow.
 - **Rationale:** text diffs show each fixed entry on its own line. The base comparison turns "the
   baseline only shrinks" (SC-003) into a check, catching hand edits and a delete-and-reinit, and
   still lets renames through. An entry re-keyed by a rename of its function or message counts as
@@ -160,7 +165,8 @@ Decisions for the plan. Each names what was chosen, why, and what else was consi
   - A new `Discoverable code` job in `.github/workflows/toolkit-source.yml`, which is already
     excluded from the export and runs on `pull_request` with `contents: read`. It checks out with
     `fetch-depth: 0` and `persist-credentials: false`, then runs
-    `python3 scripts/check_discoverable_code.py --base-ref origin/${{ github.base_ref }}`.
+    `python3 scripts/check_discoverable_code.py --base-ref "origin/$BASE_REF"` with
+    `BASE_REF: ${{ github.base_ref }}` in the step's `env:`, as `spec-pr-phases.yml` does.
   - `scripts/test_toolkit_source_workflow.py` pins the job's name and command.
   - After Phase 1 merges, the maintainer adds `Discoverable code` to the required status checks
     of this repository's `main` ruleset, as was done for `Toolkit export`. The Phase 1 issue keeps

@@ -5,7 +5,8 @@ Validation scenarios that show the feature works. Run them from the repository r
 ## Phase 1 — the check
 
 1. **Clean run on `main`.** `python3 scripts/check_discoverable_code.py` prints
-   `Discoverable code: ok (<k> known in the baseline)` and exits 0.
+   `Discoverable code: ok (<k> known in the baseline)` and exits 0; it compares with
+   `origin/main` by default.
 2. **Each rule fails on a new problem.** On a scratch branch, add one of each and run the check;
    each prints its label line ([CLI contract](contracts/check-discoverable-code-cli.md)) and the
    run exits 1:
@@ -20,10 +21,10 @@ Validation scenarios that show the feature works. Run them from the repository r
    exactly that line. Shorten a listed module to 800 lines and see the same for its size entry.
 4. **No adding.** Run `--init-baseline` with the baseline present: it exits 2 with
    `Baseline already exists`. Add a line to the baseline by hand and run the check with
-   `--base-ref origin/main`: it reports `Baseline entry added` and exits 1.
+   no options: it reports `Baseline entry added` and exits 1. Rename a listed module and add a new
+   entry for its new path: that fails too.
 5. **Renames pass.** On a scratch branch, `git mv` a listed module to a new name, commit, and run
-   `--prune-baseline`. The entry's path changes, and the check with `--base-ref origin/main` exits
-   0.
+   `--prune-baseline`. The entry's path changes, and the check exits 0.
 6. **Not exported.** `python3 scripts/export_toolkit.py --check` passes, and
    `python3 -m unittest scripts.test_fresh_export` passes with the three files in its list of
    excluded files.
@@ -36,7 +37,7 @@ After each Phase:
 
 - `python3 -m unittest discover -s scripts -p 'test_*.py'` passes, with no test skipped or
   removed.
-- `python3 scripts/check_discoverable_code.py --base-ref origin/main` exits 0, and the baseline
+- `python3 scripts/check_discoverable_code.py` exits 0, and the baseline
   diff only removes lines or follows renames.
 - For each moved or renamed name, `grep -rn "def <name>\|class <name>" scripts --include='*.py'`
   outside `test_*.py` finds one definition.

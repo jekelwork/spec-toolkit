@@ -144,8 +144,10 @@ the concept each holds; the tasks decide their exact names.
 3. **Names and messages (US3, P3).**
    - First, a constitution PATCH amendment in its own pull request (D12), approved by the
      maintainer.
-   - Then rename the generic imported names, add docstrings and literal error openings, rename the
-     sync scripts and update every reference, including the `importlib` loaders (FR-011).
+   - Then rename the sync scripts in their own pull request with no other edits to those files, so
+     Git reports the renames and the baseline follows them (D9), updating every reference,
+     including the `importlib` loaders (FR-011).
+   - Then rename the generic imported names, add docstrings and literal error openings.
    - Prune the baseline, which follows the renames.
    - The pull request touches `project_board.py` (`protection-weakened`), so it gets a critical
      review and a filled `Door:` line.

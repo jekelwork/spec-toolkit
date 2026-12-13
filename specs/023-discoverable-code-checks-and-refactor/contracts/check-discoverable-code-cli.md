@@ -6,8 +6,8 @@ Repository-only. Excluded from the template export with its tests and baseline. 
 ## Invocation
 
 ```bash
-python3 scripts/check_discoverable_code.py                       # check (local)
-python3 scripts/check_discoverable_code.py --base-ref origin/main # check, plus base comparison (CI)
+python3 scripts/check_discoverable_code.py                       # check against origin/main
+python3 scripts/check_discoverable_code.py --base-ref <ref>      # check against another base (CI)
 python3 scripts/check_discoverable_code.py --init-baseline       # write the first baseline
 python3 scripts/check_discoverable_code.py --prune-baseline      # drop stale entries, follow renames
 ```
@@ -18,8 +18,9 @@ argument is a usage error.
 
 ## Check
 
-- Reads the checked files (research D3) and `scripts/discoverable_code_baseline.txt`; with
-  `--base-ref`, also the base ref's baseline and the renames Git reports against it.
+- Reads the checked files (research D3), `scripts/discoverable_code_baseline.txt`, the base ref's
+  baseline (`origin/main` unless `--base-ref` names another) and the renames Git reports against
+  it.
 - Writes nothing.
 - Prints one line per problem, each starting with its literal label:
   - `Bare-role file name: <file>; <fix hint>`
@@ -34,8 +35,9 @@ argument is a usage error.
 - Exit 0: nothing new, stale or added. Exit 1: something new, stale or added. Exit 2: usage error,
   a missing baseline (with a hint to run `--init-baseline`), an unreadable base ref, or a file that
   cannot be parsed (naming the file).
-- With `--base-ref`, when the base has no baseline file, the comparison is skipped and the summary
-  says so.
+- When the base has no baseline file, the comparison is skipped and the summary says so. An entry
+  added for a file Git reports as renamed passes only when the base has the same rule and name for
+  the old file.
 
 ## `--init-baseline`
 
@@ -57,18 +59,18 @@ argument is a usage error.
 
 ```text
 # Known discoverable-code violations. Only shrinks: fix an entry, then run --prune-baseline.
-bare-role-file	scripts/example/config.py	
+bare-role-file	scripts/example/config.py	-
 imported-name	scripts/display_text.py	printable
 message-opening	scripts/agent_setup.py	read_agent: f'{source}: {error}'
-module-size	scripts/bootstrap_start.py	
+module-size	scripts/bootstrap_start.py	-
 ```
 
-Each line has exactly three tab-separated fields: `rule`, `file`, `name`; `name` is empty for
+Each line has exactly three tab-separated fields: `rule`, `file`, `name`; `name` is `-` for
 `bare-role-file` and `module-size`. Lines are sorted; `#` lines are comments.
 
 ## Workflow job
 
 `.github/workflows/toolkit-source.yml`, job `Discoverable code`: checkout with `fetch-depth: 0` and
-`persist-credentials: false`, then
-`python3 scripts/check_discoverable_code.py --base-ref origin/${{ github.base_ref }}`. Runs on
+`persist-credentials: false`, then `python3 scripts/check_discoverable_code.py --base-ref
+"origin/$BASE_REF"` with `BASE_REF: ${{ github.base_ref }}` in the step's `env:`. Runs on
 `pull_request` with `contents: read`, like the `Toolkit export` job beside it.
