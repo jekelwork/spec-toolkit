@@ -3,9 +3,10 @@ import io
 import os
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import call, patch
 
 
 SCRIPT_PATH = Path(__file__).with_name("check_spec_pr_phases.py")
@@ -51,10 +52,51 @@ class CheckSpecPrPhasesTest(unittest.TestCase):
         self.assertEqual([], check.find_combined_features(changes))
 
     def run_pr_files(self, stdin, labels="", missing=None):
-        with patch.object(check, "missing_on_ref", return_value=missing or []):
+        with patch.object(check, "missing_on_ref", return_value=missing or []) as missing_on_ref:
             with patch("sys.stdin", io.StringIO(stdin)), patch.dict(os.environ, {"LABELS": labels}):
                 with patch("sys.stderr", io.StringIO()), patch("sys.stdout", io.StringIO()):
-                    return check.run_pr_files(Args())
+                    code = check.run_pr_files(Args())
+        self.missing_calls = missing_on_ref.call_args_list
+        return code
+
+    def test_renamed_or_copied_tasks_count_as_new(self):
+        for status in ("renamed", "copied"):
+            with self.subTest(status=status):
+                changes = [
+                    ("modified", "README.md"),
+                    (status, f"{FEATURE}/tasks.md"),
+                    ("modified", f"{FEATURE}/plan.md"),
+                ]
+
+                self.assertEqual([FEATURE], check.find_combined_features(changes))
+
+    def test_a_file_before_the_feature_files_does_not_end_the_scan(self):
+        changes = [("modified", "README.md"), ("added", f"{FEATURE}/tasks.md")]
+
+        self.assertEqual({FEATURE: ["plan.md"]}, self.unmerged(changes, ["plan.md"]))
+
+    def unmerged(self, changes, missing):
+        with patch.object(check, "missing_on_ref", return_value=missing):
+            return check.find_unmerged_plan_features(changes, "origin/main")
+
+    def test_pr_files_fails_for_a_renamed_or_copied_tasks_with_a_plan_change(self):
+        for status in ("renamed", "copied"):
+            with self.subTest(status=status):
+                stdin = f"modified\t{FEATURE}/plan.md\n{status}\t{FEATURE}/tasks.md\n"
+
+                self.assertEqual(1, self.run_pr_files(stdin))
+
+    def test_pr_files_fails_for_a_renamed_or_copied_tasks_when_the_plan_is_not_on_base(self):
+        for status in ("renamed", "copied"):
+            with self.subTest(status=status):
+                stdin = f"{status}\t{FEATURE}/tasks.md\n"
+
+                self.assertEqual(1, self.run_pr_files(stdin, missing=["plan.md"]))
+
+    def test_pr_files_asks_for_the_feature_on_the_base_ref(self):
+        self.run_pr_files(f"added\t{FEATURE}/tasks.md\n")
+
+        self.assertEqual([call(FEATURE, "origin/main")], self.missing_calls)
 
     def test_pr_files_fails_for_combined_pr(self):
         stdin = f"added\t{FEATURE}/plan.md\nadded\t{FEATURE}/tasks.md\n"
@@ -212,6 +254,78 @@ class RealGitTest(unittest.TestCase):
         self.assertEqual(0, code, err)
         self.assertIn(f"{FEATURE}: spec.md and plan.md are on", out)
 
+    def test_read_on_ref_reads_a_committed_file_and_gives_none_for_a_missing_one(self):
+        self.publish(f"{FEATURE}/plan.md")
+
+        self.assertEqual("x\n", check.read_on_ref("origin/main", f"{FEATURE}/plan.md"))
+        self.assertIsNone(check.read_on_ref("origin/main", f"{FEATURE}/spec.md"))
+        self.assertIsNone(check.read_on_ref("origin/no-such-ref", f"{FEATURE}/plan.md"))
+
+    def cli(self, *args, stdin="", labels=""):
+        """Run the script as the skill and CI do, in the working clone."""
+        env = {**os.environ, "LABELS": labels}
+        result = subprocess.run([sys.executable, str(SCRIPT_PATH), *args], cwd=self.work, env=env,
+                                input=stdin, capture_output=True, text=True)
+        return result.returncode, result.stdout, result.stderr
+
+    def test_plan_merged_reads_origin_main_when_no_ref_is_given(self):
+        self.publish(f"{FEATURE}/spec.md", f"{FEATURE}/plan.md")
+        self.git(self.work, "checkout", "-q", "-b", "topic")
+        self.git(self.work, "rm", "-q", "--", f"{FEATURE}/spec.md", f"{FEATURE}/plan.md")
+        self.git(self.work, "commit", "-q", "-m", "remove on the branch only")
+
+        code, out, err = self.cli("plan-merged", "--feature", FEATURE)
+        self.assertEqual(0, code, err)
+        self.assertIn("are on origin/main", out)
+
+        code, _, err = self.cli("plan-merged", "--feature", "specs/other")
+        self.assertEqual(1, code)
+        self.assertIn("specs/other: spec.md, plan.md not found on origin/main", err)
+
+    def test_pr_files_reads_origin_main_when_no_base_ref_is_given(self):
+        self.publish(f"{FEATURE}/spec.md", f"{FEATURE}/plan.md")
+        stdin = f"added\t{FEATURE}/tasks.md\n"
+
+        self.assertEqual(0, self.cli("pr-files", stdin=stdin)[0])
+
+        code, _, err = self.cli("pr-files", stdin="added\tspecs/other/tasks.md\n")
+        self.assertEqual(1, code)
+        self.assertIn("not found on origin/main", err)
+
+    def test_pr_files_allows_the_combined_spec_pr_approved_label_by_default(self):
+        stdin = f"added\t{FEATURE}/plan.md\nadded\t{FEATURE}/tasks.md\n"
+
+        self.assertEqual(1, self.cli("pr-files", stdin=stdin, labels="docs")[0])
+        code, out, err = self.cli(
+            "pr-files", stdin=stdin, labels="docs,combined-spec-pr-approved"
+        )
+        self.assertEqual(0, code, err)
+        self.assertIn("Allowed by label 'combined-spec-pr-approved'", out)
+
+    def test_pr_files_names_the_default_allow_label_in_its_failure(self):
+        stdin = f"added\t{FEATURE}/plan.md\nadded\t{FEATURE}/tasks.md\n"
+
+        _, _, err = self.cli("pr-files", stdin=stdin)
+
+        self.assertIn("add the 'combined-spec-pr-approved' label", err)
+
+    def test_blast_radius_section_reads_the_base_plan_from_origin_main_by_default(self):
+        # The feature is not in this repository's checkout, so a modified plan is judged by its base.
+        feature = "specs/999-cli-probe"
+        stdin = f"modified\t{feature}/plan.md\n"
+        self.publish(f"{feature}/plan.md")
+        self.assertEqual(0, self.cli("blast-radius-section", stdin=stdin)[0])
+
+        (self.work / feature / "plan.md").write_text("# Plan\n\n## Blast radius\n")
+        self.git(self.work, "commit", "-qam", "section")
+        self.git(self.work, "push", "-q", "origin", "main")
+        (self.work / feature / "plan.md").write_text("# Plan\n")  # only this clone's HEAD lacks it
+        self.git(self.work, "commit", "-qam", "unpublished removal")
+
+        code, _, err = self.cli("blast-radius-section", stdin=stdin)
+        self.assertEqual(1, code)
+        self.assertIn(f"{feature}/plan.md", err)
+
     def test_plan_merged_fetches_so_a_file_pushed_by_someone_else_counts(self):
         other = self.work.parent / "other"
         self.git(self.work.parent, "clone", "-q", str(self.remote), str(other))
@@ -256,11 +370,36 @@ class SpecKitSectionsTest(unittest.TestCase):
         out, err = io.StringIO(), io.StringIO()
         with patch("sys.stdin", io.StringIO(stdin)), patch("sys.stdout", out), patch(
             "sys.stderr", err
-        ), patch.object(check, "read_on_ref", return_value=base_plan), patch.object(
+        ), patch.object(check, "read_on_ref", return_value=base_plan) as read_on_ref, patch.object(
             check, "ROOT", self.root
         ):
             code = runner(args)
+        self.read_calls = read_on_ref.call_args_list
         return code, out.getvalue(), err.getvalue()
+
+    def test_blast_radius_reads_the_base_plan_of_a_modified_plan_on_the_base_ref(self):
+        self.write("plan.md", "# Plan\n")
+
+        self.run_check("blast-radius-section", f"modified\t{FEATURE}/plan.md\n")
+
+        self.assertEqual([call("origin/main", f"{FEATURE}/plan.md")], self.read_calls)
+
+    def test_blast_radius_does_not_read_the_base_for_an_added_plan(self):
+        self.write("plan.md", "# Plan\n\n" + GOOD_SECTION)
+
+        self.run_check("blast-radius-section", f"added\t{FEATURE}/plan.md\n")
+
+        self.assertEqual([], self.read_calls)
+
+    def test_blast_radius_passes_for_the_line_plan_section_writes_when_nothing_is_in_reach(self):
+        for line in ("No irreversible failure is in reach.", "No irreversible-failure list is set."):
+            with self.subTest(line=line):
+                self.write("plan.md", "# Plan\n\n" + GOOD_SECTION.replace(
+                    "- Route: code\n", f"- Route: code\n\n{line}\n"))
+
+                code, _, err = self.run_check("blast-radius-section", f"added\t{FEATURE}/plan.md\n")
+
+                self.assertEqual(0, code, err)
 
     def test_clarify_recorded_fails_for_added_plan_without_clarifications(self):
         self.write("spec.md", "# Spec\n\n## Stories\n")

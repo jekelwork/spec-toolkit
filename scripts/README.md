@@ -627,7 +627,7 @@ first certain test task, or when a file cannot be read.
 
 The one reader of `.specify/extensions.yml` and the two checks `agent_setup.py check` runs on it:
 every hook the toolkit ships as mandatory (listed in `MANDATORY_HOOKS`) is present under its
-expected event, enabled and `optional: false` (adopters may add hooks), and no skill or extension named `taskstoissues` is
+expected event, enabled, `optional: false` and without a `condition` (adopters may add hooks), and no skill or extension named `taskstoissues` is
 installed.
 
 ```bash
@@ -1106,7 +1106,7 @@ Keeps one copy of each agent skill and sub-agent and one Spec Kit version (see [
 - a file listed in `.specify/integrations/*.manifest.json` is missing or edited;
 - a shell script the skills run under `.specify/` is not executable (Spec Kit 1.2.0 `integration switch` drops the bit);
 - an extension skill is missing from `.agents/skills/`;
-- a mandatory hook in `.specify/extensions.yml` is missing, under the wrong event, disabled or `optional: true`, or a skill or extension named `taskstoissues` is installed (see [spec_kit_hooks.py](#spec_kit_hookspy));
+- a mandatory hook in `.specify/extensions.yml` is missing, under the wrong event, disabled, `optional: true` or has a `condition`, or a skill or extension named `taskstoissues` is installed (see [spec_kit_hooks.py](#spec_kit_hookspy));
 - `.claude/skills` is not the expected symlink, or `.claude/agents` is a symlink;
 - `.github/skills/` exists;
 - an integration other than Codex is installed or default;

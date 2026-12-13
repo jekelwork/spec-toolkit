@@ -43,7 +43,7 @@ def classify_changes(changes):
         if not match:
             continue
         feature, name = match.groups()
-        if name == "tasks.md" and status == "added":
+        if name == "tasks.md" and status in NEW_STATUSES:
             added_tasks.add(feature)
         elif name in DESIGN_FILES:
             design_changes.add(feature)
