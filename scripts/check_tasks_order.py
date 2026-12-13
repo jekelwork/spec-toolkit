@@ -105,8 +105,8 @@ def read_groups(text):
 def check_file(path):
     """(failures, warnings, number of groups checked) for one tasks.md."""
     text = Path(path).read_text(encoding="utf-8")
-    failures = [f"{path}:{number}: not read as a task: write `- [ ] T001 text` (`T` and 3 or more "
-                "digits, then a space)"
+    failures = [f"{path}:{number}: not read as a task: {line.strip()!r}. Write `- [ ] T001 text`: "
+                "`T` and 3 or more digits, then a space or the end of the line."
                 for number, line in enumerate(text.split("\n"), 1) if is_malformed_task_line(line)]
     warnings = []
     groups = read_groups(text)

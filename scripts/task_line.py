@@ -29,5 +29,6 @@ def read_task_line(line):
 
 def is_malformed_task_line(line):
     """Whether the line starts like a task line (a bullet, a checkbox, `T` and a digit) but is
-    not one, such as `T01` or `T001:`. `check_tasks_order.py` fails on such a line, so no script silently skips a task."""
+    not one, such as `T01` or `T001:`. `check_tasks_order.py` fails on such a line, so CI catches
+    it in a changed tasks.md."""
     return bool(TASK_LINE_START.match(line)) and read_task_line(line) is None

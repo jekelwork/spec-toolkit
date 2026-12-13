@@ -564,7 +564,8 @@ date at merge time.
 Read-only: shows where the work on the current branch stands, to resume after a context reset. It
 prints the branch and its issue, the open pull request and its checks, the items of the issue's
 "Open decisions" comment, `git status --short`, and for a Phase branch the unchecked tasks of the
-feature's `tasks.md` (read with [task_line.py](#task_linepy)). A missing part prints `none`. The Open decisions items come only from the `gh` user's
+feature's `tasks.md` (read with [task_line.py](#task_linepy)).
+A missing part prints `none`. The Open decisions items come only from the `gh` user's
 own marked comment and are printed as quoted data.
 
 ```bash
