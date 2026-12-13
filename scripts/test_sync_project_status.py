@@ -248,7 +248,8 @@ class ReconcileTest(unittest.TestCase):
             contextlib.redirect_stdout(output),
         ):
             sync_project_status.reconcile(
-                "example-org", "repo", apply=apply, project_owner="example-org", project_number=42
+                "example-org", "repo", apply=apply, project_owner="example-org", project_number=42,
+                write_labels=False, update_board=True,
             )
         return output.getvalue(), set_status, project_item
 
@@ -291,7 +292,8 @@ class ReconcileTest(unittest.TestCase):
             contextlib.redirect_stdout(io.StringIO()),
         ):
             sync_project_status.reconcile(
-                "example-org", "repo", apply=True, project_owner="example-org", project_number=42
+                "example-org", "repo", apply=True, project_owner="example-org", project_number=42,
+                write_labels=False, update_board=True,
             )
         return set_status, remove_item
 
@@ -327,7 +329,8 @@ class ReconcileTest(unittest.TestCase):
             contextlib.redirect_stdout(output),
         ):
             sync_project_status.reconcile(
-                "example-org", "repo", apply=apply, project_owner="example-org", project_number=42
+                "example-org", "repo", apply=apply, project_owner="example-org", project_number=42,
+                write_labels=False, update_board=True,
             )
         return output.getvalue(), set_status, remove_item
 
@@ -677,6 +680,7 @@ class EpicReconcileTest(unittest.TestCase):
             sync_project_status.reconcile(
                 "example-org", "repo", issue_number=issue_number, apply=apply,
                 project_owner="example-org", project_number=42,
+                write_labels=False, update_board=True,
             )
         return {call.args[0]: call.args[1] for call in set_status.call_args_list}, output.getvalue()
 
@@ -772,6 +776,7 @@ class EpicReconcileTest(unittest.TestCase):
             sync_project_status.reconcile(
                 "example-org", "repo", issue_number=issue_number, apply=False,
                 project_owner="example-org", project_number=42, state_overrides=overrides,
+                write_labels=False, update_board=True,
             )
         set_status.assert_not_called()
         return output.getvalue()
@@ -1091,7 +1096,7 @@ class StatusSyncModesTest(unittest.TestCase):
                 with self.assertRaisesRegex(SystemExit, "Board owner and number are required"):
                     sync_project_status.reconcile(
                         "example-org", "example", project_owner=owner, project_number=number,
-                        update_board=True,
+                        write_labels=False, update_board=True,
                     )
 
     def test_a_dry_run_writes_no_label_and_prints_the_changes(self):

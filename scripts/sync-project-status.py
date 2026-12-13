@@ -363,8 +363,8 @@ def reconcile(
     project_owner=None,
     project_number=None,
     state_overrides=None,
-    write_labels=False,
-    update_board=True,
+    write_labels,
+    update_board,
 ):
     """Reconcile Phase and Epic status labels and board Statuses; False when the board part failed.
 

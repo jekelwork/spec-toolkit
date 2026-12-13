@@ -1846,7 +1846,7 @@ def summarize_dry_run(lines):
             kept.append(line)
             continue
         message = line[len(DRY_RUN_PREFIX):]
-        if message.startswith("create "):
+        if message.startswith("create ") and not message.startswith("create label "):
             title = message[len("create "):]
             title = roadmap_issues.strip_phase_title_id(title)
             kind = title.split(":", 1)[0] if ":" in title else "other"
