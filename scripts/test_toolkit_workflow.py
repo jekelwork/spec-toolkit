@@ -317,6 +317,7 @@ class SecretScanScriptTest(unittest.TestCase):
         result = self.run_scan()
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
         self.assertIn("config.txt:1", result.stderr)
+        self.assertIn("rotate the credential", result.stderr)
 
     def test_deleting_a_base_file_that_contains_a_token_passes(self):
         self.commit({"old.txt": f"TOKEN={SAMPLE_GITHUB_TOKEN}\n"})
@@ -344,7 +345,7 @@ class SecretScanScriptTest(unittest.TestCase):
         result = self.run_scan(base_ref="missing")
         self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
 
-    def test_a_pull_request_cannot_weaken_the_scanner_that_checks_it(self):
+    def test_a_scanner_change_in_the_pull_request_is_not_used(self):
         self.commit({"README.md": "base\n"})
         self.start_pull_request()
         self.commit({SCANNER_PATH: ALWAYS_PASSING_SCANNER,

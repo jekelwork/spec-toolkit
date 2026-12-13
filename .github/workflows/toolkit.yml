@@ -79,8 +79,12 @@ jobs:
           git show "origin/$BASE_REF:scripts/check-secrets.mjs" > "$scanner"
           head_commit=$(git rev-parse HEAD)
           git reset -q --soft "$(git merge-base "origin/$BASE_REF" "$head_commit")"
-          node "$scanner" --staged
-          for commit in $(git rev-list --reverse --no-merges "origin/$BASE_REF..$head_commit"); do
+          if ! node "$scanner" --staged; then
+            echo "Secret scan found a token in this pull request. Remove the value from the branch history (rewrite the branch and force-push), then rotate the credential." >&2
+            exit 1
+          fi
+          commits=$(git rev-list --reverse --no-merges "origin/$BASE_REF..$head_commit")
+          for commit in $commits; do
             if ! parent=$(git rev-parse --verify -q "$commit^"); then
               echo "Secret scan cannot check commit $commit: it has no parent. Remove it from the branch history (rewrite the branch and force-push)." >&2
               exit 1
