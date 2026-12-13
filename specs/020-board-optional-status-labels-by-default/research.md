@@ -80,7 +80,8 @@ itself); a second rule set for labels (two sets of rules drift).
 
 - The status sync writes the label on every reconcile (`--issue N` and `--all`), with or without a
   board.
-- The roadmap sync creates the Epic and the provisional Phase 1 with `status: planned` among their
+- The roadmap sync creates the Epic (with `status: backlog` instead for a `needs-info` entry) and
+  the provisional Phase 1 with `status: planned` among their
   labels; the Phase issue sync creates each new Phase with it. Both scripts' creation paths already
   set labels with `GITHUB_TOKEN`.
 - The Phase issue sync's `sync_phase_statuses` (it calls the status sync's `reconcile` for the
@@ -95,8 +96,8 @@ itself); a second rule set for labels (two sets of rules drift).
 - The status-label writer is new: the existing `update_labels` of the roadmap sync does nothing on
   an issue closed as completed, so it cannot set `status: done`.
 - The roadmap sync collects the Epics and Phases it closes or reopens (`close_as_not_planned`,
-  `reopen_if_deferred`, `reopen_paused_phase`) and reconciles their labels the same way at the end
-  of an applying run.
+  `reopen_if_deferred`, `reopen_paused_phase`), and the Epics whose `needs-info` label it adds or
+  removes, and reconciles their labels after those changes and before the board part.
 - Label writes go through `sync.gh`, which uses `GH_TOKEN` (the workflow's `GITHUB_TOKEN`). Board
   calls go through `project_board.project_gh`, the only place that reads `BOARD_GH_TOKEN`
   (FR-019); it also reads an issue's ID for the board, which FR-019 allows. `sync.ENV` drops

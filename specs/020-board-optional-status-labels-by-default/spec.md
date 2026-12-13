@@ -14,7 +14,7 @@
 
 - Q: What happens to an existing project that already has a Projects board when it takes this update? → A: Nothing special: no other project uses the template yet, so no migration path is built or tested; a configuration that names a board is simply opted in.
 - Q: How does a new project opt in to the Projects board? → A: `start` asks one question, "Use a Projects board?", with No as the default; the docs show how to turn the board on later.
-- Q: Which issues get a status label, and what is the first one? → A: Only Epics and Phases; a new Epic or Phase starts as Planned. Planning (`SPEC:`) issues get no status label; their branch and pull request move their Epic's label.
+- Q: Which issues get a status label, and what is the first one? → A: Only Epics and Phases; a new Epic or Phase starts as Planned (a later review added: a new Epic of a `needs-info` entry starts as Backlog, FR-004). Planning (`SPEC:`) issues get no status label; their branch and pull request move their Epic's label.
 - Q: How are the five status labels spelled? → A: Lowercase with a space after the colon: `status: backlog`, `status: planned`, `status: in progress`, `status: in review`, `status: done`.
 
 ## User Scenarios & Testing *(mandatory)*
@@ -144,7 +144,7 @@ label.
   `status: backlog`, `status: planned`, `status: in progress`, `status: in review` and
   `status: done`, and the bootstrap MUST create them with the other labels it creates.
 - **FR-002**: Every Epic and Phase issue MUST carry exactly one status label,
-  derived by the same rules that derive its board Status today (issue state and reason, branches,
+  derived by the same rules that derive its board Status (issue state and reason, branches,
   trusted open pull requests, and for an Epic its spec-plan issue and Phases). A retired Phase MUST
   carry none. An open Epic with no child work yet is `status: planned`, or `status: backlog` while
   it has the `needs-info` label, and with the board on its board Status is set the same way.

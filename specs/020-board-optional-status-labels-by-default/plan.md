@@ -70,7 +70,7 @@ or issue of this repository (constitution VI); no paid eval run.
 | II. Spec-Driven Development | Entry 020 is `planned`; spec and plan go in their own PR; `tasks.md` is generated on the Phase 1 branch after the merge. | Pass |
 | III. Traceable Work Tracking | Two Phases become two Phase issues through the roadmap sync; labels add a view and change no issue the syncs create. | Pass |
 | IV. Quality Gate | Every behaviour change gets a failing test first; the FR-007 guard is shown failing with the rule removed; skill text gets reference tests and the pilot walkthrough (quickstart.md). | Pass |
-| V. Security | The status sync gains `issues: write` only in a job without secrets and actions other than checkout; untrusted fork PRs start neither job; trusted code only. `security-auditor` reviewed the spec and this plan (the plan's critical review that the Blast radius section asks for), and reviews the Phase 1 workflow change and the Phase 2 credential-gating change (`board-token` action, `board_owner_or_skip`) before their pull requests. | Pass |
+| V. Security | The status sync gains `issues: write` only in a job without secrets and actions other than checkout; untrusted fork PRs start neither job; trusted code only. `security-auditor` reviewed the spec and an earlier revision of this plan; `code-reviewer` reviewed the final revision (together the critical review the Blast radius section asks for; the later changes are not security-relevant). `security-auditor` also reviews the Phase 1 workflow change and the Phase 2 credential-gating change (`board-token` action, `board_owner_or_skip`) before their pull requests. | Pass |
 | VI. Neutrality | Label names and texts are generic; the docs name no adopter or issue of this repository. | Pass |
 | VII. Git Workflow | Issue-backed branches, maintainer-approved commits, 0 required approvals. | Pass |
 | VIII. Automated Enforcement | "No workflow starts on a status label" (FR-007), "labels only through `GITHUB_TOKEN`" (FR-019), the job split and trust condition (FR-008, FR-021, FR-022) and "labels never count as done" (FR-016, FR-020) are tests, not only text. | Pass |
@@ -104,7 +104,7 @@ specs/020-board-optional-status-labels-by-default/
 .github/actions/board-token/action.yml   # skip notice when the board is off
 scripts/
 ├── sync-project-status.py     # label derivation and reconcile; --labels-only, --board-only
-├── sync-roadmap-issues.py     # Epic and provisional Phase 1 created with status: planned
+├── sync-roadmap-issues.py     # Epic (backlog for needs-info) and Phase 1 created with a status label
 ├── sync-task-issues.py        # new Phases with status: planned; state-change labels always
 ├── project_board.py           # unchanged token routing (project_gh); helper reuse only
 ├── roadmap_status.py          # Status label column, status_label key, no board read
@@ -160,8 +160,10 @@ Works with the board on or off, so this repository uses it at once.
    - `ensure_status_labels`: more than 30 existing labels, a case variant counts as present, and
      "already exists" from a concurrent create counts as success; its dry-run lines count as
      pending changes;
-   - roadmap sync and Phase sync create Epics and Phases with `status: planned`, Planning issues
-     without it; `sync_phase_statuses` writes labels with `--skip-project`;
+   - roadmap sync and Phase sync create Epics and Phases with `status: planned`, a `needs-info`
+     Epic with `status: backlog`, Planning issues without a status label; adding or removing
+     `needs-info` on an Epic moves its label (both directions); `sync_phase_statuses` writes labels
+     with `--skip-project`;
    - `roadmap_status.py`: `Status label` column and `status_label` key from the Epic's labels, no
      Project call; an open Epic labelled `status: done` and a closed-completed Epic labelled
      `status: backlog` give the same `--id --json` results as with no labels;
@@ -186,7 +188,7 @@ Works with the board on or off, so this repository uses it at once.
    says so, and right after the merge run `python3 scripts/bootstrap.py github --apply` (labels),
    then the status sync once for all issues, and check this repository against quickstart P7.
 
-### Phase 2: Board optional in the bootstrap (US1, US3; FR-009, FR-010, FR-013, FR-014, FR-017, and FR-018's bootstrap and `check --json` tests)
+### Phase 2: Board optional in the bootstrap (US1, US3; FR-009, FR-010, FR-011's board-on bootstrap, FR-013, FR-014, FR-017, and FR-018's bootstrap and `check --json` tests)
 
 1. Tests first, each shown failing: `parse_context` accepts a file without `[github_project]` and
    still rejects a partial section; every reader of `[github_project]` handles its absence
@@ -194,12 +196,15 @@ Works with the board on or off, so this repository uses it at once.
    992, `bootstrap_steps._board_context` at about 915, `project_context.board_owner_or_skip` and the
    `--repository-owner` CLI check, `sync-task-issues.project_arguments`, which the roadmap sync
    also calls, `sync-project-status.parse_arguments`, and the `validate_context` preview in
-   `bootstrap_start.py` at about 1094): with the board off and no `--skip-project`, each skips the
-   board with the "board is off" notice instead of a traceback, and `github --check --no-board`, which the ruleset check
+   `bootstrap_start.py` at about 1094): with the board off and no `--skip-project`, each sync and
+   board reader skips the board with the "board is off" notice instead of a traceback, and the
+   preview builds no `github_project` table; and `github --check --no-board`, which the ruleset check
    workflow runs, passes on a context without a board; `board_owner_or_skip` prints the "board is off" notice;
    `init` with no board flag writes no section and needs no owner, and on an existing file adds
    only the section, keeping comments, `project.description` and `[blast_radius]` byte for byte; `start` asks `Use a Projects board? [y/N]`, Enter means no board, `y` reaches
-   the number prompt, the preview shows `project board = none`; `check --json` with the board off
+   the number prompt, the preview shows `project board = none`; with the board on, the existing
+   board-step tests of `test_bootstrap_steps.py` and `test_bootstrap_start.py` still pass unchanged
+   (FR-011 regression); `check --json` with the board off
    (contract), result `complete`, `format_version` 2, all 12 steps; `github` with the board off
    makes no board call and creates the status labels; the guide's reference and phrase tests for
    the new text; the offline eval scenarios for a board-off bootstrap.

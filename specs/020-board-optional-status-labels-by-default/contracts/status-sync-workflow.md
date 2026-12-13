@@ -46,8 +46,9 @@ sync-project-status.py (--issue N | --all) [--apply]
   edit: it creates only the missing ones of the five status labels.
 
 - `sync-roadmap-issues.py` creates the Epic and the provisional Phase 1 with `status: planned`
-  (Planning issues without it), and reconciles the labels of the Epics and Phases it closes or
-  reopens at the end of an applying run.
+  (a `needs-info` Epic with `status: backlog`; Planning issues without a status label), and
+  reconciles the labels of the Epics and Phases it closes or reopens, and of the Epics whose
+  `needs-info` label it changes, after those changes and before the board part.
 - `sync-task-issues.py` creates each new Phase with `status: planned`; its `sync_phase_statuses`
   reconciles labels for every Phase and Epic it closed or reopened, also with `--skip-project`, and
   the board only without it.
