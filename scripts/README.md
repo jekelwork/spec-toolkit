@@ -463,11 +463,14 @@ python3 -m unittest scripts.test_start_work
   other way past a blocker. Pass it only after the person agreed (the `start-work` skill); the
   command prints the exact option when it stops.
 
-After it fast-forwards `main` (so only when the current branch is `main`), it removes the linked
-worktrees and local branches of merged pull requests: only when the branch tip is the merged head
-or an ancestor of it (no local commit is lost) and `git status --porcelain` is empty; the main
-checkout, the current one, and detached or locked worktrees are never touched. It prints one line
-per removal and per worktree it kept (with the reason); a failure there is a warning only.
+After it fast-forwards `main` (so only when the current branch is `main`), it removes each linked
+worktree whose pull request merged, and its local branch: only when the branch tip is the merged
+head or an ancestor of it (no local commit is lost) and `git status --porcelain` is empty. Ignored
+files in the worktree (such as `.env` or `node_modules`) are deleted with it. The main checkout, the
+current one, and detached, locked or prunable worktrees are never touched. It prints one line per
+removal and per worktree it kept (with the reason); a failure there is a warning only. With
+`--here` it then reminds you to run `npx --no-install lefthook install`, because the Git hooks may
+point at a removed checkout.
 
 Branch names: `<issue>-phase-<N>-<slug>` for a Phase, `<issue>-<type>-<slug>` for a typed issue,
 `<issue>-spec-<ID>-<slug>` for a planning issue; the slug is the lowercase title with other

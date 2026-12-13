@@ -5,9 +5,10 @@
 
 All checks come before the first change, so a refusal (exit 1) leaves nothing half done. After the
 checks it fast-forwards `main`, removes the worktrees of merged pull requests when nothing would be
-lost (a failure there is only a warning), creates the branch with `gh issue develop`, checks it out, runs the
-collision recheck for a typed issue, and assigns you. Exit 2: Git or GitHub failed; the message lists
-what was already done. See `specs/019-lean-agent-instructions-with-enforced-rules/contracts/`.
+lost (a failure there is only a warning), creates the branch with `gh issue develop`, checks it out,
+runs the collision recheck for a typed issue, and assigns you. Exit 2: Git or GitHub failed; the
+message lists what was already done. See
+`specs/019-lean-agent-instructions-with-enforced-rules/contracts/`.
 
 Standard library only, besides the toolkit's own scripts.
 """
@@ -422,16 +423,20 @@ def step(result, what, progress):
 
 
 def linked_worktrees(root):
-    """`(path, branch)` of each linked worktree that is on a branch and not locked: never the main
-    checkout (the first entry), `root` itself, a detached, bare or locked one."""
+    """`(path, branch)` of each linked worktree that is on a branch and neither locked nor
+    prunable: never the main checkout (the first entry), `root` itself, a detached or a bare one."""
     found = []
-    for position, block in enumerate(git_output(root, "worktree", "list", "--porcelain").split("\n\n")):
-        lines = block.strip().split("\n")
-        fields = {line.partition(" ")[0]: line.partition(" ")[2] for line in lines if line}
+    entries = git_output(root, "worktree", "list", "--porcelain", "-z").split("\0\0")
+    for position, block in enumerate(entries):
+        fields = {}
+        for field in block.split("\0"):
+            key, _, value = field.partition(" ")
+            if key:
+                fields[key] = value
         path = fields.get("worktree")
         branch = fields.get("branch", "")
         if (position == 0 or not path or not branch.startswith("refs/heads/")
-                or {"bare", "detached", "locked"} & fields.keys()
+                or {"bare", "detached", "locked", "prunable"} & fields.keys()
                 or Path(path).resolve() == root.resolve()):
             continue
         found.append((Path(path), branch.removeprefix("refs/heads/")))
@@ -439,56 +444,65 @@ def linked_worktrees(root):
 
 
 def merged_state(root, path, branch, repo):
-    """`("none", None)` without a merged pull request, else `(number, reason)` where `reason` is
-    None when the worktree can go, or why it stays."""
+    """`(None, None, None)` without a merged pull request, else `(number, reason, tip)`: `reason`
+    is None when the worktree can go, or why it stays; `tip` is the branch tip that was checked."""
     output = blast_radius.gh_read(
         "merged pull requests", "pr", "list", "--repo", repo, "--head", branch, "--state", "merged",
         "--json", "number,headRefOid")
     merged = json.loads(output)
     if not merged:
-        return None, None
+        return None, None, None
     tip = git_output(root, "rev-parse", f"refs/heads/{branch}")
-    number = merged[0]["number"]
+    match, uncomparable = None, False
     for pull in merged:
         if tip == pull["headRefOid"]:
+            match = pull
             break
         ancestor = git(root, "merge-base", "--is-ancestor", tip, pull["headRefOid"])
         if ancestor.returncode == 0:
+            match = pull
             break
-        if ancestor.returncode != 1:  # the merged head is not here (a squash): cannot compare
-            return number, "its merged head is not in this repository, so it cannot be compared"
-    else:
-        return number, "the branch has commits that are not in it"
+        uncomparable = uncomparable or ancestor.returncode != 1
+    number = (match or merged[0])["number"]
+    if not match:
+        if uncomparable:  # the merged head was never fetched: cannot compare
+            return number, "its merged head is not here, so it cannot be compared", tip
+        return number, "the branch has commits that are not in the merged pull request", tip
     if git_output(path, "status", "--porcelain"):
-        return number, "it has uncommitted changes"
-    return number, None
+        return number, "it has uncommitted changes", tip
+    return number, None, tip
 
 
 def remove_merged_worktrees(root, repo):
     """Remove the linked worktrees (and branches) whose pull request merged, when nothing would be
-    lost. A failure is a warning: starting the new work goes on."""
+    lost. A failure is a warning: starting the new work goes on. Returns how many were removed."""
     try:
         candidates = linked_worktrees(root)
     except (Failed, OSError) as error:
         print(display_text.printable(f"Warning: could not list the worktrees: {error}"))
-        return
+        return 0
+    removed = 0
     for path, branch in candidates:
         try:
-            number, reason = merged_state(root, path, branch, repo)
+            number, reason, tip = merged_state(root, path, branch, repo)
             if number is None:
                 continue
             if reason:
                 print(display_text.printable(
                     f"Kept the worktree {path}: pull request #{number} merged, but {reason}."))
                 continue
-            for command in (("worktree", "remove", str(path)), ("branch", "-D", branch)):
+            # Deleting with the checked tip keeps a branch that moved in the meantime.
+            for command in (("worktree", "remove", str(path)),
+                            ("update-ref", "-d", f"refs/heads/{branch}", tip)):
                 result = git(root, *command)
                 if result.returncode != 0:
                     raise Failed(f"git {command[0]} failed: {result.stderr.strip()}")
+            removed += 1
             print(display_text.printable(f"Removed the worktree {path} and its branch {branch}: "
                                          f"pull request #{number} merged."))
         except (Failed, blast_radius.ReadError, OSError, ValueError, KeyError, TypeError) as error:
             print(display_text.printable(f"Warning: could not clean up {path} ({branch}): {error}"))
+    return removed
 
 
 def create_branch(root, issue, branch, worktree, repo, progress, on_main, checked):
@@ -497,7 +511,9 @@ def create_branch(root, issue, branch, worktree, repo, progress, on_main, checke
     if on_main:
         step(git(root, "merge", "--ff-only", blast_radius.MAIN_REF), "Updating main", progress)
         progress.did("updated main from origin/main")
-        remove_merged_worktrees(root, repo)
+        if remove_merged_worktrees(root, repo) and not worktree:
+            print("The Git hooks may point at a removed checkout; run "
+                  "`npx --no-install lefthook install` here.")
     step(blast_radius.gh("issue", "develop", str(issue.number), "--base", "main", "--name", branch,
                          "--repo", repo, check=False), f"gh issue develop {issue.number}", progress)
     progress.did(f"created {branch} on GitHub, linked to #{issue.number}")

@@ -623,7 +623,7 @@ progress; see [docs/roadmap-format.md](docs/roadmap-format.md) for the format.
   (using 016's dependency annotations when they exist, the Phase order otherwise). Phase 3 worktree
   commands: `scripts/worktree.py list` (each worktree with its issue, pull request and check state)
   and `prune` (remove worktrees whose branch is merged, skip those with uncommitted changes, point
-  lefthook back at the main checkout). Across Phases: documentation in `docs/` and a pointer in the "Where to find what" table.
+  lefthook back at the main checkout; moved to `start_work.py` in #323, see Notes). Across Phases: documentation in `docs/` and a pointer in the "Where to find what" table.
 - **Scope (out):** a UI, dashboard or notifications; changing issue state, assignments or labels
   (the scripts do not change GitHub); starting work on an issue (see Notes); a lease or heartbeat system; each agent session's status on the board
   (needs hooks and the 006 bot, which is no longer planned; see 006); platforms other than GitHub.

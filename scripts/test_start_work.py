@@ -8,6 +8,7 @@ import contextlib
 import io
 import json
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -858,10 +859,10 @@ class StartWorkTest(unittest.TestCase):
 
     # -- removing the worktrees of merged pull requests ------------------------------------------
 
-    def make_worktree(self, name="old", merged=True, commits=0, dirty=None, publish=True):
+    def make_worktree(self, name="old", merged=True, commits=0, dirty=None, folder=None):
         """A linked worktree on branch `name`. When `merged`, GitHub knows a merged pull request
         whose head is the branch's tip (after the `commits` extra local commits are added later)."""
-        path = self.base / f"wt-{name}"
+        path = self.base / (folder or f"wt-{name}")
         git(self.root, "worktree", "add", "-q", "-b", name, str(path), "origin/main")
         (path / f"{name}.txt").write_text("work\n", encoding="utf-8")
         git(path, "add", "-A")
@@ -893,11 +894,6 @@ class StartWorkTest(unittest.TestCase):
         self.assertNotIn("old", self.branches())
         self.assertIn(f"Removed the worktree {path} and its branch old: pull request #41 merged.",
                       out)
-
-    def test_a_squash_merge_is_removed_when_the_branch_tip_is_the_merged_head(self):
-        path, _ = self.make_worktree()
-        self.cleanup()
-        self.assertFalse(path.exists())
 
     def test_a_branch_tip_behind_the_merged_head_is_removed(self):
         path, head = self.make_worktree()
@@ -939,7 +935,7 @@ class StartWorkTest(unittest.TestCase):
         self.assertTrue(path.exists())
         self.assertIn("old", self.branches())
         self.assertIn(f"Kept the worktree {path}: pull request #41 merged, but the branch has "
-                      "commits that are not in it.", out)
+                      "commits that are not in the merged pull request.", out)
 
     def test_a_merged_head_that_is_missing_locally_keeps_the_worktree(self):
         path, _ = self.make_worktree()
@@ -989,6 +985,54 @@ class StartWorkTest(unittest.TestCase):
             out = self.cleanup()
         self.assertTrue(path.exists())
         self.assertIn("Warning:", out)
+
+    def test_a_branch_that_moved_after_the_check_is_not_deleted(self):
+        path, _ = self.make_worktree()
+        real = start_work.git
+
+        def move_branch(root, *args):
+            result = real(root, *args)
+            if args[:2] == ("worktree", "remove"):
+                git(self.root, "update-ref", "refs/heads/old", git(self.root, "rev-parse", "main"))
+            return result
+
+        with patch.object(start_work, "git", side_effect=move_branch):
+            out = self.cleanup()
+        self.assertIn("old", self.branches())
+        self.assertIn("Warning:", out)
+
+    def test_a_later_merged_pull_request_matches_when_the_first_head_is_missing(self):
+        path, head = self.make_worktree()
+        self.fake.merged_prs["old"] = [{"number": 40, "headRefOid": "a" * 40},
+                                       {"number": 41, "headRefOid": head}]
+        out = self.cleanup()
+        self.assertFalse(path.exists())
+        self.assertIn("pull request #41 merged.", out)
+
+    def test_a_prunable_worktree_is_skipped_without_a_gh_call(self):
+        path, _ = self.make_worktree()
+        shutil.rmtree(path)
+        out = self.cleanup()
+        self.assertEqual("", out)
+        self.assertNotIn(("pr", "list"), [call[:2] for call in self.fake.calls])
+
+    def test_a_worktree_path_with_a_space_is_removed(self):
+        path, _ = self.make_worktree(folder="my work tree")
+        self.cleanup()
+        self.assertFalse(path.exists())
+        self.assertNotIn("old", self.branches())
+
+    def test_a_hint_follows_a_removal_when_no_new_worktree_is_made(self):
+        self.make_worktree()
+        number = self.typed()
+        out, _ = self.assertStarted(number, "--here")
+        self.assertIn("npx --no-install lefthook install", out)
+
+    def test_no_hint_when_a_new_worktree_gets_its_own_install(self):
+        self.make_worktree()
+        number = self.typed()
+        out, _ = self.assertStarted(number)
+        self.assertNotIn("lefthook install", out)
 
     def test_a_failed_removal_is_a_warning_and_keeps_the_branch(self):
         path, _ = self.make_worktree()
