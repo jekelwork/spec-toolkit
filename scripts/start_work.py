@@ -4,7 +4,8 @@
     python3 scripts/start_work.py ISSUE [--here] [--acknowledge ID[,ID...]]
 
 All checks come before the first change, so a refusal (exit 1) leaves nothing half done. After the
-checks it fast-forwards `main`, creates the branch with `gh issue develop`, checks it out, runs the
+checks it fast-forwards `main`, removes the worktrees of merged pull requests when nothing would be
+lost (a failure there is only a warning), creates the branch with `gh issue develop`, checks it out, runs the
 collision recheck for a typed issue, and assigns you. Exit 2: Git or GitHub failed; the message lists
 what was already done. See `specs/019-lean-agent-instructions-with-enforced-rules/contracts/`.
 
@@ -420,12 +421,83 @@ def step(result, what, progress):
         raise Failed(f"{what} failed: {result.stderr.strip()}", progress)
 
 
+def linked_worktrees(root):
+    """`(path, branch)` of each linked worktree that is on a branch and not locked: never the main
+    checkout (the first entry), `root` itself, a detached, bare or locked one."""
+    found = []
+    for position, block in enumerate(git_output(root, "worktree", "list", "--porcelain").split("\n\n")):
+        lines = block.strip().split("\n")
+        fields = {line.partition(" ")[0]: line.partition(" ")[2] for line in lines if line}
+        path = fields.get("worktree")
+        branch = fields.get("branch", "")
+        if (position == 0 or not path or not branch.startswith("refs/heads/")
+                or {"bare", "detached", "locked"} & fields.keys()
+                or Path(path).resolve() == root.resolve()):
+            continue
+        found.append((Path(path), branch.removeprefix("refs/heads/")))
+    return found
+
+
+def merged_state(root, path, branch, repo):
+    """`("none", None)` without a merged pull request, else `(number, reason)` where `reason` is
+    None when the worktree can go, or why it stays."""
+    output = blast_radius.gh_read(
+        "merged pull requests", "pr", "list", "--repo", repo, "--head", branch, "--state", "merged",
+        "--json", "number,headRefOid")
+    merged = json.loads(output)
+    if not merged:
+        return None, None
+    tip = git_output(root, "rev-parse", f"refs/heads/{branch}")
+    number = merged[0]["number"]
+    for pull in merged:
+        if tip == pull["headRefOid"]:
+            break
+        ancestor = git(root, "merge-base", "--is-ancestor", tip, pull["headRefOid"])
+        if ancestor.returncode == 0:
+            break
+        if ancestor.returncode != 1:  # the merged head is not here (a squash): cannot compare
+            return number, "its merged head is not in this repository, so it cannot be compared"
+    else:
+        return number, "the branch has commits that are not in it"
+    if git_output(path, "status", "--porcelain"):
+        return number, "it has uncommitted changes"
+    return number, None
+
+
+def remove_merged_worktrees(root, repo):
+    """Remove the linked worktrees (and branches) whose pull request merged, when nothing would be
+    lost. A failure is a warning: starting the new work goes on."""
+    try:
+        candidates = linked_worktrees(root)
+    except (Failed, OSError) as error:
+        print(display_text.printable(f"Warning: could not list the worktrees: {error}"))
+        return
+    for path, branch in candidates:
+        try:
+            number, reason = merged_state(root, path, branch, repo)
+            if number is None:
+                continue
+            if reason:
+                print(display_text.printable(
+                    f"Kept the worktree {path}: pull request #{number} merged, but {reason}."))
+                continue
+            for command in (("worktree", "remove", str(path)), ("branch", "-D", branch)):
+                result = git(root, *command)
+                if result.returncode != 0:
+                    raise Failed(f"git {command[0]} failed: {result.stderr.strip()}")
+            print(display_text.printable(f"Removed the worktree {path} and its branch {branch}: "
+                                         f"pull request #{number} merged."))
+        except (Failed, blast_radius.ReadError, OSError, ValueError, KeyError, TypeError) as error:
+            print(display_text.printable(f"Warning: could not clean up {path} ({branch}): {error}"))
+
+
 def create_branch(root, issue, branch, worktree, repo, progress, on_main, checked):
     """Fast-forward `main`, create the linked branch and check it out; returns where it is.
     `checked` is the `origin/main` commit the checks ran against."""
     if on_main:
         step(git(root, "merge", "--ff-only", blast_radius.MAIN_REF), "Updating main", progress)
         progress.did("updated main from origin/main")
+        remove_merged_worktrees(root, repo)
     step(blast_radius.gh("issue", "develop", str(issue.number), "--base", "main", "--name", branch,
                          "--repo", repo, check=False), f"gh issue develop {issue.number}", progress)
     progress.did(f"created {branch} on GitHub, linked to #{issue.number}")

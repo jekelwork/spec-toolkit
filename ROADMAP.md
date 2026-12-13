@@ -652,6 +652,8 @@ progress; see [docs/roadmap-format.md](docs/roadmap-format.md) for the format.
   work moved to 019's `start_work.py`, which also runs the collision recheck; this entry keeps the
   attention list, the ready queue and the worktree `list` and `prune` commands, and Phase 3's
   `worktree.py start` and Phase 4 are dropped.
+  On 2026-12-13 (#323) the maintainer moved pruning to `start_work.py`, which removes the
+  worktrees of merged pull requests each time it starts work; this entry no longer needs `prune`.
 
 ### 016 — Living system spec and task dependencies [status: deferred]
 
