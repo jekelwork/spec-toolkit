@@ -199,7 +199,8 @@ class SecretScanJobDefinitionTest(unittest.TestCase):
     def test_the_scanner_comes_from_the_base_branch(self):
         script = step_script(SECRET_SCAN_STEP)
         self.assertIn(f'git show "origin/$BASE_REF:{SCANNER_PATH}"', script)
-        self.assertIn('node "$RUNNER_TEMP/check-secrets.mjs" --staged', script)
+        self.assertIn('scanner="$RUNNER_TEMP/check-secrets.mjs"', script)
+        self.assertIn('node "$scanner" --staged', script)
         self.assertNotIn(f"node {SCANNER_PATH}", script)
 
 
@@ -220,8 +221,9 @@ class SecretScanScriptTest(unittest.TestCase):
         self.git("init", "-q", "-b", "main")
 
     def git(self, *args):
-        subprocess.run(["git", *args], cwd=self.repo, check=True, capture_output=True,
-                       env=hermetic_git_env({}))
+        result = subprocess.run(["git", *args], cwd=self.repo, check=True, capture_output=True,
+                                text=True, env=hermetic_git_env({}))
+        return result.stdout.strip()
 
     def commit(self, files, message="change"):
         for name, content in files.items():
@@ -267,13 +269,73 @@ class SecretScanScriptTest(unittest.TestCase):
         result = self.run_scan()
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
-    def test_a_token_added_and_removed_within_the_pull_request_is_not_reported(self):
+    def test_a_token_added_and_removed_within_the_pull_request_fails_naming_the_commit(self):
         self.commit({"README.md": "base\n"})
         self.start_pull_request()
         self.commit({"temp.txt": f"TOKEN={SAMPLE_GITHUB_TOKEN}\n"}, "add token")
+        token_commit = self.git("rev-parse", "HEAD")
         self.remove_and_commit("temp.txt")
         result = self.run_scan()
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn(token_commit, result.stderr)
+
+    def test_the_actions_merge_commit_with_a_base_that_moved_on_passes(self):
+        """Actions checks out a --no-ff merge of the pull request into the current base."""
+        self.commit({"README.md": "base\n"})
+        self.start_pull_request()
+        self.commit({"notes.txt": "nothing secret\n"})
+        self.git("checkout", "-q", "main")
+        self.commit({"base-only.txt": f"TOKEN={SAMPLE_GITHUB_TOKEN}\n"}, "base moves on")
+        self.git("update-ref", "refs/remotes/origin/main", "HEAD")
+        self.git("checkout", "-q", "-b", "actions-merge")
+        self.git("merge", "-q", "--no-ff", "-m", "merge pull request", "pull-request")
+        result = self.run_scan()
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_a_base_branch_merged_into_the_pull_request_is_not_reported(self):
+        self.commit({"README.md": "base\n"})
+        self.start_pull_request()
+        self.commit({"notes.txt": "nothing secret\n"})
+        self.git("checkout", "-q", "main")
+        self.commit({"base-only.txt": f"TOKEN={SAMPLE_GITHUB_TOKEN}\n"}, "base moves on")
+        self.git("update-ref", "refs/remotes/origin/main", "HEAD")
+        self.git("checkout", "-q", "pull-request")
+        self.git("merge", "-q", "--no-ff", "-m", "update from main", "main")
+        result = self.run_scan()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_a_token_that_only_a_merge_commit_adds_fails(self):
+        """Merge commits are skipped per commit, so the net-change scan must catch this."""
+        self.commit({"README.md": "base\n"})
+        self.start_pull_request()
+        self.git("checkout", "-q", "-b", "side")
+        self.commit({"side.txt": "nothing secret\n"})
+        self.git("checkout", "-q", "pull-request")
+        self.commit({"notes.txt": "nothing secret\n"})
+        self.git("merge", "-q", "--no-ff", "--no-commit", "side")
+        self.commit({"config.txt": f"TOKEN={SAMPLE_GITHUB_TOKEN}\n"}, "merge side")
+        result = self.run_scan()
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("config.txt:1", result.stderr)
+
+    def test_deleting_a_base_file_that_contains_a_token_passes(self):
+        self.commit({"old.txt": f"TOKEN={SAMPLE_GITHUB_TOKEN}\n"})
+        self.start_pull_request()
+        self.remove_and_commit("old.txt")
+        result = self.run_scan()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_a_parentless_commit_merged_into_the_pull_request_fails(self):
+        self.commit({"README.md": "base\n"})
+        self.start_pull_request()
+        self.git("checkout", "-q", "--orphan", "unrelated")
+        self.commit({"other.txt": "nothing secret\n"}, "parentless")
+        parentless_commit = self.git("rev-parse", "HEAD")
+        self.git("checkout", "-q", "pull-request")
+        self.git("merge", "-q", "--allow-unrelated-histories", "-m", "merge unrelated", "unrelated")
+        result = self.run_scan()
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn(parentless_commit, result.stderr)
 
     def test_a_missing_base_branch_fails_instead_of_scanning_nothing(self):
         self.commit({"README.md": "base\n"})
