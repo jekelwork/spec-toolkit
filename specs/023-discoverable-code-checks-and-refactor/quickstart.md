@@ -1,0 +1,42 @@
+# Quickstart: Discoverable code checks and refactor
+
+Validation scenarios that show the feature works. Run them from the repository root.
+
+## Phase 1 — the check
+
+1. **Clean run on `main`.** `python3 scripts/check_discoverable_code.py` prints
+   `Discoverable code: ok (<k> known in the baseline)` and exits 0.
+2. **Each rule fails on a new problem.** On a scratch branch, add one of each and run the check;
+   each prints its label line ([CLI contract](contracts/check-discoverable-code-cli.md)) and the
+   run exits 1:
+   - a file `scripts/utils.py`;
+   - a copy of a three-statement function from one module into another;
+   - `raise ValueError(f"{name}: broken")` in any checked module;
+   - a one-word function in one module, imported by another;
+   - 801 lines in a new module.
+3. **The baseline only shrinks.** Fix one baseline entry's cause and run the check: it reports a
+   stale entry and exits 1. Run `--prune-baseline`, then the check: it exits 0 and the diff of the
+   baseline removes exactly that line. Shorten a module that has a size entry, and see the same.
+4. **No adding.** Run `--init-baseline` with the baseline present: it exits 2 with
+   `Baseline already exists`.
+5. **Not exported.** `python3 scripts/export_toolkit.py --check` passes, and
+   `python3 -m unittest scripts.test_fresh_export` passes with the three files absent from the
+   export.
+6. **CI.** On the pull request, the `Discoverable code` job in the `Toolkit source` workflow runs
+   and passes; it fails on the scratch branch from step 2.
+
+## Phases 2 to 4 — the refactor
+
+After each Phase:
+
+- `python3 -m unittest discover -s scripts -p 'test_*.py'` passes, with no test skipped or
+  removed.
+- `python3 scripts/check_discoverable_code.py` exits 0, and the baseline diff only removes lines
+  (and lowers sizes).
+- For each moved or renamed name, `grep -rn "def <name>\|class <name>" scripts --include='*.py'`
+  outside `test_*.py` finds one definition.
+- `python3 scripts/pr_ready.py` passes.
+
+Phase 3 also: `grep -rn "sync-project-status\|sync-roadmap-issues\|sync-task-issues"` finds no
+active reference (docs, skills, workflows, `project-context.toml`), only historical records, and
+the constitution amendment that renames principle III's reference has merged first.
