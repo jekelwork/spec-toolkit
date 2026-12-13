@@ -11,6 +11,7 @@ from collections import namedtuple
 import re
 
 TASK_LINE_PATTERN = re.compile(r"[-*] \[([ xX])\] (T\d{3,})(?:\s+(.*))?")
+TASK_LINE_START = re.compile(r"[-*] \[[ xX]\] T\d")
 
 TaskLine = namedtuple("TaskLine", "task_id done text")
 TaskLine.__doc__ = "One task of a tasks.md: its ID (`T001`), whether it is checked, its text."
@@ -24,3 +25,9 @@ def read_task_line(line):
         return None
     checkbox, task_id, text = match.groups()
     return TaskLine(task_id, checkbox != " ", text or "")
+
+
+def is_malformed_task_line(line):
+    """Whether the line starts like a task line (a bullet, a checkbox, `T` and a digit) but is
+    not one, such as `T01` or `T001:`. `check_tasks_order.py` fails on such a line, so no script silently skips a task."""
+    return bool(TASK_LINE_START.match(line)) and read_task_line(line) is None

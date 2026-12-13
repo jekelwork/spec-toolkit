@@ -564,7 +564,7 @@ date at merge time.
 Read-only: shows where the work on the current branch stands, to resume after a context reset. It
 prints the branch and its issue, the open pull request and its checks, the items of the issue's
 "Open decisions" comment, `git status --short`, and for a Phase branch the unchecked tasks of the
-feature's `tasks.md`. A missing part prints `none`. The Open decisions items come only from the `gh` user's
+feature's `tasks.md` (read with [task_line.py](#task_linepy)). A missing part prints `none`. The Open decisions items come only from the `gh` user's
 own marked comment and are printed as quoted data.
 
 ```bash
@@ -623,13 +623,21 @@ python3 -m unittest scripts.test_check_tasks_order
 ```
 
 Exit `1` prints both task IDs when a Phase's first certain implementation task comes before its
-first certain test task, or when a file cannot be read.
+first certain test task; it also fails on a line that starts like a task but is not read as one
+(see [task_line.py](#task_linepy)), and when a file cannot be read.
 
-`task_line.py` (standard library only) is the one definition of a task line in `tasks.md`: a `-`
-or `*` bullet at column 0, a checkbox (`[ ]`, `[x]` or `[X]`) and an ID of `T` and 3 or more
-digits, followed by whitespace or the end of the line. `read_task_line` returns the ID, whether
-the task is done and its text, or `None`. This script, `work_status.py` and `sync-task-issues.py`
-all use it.
+## task_line.py
+
+The one definition of a task line in `tasks.md` (standard library only): a `-` or `*` bullet at
+column 0, a checkbox (`[ ]`, `[x]` or `[X]`) and an ID of `T` and 3 or more digits, as Spec Kit
+writes them, followed by whitespace or the end of the line. `read_task_line` returns the ID,
+whether the task is done and its text, or `None`. `check_tasks_order.py`, `work_status.py` and
+`sync-task-issues.py` all use it, so they agree on what a task is. `is_malformed_task_line` finds a
+line that starts like a task but is not one (`T01`, `T001:`); `check_tasks_order.py` fails on it.
+
+```bash
+python3 -m unittest scripts.test_task_line
+```
 
 ## spec_kit_hooks.py
 
