@@ -11,7 +11,7 @@ temporary directory and, in the copy only:
   so the one value the harness put there itself is not a finding;
 - removes every `secret-scan:ignore` marker, until none is left (a JSONL event is one line, so a
   marker in fixture or agent text would otherwise hide a secret in the whole event);
-- turns NUL bytes into newlines (the scanner skips files that hold one).
+- turns NUL bytes into newlines, so an ignore marker cannot reach across them.
 
 It then runs `node scripts/check-secrets.mjs` on the copy (argv list, no shell, minimal
 environment, with a timeout) and removes the copy. On a hit, every scanned file is deleted from
