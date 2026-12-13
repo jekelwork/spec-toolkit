@@ -100,6 +100,9 @@ class StartWorkTest(unittest.TestCase):
 
         self.fake = FakeGitHub()
         self.fake.on_develop = self.create_remote_branch
+        # The reviewer of the comments and the author of the issues can write; any other login is
+        # not a collaborator.
+        self.fake.permissions.update({"reviewer": "write", "tester": "write"})
         self.epics = [epic(10)]
         self.origin_repo = ("o", "r")  # what `origin` names, as bootstrap reads it
         self.origin_url = "https://github.com/o/r.git"
@@ -330,6 +333,161 @@ class StartWorkTest(unittest.TestCase):
     def test_an_unescalated_issue_needs_no_plan_or_review(self):
         self.assertStarted(self.typed())
 
+    def test_an_approval_in_the_same_second_as_the_last_edit_is_current(self):
+        number = self.typed(body=ESCALATED_BLOCK + PLAN)
+        self.fake.add_comment(number, APPROVE, created_at="2026-01-01T00:00:00Z")
+        self.fake.issues[number]["last_edited_at"] = "2026-01-01T00:00:00Z"
+        self.assertStarted(number)
+
+    def test_an_issue_that_was_never_edited_does_not_make_an_approval_stale(self):
+        number = self.typed(body=ESCALATED_BLOCK + PLAN)
+        self.fake.add_comment(number, APPROVE)
+        self.assertIsNone(self.fake.issues[number].get("last_edited_at"))
+        self.assertStarted(number)
+
+    def permission_answer(self, stdout, returncode=0):
+        """Answer the permission of the approver with `stdout` and `returncode`, whatever the role."""
+        real = self.fake
+
+        def answer(*args, check=True):
+            if any("/permission" in str(arg) for arg in args):
+                return type("R", (), {"returncode": returncode, "stdout": stdout, "stderr": ""})()
+            return real(*args, check=check)
+
+        return patch.object(blast_radius, "gh", answer)
+
+    def test_only_admin_maintain_and_write_roles_can_approve(self):
+        roles = {"admin": True, "maintain": True, "write": True,
+                 "triage": False, "read": False, None: False}  # None: not a collaborator
+        for offset, (role, allowed) in enumerate(roles.items()):
+            with self.subTest(role=role):
+                number = self.typed(50 + offset, title=f"CHORE: role {role}",
+                                    body=ESCALATED_BLOCK + PLAN)
+                login = f"person-{role}"
+                if role:
+                    self.fake.permissions[login] = role
+                self.fake.add_comment(number, APPROVE, login=login)
+                if allowed:
+                    self.assertStarted(number, "--here")
+                    git(self.root, "checkout", "-q", "main")
+                else:
+                    self.assertRefused(number, says=(login, "write access"))
+
+    def test_the_permission_answers_of_github_for_each_role(self):
+        answers = {
+            "admin": ({"permission": "admin", "role_name": "admin"}, True),
+            "maintain": ({"permission": "write", "role_name": "maintain"}, True),
+            "write": ({"permission": "write", "role_name": "write"}, True),
+            "triage": ({"permission": "read", "role_name": "triage"}, False),
+            "read": ({"permission": "read", "role_name": "read"}, False),
+        }
+        for offset, (role, (answer, allowed)) in enumerate(answers.items()):
+            with self.subTest(role=role):
+                number = self.typed(60 + offset, title=f"CHORE: answer {role}",
+                                    body=ESCALATED_BLOCK + PLAN)
+                self.fake.add_comment(number, APPROVE)
+                with self.permission_answer(json.dumps(answer)):
+                    if allowed:
+                        self.assertStarted(number, "--here")
+                        git(self.root, "checkout", "-q", "main")
+                    else:
+                        self.assertRefused(number, says=("write access",))
+
+    def test_a_permission_answer_that_is_not_understood_refuses_the_approval(self):
+        answers = {
+            "not json": ("not json\n", 0),
+            "empty": ("", 0),
+            "a failed request": ('{"permission": "write", "role_name": "write"}', 1),
+        }
+        for offset, (name, (stdout, code)) in enumerate(answers.items()):
+            with self.subTest(name):
+                number = self.typed(70 + offset, title=f"CHORE: unclear {offset}",
+                                    body=ESCALATED_BLOCK + PLAN)
+                self.fake.add_comment(number, APPROVE)
+                with self.permission_answer(stdout, code):
+                    self.assertRefused(number, says=("write access",))
+
+    def test_the_edit_time_is_asked_with_the_issue_number_as_a_number(self):
+        number = self.typed(body=ESCALATED_BLOCK + PLAN)
+        self.fake.add_comment(number, APPROVE)
+        real = self.fake
+
+        def as_text(*args, check=True):
+            args = tuple("-f" if arg == "-F" else arg for arg in args)
+            return real(*args, check=check)
+
+        before = self.state()
+        with patch.object(blast_radius, "gh", as_text):
+            code, _, err = self.run_command(number)
+        self.assertEqual(2, code, err)
+        self.assertIn("last edited", err)
+        self.assertEqual(before, self.state())
+
+    def test_the_edit_time_is_asked_about_this_repository(self):
+        number = self.typed(body=ESCALATED_BLOCK + PLAN)
+        self.fake.add_comment(number, APPROVE)
+        real = self.fake
+
+        def other_owner(*args, check=True):
+            args = tuple("owner=other" if arg == "owner=o" else arg for arg in args)
+            return real(*args, check=check)
+
+        before = self.state()
+        with patch.object(blast_radius, "gh", other_owner):
+            code, _, err = self.run_command(number)
+        self.assertEqual(2, code, err)
+        self.assertIn("last edited", err)
+        self.assertEqual(before, self.state())
+
+    def test_an_issue_without_a_description_has_no_blast_radius_block(self):
+        number = self.typed(body=None)
+        self.assertRefused(number, says=("Blast radius",))
+
+    def test_untracked_files_do_not_stop_a_start(self):
+        number = self.typed()
+        (self.root / "scratch.txt").write_text("not tracked\n", encoding="utf-8")
+        self.assertStarted(number)
+        self.assertEqual("5-chore-tidy-the-readme", git(self.worktree(number), "branch", "--show-current"))
+
+    def test_a_local_main_that_cannot_be_fast_forwarded_is_not_merged(self):
+        number = self.typed()
+        (self.root / "LOCAL.md").write_text("local\n", encoding="utf-8")
+        git(self.root, "add", "LOCAL.md")
+        git(self.root, "commit", "-q", "-m", "local only")
+        self.write_seed({"REMOTE.md": "remote\n"}, "remote only")
+        head = git(self.root, "rev-parse", "HEAD")
+        code, _, err = self.run_command(number)
+        self.assertEqual(2, code, err)
+        self.assertIn("Updating main", err)
+        self.assertEqual(head, git(self.root, "rev-parse", "HEAD"))
+        self.assertFalse(self.worktree(number).exists())
+        self.assertEqual([], self.fake.mutations())
+
+    def test_the_new_branch_tracks_its_remote_branch_without_relying_on_git_settings(self):
+        git(self.root, "config", "branch.autoSetupMerge", "false")
+        for here in (False, True):
+            with self.subTest(here=here):
+                number = self.typed(80 + here, title=f"CHORE: track {here}")
+                self.assertStarted(number, *(["--here"] if here else []))
+                branch = f"{number}-chore-track-{str(here).lower()}"
+                where = self.root if here else self.worktree(number)
+                self.assertEqual(f"origin/{branch}",
+                                 git(where, "rev-parse", "--abbrev-ref", "@{upstream}"))
+                git(self.root, "checkout", "-q", "main")
+
+    def test_main_is_updated_by_fast_forward_only(self):
+        number = self.typed()
+        calls = []
+        real = start_work.git
+
+        def record(root, *args):
+            calls.append(args)
+            return real(root, *args)
+
+        with patch.object(start_work, "git", record):
+            self.assertStarted(number)
+        self.assertIn(("merge", "--ff-only", "origin/main"), calls)
+
     def test_blockers_are_listed_with_the_exact_option(self):
         number = self.phase()
         err = self.assertRefused(number, says=("901", "--acknowledge 901"))
@@ -538,6 +696,35 @@ class StartWorkTest(unittest.TestCase):
         self.origin_url = "git@github.com-work:o/r.git"
         self.assertStarted(number)
 
+    def test_every_origin_form_on_the_gh_host_is_accepted(self):
+        forms = ("https://github.com/o/r.git", "ssh://git@github.com/o/r.git",
+                 "ssh://git@github.com:22/o/r.git", "git@github.com:o/r.git", "GITHUB.com:o/r.git")
+        for offset, url in enumerate(forms):
+            with self.subTest(url=url):
+                self.origin_url = url
+                number = self.typed(90 + offset, title=f"CHORE: form {offset}")
+                self.assertStarted(number, "--here")
+                git(self.root, "checkout", "-q", "main")
+
+    def test_every_origin_form_on_another_host_is_refused(self):
+        forms = ("https://gitlab.com/o/r.git", "ssh://git@gitlab.com/o/r.git",
+                 "git@gitlab.com:o/r.git", "gitlab.com:o/r.git")
+        number = self.typed()
+        for url in forms:
+            with self.subTest(url=url):
+                self.origin_url = url
+                self.assertRefused(number, says=("gitlab.com", "github.com"))
+
+    def test_ssh_aliases_are_not_compared_by_host(self):
+        forms = ("git@github-work:o/r.git", "git@github.com-work:o/r.git", "git@work:o/r.git",
+                 "ssh://git@work/o/r.git")
+        for offset, url in enumerate(forms):
+            with self.subTest(url=url):
+                self.origin_url = url
+                number = self.typed(100 + offset, title=f"CHORE: alias {offset}")
+                self.assertStarted(number, "--here")
+                git(self.root, "checkout", "-q", "main")
+
     def test_an_origin_that_is_not_a_github_repository_is_refused(self):
         number = self.typed()
         self.origin_repo = None
@@ -645,6 +832,54 @@ class StartWorkTest(unittest.TestCase):
         self.assertEqual(2, code)
         self.assertIn("Nothing was changed", err)
         self.assertEqual(before, self.state())
+
+
+def review(verdict, association):
+    return {"author_association": association, "body": f"**Critical review:** {verdict}\n\nText."}
+
+
+class RulesTest(unittest.TestCase):
+    """The pure rules of start_work.py, without a repository."""
+
+    def test_text_before_the_first_heading_is_not_a_plan(self):
+        self.assertFalse(start_work.has_plan("Intro.\n\n## Goal\n\nMake it faster.\n"))
+        self.assertFalse(start_work.has_plan("Intro.\n"))
+
+    def test_only_a_plan_heading_starts_a_plan(self):
+        self.assertTrue(start_work.has_plan("## Plan\n\nThe approach.\n"))
+        self.assertTrue(start_work.has_plan("   ## Plan  \n\nThe approach.\n"))
+        for heading in ("## Planning", "## Plans", "## Plan B", "    ## Plan", "### Plan", "# Plan"):
+            with self.subTest(heading=heading):
+                self.assertFalse(start_work.has_plan(f"{heading}\n\nThe approach.\n"))
+
+    def test_a_plan_ends_at_the_next_heading(self):
+        self.assertFalse(start_work.has_plan("## Plan\n\n## Other\n\nText.\n"))
+        self.assertTrue(start_work.has_plan("## Other\n\nText.\n\n## Plan\n\nThe approach.\n"))
+
+    def test_the_latest_trusted_review_decides_even_after_an_untrusted_comment(self):
+        comments = [review("approve", "MEMBER"), {"author_association": "NONE", "body": "+1"},
+                    review("request changes", "MEMBER")]
+        self.assertEqual("request changes",
+                         start_work.review_verdict(start_work.deciding_review(comments)))
+
+    def test_a_comment_without_a_body_is_not_a_review(self):
+        comments = [review("approve", "OWNER"), {"author_association": "OWNER", "body": None}]
+        self.assertEqual("approve", start_work.review_verdict(start_work.deciding_review(comments)))
+
+    def test_the_host_of_every_remote_form(self):
+        hosts = {
+            "https://github.com/o/r.git": "github.com",
+            "https://user@github.com/o/r.git": "github.com",
+            "ssh://git@github.com/o/r.git": "github.com",
+            "ssh://git@github.com:22/o/r.git": "github.com",
+            "git@github.com:o/r.git": "github.com",
+            "git@github.com-work:o/r.git": "github.com-work",
+            "git@work:o/r.git": "work",
+            "github.com:o/r.git": "github.com",
+        }
+        for url, host in hosts.items():
+            with self.subTest(url=url):
+                self.assertEqual(host, start_work.host_of(url))
 
 
 if __name__ == "__main__":
