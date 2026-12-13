@@ -16,7 +16,7 @@ The status sync (`scripts/sync-project-status.py`) gets a label output next to i
 from the same rules (research D3). Its workflow splits into a `labels` job (issue write, no
 secrets, checkout only) and a `board` job (issue read, board secrets), and neither runs for an
 untrusted fork pull request (D5). The roadmap and Phase issue syncs create new Epics and Phases
-with `status: planned` and reconcile labels for the issues they close or reopen (D4). A unit test
+with `status: planned` (a `needs-info` Epic with `status: backlog`) and reconcile labels for the issues they close or reopen (D4). A unit test
 scans the workflows so no workflow can start on, or test for, a status label (D6).
 `roadmap_status.py` shows the label instead of reading the board (D8). `check --json` stays at
 format version 2 (D7).
