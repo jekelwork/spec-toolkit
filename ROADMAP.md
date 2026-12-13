@@ -248,7 +248,8 @@ progress; see [docs/roadmap-format.md](docs/roadmap-format.md) for the format.
   board changes, which stay with the person so they still trigger the workflows; Git commit
   authorship (commits keep the co-author line); writes by CI workflows; platforms other than GitHub.
 - **Depends on:** 022
-- **Notes:** Rewritten after 005 was finished. The first version made agent writes appear as a
+- **Notes:** Waits for 022, so the toolkit's scripts add the mark in its command module rather
+  than in each script. Rewritten after 005 was finished. The first version made agent writes appear as a
   GitHub App bot, minted from a local private key. It was narrowed because nothing in the toolkit
   needs an agent's comment to have an author other than the person. The Factory Kit is different,
   because its state machine needs an author that is never a person. The first version also needed a
