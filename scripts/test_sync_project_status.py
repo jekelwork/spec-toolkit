@@ -462,7 +462,7 @@ class WorkflowProjectConfigurationTest(unittest.TestCase):
             line for line in workflow.splitlines()
             if line.strip().startswith("python3 scripts/sync-project-status.py ")
         ]
-        self.assertEqual(5, len(invocations))
+        self.assertEqual(10, len(invocations))  # five per job: labels and board
         for invocation in invocations:
             self.assertNotIn("--project-owner", invocation)
             self.assertNotIn("--project-number", invocation)

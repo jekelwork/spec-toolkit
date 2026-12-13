@@ -172,9 +172,7 @@ def desired_status_label(issue, *, work=(), branch_exists=False, open_pr=False):
     return STATUS_LABEL_OF_BOARD_STATUS[status]
 
 
-def ascii_lowercase(name):
-    """Lowercase the ASCII letters only, so a non-ASCII look-alike never matches a status label."""
-    return "".join(character.lower() if character.isascii() else character for character in name)
+ascii_lowercase = bootstrap_github.ascii_lowercase
 
 
 def report_label_change(apply, message):

@@ -11,7 +11,7 @@ on:
   pull_request_target:
     types: [opened, reopened, ready_for_review, converted_to_draft, closed]
   issues:
-    types: [closed, reopened, labeled]
+    types: [closed, reopened, labeled, unlabeled]
   schedule:
     - cron: '17 5 * * *'
   workflow_dispatch:
@@ -23,17 +23,31 @@ on:
 
 permissions:
   contents: read
-  issues: read
-  pull-requests: read
 
+# Two jobs, because GitHub grants `permissions` per job: `labels` writes the status labels with the
+# workflow token and never holds a board secret; `board` holds the board credential and cannot
+# write issues. The jobs are independent, so a failing board never stops the labels.
 jobs:
-  sync:
+  labels:
+    # The condition of the `board` job below must stay the same as this one.
     if: >-
       (github.event_name != 'workflow_dispatch' ||
-        github.ref == format('refs/heads/{0}', github.event.repository.default_branch))
+        github.ref == format('refs/heads/{0}', github.event.repository.default_branch)) &&
+      (github.event_name != 'pull_request_target' ||
+        (github.event.pull_request.base.ref == github.event.repository.default_branch &&
+          (github.event.pull_request.head.repo.full_name == github.repository ||
+            contains(fromJSON('["OWNER", "MEMBER", "COLLABORATOR"]'), github.event.pull_request.author_association)))) &&
+      (github.event_name != 'issues' ||
+        contains(github.event.issue.labels.*.name, 'Epic') ||
+        contains(github.event.issue.labels.*.name, 'Story') ||
+        contains(github.event.issue.labels.*.name, 'Planning'))
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      issues: write
+      pull-requests: read
     concurrency:
-      group: project-status
+      group: project-status-labels
       cancel-in-progress: false
     steps:
       # Use only trusted base-branch code; pull_request_target must never execute PR code.
@@ -42,22 +56,12 @@ jobs:
           ref: ${{ github.event_name == 'pull_request_target' && github.event.pull_request.base.sha || github.event.repository.default_branch }}
           persist-credentials: false
 
-      - name: Set up the board credential
-        id: board
-        uses: ./.github/actions/board-token
-        with:
-          client-id: ${{ secrets.PROJECT_STATUS_APP_ID }}
-          private-key: ${{ secrets.PROJECT_BOARD_APP_PRIVATE_KEY }}
-          has-board-pat: ${{ secrets.PROJECT_BOARD_TOKEN != '' }}
-
-      - name: Reconcile statuses
-        if: ${{ steps.board.outputs.owner != '' }}
+      - name: Reconcile status labels
         env:
           # Unbuffered, so a failure prints in order with the script output in the log.
           PYTHONUNBUFFERED: '1'
-          # Repository reads use the workflow token; only Project calls use the board credential.
+          # Label writes use the workflow token; this job has no board credential.
           GH_TOKEN: ${{ github.token }}
-          BOARD_GH_TOKEN: ${{ steps.board.outputs.token || secrets.PROJECT_BOARD_TOKEN }}
           EVENT_NAME: ${{ github.event_name }}
           PUSH_REF_NAME: ${{ github.ref_name }}
           PR_HEAD_REF: ${{ github.event.pull_request.head.ref }}
@@ -65,21 +69,21 @@ jobs:
           DISPATCH_ISSUE: ${{ inputs.issue }}
         run: |
           if [[ "$EVENT_NAME" == "schedule" ]]; then
-            python3 scripts/sync-project-status.py --all --apply
+            python3 scripts/sync-project-status.py --all --apply --labels-only
             exit
           fi
 
           if [[ "$EVENT_NAME" == "workflow_dispatch" ]]; then
             if [[ -n "$DISPATCH_ISSUE" ]]; then
-              python3 scripts/sync-project-status.py --issue "$DISPATCH_ISSUE" --apply
+              python3 scripts/sync-project-status.py --issue "$DISPATCH_ISSUE" --apply --labels-only
             else
-              python3 scripts/sync-project-status.py --all --apply
+              python3 scripts/sync-project-status.py --all --apply --labels-only
             fi
             exit
           fi
 
           if [[ "$EVENT_NAME" == "issues" ]]; then
-            python3 scripts/sync-project-status.py --issue "$ISSUE_NUMBER" --apply
+            python3 scripts/sync-project-status.py --issue "$ISSUE_NUMBER" --apply --labels-only
             exit
           fi
 
@@ -100,4 +104,92 @@ jobs:
           fi
 
           issue_number=$(jq -r '.issue_number' <<< "$metadata")
-          python3 scripts/sync-project-status.py --issue "$issue_number" --apply
+          python3 scripts/sync-project-status.py --issue "$issue_number" --apply --labels-only
+
+  board:
+    # The condition of the `labels` job above must stay the same as this one.
+    if: >-
+      (github.event_name != 'workflow_dispatch' ||
+        github.ref == format('refs/heads/{0}', github.event.repository.default_branch)) &&
+      (github.event_name != 'pull_request_target' ||
+        (github.event.pull_request.base.ref == github.event.repository.default_branch &&
+          (github.event.pull_request.head.repo.full_name == github.repository ||
+            contains(fromJSON('["OWNER", "MEMBER", "COLLABORATOR"]'), github.event.pull_request.author_association)))) &&
+      (github.event_name != 'issues' ||
+        contains(github.event.issue.labels.*.name, 'Epic') ||
+        contains(github.event.issue.labels.*.name, 'Story') ||
+        contains(github.event.issue.labels.*.name, 'Planning'))
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      issues: read
+      pull-requests: read
+    concurrency:
+      group: project-status-board
+      cancel-in-progress: false
+    steps:
+      # Use only trusted base-branch code; pull_request_target must never execute PR code.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event_name == 'pull_request_target' && github.event.pull_request.base.sha || github.event.repository.default_branch }}
+          persist-credentials: false
+
+      - name: Set up the board credential
+        id: board
+        uses: ./.github/actions/board-token
+        with:
+          client-id: ${{ secrets.PROJECT_STATUS_APP_ID }}
+          private-key: ${{ secrets.PROJECT_BOARD_APP_PRIVATE_KEY }}
+          has-board-pat: ${{ secrets.PROJECT_BOARD_TOKEN != '' }}
+
+      - name: Reconcile board statuses
+        if: ${{ steps.board.outputs.owner != '' }}
+        env:
+          # Unbuffered, so a failure prints in order with the script output in the log.
+          PYTHONUNBUFFERED: '1'
+          # Repository reads use the workflow token; only Project calls use the board credential.
+          GH_TOKEN: ${{ github.token }}
+          BOARD_GH_TOKEN: ${{ steps.board.outputs.token || secrets.PROJECT_BOARD_TOKEN }}
+          EVENT_NAME: ${{ github.event_name }}
+          PUSH_REF_NAME: ${{ github.ref_name }}
+          PR_HEAD_REF: ${{ github.event.pull_request.head.ref }}
+          ISSUE_NUMBER: ${{ github.event.issue.number }}
+          DISPATCH_ISSUE: ${{ inputs.issue }}
+        run: |
+          if [[ "$EVENT_NAME" == "schedule" ]]; then
+            python3 scripts/sync-project-status.py --all --apply --board-only
+            exit
+          fi
+
+          if [[ "$EVENT_NAME" == "workflow_dispatch" ]]; then
+            if [[ -n "$DISPATCH_ISSUE" ]]; then
+              python3 scripts/sync-project-status.py --issue "$DISPATCH_ISSUE" --apply --board-only
+            else
+              python3 scripts/sync-project-status.py --all --apply --board-only
+            fi
+            exit
+          fi
+
+          if [[ "$EVENT_NAME" == "issues" ]]; then
+            python3 scripts/sync-project-status.py --issue "$ISSUE_NUMBER" --apply --board-only
+            exit
+          fi
+
+          branch="$PUSH_REF_NAME"
+          if [[ "$EVENT_NAME" == "pull_request_target" ]]; then
+            branch="$PR_HEAD_REF"
+          fi
+
+          if ! metadata=$(python3 scripts/pr_conventions.py parse "$branch" 2>/dev/null); then
+            echo "Branch '$branch' does not follow an issue branch convention; nothing to do."
+            exit 0
+          fi
+          # Phase and issue branches: a spec-plan branch moves its Epic. The script leaves an
+          # issue that is neither a Phase nor roadmap work alone.
+          if [[ "$(jq -r '.branch_type' <<< "$metadata")" == "spec" ]]; then
+            echo "Branch '$branch' is a feature branch, not an issue branch; nothing to do."
+            exit 0
+          fi
+
+          issue_number=$(jq -r '.issue_number' <<< "$metadata")
+          python3 scripts/sync-project-status.py --issue "$issue_number" --apply --board-only

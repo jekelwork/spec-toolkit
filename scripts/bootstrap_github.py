@@ -53,6 +53,7 @@ LABELS = (
 )
 # The status label names in `LABELS`, the one place the syncs and roadmap_status.py take them from.
 STATUS_LABELS = tuple(name for name, _, _ in LABELS if name.startswith("status: "))
+
 STATUS_OPTIONS = (
     ("Backlog", "GRAY"), ("Planned", "BLUE"), ("In progress", "YELLOW"),
     ("In review", "PURPLE"), ("Done", "GREEN"),
@@ -63,6 +64,7 @@ AREAS = ("Labels", "Board", "Ruleset", "Actions", "Views")
 ORDER_FIELD = "Roadmap order"
 RULESET_NAME = "Default branch protection"
 GITHUB_ACTIONS_APP_ID = 15368
+
 REQUIRED_CHECKS = (
     "Spec and plan merge before tasks",
     "Validate branch and link issue",
@@ -211,6 +213,12 @@ class Plan:
         self.warnings += other.warnings
         self.owner_type = self.owner_type or other.owner_type
         self.after_notes += other.after_notes
+
+
+def ascii_lowercase(name):
+    """Lowercase the ASCII letters only, so a non-ASCII look-alike never matches a status label."""
+    return "".join(character.lower() if character.isascii() else character for character in name)
+
 
 
 def gh_json(run, argv, body=None, cwd=None):

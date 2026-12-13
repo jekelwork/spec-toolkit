@@ -734,7 +734,9 @@ skip board updates and still sync issues (`sync-project-status` skips entirely).
   while changes are pending.
 - **No issue templates that apply labels.** Do not add issue templates that apply the `Epic`, `Story`
   or `Planning` label automatically: the roadmap and Phase sync trust an issue that carries one of
-  those labels, so such a template would let outsiders create trusted marker issues.
+  those labels, so such a template would let outsiders create trusted marker issues. An issue
+  template must also never apply them because those role labels decide which issues the status
+  sync writes status labels on.
 - **Never point an unreviewed apply at a board that matters.** Review a preview first, and test a
   new setup against a scratch repository and board.
 - Issue changes made with `GITHUB_TOKEN` do not trigger `sync-project-status`; a board Status can be
