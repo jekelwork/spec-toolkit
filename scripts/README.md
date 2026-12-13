@@ -997,7 +997,19 @@ python3 scripts/sync-project-status.py --all
 python3 scripts/sync-project-status.py --all --apply
 # Explicit overrides take precedence over the corresponding TOML settings.
 python3 scripts/sync-project-status.py --all --project-owner example-org --project-number 42
+# Only the status labels (never reads the board configuration or calls the board), or only the board.
+python3 scripts/sync-project-status.py --all --apply --labels-only
+python3 scripts/sync-project-status.py --all --apply --board-only
 ```
+
+- **Status labels:** every Epic and Phase gets exactly one of `status: backlog`, `status: planned`,
+  `status: in progress`, `status: in review` or `status: done`, derived by the rules below (an
+  open Epic without work is `status: planned`, or `status: backlog` with the `needs-info` label;
+  a retired Phase gets none). The script creates the missing status labels first, and leaves other
+  labels and non-roadmap issues alone. Without a flag it writes the labels first and then the board;
+  a failing board call is reported on stderr, the labels stay written and the script exits non-zero.
+  `--labels-only` and `--board-only` exclude each other. Label writes use `GITHUB_TOKEN`
+  (`GH_TOKEN`); only board calls use `BOARD_GH_TOKEN`.
 
 - **Setup checklist (including repositories created from a template):** configure
   `github_project.owner` and `github_project.number` in

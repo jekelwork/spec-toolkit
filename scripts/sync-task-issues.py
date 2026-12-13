@@ -44,7 +44,13 @@ import github_issue_comments  # noqa: E402
 from task_line import read_task_line  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
-ENV = dict(os.environ, GH_PAGER="cat", GH_PROMPT_DISABLED="1")
+# The environment of every `gh` call except the board's: no BOARD_GH_TOKEN, so label and issue
+# writes run with GITHUB_TOKEN only. `project_board.project_gh` reads the board token itself.
+ENV = {
+    **{name: value for name, value in os.environ.items() if name != "BOARD_GH_TOKEN"},
+    "GH_PAGER": "cat",
+    "GH_PROMPT_DISABLED": "1",
+}
 # Changes a dry run or --check would have made; --check fails when this is not empty.
 PENDING = []
 RATE_LIMIT_RETRIES = 5

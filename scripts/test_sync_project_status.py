@@ -8,6 +8,8 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+from fake_github import FakeGitHub  # noqa: E402
+
 SCRIPT_PATH = Path(__file__).with_name("sync-project-status.py")
 SPEC = importlib.util.spec_from_file_location("sync_project_status", SCRIPT_PATH)
 sync_project_status = importlib.util.module_from_spec(SPEC)
@@ -799,6 +801,634 @@ class EpicReconcileTest(unittest.TestCase):
             branches=["108-phase-1-configuration"], issue_number=106,
         )
         self.assertEqual({"item-106": "In progress"}, changes)
+
+
+class StatusLabelWriterTest(unittest.TestCase):
+    """`write_status_labels` brings one issue's status labels to the derived label."""
+
+    def write(self, current, desired, apply=True):
+        output = io.StringIO()
+        with (
+            patch.object(sync_project_status.sync, "gh") as gh,
+            contextlib.redirect_stdout(output),
+        ):
+            changed = sync_project_status.write_status_labels(
+                "example-org/example", 7, current, desired, apply
+            )
+        return changed, [call.args for call in gh.call_args_list], output.getvalue()
+
+    def test_it_adds_the_derived_label_and_removes_the_other_status_labels(self):
+        changed, calls, output = self.write(
+            ["Story", "status: planned", "status: in review"], "status: in progress"
+        )
+
+        self.assertTrue(changed)
+        self.assertEqual(
+            [(
+                "issue", "edit", "7", "--repo", "example-org/example",
+                "--add-label", "status: in progress",
+                "--remove-label", "status: planned", "--remove-label", "status: in review",
+            )],
+            calls,
+        )
+        self.assertEqual(
+            "#7: add status: in progress\n"
+            "#7: remove status: planned\n"
+            "#7: remove status: in review\n",
+            output,
+        )
+
+    def test_names_match_ignoring_case(self):
+        changed, calls, output = self.write(["Status: Done"], "status: done")
+
+        self.assertFalse(changed)
+        self.assertEqual([], calls)
+        self.assertEqual("", output)
+
+    def test_a_case_variant_of_another_status_label_is_removed_by_its_own_name(self):
+        _, calls, _ = self.write(["Status: Planned"], "status: done")
+
+        self.assertIn("--remove-label", calls[0])
+        self.assertEqual("Status: Planned", calls[0][calls[0].index("--remove-label") + 1])
+
+    def test_needs_info_and_other_labels_stay(self):
+        changed, calls, _ = self.write(["Epic", "status: needs-info", "needs-info"], "status: planned")
+
+        self.assertTrue(changed)
+        self.assertNotIn("--remove-label", calls[0])
+        self.assertEqual("status: planned", calls[0][calls[0].index("--add-label") + 1])
+
+    def test_nothing_is_written_when_the_label_is_already_right(self):
+        changed, calls, output = self.write(["Epic", "status: planned"], "status: planned")
+
+        self.assertFalse(changed)
+        self.assertEqual([], calls)
+        self.assertEqual("", output)
+
+    def test_no_derived_label_removes_every_status_label(self):
+        changed, calls, output = self.write(["Story", "status: done"], None)
+
+        self.assertTrue(changed)
+        self.assertEqual(
+            [("issue", "edit", "7", "--repo", "example-org/example",
+              "--remove-label", "status: done")],
+            calls,
+        )
+        self.assertEqual("#7: remove status: done\n", output)
+
+    def test_a_dry_run_prints_the_changes_and_writes_nothing(self):
+        changed, calls, output = self.write(["status: planned"], "status: done", apply=False)
+
+        self.assertTrue(changed)
+        self.assertEqual([], calls)
+        self.assertEqual(
+            "[dry-run] #7: add status: done\n[dry-run] #7: remove status: planned\n", output
+        )
+
+    def test_a_dry_run_counts_its_changes_as_pending(self):
+        with patch.object(sync_project_status.sync, "PENDING", []) as pending:
+            self.write(["status: planned"], "status: done", apply=False)
+
+        self.assertEqual(["#7: add status: done", "#7: remove status: planned"], pending)
+
+    def test_an_applied_run_adds_nothing_to_the_pending_changes(self):
+        with patch.object(sync_project_status.sync, "PENDING", []) as pending:
+            self.write(["status: planned"], "status: done", apply=True)
+
+        self.assertEqual([], pending)
+
+    def test_a_name_with_a_non_ascii_look_alike_is_not_a_status_label(self):
+        look_alikes = {
+            "ſtatus: done": "status: done",  # a long s, which casefold() folds to s
+            "status: bacKlog": "status: backlog",  # a Kelvin sign, which lower() makes k
+        }
+        for look_alike, desired in look_alikes.items():
+            with self.subTest(look_alike=look_alike):
+                changed, calls, _ = self.write([look_alike], desired)
+
+                self.assertTrue(changed)
+                self.assertIn("--add-label", calls[0])
+                self.assertNotIn("--remove-label", calls[0])
+
+    def test_the_output_names_the_issue_number_and_label_only(self):
+        _, _, output = self.write(["status: planned"], "status: done")
+
+        for line in output.splitlines():
+            self.assertRegex(line, r"^#7: (add|remove) status: [a-z ]+$")
+
+    def test_a_label_outside_the_five_is_refused(self):
+        for name in ("status: needs-info", "status: blocked", "Epic"):
+            with self.subTest(name=name):
+                with self.assertRaisesRegex(ValueError, "Status label refused"):
+                    self.write(["Story"], name)
+
+
+class StatusSyncModesTest(unittest.TestCase):
+    """`reconcile` writes status labels, the board Status, or both, labels first."""
+
+    EPIC = {
+        "number": 10, "title": "Feature: 001 Example", "state": "open",
+        "labels": [{"name": "Epic"}], "body": "<!-- speckit-roadmap: 001 -->",
+    }
+    PHASE = {
+        "number": 11, "title": "Phase 1: Example", "state": "open",
+        "labels": [{"name": "Story"}],
+        "body": "<!-- speckit-phase: specs/001-x#phase-1 -->\n"
+                "<!-- speckit-roadmap-phase: 001#phase-1 -->",
+    }
+    UNRELATED_STORY = {
+        "number": 12, "title": "A story", "state": "closed", "state_reason": "completed",
+        "labels": [{"name": "Story"}, {"name": "status: done"}], "body": "No marker.",
+    }
+    PLAIN = {
+        "number": 13, "title": "Bug", "state": "open",
+        "labels": [{"name": "status: planned"}], "body": "",
+    }
+
+    def run_reconcile(self, issues, *, write_labels, update_board, branches=(), apply=True,
+                      board_failure=None):
+        """Return (events, result, stderr): the label edits and board writes in order."""
+        by_number = {issue["number"]: issue for issue in issues}
+        events = []
+        stderr = io.StringIO()
+
+        def record_gh(*args, **kwargs):
+            events.append(("gh", args))
+
+        def project_item(owner, repo, number, project_owner, project_number):
+            if board_failure is not None:
+                raise SystemExit(board_failure or None)
+            return (f"item-{number}", "Backlog")
+
+        def set_status(project, item_id, status):
+            events.append(("board", item_id, status))
+
+        with (
+            patch.object(sync_project_status, "target_issues", return_value=by_number),
+            patch.object(
+                sync_project_status, "api_collection",
+                side_effect=[[{"name": name} for name in branches], []],
+            ),
+            patch.object(sync_project_status.sync, "gh", side_effect=record_gh),
+            patch.object(
+                sync_project_status.project_board, "project_item", side_effect=project_item
+            ) as project_item_call,
+            patch.object(sync_project_status.project_board, "Project") as project_class,
+            patch.object(sync_project_status.project_board, "ensure_removed") as ensure_removed,
+            contextlib.redirect_stdout(io.StringIO()) as stdout,
+            contextlib.redirect_stderr(stderr),
+        ):
+            project_class.return_value.set_status.side_effect = (
+                lambda item_id, status: events.append(("board", item_id, status))
+            )
+            result = sync_project_status.reconcile(
+                "example-org", "example", apply=apply,
+                project_owner="example-org", project_number=42,
+                write_labels=write_labels, update_board=update_board,
+            )
+            board_calls = (
+                project_item_call.call_count, project_class.call_count, ensure_removed.call_count
+            )
+        return events, result, stderr.getvalue(), stdout.getvalue(), board_calls
+
+    @staticmethod
+    def edits(events):
+        return [event[1] for event in events if event[0] == "gh"]
+
+    def test_labels_only_writes_labels_and_never_calls_the_board(self):
+        events, result, _, _, board_calls = self.run_reconcile(
+            [self.EPIC, self.PHASE], write_labels=True, update_board=False,
+            branches=["11-phase-1-example"],
+        )
+
+        self.assertTrue(result)
+        self.assertEqual((0, 0, 0), board_calls)
+        self.assertEqual(
+            [
+                ("issue", "edit", "10", "--repo", "example-org/example",
+                 "--add-label", "status: in progress"),
+                ("issue", "edit", "11", "--repo", "example-org/example",
+                 "--add-label", "status: in progress"),
+            ],
+            self.edits(events),
+        )
+
+    def test_an_epic_that_needs_info_without_work_is_labeled_backlog(self):
+        epic = {**self.EPIC, "labels": [{"name": "Epic"}, {"name": "needs-info"}]}
+
+        events, _, _, _, _ = self.run_reconcile(
+            [epic], write_labels=True, update_board=False
+        )
+
+        self.assertEqual(
+            [("issue", "edit", "10", "--repo", "example-org/example",
+              "--add-label", "status: backlog")],
+            self.edits(events),
+        )
+
+    def test_a_retired_phase_loses_its_status_label(self):
+        retired = {
+            **self.PHASE, "state": "closed", "state_reason": "not_planned",
+            "labels": [{"name": "Story"}, {"name": "status: planned"}],
+        }
+
+        events, _, _, _, _ = self.run_reconcile([retired], write_labels=True, update_board=False)
+
+        self.assertEqual(
+            [("issue", "edit", "11", "--repo", "example-org/example",
+              "--remove-label", "status: planned")],
+            self.edits(events),
+        )
+
+    def test_issues_that_are_not_epics_or_phases_keep_their_labels(self):
+        events, _, _, _, _ = self.run_reconcile(
+            [self.UNRELATED_STORY, self.PLAIN], write_labels=True, update_board=False
+        )
+
+        self.assertEqual([], events)
+
+    def test_board_only_sets_the_board_status_and_writes_no_label(self):
+        events, result, _, _, _ = self.run_reconcile(
+            [self.EPIC, self.PHASE], write_labels=False, update_board=True
+        )
+
+        self.assertTrue(result)
+        self.assertEqual(
+            [("board", "item-10", "Planned"), ("board", "item-11", "Planned")], events
+        )
+
+    def test_with_both_the_labels_are_written_before_the_board(self):
+        events, result, _, _, _ = self.run_reconcile(
+            [self.EPIC, self.PHASE], write_labels=True, update_board=True
+        )
+
+        self.assertTrue(result)
+        self.assertEqual(
+            ["gh", "gh", "board", "board"], [event[0] for event in events]
+        )
+
+    def test_a_failing_board_call_is_reported_and_keeps_the_label_writes(self):
+        events, result, stderr, _, _ = self.run_reconcile(
+            [self.EPIC, self.PHASE], write_labels=True, update_board=True,
+            board_failure="gh api graphql failed: board is down",
+        )
+
+        self.assertFalse(result)
+        self.assertEqual(2, len(self.edits(events)))
+        self.assertIn("Board update failed: gh api graphql failed: board is down", stderr)
+
+    def test_a_board_failure_without_a_message_is_reported_as_unknown(self):
+        _, result, stderr, _, _ = self.run_reconcile(
+            [self.EPIC], write_labels=True, update_board=True, board_failure="",
+        )
+
+        self.assertFalse(result)
+        self.assertIn("Board update failed: unknown error", stderr)
+
+    def test_the_board_part_needs_an_owner_and_a_number(self):
+        for owner, number in ((None, 42), ("example-org", None)):
+            with self.subTest(owner=owner, number=number):
+                with self.assertRaisesRegex(SystemExit, "Board owner and number are required"):
+                    sync_project_status.reconcile(
+                        "example-org", "example", project_owner=owner, project_number=number,
+                        update_board=True,
+                    )
+
+    def test_a_dry_run_writes_no_label_and_prints_the_changes(self):
+        events, _, _, stdout, _ = self.run_reconcile(
+            [self.EPIC], write_labels=True, update_board=False, apply=False
+        )
+
+        self.assertEqual([], events)
+        self.assertEqual("[dry-run] #10: add status: planned\n", stdout)
+
+
+class StatusSyncFlagsTest(unittest.TestCase):
+    """The command-line flags choose which parts of the sync run."""
+
+    def run_main(self, argv):
+        calls = {}
+
+        def fake_reconcile(owner, repo, **keywords):
+            calls["reconcile"] = keywords
+            return calls.get("result", True)
+
+        with (
+            patch.object(sys, "argv", ["sync-project-status.py", *argv]),
+            patch.object(sync_project_status.sync, "origin_repo", return_value=("o", "r")),
+            patch.object(sync_project_status, "reconcile", side_effect=fake_reconcile),
+            patch.object(
+                sync_project_status, "ensure_status_labels",
+                side_effect=lambda repository, apply: calls.setdefault("ensured", (repository, apply)),
+            ),
+            patch.object(
+                sync_project_status.project_context, "load_context",
+                side_effect=lambda path: calls.setdefault("context_read", True) and
+                {"github_project": {"owner": "example-org", "number": 42}},
+            ),
+            contextlib.redirect_stdout(io.StringIO()),
+        ):
+            sync_project_status.main()
+        return calls
+
+    def test_labels_only_ensures_labels_and_never_reads_the_board_configuration(self):
+        calls = self.run_main(["--all", "--apply", "--labels-only"])
+
+        self.assertNotIn("context_read", calls)
+        self.assertEqual(("o/r", True), calls["ensured"])
+        self.assertTrue(calls["reconcile"]["write_labels"])
+        self.assertFalse(calls["reconcile"]["update_board"])
+
+    def test_board_only_writes_no_label(self):
+        calls = self.run_main(["--all", "--apply", "--board-only"])
+
+        self.assertNotIn("ensured", calls)
+        self.assertFalse(calls["reconcile"]["write_labels"])
+        self.assertTrue(calls["reconcile"]["update_board"])
+        self.assertEqual("example-org", calls["reconcile"]["project_owner"])
+
+    def test_without_a_flag_labels_and_board_both_run(self):
+        calls = self.run_main(["--issue", "5"])
+
+        self.assertEqual(("o/r", False), calls["ensured"])
+        self.assertTrue(calls["reconcile"]["write_labels"])
+        self.assertTrue(calls["reconcile"]["update_board"])
+
+    def test_the_two_flags_exclude_each_other(self):
+        stderr = io.StringIO()
+        with (
+            patch.object(sys, "argv", ["sync-project-status.py", "--all", "--labels-only", "--board-only"]),
+            contextlib.redirect_stderr(stderr),
+            self.assertRaises(SystemExit) as stop,
+        ):
+            sync_project_status.parse_arguments()
+
+        self.assertEqual(2, stop.exception.code)
+        self.assertIn("not allowed with argument", stderr.getvalue())
+
+    def test_it_exits_non_zero_when_the_board_part_failed(self):
+        with (
+            patch.object(sys, "argv", ["sync-project-status.py", "--all", "--apply"]),
+            patch.object(sync_project_status.sync, "origin_repo", return_value=("o", "r")),
+            patch.object(sync_project_status, "reconcile", return_value=False),
+            patch.object(sync_project_status, "ensure_status_labels"),
+            patch.object(
+                sync_project_status.project_context, "load_context",
+                return_value={"github_project": {"owner": "example-org", "number": 42}},
+            ),
+            self.assertRaises(SystemExit) as stop,
+        ):
+            sync_project_status.main()
+
+        self.assertEqual(1, stop.exception.code)
+
+
+class BoardTokenRoutingTest(unittest.TestCase):
+    """The board token reaches board calls only; label and issue writes use GITHUB_TOKEN."""
+
+    ACTIONS_TOKEN = "actions-token-example"
+    BOARD_TOKEN = "board-token-example"
+
+    def load_sync_with_tokens(self):
+        path = SCRIPT_PATH.with_name("sync-task-issues.py")
+        spec = importlib.util.spec_from_file_location("sync_task_issues_token_test", path)
+        module = importlib.util.module_from_spec(spec)
+        with patch.dict(
+            "os.environ",
+            {"GH_TOKEN": self.ACTIONS_TOKEN, "BOARD_GH_TOKEN": self.BOARD_TOKEN},
+        ):
+            spec.loader.exec_module(module)
+            return module
+
+    def environments_of_gh_calls(self, module, function, *args):
+        seen = []
+
+        def fake_run(command, **keywords):
+            seen.append(keywords["env"])
+            return type("Result", (), {"returncode": 0, "stdout": "{}", "stderr": ""})()
+
+        with (
+            patch.dict("os.environ", {"BOARD_GH_TOKEN": self.BOARD_TOKEN}),
+            patch.object(module.subprocess, "run", side_effect=fake_run),
+        ):
+            function(*args)
+        return seen
+
+    def test_sync_env_does_not_carry_the_board_token(self):
+        module = self.load_sync_with_tokens()
+
+        self.assertNotIn("BOARD_GH_TOKEN", module.ENV.keys())
+        self.assertEqual(self.ACTIONS_TOKEN, module.ENV["GH_TOKEN"])
+
+    def test_label_and_issue_writes_run_with_the_actions_token_only(self):
+        module = self.load_sync_with_tokens()
+
+        environments = self.environments_of_gh_calls(
+            module, module.gh, "issue", "edit", "1", "--add-label", "status: done"
+        )
+
+        for env in environments:
+            self.assertEqual(self.ACTIONS_TOKEN, env["GH_TOKEN"])
+            self.assertNotIn("BOARD_GH_TOKEN", env.keys())
+
+    def test_board_calls_run_with_the_board_token(self):
+        module = self.load_sync_with_tokens()
+
+        with patch.object(sync_project_status.project_board, "sync", module):
+            environments = self.environments_of_gh_calls(
+                module, sync_project_status.project_board.project_gh, "api", "graphql"
+            )
+
+        self.assertEqual(self.BOARD_TOKEN, environments[0]["GH_TOKEN"])
+        self.assertNotIn("BOARD_GH_TOKEN", environments[0].keys())
+
+    def test_the_real_label_writers_run_with_the_actions_token_only(self):
+        module = self.load_sync_with_tokens()
+        calls = []
+
+        def fake_run(command, **keywords):
+            calls.append((command, keywords["env"]))
+            stdout = "[]" if command[1:3] == ["label", "list"] else ""
+            return type("Result", (), {"returncode": 0, "stdout": stdout, "stderr": ""})()
+
+        with (
+            patch.dict("os.environ", {"BOARD_GH_TOKEN": self.BOARD_TOKEN}),
+            patch.object(sync_project_status, "sync", module),
+            patch.object(module.subprocess, "run", side_effect=fake_run),
+            contextlib.redirect_stdout(io.StringIO()),
+        ):
+            sync_project_status.write_status_labels(
+                "example-org/example", 7, ["status: planned"], "status: done", True
+            )
+            sync_project_status.ensure_status_labels("example-org/example", True)
+
+        writes = [
+            (command, env) for command, env in calls
+            if command[1:3] in (["issue", "edit"], ["label", "create"])
+        ]
+        self.assertEqual(1 + len(sync_project_status.bootstrap_github.STATUS_LABELS), len(writes))
+        for command, env in writes:
+            with self.subTest(command=command[1:3]):
+                self.assertEqual(self.ACTIONS_TOKEN, env["GH_TOKEN"])
+                self.assertNotIn("BOARD_GH_TOKEN", env.keys())
+
+
+class EnsureStatusLabelsTest(unittest.TestCase):
+    """`ensure_status_labels` creates the missing status labels before any issue is written."""
+
+    REPOSITORY = "o/r"
+
+    def ensure(self, fake, apply=True):
+        output = io.StringIO()
+        with (
+            patch.object(sync_project_status.sync, "gh", fake),
+            contextlib.redirect_stdout(output),
+        ):
+            sync_project_status.ensure_status_labels(self.REPOSITORY, apply)
+        return output.getvalue()
+
+    @staticmethod
+    def label(name, color="ABCDEF", description="Existing"):
+        return {"name": name, "color": color, "description": description}
+
+    @staticmethod
+    def expected_labels(names):
+        return {
+            name: {"name": name, "color": color, "description": description}
+            for name, color, description in sync_project_status.bootstrap_github.LABELS
+            if name in names
+        }
+
+    def test_it_creates_the_five_labels_with_their_colors_and_descriptions(self):
+        fake = FakeGitHub()
+
+        self.ensure(fake)
+
+        self.assertEqual(
+            self.expected_labels(sync_project_status.bootstrap_github.STATUS_LABELS),
+            fake.repo_labels,
+        )
+        create = next(call for call in fake.calls if call[:2] == ("label", "create"))
+        self.assertIn("--repo", create)
+        self.assertEqual(self.REPOSITORY, create[create.index("--repo") + 1])
+
+    def test_it_creates_only_the_missing_labels_and_nothing_else(self):
+        fake = FakeGitHub()
+        fake.repo_labels = {
+            "status: done": self.label("status: done"),
+            "Epic": self.label("Epic"),
+        }
+
+        self.ensure(fake)
+
+        created = [call[2] for call in fake.calls if call[:2] == ("label", "create")]
+        self.assertEqual(
+            sorted(set(sync_project_status.bootstrap_github.STATUS_LABELS) - {"status: done"}),
+            sorted(created),
+        )
+        self.assertEqual(self.label("status: done"), fake.repo_labels["status: done"])
+
+    def test_a_case_variant_counts_as_present(self):
+        fake = FakeGitHub()
+        fake.repo_labels = {"Status: Done": self.label("Status: Done")}
+
+        self.ensure(fake)
+
+        created = [call[2] for call in fake.calls if call[:2] == ("label", "create")]
+        self.assertNotIn("status: done", created)
+        self.assertEqual(4, len(created))
+
+    def test_it_lists_up_to_500_labels(self):
+        fake = FakeGitHub()
+        fake.repo_labels = {f"label {number}": self.label(f"label {number}") for number in range(40)}
+        fake.repo_labels["status: planned"] = self.label("status: planned")
+
+        self.ensure(fake)
+
+        listing = next(call for call in fake.calls if call[:2] == ("label", "list"))
+        self.assertEqual("500", listing[listing.index("--limit") + 1])
+        created = [call[2] for call in fake.calls if call[:2] == ("label", "create")]
+        self.assertNotIn("status: planned", created)
+
+    def test_a_dry_run_counts_the_creates_as_pending(self):
+        with patch.object(sync_project_status.sync, "PENDING", []) as pending:
+            self.ensure(FakeGitHub(), apply=False)
+
+        self.assertEqual(
+            [f"create label {name}" for name in sync_project_status.bootstrap_github.STATUS_LABELS],
+            pending,
+        )
+
+    def test_a_non_ascii_look_alike_does_not_count_as_present(self):
+        fake = FakeGitHub()
+        fake.repo_labels = {"ſtatus: done": self.label("ſtatus: done")}
+
+        self.ensure(fake)
+
+        created = [call[2] for call in fake.calls if call[:2] == ("label", "create")]
+        self.assertIn("status: done", created)
+
+    def test_an_unreadable_label_listing_stops_with_a_clear_message(self):
+        def garbled(*args, **keywords):
+            return type("Result", (), {"returncode": 0, "stdout": "not json", "stderr": ""})()
+
+        with patch.object(sync_project_status.sync, "gh", garbled):
+            with self.assertRaisesRegex(SystemExit, "Could not parse the GitHub label list"):
+                sync_project_status.ensure_status_labels(self.REPOSITORY, True)
+
+    def test_nothing_is_created_when_all_five_exist(self):
+        fake = FakeGitHub()
+        fake.repo_labels = {
+            name: self.label(name) for name in sync_project_status.bootstrap_github.STATUS_LABELS
+        }
+
+        output = self.ensure(fake)
+
+        self.assertEqual([], [call for call in fake.calls if call[:2] == ("label", "create")])
+        self.assertEqual("", output)
+
+    def test_an_already_exists_answer_is_success(self):
+        fake = FakeGitHub()
+        real_call = fake.__call__
+
+        def lose_the_race(*args, check=True):
+            if args[:2] == ("label", "create"):
+                fake.repo_labels[args[2]] = self.label(args[2])  # created by a parallel run
+            return real_call(*args, check=check)
+
+        with (
+            patch.object(sync_project_status.sync, "gh", lose_the_race),
+            contextlib.redirect_stdout(io.StringIO()) as output,
+        ):
+            sync_project_status.ensure_status_labels(self.REPOSITORY, True)
+
+        self.assertEqual(
+            set(sync_project_status.bootstrap_github.STATUS_LABELS), set(fake.repo_labels)
+        )
+        self.assertIn("label status: backlog already exists\n", output.getvalue())
+        self.assertNotIn("create label status: backlog", output.getvalue())
+
+    def test_another_create_error_stops_with_its_message(self):
+        fake = FakeGitHub()
+        fake.fail_on = lambda args: args[:2] == ("label", "create")
+
+        with self.assertRaisesRegex(SystemExit, "simulated failure"):
+            self.ensure(fake)
+
+    def test_a_dry_run_prints_the_labels_it_would_create_and_writes_nothing(self):
+        fake = FakeGitHub()
+        fake.repo_labels = {"status: done": self.label("status: done")}
+
+        output = self.ensure(fake, apply=False)
+
+        self.assertEqual([], fake.mutations())
+        self.assertEqual(
+            "[dry-run] create label status: backlog\n"
+            "[dry-run] create label status: planned\n"
+            "[dry-run] create label status: in progress\n"
+            "[dry-run] create label status: in review\n",
+            output,
+        )
 
 
 if __name__ == "__main__":
