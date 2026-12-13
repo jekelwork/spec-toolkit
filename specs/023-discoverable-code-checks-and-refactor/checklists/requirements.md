@@ -34,6 +34,5 @@
 - The feature is about the toolkit's own Python scripts, so file, module and function names are
   the subject matter, not implementation choices; the spec names no library, data format or
   workflow design.
-- Open questions from the roadmap entry (local lefthook run, module-size cap, `importlib`-loaded
-  names) are left to `speckit-clarify`; the spec states a default for each in Edge Cases and
-  Assumptions.
+- The roadmap entry's open questions (local run, module size, `importlib`-loaded names) and two
+  review follow-ups (the size rule, `read_comments`) are answered in the spec's Clarifications.

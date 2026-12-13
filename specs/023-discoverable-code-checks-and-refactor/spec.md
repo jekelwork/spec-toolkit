@@ -15,7 +15,8 @@
 - Q: Where does the check run, given that the local Git hook configuration is exported and the check must not be? → A: On every pull request in a repository-only workflow, and locally with one documented command; no Git hook.
 - Q: Does the imported-name rule cover module-level constants, which cannot have a docstring? → A: Yes: an imported constant needs a name of at least two words; the docstring part applies only to functions and classes.
 - Q: Do names used only through a module loaded with `importlib` count as imported by another module? → A: Yes: the check also follows `module.name` uses of a module bound from `importlib` in the same file.
-- Q: Does the feature add a check on module size, or leave it to review? → A: A ratchet: a module may not grow past 800 lines unless it is in the baseline, and a module in the baseline may not grow past its recorded size; when it shrinks, its recorded size must be lowered in the same pull request.
+- Q: Does the feature add a check on module size, or leave it to review? → A: Yes, capped at 800 lines. Revised after the plan review, because a strict "never grows" ratchet would block the code that 020, 022 and others add to today's large modules: no module may be longer than 800 lines unless the baseline lists it; a listed module may change size until it is 800 lines or shorter, and then its entry must be removed; a new module can never be listed.
+- Q: Who merges the two `read_comments` copies, which both call `gh` and parse its JSON? → A: 022, with the other `gh` work; 023 merges only the `Refused` and `Failed` exceptions and the TOML string helper.
 
 ## User Scenarios & Testing *(mandatory)*
 
@@ -23,11 +24,13 @@
 
 The maintainer, or a coding agent working for them, opens a pull request that adds a helper copied
 from another module, a one-word function that another module imports, an error message that starts
-with an interpolated value, a file called `utils.py`, or enough lines to push a module past 800. The pull request fails a repository check
-that names each problem, the file and the name it found, and what to do instead. Problems that were
+with an interpolated value, a file called `utils.py`, or enough lines to push a module past 800.
+The pull request fails a repository check that names each problem, the file and the name it found,
+and what to do instead. Problems that were
 already in the code when the check arrived are listed in a committed baseline and do not fail.
 When someone fixes a baseline entry but leaves it in the baseline, the check fails too and says to
-remove the entry, so the baseline only ever shrinks.
+remove the entry. A pull request that adds an entry to the baseline fails too, so the baseline
+only ever shrinks.
 
 **Why this priority**: The check is what keeps the refactor from being undone. It is useful on its
 own from the first day, needs nothing from the other stories or from 022, and can land while
@@ -52,11 +55,14 @@ entry is removed; run the check on `main` and see it pass.
    check fails and names the file.
 5. **Given** a baseline entry whose problem no longer exists, **When** the check runs, **Then** it
    fails and says which entry to remove.
-6. **Given** the check, **When** a pull request makes a module not in the baseline longer than 800
-   lines, or a module in the baseline longer than its recorded size, **Then** the check fails and
-   names the module, its size and the limit; **When** a module in the baseline gets shorter,
-   **Then** the check fails until its recorded size is lowered to match.
-7. **Given** the toolkit export of `main`, **When** it is built, **Then** none of the check's files,
+6. **Given** the check, **When** a pull request makes a module that the baseline does not list
+   longer than 800 lines, **Then** the check fails and names the module, its size and the limit;
+   **When** a listed module becomes 800 lines or shorter, **Then** the check fails until its entry
+   is removed.
+7. **Given** the baseline on the pull request's base branch, **When** the pull request's baseline
+   has an entry the base does not have, other than one whose file Git reports as renamed, **Then**
+   the check fails and names the entry.
+8. **Given** the toolkit export of `main`, **When** it is built, **Then** none of the check's files,
    its baseline or its workflow are in it, and the exported template's own tests and checks still
    pass.
 
@@ -65,10 +71,10 @@ entry is removed; run the check on `main` and see it pass.
 ### User Story 2 - One home for each copied helper (Priority: P2)
 
 A maintainer or agent searching for where a helper is defined finds exactly one definition. The
-helpers that today exist as copies in two modules (`read_comments` and the `Refused` and `Failed`
-exceptions in `open_decisions.py` and `start_work.py`, plus whatever else the check reports) live
-in one module that the others import, and `toml_string`'s two implementations in `agent_setup.py`
-and `bootstrap.py` become one.
+helpers that today exist as copies in two modules (the `Refused` and `Failed` exceptions in
+`open_decisions.py` and `start_work.py`, plus whatever else the check reports) live in one module
+that the others import, and `toml_string`'s two implementations in `agent_setup.py` and
+`bootstrap.py` become one. `read_comments` stays with 022, since both copies read `gh` output.
 
 **Why this priority**: Copies drift apart and are the clearest risk of the findings. It depends on
 the check (to prove nothing new appears) and should land after 022 where both touch the same
@@ -80,13 +86,15 @@ duplicate entries.
 
 **Acceptance Scenarios**:
 
-1. **Given** the refactored scripts, **When** someone searches for the definition of
-   `read_comments`, `Refused`, `Failed` or the TOML string helper, **Then** each has one
-   definition in a non-test module.
+1. **Given** the refactored scripts, **When** someone searches for the definition of `Refused`,
+   `Failed` or the TOML string helper, **Then** each has one definition in a non-test module, and
+   both former callers keep their exit codes and the `done` and `todo` details of `Failed`.
 2. **Given** both former callers of `toml_string`, **When** they write the same values as before,
    **Then** the output is byte-for-byte the same as before for every value a test pins.
 3. **Given** the baseline, **When** this story is done, **Then** it has no duplicate-body entries
    other than those 022 removes.
+4. **Given** today's `agent_setup.py` agent definitions, **When** `agent_setup.py sync` writes them
+   with the merged helper, **Then** the files are byte-for-byte the same as before.
 
 ---
 
@@ -142,7 +150,8 @@ holds; the full test suite passes; reviewers confirm one concept per module (no 
 
 - A name used only through a module loaded with `importlib` (the hyphenated sync scripts, the
   `project_board.sync` module): it counts as imported when another module uses it as
-  `module.name` on a module it bound from `importlib`.
+  `module.name` on a module it bound from `importlib`, including a binding inside a function and a
+  chained use such as `project_board.sync.load_issues`.
 - An imported module-level constant (for example `OK`, `HEADING`, `PLANNING`): needs a name of at
   least two words; no docstring is required.
 - A name imported only by tests: does not count as imported by another module.
@@ -150,15 +159,22 @@ holds; the full test suite passes; reviewers confirm one concept per module (no 
   `str(error)` or a variable holding the message: fails.
 - An exception raised again without a new message (`raise`, `raise error`, `raise X from error`
   where X has no message argument): not counted.
-- `SystemExit` with an exit code (a number): not a message, not counted; with a text message: counted.
+- `SystemExit` or `sys.exit` with an exit code (a number, or a call that returns one such as
+  `sys.exit(main())`): not a message, not counted; with a text message (a string, an f-string, a
+  `+` chain or `str(...)`): counted.
 - Two functions with the same name but different bodies: not a copy; only identical bodies
   (ignoring their docstrings and the function's own name) count.
 - Short bodies (one or two statements, for example a one-line wrapper): too small to count as a
   copy.
-- Moving or renaming a file, or adding lines above a problem: a baseline entry must still match,
-  so entries are keyed by file, rule and name, not by line number.
-- A rename in a later Phase: the old name's baseline entry becomes stale and the check asks for its
-  removal in the same pull request.
+- Adding lines above a problem: the entry still matches, because entries are keyed by rule, file
+  and name, not by line number.
+- Renaming a file that has entries: the entries' paths are updated by the baseline command, which
+  follows the renames Git reports; the base-branch comparison accepts them.
+- Rewording a non-literal error message, renaming the function around it, renaming a listed name
+  or moving a listed function to another file: the old entry is stale and the new violation is not
+  in the base baseline, so the pull request must fix the problem it touched.
+- Splitting a listed module: each resulting module must be 800 lines or shorter, since a new module
+  cannot be listed.
 - Code under `evals/`, `scripts/langfuse_tracing_lib/`, `.specify/` and test modules: not checked.
 
 ## Requirements *(mandatory)*
@@ -167,17 +183,19 @@ holds; the full test suite passes; reviewers confirm one concept per module (no 
 
 - **FR-001**: The repository MUST have one check that reports, for the Python modules in `scripts/`
   outside the excluded areas: bare-role file names; function bodies identical across two or more
-  non-test modules; error messages that do not start with literal text; names defined in one
-  non-test module and imported by another that have one word, or, for a function or class, no
-  docstring; and modules longer than 800 lines, or longer than their recorded size when they are
-  in the baseline.
+  non-test modules; error messages (in `raise` and `sys.exit`) that do not start with literal text;
+  names defined in one non-test module and imported by another that have one word, or, for a
+  function or class, no docstring; and modules longer than 800 lines.
 - **FR-002**: Each report MUST name the rule, the file, the name or raise it found, and what to do
   instead, in one line that starts with literal text.
 - **FR-003**: The check MUST read a committed baseline of known violations, keyed by rule, file and
   name (not line number), and MUST fail only on violations missing from the baseline and on
-  baseline entries whose violation no longer exists. A module-size entry also records the module's
-  size: the check fails when the module is longer than that size, and when it is shorter, until
-  the recorded size is lowered to match.
+  baseline entries whose violation no longer exists. A module-size entry lists a module that may be
+  longer than 800 lines; it is stale once the module is 800 lines or shorter.
+- **FR-003a**: In CI, the check MUST also read the baseline of the pull request's base branch and
+  fail on any entry the base does not have, unless the entry's file is one that Git reports as
+  renamed from a file the base entry names. No command of the check adds an entry to an existing
+  baseline.
 - **FR-004**: The first baseline MUST list exactly the violations on `main` when the check lands,
   generated by the check itself, so it is reproducible.
 - **FR-005**: The check MUST run on every pull request in a workflow that the toolkit export
@@ -188,39 +206,45 @@ holds; the full test suite passes; reviewers confirm one concept per module (no 
 - **FR-006**: The check, its tests, its baseline and its workflow MUST be excluded in
   `scripts/toolkit-export.toml`; the exported template MUST contain none of them and MUST still
   pass its own tests and checks.
-- **FR-007**: Test modules, `evals/`, `scripts/langfuse_tracing_lib/` and `.specify/` MUST NOT be
-  checked.
-- **FR-008**: The real copies (`read_comments`, `Refused`, `Failed`) MUST each have one definition
-  that the former copies' modules import, and `toml_string`'s two implementations MUST become one
-  whose output, for every value a test pins, is unchanged for both callers.
+- **FR-007**: Test modules (`test_*.py`), `evals/`, `scripts/langfuse_tracing_lib/` and `.specify/`
+  MUST NOT be checked. The named test helpers `fake_github.py`, `display_text_testing.py` and
+  `skill_text_helpers.py` are checked only for file name and size.
+- **FR-008**: The `Refused` and `Failed` exceptions MUST each have one definition that
+  `open_decisions.py` and `start_work.py` import, keeping each caller's exit codes and the `done`
+  and `todo` details of `Failed`. `toml_string`'s two implementations MUST become one that writes
+  valid TOML for every string, including control characters; for every value today's callers
+  write, including today's agent definitions, the output stays byte-for-byte the same.
 - **FR-009**: Generic names that other non-test modules import MUST be renamed to names of at least
   two words; each function and class among them MUST have a one-line docstring containing the
   plain-words phrase a search would use. Constants need no docstring.
 - **FR-010**: Error messages MUST start with literal text; the meaning of each message MUST stay
   the same, its wording MAY change.
 - **FR-011**: The hyphenated `sync-*.py` scripts MUST get snake_case names, and every reference to
-  them (docs, skills, workflows, tests, `project-context.toml` paths, `docs/rule-map.md`) MUST be
-  updated in the same pull request.
-- **FR-012**: The constitution's reference to the `sync-roadmap-issues.py` section of
-  `scripts/README.md` MUST stay valid, or MUST be changed through a constitution amendment in its
-  own pull request before the rename.
+  them (docs, skills, workflows, tests, `project-context.toml` paths, `docs/rule-map.md`, and the
+  file names in the `importlib` loaders of `project_board.py`, `bootstrap_steps.py` and
+  `sync-task-issues.py`) MUST be updated in the same pull request; each loader keeps sharing one
+  loaded module per process, as today.
+- **FR-012**: Before the rename, a constitution amendment in its own pull request MUST change
+  principle III's reference to the `sync-roadmap-issues.py` section of `scripts/README.md` into
+  wording that names no script file (for example "the roadmap sync section of
+  `scripts/README.md`"), so it is valid before and after the rename.
 - **FR-013**: `bootstrap_start.py`, `bootstrap_steps.py` and `blast_radius.py` MUST be split so that
-  each resulting module holds one concept named by its file name.
+  each resulting module holds one concept named by its file name and is 800 lines or shorter.
 - **FR-014**: No refactor MAY change what a command does, its exit codes, its effects or the meaning
   of its messages; script names and message wording MAY change.
 - **FR-015**: Each Phase that fixes violations MUST remove their baseline entries in the same pull
   request. After the last Phase, the baseline MUST hold only entries whose fix 022 owns and the
   module-size entries of modules over 800 lines that Phase 4 does not split.
 - **FR-016**: The `gh` and `git` command helpers and the parsing of their JSON (for example
-  `git_output` and the `gh`-reading `read_json` copies) MUST NOT be refactored by this feature;
-  they stay with 022.
+  `git_output`, `read_comments` and the `gh`-reading `read_json` copies) MUST NOT be refactored by
+  this feature; they stay with 022.
 
 ### Key Entities
 
 - **Violation**: one finding of the check: its rule, file and name (or a short description of the
   raise), and the line where it was found (shown, not used for matching).
 - **Baseline**: the committed list of known violations, keyed by rule, file and name; it can only
-  shrink.
+  shrink, and CI compares it with the base branch's copy.
 - **Rule**: one of the five checks (bare-role file name, duplicate body, non-literal error message,
   one-word or undocumented imported name, module size), each with its own fix hint.
 
@@ -247,8 +271,9 @@ holds; the full test suite passes; reviewers confirm one concept per module (no 
 - The rules are the maintainer's working style for this repository; the refactored code is
   exported, the checks are not (constitution principles I and VI).
 - Phases 2 to 4 land after 022 where both touch the same scripts; Phase 1 needs nothing from 022.
-- 800 lines is the size limit for a module not in the baseline; whether a module holds one concept
-  stays a review judgment.
+- 800 lines is the size limit for a module the baseline does not list; whether a module holds one
+  concept stays a review judgment.
+- 004 is complete, so its Phase 2 no longer holds back the Phase 4 split of the bootstrap modules.
 - A plain-text search means a search of the repository's files for a literal string, as a coding
   agent does.
 - Shell and JavaScript files are out of scope; a later entry can extend the rules to them.
