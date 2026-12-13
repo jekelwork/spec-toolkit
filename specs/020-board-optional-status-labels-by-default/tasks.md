@@ -85,7 +85,7 @@ workflow change.
 
 ### Phase 1 wrap-up
 
-- [ ] T022 Run the full `scripts/` suite, `python3 scripts/repository_checks.py`, `python3 scripts/check_tasks_order.py specs/020-board-optional-status-labels-by-default/tasks.md` and the quickstart "Local checks" dry run; confirm every new test was seen failing first; check neutrality of the published files in the Phase diff (`git diff --name-only origin/main...HEAD` minus `specs/`): no adopter, maintainer, this repository or its issues are named; record the results for the Phase pull request (depends on T020, T021).
+- [x] T022 Run the full `scripts/` suite, `python3 scripts/repository_checks.py`, `python3 scripts/check_tasks_order.py specs/020-board-optional-status-labels-by-default/tasks.md` and the quickstart "Local checks" dry run; confirm every new test was seen failing first; check neutrality of the published files in the Phase diff (`git diff --name-only origin/main...HEAD` minus `specs/`): no adopter, maintainer, this repository or its issues are named; record the results for the Phase pull request (depends on T020, T021).
 
 ---
 
