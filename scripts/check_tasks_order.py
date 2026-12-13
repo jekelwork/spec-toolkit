@@ -21,7 +21,9 @@ import re
 import sys
 from pathlib import Path
 
-TASK = re.compile(r"[-*] \[[ xX]\] (T\d+)\b(.*)")
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from task_line import read_task_line  # noqa: E402
+
 STORY_TAG = re.compile(r"\[(US\d+)\]")
 STORY_HEADING = re.compile(r"user stor(?:y|ies)", re.IGNORECASE)
 PATH = re.compile(r"[\w.@-]+(?:/[\w.@-]+)+/?|[\w-]+\.[A-Za-z]\w*")
@@ -80,16 +82,16 @@ def read_groups(text):
             heading, task = line[3:].strip(), None
             story_phase = bool(re.match(r"Phase\b", heading) and STORY_HEADING.search(heading))
             continue
-        match = TASK.match(line)
-        if match:
+        task_line = read_task_line(line)
+        if task_line:
             task = None
-            tag = STORY_TAG.search(match.group(2))
+            tag = STORY_TAG.search(task_line.text)
             if tag or story_phase:
                 key = (heading, tag.group(1) if tag else None)
                 if key not in groups:
                     groups[key] = []
                     order.append(key)
-                task = [match.group(1), match.group(2)]
+                task = [task_line.task_id, task_line.text]
                 groups[key].append(task)
         elif task is not None and line.startswith((" ", "\t")) and line.strip():
             task[1] += " " + line.strip()

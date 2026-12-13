@@ -33,7 +33,7 @@ PARSE_FIXTURE_TASKS = """# Tasks: Example Feature
 ## Phase 2: Foundational
 
 - [ ] T060 Added late but belongs to Phase 2 (depends on T001)
-- [ ] T003 Write the first test
+* [ ] T003 Write the first test
 
 ## Phase 4: Polish (numbers may have gaps)
 

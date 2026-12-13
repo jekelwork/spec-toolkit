@@ -625,6 +625,12 @@ python3 -m unittest scripts.test_check_tasks_order
 Exit `1` prints both task IDs when a Phase's first certain implementation task comes before its
 first certain test task, or when a file cannot be read.
 
+`task_line.py` (standard library only) is the one definition of a task line in `tasks.md`: a `-`
+or `*` bullet at column 0, a checkbox (`[ ]`, `[x]` or `[X]`) and an ID of `T` and 3 or more
+digits, followed by whitespace or the end of the line. `read_task_line` returns the ID, whether
+the task is done and its text, or `None`. This script, `work_status.py` and `sync-task-issues.py`
+all use it.
+
 ## spec_kit_hooks.py
 
 The one reader of `.specify/extensions.yml` and the two checks `agent_setup.py check` runs on it:
