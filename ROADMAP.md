@@ -1061,10 +1061,10 @@ progress; see [docs/roadmap-format.md](docs/roadmap-format.md) for the format.
   Phase 1 edits `scripts/toolkit-export.toml`, so `leak-to-template` is in reach and its plan gets
   a critical review. 022 is not a dependency, since Phase 1 needs nothing from it; land Phases 2
   to 4 after 022 where both touch the same scripts, and the baseline empties only after 022. 022
-  may also remove the runtime swap of `project_board.sync`, a module loaded with `importlib`. Split the bootstrap modules in Phase 4
-  only after 004's Phase 2 has moved its steps into the engine, and coordinate Phases with 006, 020
-  and 021 where they change the same scripts. Doc-comment quality, whether a file holds one
-  concept, and renames due to changed behaviour stay with review. `evals/` (`harness.py` 2,046
+  may also remove the runtime swap of `project_board.sync`, a module loaded with `importlib`.
+  Split the bootstrap modules in Phase 4 only after 004's Phase 2 has moved its steps into the
+  engine, and coordinate Phases with 006, 020 and 021 where they change the same scripts.
+  Doc-comment quality, whether a file holds one concept, and renames due to changed behaviour stay with review. `evals/` (`harness.py` 2,046
   lines, `rules.py` 1,288) has the same kinds of findings, for example the generic names
   `rules.get`, `harness.validate` and `launchers.create` and the copies `_text` and
   `_interpreter_ok`, and needs its own entry at some point. Open questions for clarify: whether the
