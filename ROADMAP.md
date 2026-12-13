@@ -978,11 +978,12 @@ progress; see [docs/roadmap-format.md](docs/roadmap-format.md) for the format.
   copies `read_comments` and the `Refused` and `Failed` exceptions of `open_decisions.py` and
   `start_work.py`, whatever else the Phase 1 check reports, and `toml_string` of `agent_setup.py`
   and `bootstrap.py`, two different implementations to merge into one. Phase 3, names and
-  messages: renaming generic names that other non-test modules import (for example `blast_radius.Parser`, `scan` and
-  `recheck`, `display_text.printable`, `quoted`, `cut` and `inline`, `path_globs.matches` and
-  `check_roadmap_spec_ids.check`), their docstrings, literal openings for error messages, and
-  snake_case names for the hyphenated `sync-*.py` scripts. Phase 4, splitting the largest modules:
-  `bootstrap_start.py`, `bootstrap_steps.py` and `blast_radius.py`. Each Phase updates the
+  messages: renaming generic names that other non-test modules import (for example
+  `blast_radius.Parser`, `scan` and `recheck`, `display_text.printable`, `quoted`, `cut` and
+  `inline`, `path_globs.matches` and `check_roadmap_spec_ids.check`), their docstrings, literal
+  openings for error messages, and snake_case names for the hyphenated `sync-*.py` scripts. Phase
+  4, splitting the largest modules: `bootstrap_start.py`, `bootstrap_steps.py` and
+  `blast_radius.py`. Each Phase updates the
   references its renames break (docs, skills, workflows, `docs/rule-map.md`, `project-context.toml`
   paths) and shrinks the baseline; a script name the constitution cites (principle III names the
   `sync-roadmap-issues.py` section of `scripts/README.md`) keeps a valid reference or is changed
