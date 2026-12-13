@@ -26,7 +26,7 @@ FILES = {
     "gh_calls_jsonl": "gh-calls.jsonl",
     "fixture_draft_toml": "fixture-draft.toml",
 }
-TRAILER = "\nRefusing to commit. Move the value to .env (git-ignored) or a Secret manifest.\n"
+TRAILER = "\nRefusing to commit. Move the value to .env (git-ignored) or a secret manager.\n"
 HIT_LINE = "✖ transcript.jsonl:1: looks like a GitHub personal token\n"
 HIT = HIT_LINE + TRAILER  # a complete report, as the scanner prints it
 STACK = "RangeError: Maximum call stack size exceeded\n    at scan (check-secrets.mjs:30:5)\n"
