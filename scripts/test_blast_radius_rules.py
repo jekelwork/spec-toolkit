@@ -34,6 +34,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import blast_radius  # noqa: E402
+import start_work  # noqa: E402
 from skill_text_helpers import check_links, doc_anchors, remove_phrase, section_of, squash  # noqa: E402
 from test_roadmap_dependency_workflow import read_hook_entries  # noqa: E402
 
@@ -44,6 +45,12 @@ README_ANCHOR = "scripts/README.md#issue-block"
 FILING_LEAD = "An agent filing a typed issue writes its Blast radius block with the command."
 RECHECK_LEAD = "After creating a typed-issue branch, recheck for colliding open work."
 RECHECK_ANCHOR = "scripts/README.md#recheck"
+# The review lines the skill tells agents to write, built from the line `start_work.py` reads, so
+# the prose and the code cannot drift apart.
+APPROVE_LINE = start_work.APPROVAL
+REQUEST_CHANGES_LINE = APPROVE_LINE.removesuffix("approve") + "request changes"
+assert start_work.REVIEW_LINE.fullmatch(APPROVE_LINE), APPROVE_LINE
+assert start_work.REVIEW_LINE.fullmatch(REQUEST_CHANGES_LINE), REQUEST_CHANGES_LINE
 ESCALATION_LEAD = "Escalate work that can cause an irreversible failure or changes a shared contract."
 
 # rule -> the phrases that make it up
@@ -83,7 +90,7 @@ RULES = {
         "a review by an agent on the `critical-review` profile (`code-reviewer` or `security-auditor`)",
         "before its branch starts",
         "and the review's result is posted as a comment on the issue",
-        "whose first line is `**Critical review:** approve` or `**Critical review:** request changes`",
+        f"whose first line is `{APPROVE_LINE}` or `{REQUEST_CHANGES_LINE}`",
         "says only that the review ran, its verdict and the findings that do not bear on security",
         "`start_work.py` refuses to create the branch until the issue has the `## Plan` section and "
         "the latest such comment from a project member is `approve`",

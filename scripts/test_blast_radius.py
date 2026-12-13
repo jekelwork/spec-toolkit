@@ -2809,6 +2809,95 @@ class PlanSectionTest(unittest.TestCase):
         self.assertEqual(self.fake.calls, [])
 
 
+class PlanSectionContractChangeTest(unittest.TestCase):
+    """`plan-section --contract-change` on the command line (#304)."""
+
+    def setUp(self):
+        self.root, directory = make_repo({
+            "docs/d.md": "", "project-context.toml": CONTEXT + ROUTE_TABLE,
+            "agent-definitions/agents.toml": AGENTS,
+            f"{FEATURE}/plan.md": f"# Plan\n\n{COMPLEXITY}",
+        })
+        self.addCleanup(directory.cleanup)
+        set_origin_main(self.root)
+        patcher = patch.object(blast_radius, "gh", FakeGitHub())
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def run_plan_section(self, *args):
+        argv = ["plan-section", FEATURE, "--route", "docs", "--files", "docs/d.md", *args]
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = blast_radius.main(argv, root=self.root)
+        return code, out.getvalue(), err.getvalue()
+
+    def test_contract_change_option_writes_the_escalation_line_naming_the_contract(self):
+        code, out, err = self.run_plan_section("--contract-change")
+        self.assertEqual((code, err), (0, ""))
+        self.assertIn("- Escalated: shared contract changes; needs a `critical-review` review of "
+                      "this plan before the branch starts.\n", out)
+
+    def test_without_contract_change_the_plan_section_is_not_escalated(self):
+        code, out, _ = self.run_plan_section()
+        self.assertEqual(code, 0)
+        self.assertNotIn("Escalated", out)
+
+
+class ScanTextTest(unittest.TestCase):
+    """What `scan_text` reads after a `-->` and which `-->` it closes at (#304, research R8)."""
+
+    def scan(self, text, comment=None, html_block=False):
+        return blast_radius.scan_text(text, comment, html_block)
+
+    def test_a_comment_opened_right_after_a_closing_marker_is_seen(self):
+        self.assertEqual(self.scan("<!-- a --><!-- b"), blast_radius.OTHER_COMMENT)
+        self.assertEqual(self.scan("a --><!-- b", blast_radius.LINE_COMMENT),
+                         blast_radius.OTHER_COMMENT)
+
+    def test_a_code_span_right_after_a_closing_marker_still_hides_its_text(self):
+        self.assertIsNone(self.scan("<!-- a -->`<!-- b`"))
+        self.assertIsNone(self.scan("a -->`<!-- b`", blast_radius.LINE_COMMENT))
+
+    def test_text_after_a_closing_marker_is_still_read_for_a_second_comment(self):
+        self.assertEqual(self.scan("<!-- a --> <!-- b"), blast_radius.OTHER_COMMENT)
+        self.assertEqual(self.scan("--> <!-- b", blast_radius.LINE_COMMENT),
+                         blast_radius.OTHER_COMMENT)
+
+    def test_a_code_span_does_not_end_the_reading_of_the_line(self):
+        self.assertEqual(self.scan("`a` <!-- b"), blast_radius.OTHER_COMMENT)
+
+    def test_a_line_comment_closes_at_the_first_marker_not_the_last(self):
+        text = "a --> ` b --> <!-- c ` d"  # the code span after the first marker hides the opener
+        self.assertIsNone(self.scan(text, blast_radius.LINE_COMMENT))
+
+    def test_a_comment_closed_on_its_own_line_closes_at_the_first_marker_not_the_last(self):
+        self.assertIsNone(self.scan("<!-- a --> ` b --> <!-- c ` d"))
+
+    def test_a_line_comment_that_closes_at_the_start_of_a_line_is_closed(self):
+        self.assertIsNone(self.scan("-->", blast_radius.LINE_COMMENT))
+        self.assertIsNone(self.scan("--> text", blast_radius.LINE_COMMENT))
+
+    def test_an_unclosed_comment_at_index_zero_is_a_line_comment_unless_in_an_html_block(self):
+        self.assertEqual(self.scan("<!-- a"), blast_radius.LINE_COMMENT)
+        self.assertEqual(self.scan("<!-- a", html_block=True), blast_radius.OTHER_COMMENT)
+        self.assertEqual(self.scan("x <!-- a"), blast_radius.OTHER_COMMENT)
+
+    def test_a_block_after_a_comment_closed_and_reopened_on_one_line_is_hidden(self):
+        body = f"<!-- a --><!-- b\n\n{OLD_BLOCK}\n-->\n"
+        self.assertEqual(blast_radius.classify_block(body.split("\n"))[1], blast_radius.HIDDEN)
+
+
+class DeepBareFileNameTest(unittest.TestCase):
+    def test_a_bare_name_resolves_to_a_file_two_folders_deep(self):
+        root, directory = make_repo({"a/b/c.py": "", "docs/d.md": ""})
+        self.addCleanup(directory.cleanup)
+        tracked = blast_radius.tracked_files(root)
+        self.assertEqual(blast_radius.extract_citations("fix c.py", tracked),
+                         [Citation("a/b/c.py", None, None)])
+        self.assertEqual(blast_radius.extract_citations("fix c.py:3-5", tracked),
+                         [Citation("a/b/c.py", 3, 5)])
+
+
 class RecheckTest(unittest.TestCase):
     def setUp(self):
         self.root, directory = make_repo({
