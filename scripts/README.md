@@ -885,7 +885,9 @@ Agent-level acceptance scenarios:
 ## check-secrets.mjs
 
 Scans files passed as arguments for credential-shaped values. The pre-commit hook
-passes staged files, including `.env.example` files. OpenAI-style detection covers
+passes staged files, including `.env.example` files. It reads every file it is
+given, including UTF-16 text and files with NUL bytes, and reports a file it
+cannot read or scan (the run fails and goes on to the next file). OpenAI-style detection covers
 legacy, project (`sk-proj-`), and service-account (`sk-svcacct-`) keys, including
 underscores and hyphens in key material. Detects GitHub tokens with the
 prefixes `ghp_`, `gho_`, `ghs_`, `ghu_`, `ghr_` and `github_pat_`. Use
