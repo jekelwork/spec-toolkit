@@ -952,3 +952,48 @@ progress; see [docs/roadmap-format.md](docs/roadmap-format.md) for the format.
   the local file's name and format; whether a session-only grant is supported, and how; whether any
   dropped control (veto window, daily limit, expiry) is needed after all; the wording of principle
   VII in the template's constitution.
+
+### 022 — One command module for gh and git [status: planned]
+
+- **Description:** Put every `gh` and `git` call that the toolkit's scripts make behind one command
+  module, so building the command, running it, retrying, mapping errors and parsing JSON happen in
+  one place, and give the tests one stand-in for it.
+- **Outcome:** No script in `scripts/` other than the module builds a `gh` or `git` command line or
+  starts `gh` or `git` itself; each calls the module. A rate-limited `gh` call is retried the same
+  way in every script, and a failed call gives the same kind of error everywhere. The tests swap
+  the module for `scripts/fake_github.py` instead of passing their own `run` functions or patching
+  each script's private helper, and no script replaces another module's function while it runs to
+  redirect its commands. What a user sees does not change.
+- **Scope (in):** The module, which owns the command's arguments, working directory and
+  environment (such as the token a call uses), the retry on rate limits, the mapping of failures to
+  errors, and JSON parsing. Moving onto it the 44 `["gh", ...]` argument lists in 7 scripts
+  (`bootstrap_github.py` 17, `bootstrap_steps.py` 13, `bootstrap_start.py` 9, `roadmap_gate.py` 2,
+  and one each in `bootstrap.py`, `bootstrap_check.py` and `sync-task-issues.py`), the 8 private
+  helpers (`run` and `gh` in `blast_radius.py`, `gh_json` in `bootstrap_github.py`, `gh` in
+  `sync-task-issues.py`, `git` in `pr_ready.py`, `start_work.py` and `export_toolkit.py`, and `run`
+  in `export_toolkit.py`), and every other script that starts `gh` or `git` itself. The rate-limit
+  retry, today only in `sync-task-issues.py`, moved into the module. The runtime swap of
+  `project_board.sync.gh` in `bootstrap_steps.py` replaced by passing the module in.
+  `scripts/fake_github.py` as the module's second implementation, extended to the commands the
+  moved scripts use, and the tests changed to use it. A test that fails when a script outside the
+  module starts `gh` or `git` itself.
+- **Scope (out):** Parsing `ROADMAP.md`; narrowing the bootstrap `Env`, a possible later entry once
+  this one lands; changing what any command does; a migration path, since no project uses the
+  template yet; platforms other than GitHub.
+- **Depends on:** none
+- **Notes:** From an architecture review on 2026-12-13. Each script calls `gh` and `git` its own
+  way today, so retry, error messages and test stand-ins differ per script: only
+  `sync-task-issues.py` retries on a rate limit (`project_board.py` retries only its lookup of an
+  item already on the board), and `bootstrap_steps.py` redirects `project_board.py`'s commands by
+  replacing `project_board.sync.gh` while it runs. 006 and 020 change how scripts call `gh` (006
+  marks agent-written bodies, 020 moves board writes to status labels with `GITHUB_TOKEN`), so this
+  entry should land before their implementation, to avoid doing that work twice in each script;
+  their entries do not list 022 under Depends on. 005, also named in the review, is already done.
+  The module is a natural place for 006's mark on agent-written bodies; 006 decides that. The move
+  changes `bootstrap_github.py` and `project_board.py` (`protection-weakened`) and
+  `export_toolkit.py` (`leak-to-template`), so those pull requests need a `critical-review` plan and
+  review. Open questions for clarify: one module for both `gh` and `git` or one for each; how a
+  caller chooses the token (the board credential is passed as `GH_TOKEN`); whether `fake_github.py`
+  should also fake `git` or the tests keep a real temporary repository; how to split the move into
+  Phases (for example the module and its tests first, then the bootstrap scripts, then the sync
+  scripts).
