@@ -1111,7 +1111,10 @@ numbered spec directory when a feature branch resembles an issue branch, and
 `validate-spec-branch` to require changed files under that directory. `check-merge-danger` fails
 when the PR body has no `Door: one-way` or `Door: two-way` line outside comments and code blocks
 (the bootstrap branch is exempt; see
-[Merge danger](../docs/review-and-approvals.md#merge-danger)). It is run by the
+[Merge danger](../docs/review-and-approvals.md#merge-danger)). A `<!--` hides the text after it,
+up to the next `-->` or the end of the body, even inside inline code or a code block; for inline
+code the error says how to write it instead.
+It is run by the
 [PR conventions workflow](../.github/workflows/pr-conventions.yml) and, through
 `check-push`, by the `branch-name` pre-push hook in
 [lefthook.yml](../lefthook.yml). `check-push` reads Git's pre-push lines from
