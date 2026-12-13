@@ -33,12 +33,16 @@ const PATTERNS = [
   [/AccountKey=[A-Za-z0-9+/=]{60,}/, 'Azure storage account key'],
 ]
 
-// Every size: a secret in a large file is as leaked as one in a small file. Binary files are
-// skipped below, by content.
+// Every file and every size: a secret in a large or binary file is as leaked as one in a small text file.
+// A path that does not exist (a deleted file) is skipped; any other error is reported, never skipped.
+let failed = false
 const files = process.argv.slice(2).filter((f) => {
   try {
     return statSync(f).isFile()
-  } catch {
+  } catch (error) {
+    if (error?.code === 'ENOENT') return false
+    console.error(`✖ ${f}: cannot be read (${error?.code ?? 'unknown error'}); check it by hand`)
+    failed = true
     return false
   }
 })
@@ -62,14 +66,15 @@ function lineIndexOf(starts, offset) {
   return lo
 }
 
-let failed = false
 for (const file of files) {
-  if (/(^|\/)check-secrets\.mjs$/.test(file)) continue
-  const buf = readFileSync(file)
-  if (buf.includes(0)) continue // binary
-  const text = buf.toString('utf8')
-  const lineStarts = findLineStarts(text)
   try {
+    const buf = readFileSync(file)
+    let text = buf.toString('utf8')
+    // Scan every file. With NUL bytes in it, such as UTF-16 text, scan the text with the NULs removed;
+    // that leaves the line breaks, so line numbers stay right for ASCII text. Because NULs are removed
+    // before matching, patterns must not depend on what follows the value.
+    if (buf.includes(0)) text = text.replaceAll('\0', '')
+    const lineStarts = findLineStarts(text)
     for (const [re, label] of PATTERNS) {
       // Every match, not the first: a fixture marked `secret-scan:ignore` early in a file must not hide a
       // real key further down it.
@@ -87,8 +92,13 @@ for (const file of files) {
     }
   } catch (error) {
     // A token-like run of millions of characters overflows the regex engine's stack.
-    if (!(error instanceof RangeError)) throw error
-    console.error(`✖ ${file}: has a token-like run too long to scan; check it by hand`)
+    if (error instanceof RangeError && !error.code) {
+      console.error(`✖ ${file}: has a token-like run too long to scan; check it by hand`)
+    } else {
+      console.error(
+        `✖ ${file}: could not be scanned (${error?.code ?? error?.message ?? 'unknown error'}); check it by hand`,
+      )
+    }
     failed = true
   }
 }
