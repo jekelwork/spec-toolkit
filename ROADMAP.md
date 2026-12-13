@@ -959,7 +959,8 @@ progress; see [docs/roadmap-format.md](docs/roadmap-format.md) for the format.
 
 - **Description:** Make the toolkit's Python scripts easy for coding agents to find their way
   around by plain-text search: repository-only checks catch the problems a script can see, and the
-  existing code is refactored until those checks pass with nothing left in their baseline.
+  existing code is refactored until those checks pass with nothing left in their baseline except
+  entries that 022 removes.
 - **Outcome:** In `scripts/`, every function has one home and no copy in another module; names that
   another non-test module imports have at least two words and a one-line docstring; every error
   message starts with literal text; no file has a bare-role name such as `utils`, `helpers` or
@@ -975,9 +976,9 @@ progress; see [docs/roadmap-format.md](docs/roadmap-format.md) for the format.
   entries that are already fixed. The script, its tests, its baseline and the workflow that runs it
   are excluded in `scripts/toolkit-export.toml`. Phase 2, one home for copied helpers: the real
   copies `read_comments` and the `Refused` and `Failed` exceptions of `open_decisions.py` and
-  `start_work.py`, and `toml_string` of `agent_setup.py` and `bootstrap.py` (two different
-  implementations), plus whatever else the Phase 1 check reports. Phase 3, names and messages:
-  renaming generic names that other modules import (for example `blast_radius.Parser`, `scan` and
+  `start_work.py`, whatever else the Phase 1 check reports, and `toml_string` of `agent_setup.py`
+  and `bootstrap.py`, two different implementations to merge into one. Phase 3, names and
+  messages: renaming generic names that other non-test modules import (for example `blast_radius.Parser`, `scan` and
   `recheck`, `display_text.printable`, `quoted`, `cut` and `inline`, `path_globs.matches` and
   `check_roadmap_spec_ids.check`), their docstrings, literal openings for error messages, and
   snake_case names for the hyphenated `sync-*.py` scripts. Phase 4, splitting the largest modules:
