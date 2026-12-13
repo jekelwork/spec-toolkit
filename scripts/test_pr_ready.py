@@ -151,28 +151,21 @@ class PrReadyTest(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("not on a branch", out)
 
-    def test_the_root_defaults_to_the_current_repository(self):
-        old = os.getcwd()
-        self.addCleanup(os.chdir, old)
-        os.chdir(self.root)
-        out = io.StringIO()
-        with patch.object(pr_ready, "run_repository_checks", lambda root: (0, "")), \
-                contextlib.redirect_stdout(out):
-            self.assertEqual(pr_ready.main([]), 0)
-        self.assertEqual(len(out.getvalue().strip().splitlines()), 4)
-
-    def test_the_root_is_the_repository_top_folder_when_run_from_a_subfolder(self):
+    def test_the_root_defaults_to_the_repository_top_folder_from_any_folder_in_it(self):
         sub = self.root / "docs" / "deep"
         sub.mkdir(parents=True)
         old = os.getcwd()
         self.addCleanup(os.chdir, old)
-        os.chdir(sub)
-        out = io.StringIO()
-        with patch.object(pr_ready, "run_repository_checks", self.stub_checks), \
-                contextlib.redirect_stdout(out):
-            self.assertEqual(pr_ready.main([]), 0)
-        self.assertEqual(len(out.getvalue().strip().splitlines()), 4)
-        self.assertEqual(self.check_roots, [self.root])
+        for name, folder in (("top folder", self.root), ("subfolder", sub)):
+            with self.subTest(name):
+                self.check_roots.clear()
+                os.chdir(folder)
+                out = io.StringIO()
+                with patch.object(pr_ready, "run_repository_checks", self.stub_checks), \
+                        contextlib.redirect_stdout(out):
+                    self.assertEqual(pr_ready.main([]), 0)
+                self.assertEqual(len(out.getvalue().strip().splitlines()), 4)
+                self.assertEqual(self.check_roots, [self.root])
 
     def test_a_missing_remote_branch_fails(self):
         git(self.root, "push", "-q", "origin", "--delete", "1-feature")
@@ -234,7 +227,7 @@ class PrReadyTest(unittest.TestCase):
         self.assertEqual(["bad \\x1b[2K line", "FAIL: unit tests"], self.lines(err))
         self.assertIn("repository checks: FAIL: repository_checks.py failed: unit tests", out)
 
-    def test_git_merge_base_failing_with_another_code_than_1_exits_2(self):
+    def test_git_merge_base_failing_with_a_code_other_than_0_or_1_exits_2(self):
         with patch.object(pr_ready, "MAIN_REF", "origin/no-such-branch"):
             code, out, err = self.run_command()
         self.assertEqual(code, 2)

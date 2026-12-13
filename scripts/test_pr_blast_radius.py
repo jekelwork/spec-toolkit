@@ -137,23 +137,23 @@ class DiffParsingTest(unittest.TestCase):
         self.assertFalse(listed(3000, 3001).complete)
 
     def test_a_hunk_that_adds_after_old_line_n_follows_line_n(self):
-        ranges = pr_blast_radius.old_side_ranges(hunk("@@ -5,0 +6,2 @@", "+added", "+added too"))
+        ranges = self.ranges("@@ -5,0 +6,2 @@", "+added", "+added too")
         self.assertEqual(((5, 5),), ranges)
 
     def test_a_hunk_header_without_counts_starts_at_its_old_line_not_its_new_one(self):
-        ranges = pr_blast_radius.old_side_ranges(hunk("@@ -7 +9 @@", "-gone", "+new"))
+        ranges = self.ranges("@@ -7 +9 @@", "-gone", "+new")
         self.assertEqual(((7, 7),), ranges)
 
     def test_removed_lines_of_a_later_hunk_use_that_hunks_old_start(self):
-        ranges = pr_blast_radius.old_side_ranges(hunk(
+        ranges = self.ranges(
             "@@ -2,2 +2,1 @@", " a", "-b",
-            "@@ -30,4 +29,2 @@", " keep", "-gone one", "-gone two", " tail"))
+            "@@ -30,4 +29,2 @@", " keep", "-gone one", "-gone two", " tail")
         self.assertEqual(((3, 3), (31, 32)), ranges)
 
     def test_a_removed_block_that_ends_at_the_next_hunk_header_is_kept(self):
-        ranges = pr_blast_radius.old_side_ranges(hunk(
+        ranges = self.ranges(
             "@@ -10,3 +10,1 @@", " keep", "-gone one", "-gone two",
-            "@@ -50,2 +48,1 @@", "-gone", " tail"))
+            "@@ -50,2 +48,1 @@", "-gone", " tail")
         self.assertEqual(((11, 12), (50, 50)), ranges)
 
     def test_a_non_string_file_name_is_refused(self):
@@ -288,6 +288,8 @@ class RatingTest(unittest.TestCase):
     def test_the_route_giving_the_higher_level_wins_when_a_file_matches_two(self):
         rating = rate([changed("notes/secret/a.txt")])
         self.assertEqual("High: `notes/secret/a.txt` is in the strict route.", rating.reason)
+        rating = rate([changed("ops/a.md")])  # docs (**/*.md) is low and earlier, ops is high
+        self.assertEqual("High: `ops/a.md` is in the ops route.", rating.reason)
 
     def test_on_a_tie_between_routes_the_first_in_file_order_wins(self):
         rating = rate([changed("notes/a.md")])  # docs (**/*.md) and notes, both default
@@ -311,10 +313,6 @@ class RatingTest(unittest.TestCase):
         self.assertEqual("Normal: `a/x` is in the first route.", rating.reason)
         rating = rate([changed("a/new", "a/old", "renamed")], config=config)
         self.assertEqual("Normal: `a/new` is in the first route.", rating.reason)
-
-    def test_a_file_matching_an_earlier_low_and_a_later_high_route_is_high(self):
-        rating = rate([changed("ops/a.md")])  # docs (**/*.md) is low, ops is high
-        self.assertEqual("High: `ops/a.md` is in the ops route.", rating.reason)
 
     def test_no_files_is_low(self):
         rating = rate([])
