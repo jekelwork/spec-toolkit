@@ -116,6 +116,27 @@ class SpecKitHooksTest(unittest.TestCase):
         self.assertEqual(len(EVENTS), len(problems))
         self.assertIn("enabled: true", problems[0])
 
+    def test_a_condition_on_a_mandatory_hook_fails(self):
+        text = hook_text().replace("command: plan-merged.check\n",
+                                   "command: plan-merged.check\n      condition: never\n")
+        problems = self.problems(text)
+        self.assertEqual(1, len(problems), problems)
+        self.assertIn("plan-merged.check", problems[0])
+        self.assertIn("condition", problems[0])
+
+    def test_an_empty_condition_passes(self):
+        for empty in ("null", "Null", "NULL", "~", '""', "''", ""):
+            with self.subTest(condition=empty):
+                text = hook_text().replace(
+                    "command: plan-merged.check\n",
+                    f"command: plan-merged.check\n      condition: {empty}\n")
+                self.assertEqual([], self.problems(text))
+
+    def test_a_condition_on_an_adopter_hook_is_allowed(self):
+        extra = ("  after_implement_extra:\n    - extension: mine\n      command: mine.run\n"
+                 "      enabled: true\n      optional: true\n      condition: never\n")
+        self.assertEqual([], self.problems(hook_text(extra=extra)))
+
     def test_adopter_hooks_are_allowed(self):
         extra = ("  after_implement_extra:\n    - extension: mine\n      command: mine.run\n"
                  "      enabled: true\n      optional: true\n")
