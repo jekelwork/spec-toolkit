@@ -53,10 +53,15 @@ class PrReadyTest(unittest.TestCase):
         commit(self.root, "work")
         git(self.root, "push", "-q", "origin", "1-feature")
         self.checks = (0, "")
+        self.check_roots = []  # the folder every stubbed run of the repository checks was given
+
+    def stub_checks(self, root):
+        self.check_roots.append(Path(root))
+        return self.checks
 
     def run_command(self, root=None):
         out, err = io.StringIO(), io.StringIO()
-        with patch.object(pr_ready, "run_repository_checks", lambda root: self.checks), \
+        with patch.object(pr_ready, "run_repository_checks", self.stub_checks), \
                 contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
             code = pr_ready.main([], root=root or self.root)
         return code, out.getvalue(), err.getvalue()
@@ -134,7 +139,11 @@ class PrReadyTest(unittest.TestCase):
         git(self.root, "checkout", "-q", "main")
         code, out, _ = self.run_command()
         self.assertEqual(code, 1)
-        self.assertIn("pr_ready checks a pull request branch; you are on main", out)
+        lines = self.lines(out)
+        self.assertEqual(len(lines), 1, out)
+        self.assertTrue(lines[0].startswith("branch: FAIL: "), out)
+        self.assertIn("main", lines[0])
+        self.assertEqual(self.check_roots, [], "no check runs on main")
 
     def test_a_detached_head_fails_the_pushed_check(self):
         git(self.root, "checkout", "-q", "--detach")
@@ -152,6 +161,19 @@ class PrReadyTest(unittest.TestCase):
             self.assertEqual(pr_ready.main([]), 0)
         self.assertEqual(len(out.getvalue().strip().splitlines()), 4)
 
+    def test_the_root_is_the_repository_top_folder_when_run_from_a_subfolder(self):
+        sub = self.root / "docs" / "deep"
+        sub.mkdir(parents=True)
+        old = os.getcwd()
+        self.addCleanup(os.chdir, old)
+        os.chdir(sub)
+        out = io.StringIO()
+        with patch.object(pr_ready, "run_repository_checks", self.stub_checks), \
+                contextlib.redirect_stdout(out):
+            self.assertEqual(pr_ready.main([]), 0)
+        self.assertEqual(len(out.getvalue().strip().splitlines()), 4)
+        self.assertEqual(self.check_roots, [self.root])
+
     def test_a_missing_remote_branch_fails(self):
         git(self.root, "push", "-q", "origin", "--delete", "1-feature")
         code, out, _ = self.run_command()
@@ -164,6 +186,30 @@ class PrReadyTest(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("roadmap format", out)
 
+    def test_the_failing_repository_checks_output_is_shown_to_the_user(self):
+        self.checks = (1, "== unit tests\nFAIL: roadmap format\n")
+        _, _, err = self.run_command()
+        self.assertEqual(["== unit tests", "FAIL: roadmap format"], self.lines(err))
+
+    def test_passing_repository_checks_print_no_output(self):
+        self.checks = (0, "== unit tests\nall good\n")
+        _, out, err = self.run_command()
+        self.assertEqual("", err)
+        self.assertNotIn("all good", out)
+
+    def test_the_repository_checks_run_in_the_repository_root(self):
+        self.run_command()
+        self.assertEqual(self.check_roots, [self.root])
+
+    def test_the_real_repository_checks_run_with_the_root_as_working_folder(self):
+        script = self.root / "scripts"
+        script.mkdir()
+        (script / "repository_checks.py").write_text(
+            "import os\nprint(os.getcwd())\n", encoding="utf-8")
+        code, output = pr_ready.run_repository_checks(self.root)
+        self.assertEqual(code, 0)
+        self.assertEqual(Path(output.strip()).resolve(), self.root)
+
     def test_the_failed_check_is_the_last_line_not_a_unittest_failure(self):
         self.checks = (1, "== unit tests\nFAIL: test_x (scripts.test_x.T.test_x)\n"
                           "FAIL: unit tests\n")
@@ -175,16 +221,25 @@ class PrReadyTest(unittest.TestCase):
         script = self.root / "scripts"
         script.mkdir()
         (script / "repository_checks.py").write_text(
-            "import sys\nprint('FAIL: test_x (a.b)', file=sys.stderr)\n"
-            "print('FAIL: unit tests')\nsys.exit(1)\n", encoding="utf-8")
+            "import sys\nprint('FAIL: test_x (a.b)', flush=True)\n"
+            "print('FAIL: unit tests', file=sys.stderr)\nsys.exit(1)\n", encoding="utf-8")
         code, output = pr_ready.run_repository_checks(self.root)
         self.assertEqual(code, 1)
-        self.assertEqual(output.strip().splitlines()[-1], "FAIL: unit tests")
+        self.assertEqual(output.strip().splitlines(), ["FAIL: test_x (a.b)", "FAIL: unit tests"])
 
     def test_the_captured_output_is_printed_without_control_characters(self):
         self.checks = (1, "bad \x1b[2K line\nFAIL: unit tests\n")
-        _, _, err = self.run_command()
+        _, out, err = self.run_command()
         self.assertNotIn("\x1b", err)
+        self.assertEqual(["bad \\x1b[2K line", "FAIL: unit tests"], self.lines(err))
+        self.assertIn("repository checks: FAIL: repository_checks.py failed: unit tests", out)
+
+    def test_git_merge_base_failing_with_another_code_than_1_exits_2(self):
+        with patch.object(pr_ready, "MAIN_REF", "origin/no-such-branch"):
+            code, out, err = self.run_command()
+        self.assertEqual(code, 2)
+        self.assertIn("git merge-base failed", err)
+        self.assertEqual(["committed: ok"], self.lines(out))
 
     def test_every_failing_check_gets_its_own_line(self):
         (self.root / "loose.txt").write_text("x", encoding="utf-8")

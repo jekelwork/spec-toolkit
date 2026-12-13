@@ -126,6 +126,50 @@ class DiffParsingTest(unittest.TestCase):
         self.assertEqual(FileList([], False), pr_blast_radius.file_list([], 3000))
         self.assertEqual(3, len(pr_blast_radius.file_list(entries, 3).files))
 
+    def test_the_file_list_limit_is_exactly_three_thousand_changed_files(self):
+        def listed(count, changed_files):
+            entries = [{"filename": f"f{n}.py"} for n in range(count)]
+            return pr_blast_radius.file_list(entries, changed_files)
+
+        self.assertTrue(listed(2999, 2999).complete)
+        self.assertFalse(listed(2998, 2999).complete)
+        self.assertFalse(listed(3000, 3000).complete)
+        self.assertFalse(listed(3000, 3001).complete)
+
+    def test_a_hunk_that_adds_after_old_line_n_follows_line_n(self):
+        ranges = pr_blast_radius.old_side_ranges(hunk("@@ -5,0 +6,2 @@", "+added", "+added too"))
+        self.assertEqual(((5, 5),), ranges)
+
+    def test_a_hunk_header_without_counts_starts_at_its_old_line_not_its_new_one(self):
+        ranges = pr_blast_radius.old_side_ranges(hunk("@@ -7 +9 @@", "-gone", "+new"))
+        self.assertEqual(((7, 7),), ranges)
+
+    def test_removed_lines_of_a_later_hunk_use_that_hunks_old_start(self):
+        ranges = pr_blast_radius.old_side_ranges(hunk(
+            "@@ -2,2 +2,1 @@", " a", "-b",
+            "@@ -30,4 +29,2 @@", " keep", "-gone one", "-gone two", " tail"))
+        self.assertEqual(((3, 3), (31, 32)), ranges)
+
+    def test_a_removed_block_that_ends_at_the_next_hunk_header_is_kept(self):
+        ranges = pr_blast_radius.old_side_ranges(hunk(
+            "@@ -10,3 +10,1 @@", " keep", "-gone one", "-gone two",
+            "@@ -50,2 +48,1 @@", "-gone", " tail"))
+        self.assertEqual(((11, 12), (50, 50)), ranges)
+
+    def test_a_non_string_file_name_is_refused(self):
+        for entry in ({"filename": 7}, {"filename": "a.py", "previous_filename": 7},
+                      {"filename": "a.py", "previous_filename": ["a.py"]}):
+            with self.assertRaises(TypeError, msg=entry):
+                pr_blast_radius.changed_file(entry)
+
+    def test_a_file_renamed_away_from_a_level_setting_path_is_rated_high(self):
+        for old in ("project-context.toml", "scripts/pr_blast_radius.py"):
+            changed_entry = pr_blast_radius.changed_file({
+                "filename": "docs/harmless.md", "previous_filename": old, "status": "renamed"})
+            rating = pr_blast_radius.rate([changed_entry], True, CONFIG)
+            self.assertEqual("high", rating.level, old)
+            self.assertIn(f"`{old}`", rating.reason)
+
 
 # -- rating (T004) ------------------------------------------------------------------------------
 
@@ -251,6 +295,26 @@ class RatingTest(unittest.TestCase):
         config = BlastConfig({"second": "default", "first": "default"}, [],
                              {"second": ["x/**"], "first": ["x/**"]})
         self.assertIn("second route", rate([changed("x/a")], config=config).reason)
+
+    def test_a_renamed_file_takes_the_higher_level_of_its_new_or_previous_path(self):
+        rating = rate([changed("docs/a.md", "ops/a.tf", "renamed")])
+        self.assertEqual("High: `ops/a.tf` is in the ops route.", rating.reason)
+        rating = rate([changed("ops/a.tf", "docs/a.md", "renamed")])
+        self.assertEqual("High: `ops/a.tf` is in the ops route.", rating.reason)
+
+    def test_a_renamed_file_in_equal_routes_takes_the_earlier_route_then_the_new_path(self):
+        config = BlastConfig({"first": "web", "second": "web"}, [],
+                             {"first": ["a/**"], "second": ["b/**"]})
+        rating = rate([changed("b/x", "a/x", "renamed")], config=config)
+        self.assertEqual("Normal: `a/x` is in the first route.", rating.reason)
+        rating = rate([changed("a/x", "b/x", "renamed")], config=config)
+        self.assertEqual("Normal: `a/x` is in the first route.", rating.reason)
+        rating = rate([changed("a/new", "a/old", "renamed")], config=config)
+        self.assertEqual("Normal: `a/new` is in the first route.", rating.reason)
+
+    def test_a_file_matching_an_earlier_low_and_a_later_high_route_is_high(self):
+        rating = rate([changed("ops/a.md")])  # docs (**/*.md) is low, ops is high
+        self.assertEqual("High: `ops/a.md` is in the ops route.", rating.reason)
 
     def test_no_files_is_low(self):
         rating = rate([])
