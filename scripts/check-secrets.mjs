@@ -33,8 +33,7 @@ const PATTERNS = [
   [/AccountKey=[A-Za-z0-9+/=]{60,}/, 'Azure storage account key'],
 ]
 
-// Every size: a secret in a large file is as leaked as one in a small file. Binary files are
-// skipped below, by content.
+// Every file and every size: a secret in a large or binary file is as leaked as one in a small text file.
 const files = process.argv.slice(2).filter((f) => {
   try {
     return statSync(f).isFile()
@@ -64,10 +63,11 @@ function lineIndexOf(starts, offset) {
 
 let failed = false
 for (const file of files) {
-  if (/(^|\/)check-secrets\.mjs$/.test(file)) continue
   const buf = readFileSync(file)
-  if (buf.includes(0)) continue // binary
-  const text = buf.toString('utf8')
+  let text = buf.toString('utf8')
+  // Scan every file. With NUL bytes in it (UTF-16 text, tokens next to NULs), scan the text with the NULs
+  // removed; that leaves the line breaks, so line numbers stay right.
+  if (buf.includes(0)) text = text.replaceAll('\0', '')
   const lineStarts = findLineStarts(text)
   try {
     for (const [re, label] of PATTERNS) {

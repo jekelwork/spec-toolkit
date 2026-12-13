@@ -271,3 +271,90 @@ test('reports a file with a too-long token-like run and still scans the next fil
   assert.ok(result.stderr.includes('Refusing to commit'))
   assert.ok(!result.stderr.includes('RangeError'))
 })
+
+// One sample per pattern, built from parts so this file holds no whole credential.
+const samples = [
+  ['private key', ['-----BEGIN ', 'RSA PRIVATE KEY', '-----'].join('')],
+  ['AWS access key id', 'AKIA' + 'A'.repeat(16)],
+  ['GitHub personal token', 'ghp_' + 'a'.repeat(36)],
+  ['GitHub OAuth token', 'gho_' + 'a'.repeat(36)],
+  ['GitHub App installation token', 'ghs_' + 'a'.repeat(36)],
+  ['GitHub user-to-server token', 'ghu_' + 'a'.repeat(36)],
+  ['GitHub refresh token', 'ghr_' + 'a'.repeat(36)],
+  ['GitHub fine-grained token', 'github_pat_' + 'a'.repeat(60)],
+  ['Slack token', 'xoxb-' + '1'.repeat(12)],
+  ['Slack webhook URL', 'https://hooks.slack.com/' + 'services/' + 'A'.repeat(24)],
+  ['Anthropic API key', 'sk-ant-' + 'a'.repeat(24)],
+  ['OpenAI-style API key', 'sk-' + 'a'.repeat(40)],
+  ['JWT', jwt],
+  ['client secret assignment', `client_secret=${secretValue}`],
+  ['Azure storage account key', 'AccountKey=' + 'A'.repeat(64)],
+]
+
+for (const [label, sample] of samples) {
+  test(`finds a ${label}`, () => {
+    const result = scan('sample.txt', `x\nVALUE=${sample}\n`)
+    assert.equal(result.status, 1)
+    assert.ok(result.stderr.includes(`sample.txt:2: looks like a ${label}`))
+  })
+}
+
+test('scans a file named check-secrets.mjs in another folder', () => {
+  const result = scan('app/check-secrets.mjs', `const t = '${githubToken}'\n`)
+  assert.equal(result.status, 1)
+  assert.ok(result.stderr.includes('check-secrets.mjs:1: looks like a GitHub personal token'))
+})
+
+test('scans the scanner source itself', () => {
+  const result = spawnSync(process.execPath, [scanner, scanner], { encoding: 'utf8' })
+  assert.ifError(result.error)
+  assert.equal(result.status, 0)
+})
+
+test('scans a file that has a NUL byte before the token', () => {
+  const result = scan('data.bin', Buffer.from(`head\0\nTOKEN=${githubToken}\n`))
+  assert.equal(result.status, 1)
+  assert.ok(result.stderr.includes('data.bin:2: looks like a GitHub personal token'))
+})
+
+test('scans a token directly after a NUL byte', () => {
+  const result = scan('data.bin', Buffer.from(`\0${githubToken}`))
+  assert.equal(result.status, 1)
+  assert.ok(result.stderr.includes('data.bin:1: looks like a GitHub personal token'))
+})
+
+const utf16Text = `A=1\r\nB=2\nTOKEN=${githubToken}\n`
+const utf16Files = [
+  [
+    'UTF-16LE with a BOM',
+    Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from(utf16Text, 'utf16le')]),
+  ],
+  ['UTF-16LE without a BOM', Buffer.from(utf16Text, 'utf16le')],
+  [
+    'UTF-16BE with a BOM',
+    Buffer.concat([Buffer.from([0xfe, 0xff]), Buffer.from(utf16Text, 'utf16le').swap16()]),
+  ],
+  ['UTF-16BE without a BOM', Buffer.from(utf16Text, 'utf16le').swap16()],
+]
+for (const [name, content] of utf16Files) {
+  test(`scans a ${name} .env file and reports the right line`, () => {
+    const result = scan('app/.env', content)
+    assert.equal(result.status, 1)
+    assert.ok(result.stderr.includes('.env:3: looks like a GitHub personal token'))
+  })
+}
+
+test('honors the ignore marker in a UTF-16LE file', () => {
+  const text = `TOKEN=${githubToken} # secret-scan:ignore\n`
+  const result = scan('app/.env', Buffer.from(text, 'utf16le'))
+  assert.equal(result.status, 0)
+  assert.equal(result.stderr, '')
+})
+
+test('accepts a binary file without a token', () => {
+  const bytes = Buffer.alloc(8192)
+  for (let i = 0; i < bytes.length; i++) bytes[i] = (i * 31 + 7) % 256
+  const result = scan('image.bin', bytes)
+  assert.equal(result.status, 0)
+  assert.equal(result.stderr, '')
+})
