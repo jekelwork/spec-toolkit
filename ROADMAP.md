@@ -623,7 +623,7 @@ progress; see [docs/roadmap-format.md](docs/roadmap-format.md) for the format.
   (using 016's dependency annotations when they exist, the Phase order otherwise). Phase 3 worktree
   commands: `scripts/worktree.py list` (each worktree with its issue, pull request and check state)
   and `prune` (remove worktrees whose branch is merged, skip those with uncommitted changes, point
-  lefthook back at the main checkout). Across Phases: documentation in `docs/` and a pointer in the "Where to find what" table.
+  lefthook back at the main checkout; moved to `start_work.py` in #323, see Notes). Across Phases: documentation in `docs/` and a pointer in the "Where to find what" table.
 - **Scope (out):** a UI, dashboard or notifications; changing issue state, assignments or labels
   (the scripts do not change GitHub); starting work on an issue (see Notes); a lease or heartbeat system; each agent session's status on the board
   (needs hooks and the 006 bot, which is no longer planned; see 006); platforms other than GitHub.
@@ -652,6 +652,8 @@ progress; see [docs/roadmap-format.md](docs/roadmap-format.md) for the format.
   work moved to 019's `start_work.py`, which also runs the collision recheck; this entry keeps the
   attention list, the ready queue and the worktree `list` and `prune` commands, and Phase 3's
   `worktree.py start` and Phase 4 are dropped.
+  On 2026-12-13 (#323) the maintainer moved pruning to `start_work.py`, which removes the
+  worktrees of merged pull requests each time it starts work; this entry no longer needs `prune`.
 
 ### 016 — Living system spec and task dependencies [status: deferred]
 
