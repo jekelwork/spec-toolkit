@@ -49,3 +49,30 @@ jobs:
       - name: Check that tracked YAML and JSON are formatted
         # Prettier skips the files in .prettierignore, so the Spec Kit JSON it lists passes.
         run: git ls-files -z '*.yml' '*.yaml' '*.json' | xargs -0 -r npx --no-install prettier --check
+
+  secret-scan:
+    # The job name is a required status check in the default-branch ruleset; keep it stable.
+    name: Secret scan
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+      - name: Scan what the pull request adds or changes
+        # 1. Copy the scanner from the base branch, so the pull request cannot change the code that
+        #    checks it. 2. Move HEAD to the merge base and keep the pull request's content in the
+        #    index. 3. Scan the index against HEAD: the pull request's net change, read from Git.
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          set -eu
+          git show "origin/$BASE_REF:scripts/check-secrets.mjs" > "$RUNNER_TEMP/check-secrets.mjs"
+          git reset --soft "$(git merge-base "origin/$BASE_REF" HEAD)"
+          node "$RUNNER_TEMP/check-secrets.mjs" --staged
