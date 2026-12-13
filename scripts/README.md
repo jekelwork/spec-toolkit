@@ -155,7 +155,9 @@ variables are only reported, never set. All `gh` calls go through one injectable
 use a fake and never reach GitHub. What it manages:
 
 - **Labels:** `Epic`, `Story`, `Planning`, `needs-info`, `abandoned` and the human-only override
-  labels `combined-spec-pr-approved` and `prerequisites-acknowledged` (the list is `LABELS`).
+  labels `combined-spec-pr-approved` and `prerequisites-acknowledged`, and the five status labels
+  `status: backlog`, `status: planned`, `status: in progress`, `status: in review` and
+  `status: done` (the list is `LABELS`; the status sync writes the status labels).
   Missing labels are created; a label whose color or description differs is updated.
 - **Board** (`github_project.owner` and `number`, organization or personal): the `Status` options
   `Backlog`, `Planned`, `In progress`, `In review` and `Done`, the number field `Roadmap order`, and
@@ -693,8 +695,9 @@ skips the roadmap check with a `::notice::`.
 
 The board workflows skip with a `::notice::` instead of failing while
 the repository is not initialized (no `project-context.toml` yet) or no board
-credential (App secrets or `PROJECT_BOARD_TOKEN`) is configured (`sync-project-status.yml`, and the board part of `sync-roadmap-issues.yml` and
-`sync-phase-issues.yml`); once the repository is initialized, a missing
+credential (App secrets or `PROJECT_BOARD_TOKEN`) is configured (the `board` job of `sync-project-status.yml`, and the board part of `sync-roadmap-issues.yml` and
+`sync-phase-issues.yml`). The `labels` job of `sync-project-status.yml` needs no board and
+still writes the status labels; once the repository is initialized, a missing
 `project-context.toml` fails them with "Missing project context". The first bootstrap pull request needs an issue-backed
 branch such as `<issue>-chore-bootstrap` with a `CHORE:` issue title; the
 roadmap gate only checks Phase branches, so it passes there.
@@ -814,15 +817,15 @@ Those GitHub settings are intentionally not changed by this repository tool.
 ## roadmap_status.py
 
 Reads progress from GitHub without making changes. The default table and JSON list keep
-roadmap file order, with ID, title, plan status, Epic number/state/reason, optional Project
-Status, issue URL and unsatisfied prerequisite IDs. `--id` produces the dependency
+roadmap file order, with ID, title, plan status, Epic number/state/reason, the Epic's status
+label (`status_label` in JSON; `-` when it has none), issue URL and unsatisfied prerequisite IDs.
+It never reads the Project board. `--id` produces the dependency
 evaluation object with the same keys as the historical file-based checker:
 
 ```bash
 python3 scripts/roadmap_status.py
 python3 scripts/roadmap_status.py --json
 python3 scripts/roadmap_status.py --id 005 --json
-python3 scripts/roadmap_status.py --skip-project
 python3 -m unittest discover -s scripts -p 'test_roadmap*.py'
 ```
 
@@ -837,18 +840,17 @@ when uninitialized, a clear error otherwise). Only a unique roadmap Epic closed 
 ordinary prerequisite; marker identity requires the exact maintainer-controlled `Epic`
 label. Unlabelled marker copies warn and are ignored;
 invalid label metadata or labelled duplicate identities fail closed. Missing/open Epics
-and closure as not planned do not satisfy dependencies. Project Status,
+and closure as not planned do not satisfy dependencies. Status labels, Project Status,
 plan statuses and historical notes never establish completion.
 
 The board scripts read the board token from `BOARD_GH_TOKEN`; without it they use `gh`'s own login
 (`GH_TOKEN` or `gh auth login`). In CI it is the GitHub App token, or `PROJECT_BOARD_TOKEN` when no App is
 configured; locally it is your own `gh` login. Issue writes use `GH_TOKEN` / `GITHUB_TOKEN`.
 
-Authenticate `gh` with repository issue-read access. Board Status is optional: configure
-the Project in `project-context.toml` and grant read access (or supply `BOARD_GH_TOKEN`).
-Unavailable board reads or missing/invalid board configuration produce an explicit warning;
-the listing still reports required issue data. `--skip-project` omits board configuration and reads.
-No board access is needed for `--id`. That mode resolves only the requested Epic and its direct
+Authenticate `gh` with repository issue-read access. No board access or board configuration
+is needed, and there is no `--skip-project` option. The `Status label` column is a label on the
+Epic, so a missing one shows `-`, and a label never counts as completion. `--id` reads the same
+issue data. That mode resolves only the requested Epic and its direct
 prerequisites, so unrelated bad Epic records cannot block it; the whole dependency graph is still
 validated. Planning markers do not determine Epic completion. Missing Epic "blocked by"
 links do not waive prerequisites. Duplicate markers fail rather than choosing an Epic.
@@ -977,9 +979,9 @@ python3 scripts/sync-task-issues.py --roadmap-only --apply --skip-project
 - Phase numbers are immutable identities, matched by the `speckit-phase: <feature>#phase-N` marker. A Phase closed as not planned is retired and its number cannot be reused: `tasks.md` defining it again stops the run. Roadmap-deferred/needs-info phases carry a pause marker and may be reopened only when the roadmap entry returns to `planned`. If such a Phase is removed from `tasks.md` while paused, it becomes retired.
 - A Phase deleted from `tasks.md` while still `Planned` is closed as not planned with a comment and does not block the Epic. A deleted Phase that is In progress (phase branch exists), In review (open PR) or Done (closed as completed) stops the run with an actionable message and no changes: restore the Phase in `tasks.md` or resolve the branch/PR/issue by hand.
 - A retired Phase (closed as not planned, not paused) is removed from the Project through GraphQL with the board credential, on the run that retires it or any later run that still finds it on the board; a dry run prints `remove #N from project ...`, `--skip-project` leaves the board alone, and `sync-project-status.py` removes such a Phase instead of setting a Status. The issue stays closed as not planned; reopening it by hand adds it back as `Planned`.
-- Checkboxes govern completion: a Phase closes as completed when all its tasks are checked (a Phase with no tasks is never complete), and unchecked or new tasks reopen a completed Phase. The Epic closes only when the spec-plan issue is closed as completed and every currently defined Phase is complete; it reopens automatically if incomplete Phase work returns. Progress is recorded on GitHub, not in roadmap statuses. When a run closes or reopens a Phase (or closes the Epic) and the Project is not skipped, it also sets the board Status of that issue and its Epic with the status sync's rules (closed: `Done`; reopened: In progress, In review or Planned by its branch and PR), because changes made with `GITHUB_TOKEN` do not trigger the status workflow; a dry run prints the change.
+- Checkboxes govern completion: a Phase closes as completed when all its tasks are checked (a Phase with no tasks is never complete), and unchecked or new tasks reopen a completed Phase. The Epic closes only when the spec-plan issue is closed as completed and every currently defined Phase is complete; it reopens automatically if incomplete Phase work returns. Progress is recorded on GitHub, not in roadmap statuses. When a run closes or reopens a Phase (or closes the Epic), it also sets the status label of that issue and its Epic with the status sync's rules (closed: `status: done`; reopened: in progress, in review or planned by its branch and PR), because changes made with `GITHUB_TOKEN` do not trigger the status workflow; unless the Project is skipped, it sets the board Status the same way. A dry run prints the changes.
 - `--check` makes no changes, like a dry run, and exits 1 when any create, update, close, reopen or removal is pending, 0 when the issues are in sync. Use it to verify the post-merge sync, not as a prerequisite to starting implementation.
-- Only creates issues in the repository named by `git remote origin`. Create the labels first with `python3 scripts/bootstrap.py github --apply`.
+- Only creates issues in the repository named by `git remote origin`. Create the role labels first with `python3 scripts/bootstrap.py github --apply`; the syncs create the status labels themselves.
 - If an issue-sync run is cancelled while waiting for the shared `issue-sync` concurrency group, the
   daily preview identifies missed Phase updates. To apply a recovery immediately, run
   **Sync Phase Issues** on `main` with **Apply changes** selected and no feature
@@ -988,8 +990,8 @@ python3 scripts/sync-task-issues.py --roadmap-only --apply --skip-project
 
 ## sync-project-status.py
 
-Reconciles the statuses of Phase (`Story`) issues and roadmap Epics in the configured Project.
-Planning issues and all other issues are left untouched. `--issue N` for a Phase or a spec-plan
+Reconciles the status labels of Phase (`Story`) issues and roadmap Epics, and their statuses in the
+configured Project when there is a board. Planning issues and all other issues are left untouched. `--issue N` for a Phase or a spec-plan
 issue also reconciles its Epic.
 
 ```bash
@@ -1034,8 +1036,13 @@ python3 scripts/sync-project-status.py --all --apply --board-only
   - `In review` while the spec-plan issue or a Phase has an open PR (as for a Phase, a draft
     counts);
   - `In progress` once the spec-plan issue or a Phase has a branch or is closed as completed;
-  - otherwise unchanged (`Backlog` or `Planned`, or a Status someone set by hand).
-- The workflow uses a board credential: a GitHub App installation token or, for a personal-account
+  - otherwise `Planned` (`Backlog` while the Epic has the `needs-info` label). The status label
+    follows the same rule.
+- The workflow has two independent jobs. The `labels` job writes the status labels with
+  `GITHUB_TOKEN` (`issues: write`) and holds no secret. The `board` job alone holds the board
+  credential and cannot write issues; a failing board never stops the labels. Both run for pull
+  requests into the default branch only. The board job uses a board credential: a GitHub App
+  installation token or, for a personal-account
   board, the `PROJECT_BOARD_TOKEN` classic PAT (see
   [Board credentials](../docs/bootstrap.md#board-credentials)). For the App, configure repository secrets
   `PROJECT_STATUS_APP_ID` and `PROJECT_BOARD_APP_PRIVATE_KEY`; the App needs

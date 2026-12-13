@@ -81,7 +81,7 @@ workflow change.
 
 ### Documentation (US2)
 
-- [ ] T021 [P] Update the text Phase 1 makes false (plan Phase 1 step 3): `scripts/README.md` (status sync flags and labels, roadmap status column and removed `--skip-project`, the syncs' first label and state-change labels), `docs/spec-workflow.md` (status labels; the Epic rule no longer "otherwise unchanged"), `docs/bootstrap.md` (the workflow table row and the `GITHUB_TOKEN` note), `docs/roadmap-format.md` (read progress from the status label), `docs/rule-map.md` (the new checks of T018), `docs/ci-and-conventions.md` (the sync table), `.agents/skills/roadmap-dependency-check/SKILL.md` (status labels are not completion evidence); run `python3 scripts/agent_setup.py sync` (depends on T019).
+- [x] T021 [P] Update the text Phase 1 makes false (plan Phase 1 step 3): `scripts/README.md` (status sync flags and labels, roadmap status column and removed `--skip-project`, the syncs' first label and state-change labels), `docs/spec-workflow.md` (status labels; the Epic rule no longer "otherwise unchanged"), `docs/bootstrap.md` (the workflow table row and the `GITHUB_TOKEN` note), `docs/roadmap-format.md` (read progress from the status label), `docs/rule-map.md` (the new checks of T018), `docs/ci-and-conventions.md` (the sync table), `.agents/skills/roadmap-dependency-check/SKILL.md` (status labels are not completion evidence); run `python3 scripts/agent_setup.py sync` (depends on T019).
 
 ### Phase 1 wrap-up
 

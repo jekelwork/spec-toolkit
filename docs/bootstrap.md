@@ -371,12 +371,13 @@ added all at once: each is added only when it is next updated.
 
 No token is required. The workflows that update the GitHub Project board (`sync-roadmap-issues`,
 `sync-phase-issues`, `sync-project-status`) work without a board credential: board sync is skipped with
-a notice and issues are still synced. To enable board sync, configure one of the two credentials
-below: a GitHub App is preferred when an organization owns the repository, and a classic token is
+a notice and issues are still synced. The status labels need no credential: the `labels` job of
+`sync-project-status` writes them with `GITHUB_TOKEN`. To enable board sync, configure one of the
+two credentials below: a GitHub App is preferred when an organization owns the repository, and a classic token is
 the fallback and the only option for a personal account (see [Choose the owner](#choose-the-owner)).
-Issue writes always use the workflow's own `GITHUB_TOKEN`; the board credential is used only
-for the board. The board owner (`github_project.owner`) must match the repository owner for both
-credentials (case-insensitive). On GitHub Free, organization secrets may not be available to
+Issue writes, including the status labels, always use the workflow's own `GITHUB_TOKEN`; the board
+credential is used only for the board, and only the `board` job of `sync-project-status` holds it.
+The board owner (`github_project.owner`) must match the repository owner for both credentials (case-insensitive). On GitHub Free, organization secrets may not be available to
 private repositories; repository secrets always work.
 
 The `*_APP_ID` secrets may hold the App's Client ID or its numeric App ID; the workflows pass the
@@ -635,7 +636,7 @@ value was pasted into a chat, delete that message from the chat history if your 
 Anyone with write access can read repository secrets from a workflow they push. To narrow this, store
 the credentials as secrets of a GitHub Environment that is restricted to the default branch, and name
 that environment in the jobs that use them. Note that `sync-project-status` also has a trigger for
-pushes to Phase and spec-plan branches, so its job would need to run from the default branch only
+pushes to Phase and spec-plan branches, so its `board` job would need to run from the default branch only
 (or skip board updates on those branches) before it can use such an environment.
 
 ### Local fallback
@@ -691,13 +692,14 @@ credential is configured.
 ## How the syncs behave
 
 Three workflows keep GitHub in step with `ROADMAP.md` and `tasks.md`, and a fourth, `sync-roadmap-preview`, previews the roadmap sync on pull requests. Without a board credential they
-skip board updates and still sync issues (`sync-project-status` skips entirely).
+skip board updates and still sync issues. `sync-project-status` still writes the status labels and
+skips only its board job.
 
 | Workflow                                             | Runs on                                                                 | Preview or apply                                                                                                                      |
 | ---------------------------------------------------- | ----------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
 | `sync-roadmap-issues` (Epics, Planning, Phase 1)     | Push to `main` changing the roadmap or specs; daily; manual             | A push applies once the first sync has run; before that, and on daily runs, it only previews. Manual runs preview unless **Apply changes** is checked. |
 | `sync-phase-issues` (Phase issues from `tasks.md`)     | A merged PR to `main`; daily; manual (optional `feature` input)         | A merged PR that changes `tasks.md` applies. Daily runs preview unless `PHASE_SYNC_AUTO_APPLY` is `true`. Manual runs need **Apply**. |
-| `sync-project-status` (board Status of Phases and Epics) | Phase or spec-plan branch and PR events; issue close, reopen or label; daily; manual | Always applies; changes the Status of existing Phase issues and Epics and takes retired Phases off the board; it creates and closes no issues. |
+| `sync-project-status` (status labels, and board Status, of Phases and Epics) | Phase or spec-plan branch and PR events (pull requests into the default branch only); issue close, reopen or label change; daily; manual | Always applies; sets the status label of existing Phase issues and Epics, and with a board credential their board Status, and takes retired Phases off the board; it creates and closes no issues. |
 
 - **Retired Phases leave the board.** A Phase removed from `tasks.md` is closed as not planned and
   its card is taken off the Project (removed again by any later run if it is still there); the
@@ -739,8 +741,8 @@ skip board updates and still sync issues (`sync-project-status` skips entirely).
   sync writes status labels on.
 - **Never point an unreviewed apply at a board that matters.** Review a preview first, and test a
   new setup against a scratch repository and board.
-- Issue changes made with `GITHUB_TOKEN` do not trigger `sync-project-status`; a board Status can be
-  stale until its daily run (05:17 UTC).
+- Issue changes made with `GITHUB_TOKEN` do not trigger `sync-project-status`; a status label or
+  board Status can be stale until its daily run (05:17 UTC).
 
 ## Your first feature
 
