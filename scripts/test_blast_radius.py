@@ -2344,6 +2344,39 @@ class IssueBlockTest(unittest.TestCase):
         self.assertEqual(err, "Note: scripts/a.py:1-100 is wider than 40 lines, so it is "
                               "cited as the whole file.\n")
 
+    def with_shared_names(self):
+        """Track a root README.md next to docs/README.md, and dup.py in two folders."""
+        root, directory = make_repo({
+            "README.md": "", "docs/README.md": "", "scripts/tool.py": "", "scripts/a.py": "",
+            "a/dup.py": "", "b/dup.py": "",
+            "project-context.toml": CONTEXT + ROUTE_TABLE,
+            "agent-definitions/agents.toml": AGENTS,
+        })
+        self.addCleanup(directory.cleanup)
+        set_origin_main(root)
+        self.root = root
+
+    def test_a_root_file_whose_name_other_folders_share_is_accepted_as_written(self):
+        self.with_shared_names()
+        self.issue(5, "Plan")
+        for entry, cited in (("README.md", "`./README.md`"), ("README.md:3-9", "`./README.md:3-9`"),
+                             ("./README.md", "`./README.md`"), ("README.md.", "`./README.md`")):
+            with self.subTest(entry=entry):
+                code, out, err = self.run_block(files=(entry,))
+                self.assertEqual(code, 0, err)
+                self.assertIn(f"- Files: {cited}", out)
+                self.assertNotIn("docs/README.md", out)
+
+    def test_a_bare_name_that_is_not_a_root_file_must_still_be_unique(self):
+        self.with_shared_names()
+        self.issue(5, "Plan")
+        code, out, err = self.run_block(files=("dup.py",))
+        self.assertEqual((code, out), (1, ""))
+        self.assertIn("not exactly one tracked file", err)
+        code, out, err = self.run_block(files=("tool.py:2-4",))
+        self.assertEqual(code, 0, err)
+        self.assertIn("- Files: `scripts/tool.py:2-4`", out)
+
     def test_a_file_given_twice_is_cited_once(self):
         self.issue(5, "Plan")
         for files in (("scripts/a.py", "scripts/a.py"),
