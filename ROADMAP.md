@@ -247,7 +247,7 @@ progress; see [docs/roadmap-format.md](docs/roadmap-format.md) for the format.
   use (see Notes); the bot opening, approving or merging pull requests; labels, assignments and
   board changes, which stay with the person so they still trigger the workflows; Git commit
   authorship (commits keep the co-author line); writes by CI workflows; platforms other than GitHub.
-- **Depends on:** none
+- **Depends on:** 022
 - **Notes:** Rewritten after 005 was finished. The first version made agent writes appear as a
   GitHub App bot, minted from a local private key. It was narrowed because nothing in the toolkit
   needs an agent's comment to have an author other than the person. The Factory Kit is different,
@@ -994,12 +994,12 @@ progress; see [docs/roadmap-format.md](docs/roadmap-format.md) for the format.
   `start_work.py`, `work_status.py`, `open_decisions.py` and `pr_blast_radius.py` use. The
   bootstrap scripts pass their own `run`, `bootstrap_steps.py` redirects `project_board.py`'s
   commands by replacing `project_board.sync.gh` while it runs, and the rest start `gh` or `git`
-  directly. 006 and 020 change how scripts call `gh` (006 marks agent-written bodies, 020 moves
-  board writes to status labels with `GITHUB_TOKEN`), so this entry should land before their
-  implementation, to avoid doing that work twice in each script; their entries do not list 022
-  under Depends on, so the dependency check does not enforce this order. 005, also named in the
-  review, is already done. The module is a natural place for 006's mark on agent-written bodies;
-  006 decides that. The move changes `bootstrap_github.py`, `project_board.py` and
+  directly. 006 and 020 change how scripts call `gh`. 020 (board writes moved to status labels
+  with `GITHUB_TOKEN`) goes first, as the maintainer decided on 2026-12-13: its spec and plan were
+  merged, and it removes the board credential step for every new project, so 022 then moves 020's
+  new calls onto the module too. 006 (a mark on agent-written bodies) waits for 022 and lists it
+  under Depends on, because the mark is far simpler to add in one module than in each script. 005,
+  also named in the review, is already done. The move changes `bootstrap_github.py`, `project_board.py` and
   `project_context.py` (`protection-weakened`) and `export_toolkit.py` (`leak-to-template`), so
   those pull requests need a `critical-review` plan and review. The module decides which token each
   call carries (the board credential is passed as `GH_TOKEN`), so run `security-auditor` on the
