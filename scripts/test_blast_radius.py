@@ -168,6 +168,15 @@ class CitationTest(unittest.TestCase):
         self.assertEqual(self.cite("fix tool.py"), [Citation("scripts/tool.py", None, None)])
         self.assertEqual(self.cite("update README.md"), [])
 
+    def test_a_bare_name_resolves_to_a_file_two_folders_deep(self):
+        root, directory = make_repo({"a/b/c.py": ""})
+        self.addCleanup(directory.cleanup)
+        tracked = blast_radius.tracked_files(root)
+        self.assertEqual(blast_radius.extract_citations("fix c.py", tracked),
+                         [Citation("a/b/c.py", None, None)])
+        self.assertEqual(blast_radius.extract_citations("fix c.py:3-5", tracked),
+                         [Citation("a/b/c.py", 3, 5)])
+
     def test_a_non_ascii_tracked_path_is_listed_unquoted(self):
         # No global or system Git configuration: the test does not depend on the developer's setup.
         with patch.dict(os.environ, {"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}):
@@ -2841,39 +2850,16 @@ class PlanSectionTest(unittest.TestCase):
         self.run_plan(route="nope")
         self.assertEqual(self.fake.calls, [])
 
-
-class PlanSectionContractChangeTest(unittest.TestCase):
-    """`plan-section --contract-change` on the command line (#304)."""
-
-    def setUp(self):
-        self.root, directory = make_repo({
-            "docs/d.md": "", "project-context.toml": CONTEXT + ROUTE_TABLE,
-            "agent-definitions/agents.toml": AGENTS,
-            f"{FEATURE}/plan.md": f"# Plan\n\n{COMPLEXITY}",
-        })
-        self.addCleanup(directory.cleanup)
-        set_origin_main(self.root)
-        patcher = patch.object(blast_radius, "gh", FakeGitHub())
-        patcher.start()
-        self.addCleanup(patcher.stop)
-
-    def run_plan_section(self, *args):
-        argv = ["plan-section", FEATURE, "--route", "docs", "--files", "docs/d.md", *args]
-        out, err = io.StringIO(), io.StringIO()
-        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
-            code = blast_radius.main(argv, root=self.root)
-        return code, out.getvalue(), err.getvalue()
-
     def test_contract_change_option_writes_the_escalation_line_naming_the_contract(self):
-        code, out, err = self.run_plan_section("--contract-change")
+        code, out, err = self.run_plan("--contract-change")
         self.assertEqual((code, err), (0, ""))
         self.assertIn("- Escalated: shared contract changes; needs a `critical-review` review of "
                       "this plan before the branch starts.\n", out)
 
     def test_without_contract_change_the_plan_section_is_not_escalated(self):
-        code, out, _ = self.run_plan_section()
+        code, out, _ = self.run_plan()
         self.assertEqual(code, 0)
-        self.assertNotIn("Escalated", out)
+        self.assertNotIn("- Escalated:", out)
 
 
 class ScanTextTest(unittest.TestCase):
@@ -2914,21 +2900,11 @@ class ScanTextTest(unittest.TestCase):
         self.assertEqual(self.scan("<!-- a"), blast_radius.LINE_COMMENT)
         self.assertEqual(self.scan("<!-- a", html_block=True), blast_radius.OTHER_COMMENT)
         self.assertEqual(self.scan("x <!-- a"), blast_radius.OTHER_COMMENT)
+        self.assertEqual(self.scan("x<!-- a"), blast_radius.OTHER_COMMENT)
 
     def test_a_block_after_a_comment_closed_and_reopened_on_one_line_is_hidden(self):
         body = f"<!-- a --><!-- b\n\n{OLD_BLOCK}\n-->\n"
         self.assertEqual(blast_radius.classify_block(body.split("\n"))[1], blast_radius.HIDDEN)
-
-
-class DeepBareFileNameTest(unittest.TestCase):
-    def test_a_bare_name_resolves_to_a_file_two_folders_deep(self):
-        root, directory = make_repo({"a/b/c.py": "", "docs/d.md": ""})
-        self.addCleanup(directory.cleanup)
-        tracked = blast_radius.tracked_files(root)
-        self.assertEqual(blast_radius.extract_citations("fix c.py", tracked),
-                         [Citation("a/b/c.py", None, None)])
-        self.assertEqual(blast_radius.extract_citations("fix c.py:3-5", tracked),
-                         [Citation("a/b/c.py", 3, 5)])
 
 
 class RecheckTest(unittest.TestCase):
