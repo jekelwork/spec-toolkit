@@ -10,7 +10,7 @@ The skill is prose that agents follow, so the rules must not be dropped or rewor
   gets a plan and a review by an agent on the `critical-review` profile before its branch
   starts, with the review's result posted on the issue as a comment whose first line is
   `**Critical review:** approve` or `**Critical review:** request changes` (the line
-  `start_work.py` reads), saying only that the review ran, its verdict and the findings that do not
+  `start_work.py` reads; the test builds both from `start_work.APPROVAL`), saying only that the review ran, its verdict and the findings that do not
   bear on security;
 - the recheck rule: `start_work.py` runs the collision recheck right after it creates the branch;
   no Git hook runs it;
@@ -34,6 +34,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import blast_radius  # noqa: E402
+import start_work  # noqa: E402
 from skill_text_helpers import check_links, doc_anchors, remove_phrase, section_of, squash  # noqa: E402
 from test_roadmap_dependency_workflow import read_hook_entries  # noqa: E402
 
@@ -44,6 +45,10 @@ README_ANCHOR = "scripts/README.md#issue-block"
 FILING_LEAD = "An agent filing a typed issue writes its Blast radius block with the command."
 RECHECK_LEAD = "After creating a typed-issue branch, recheck for colliding open work."
 RECHECK_ANCHOR = "scripts/README.md#recheck"
+# The review lines the skill tells agents to write, built from the line `start_work.py` reads, so
+# the prose and the code cannot drift apart.
+APPROVE_LINE = start_work.APPROVAL
+REQUEST_CHANGES_LINE = APPROVE_LINE.removesuffix("approve") + "request changes"
 ESCALATION_LEAD = "Escalate work that can cause an irreversible failure or changes a shared contract."
 
 # rule -> the phrases that make it up
@@ -83,7 +88,7 @@ RULES = {
         "a review by an agent on the `critical-review` profile (`code-reviewer` or `security-auditor`)",
         "before its branch starts",
         "and the review's result is posted as a comment on the issue",
-        "whose first line is `**Critical review:** approve` or `**Critical review:** request changes`",
+        f"whose first line is `{APPROVE_LINE}` or `{REQUEST_CHANGES_LINE}`",
         "says only that the review ran, its verdict and the findings that do not bear on security",
         "`start_work.py` refuses to create the branch until the issue has the `## Plan` section and "
         "the latest such comment from a project member is `approve`",
@@ -300,6 +305,10 @@ class BlastRadiusRulesTest(unittest.TestCase):
     def setUp(self):
         self.text = START_WORK.read_text(encoding="utf-8")
         self.agents = AGENTS.read_text(encoding="utf-8")
+
+    def test_the_review_lines_are_the_ones_start_work_reads(self):
+        for line in (APPROVE_LINE, REQUEST_CHANGES_LINE):
+            self.assertTrue(start_work.REVIEW_LINE.fullmatch(line), line)
 
     def test_the_rules_are_in_the_start_work_skill(self):
         self.assertEqual([], check_rules(self.text))
