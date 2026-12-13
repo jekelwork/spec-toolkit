@@ -967,8 +967,8 @@ progress; see [docs/roadmap-format.md](docs/roadmap-format.md) for the format.
   message may.
 - **Scope (in):** The module, which owns the command's arguments, working directory and
   environment (such as the token a call uses), the retry on rate limits, the mapping of failures to
-  errors, and JSON parsing. Moving every Python script's own `gh` and `git` calls and command
-  helpers onto it (the inventory in Notes is where to start). Moving the rate-limit retry into the
+  errors, and JSON parsing. Moving onto it the `gh` and `git` calls and command helpers of every
+  Python script other than the tests (the inventory in Notes is where to start). Moving the rate-limit retry into the
   module. Replacing the runtime swap of `project_board.sync.gh` in `bootstrap_steps.py` by passing
   the module in. Making `scripts/fake_github.py` the module's second implementation, extended to the
   commands the moved scripts use, and changing the tests to use it. Adding the module to the
