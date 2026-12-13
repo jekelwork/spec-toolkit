@@ -463,6 +463,15 @@ python3 -m unittest scripts.test_start_work
   other way past a blocker. Pass it only after the person agreed (the `start-work` skill); the
   command prints the exact option when it stops.
 
+After it fast-forwards `main` (so only when the current branch is `main`), it removes each linked
+worktree whose pull request merged, and its local branch: only when the branch tip is the merged
+head or an ancestor of it (no local commit is lost) and `git status --porcelain` is empty. Ignored
+files in the worktree (such as `.env` or `node_modules`) are deleted with it. The main checkout, the
+current one, and detached, locked or prunable worktrees are never touched. It prints one line per
+removal and per worktree it kept (with the reason); a failure there is a warning only. With
+`--here` it then reminds you to run `npx --no-install lefthook install`, because the Git hooks may
+point at a removed checkout.
+
 Branch names: `<issue>-phase-<N>-<slug>` for a Phase, `<issue>-<type>-<slug>` for a typed issue,
 `<issue>-spec-<ID>-<slug>` for a planning issue; the slug is the lowercase title with other
 characters turned into hyphens. The name is checked with `pr_conventions.py`.
@@ -564,7 +573,8 @@ date at merge time.
 Read-only: shows where the work on the current branch stands, to resume after a context reset. It
 prints the branch and its issue, the open pull request and its checks, the items of the issue's
 "Open decisions" comment, `git status --short`, and for a Phase branch the unchecked tasks of the
-feature's `tasks.md`. A missing part prints `none`. The Open decisions items come only from the `gh` user's
+feature's `tasks.md` (read with [task_line.py](#task_linepy)).
+A missing part prints `none`. The Open decisions items come only from the `gh` user's
 own marked comment and are printed as quoted data.
 
 ```bash
@@ -623,7 +633,21 @@ python3 -m unittest scripts.test_check_tasks_order
 ```
 
 Exit `1` prints both task IDs when a Phase's first certain implementation task comes before its
-first certain test task, or when a file cannot be read.
+first certain test task; it also fails on a line that starts like a task but is not read as one
+(see [task_line.py](#task_linepy)), and when a file cannot be read.
+
+## task_line.py
+
+The one definition of a task line in `tasks.md` (standard library only): a `-` or `*` bullet at
+column 0, a checkbox (`[ ]`, `[x]` or `[X]`) and an ID of `T` and 3 or more digits, as Spec Kit
+writes them, followed by whitespace or the end of the line. `read_task_line` returns the ID,
+whether the task is done and its text, or `None`. `check_tasks_order.py`, `work_status.py` and
+`sync-task-issues.py` all use it, so they agree on what a task is. `is_malformed_task_line` finds a
+line that starts like a task but is not one (`T01`, `T001:`); `check_tasks_order.py` fails on it.
+
+```bash
+python3 -m unittest scripts.test_task_line
+```
 
 ## spec_kit_hooks.py
 
