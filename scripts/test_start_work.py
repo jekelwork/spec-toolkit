@@ -407,7 +407,29 @@ class StartWorkTest(unittest.TestCase):
                 with self.permission_answer(stdout, code):
                     self.assertRefused(number, says=("write access",))
 
+    def edit_time_call(self):
+        calls = [call for call in self.fake.calls
+                 if call[:2] == ("api", "graphql") and any("lastEditedAt" in arg for arg in call)]
+        self.assertEqual(1, len(calls), calls)
+        return calls[0]
+
     def test_the_edit_time_is_asked_with_the_issue_number_as_a_number(self):
+        number = self.typed(body=ESCALATED_BLOCK + PLAN)
+        self.fake.add_comment(number, APPROVE)
+        self.assertStarted(number)
+        call = self.edit_time_call()
+        position = call.index(f"number={number}")
+        self.assertEqual("-F", call[position - 1], call)
+
+    def test_the_edit_time_is_asked_about_this_repository(self):
+        number = self.typed(body=ESCALATED_BLOCK + PLAN)
+        self.fake.add_comment(number, APPROVE)
+        self.assertStarted(number)
+        call = self.edit_time_call()
+        self.assertEqual("-f", call[call.index("owner=o") - 1], call)
+        self.assertEqual("-f", call[call.index("name=r") - 1], call)
+
+    def test_a_start_stops_when_the_edit_time_is_asked_with_the_number_as_text(self):
         number = self.typed(body=ESCALATED_BLOCK + PLAN)
         self.fake.add_comment(number, APPROVE)
         real = self.fake
@@ -423,7 +445,7 @@ class StartWorkTest(unittest.TestCase):
         self.assertIn("last edited", err)
         self.assertEqual(before, self.state())
 
-    def test_the_edit_time_is_asked_about_this_repository(self):
+    def test_a_start_stops_when_the_edit_time_is_asked_about_another_repository(self):
         number = self.typed(body=ESCALATED_BLOCK + PLAN)
         self.fake.add_comment(number, APPROVE)
         real = self.fake
