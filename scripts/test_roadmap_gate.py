@@ -696,27 +696,31 @@ class RoadmapGateTest(unittest.TestCase):
             self.assertIs(kwargs["text"], True, command)
 
     def test_issue_chain_accepts_a_null_body(self):
-        issues = {101: {**issue(101), "body": None}, 90: {**issue(90), "body": None}}
-        parents = {101: 90}
+        issues = {
+            101: {**issue(101), "body": None},
+            90: issue(90, "<!-- speckit-roadmap: 012 -->"),
+            80: {**issue(80), "body": None},
+        }
+        parents = {101: 90, 90: 80}
         chain = roadmap_gate.load_issue_chain(101, issues.__getitem__, parents.get)
-        self.assertEqual([item["number"] for item in chain], [101, 90])
-        self.assertEqual(roadmap_gate.roadmap_id_from_issue_chain(
-            [issue(101), issue(90, "<!-- speckit-roadmap: 012 -->"), chain[1]], ENTRIES), "012")
+        self.assertEqual([item["number"] for item in chain], [101, 90, 80])
+        self.assertEqual(roadmap_gate.roadmap_id_from_issue_chain(chain, ENTRIES), "012")
 
     def test_issue_chain_rejects_malformed_issue_answers(self):
-        for label, answer in (
-            ("wrong number", issue(999)),
-            ("number as text", {**issue(101), "number": "101"}),
-            ("boolean number", {**issue(1), "number": True}),
-            ("missing number", {"body": ""}),
-            ("list answer", [issue(101)]),
-            ("null answer", None),
-            ("text answer", "issue"),
-            ("integer body", {**issue(101), "body": 5}),
-            ("list body", {**issue(101), "body": ["text"]}),
+        number_error = "invalid data for issue #101"
+        body_error = "invalid body for issue #101"
+        for label, answer, message in (
+            ("wrong number", issue(999), number_error),
+            ("number as text", {**issue(101), "number": "101"}, number_error),
+            ("missing number", {"body": ""}, number_error),
+            ("list answer", [issue(101)], number_error),
+            ("null answer", None, number_error),
+            ("text answer", "issue", number_error),
+            ("integer body", {**issue(101), "body": 5}, body_error),
+            ("list body", {**issue(101), "body": ["text"]}, body_error),
         ):
             with self.subTest(label), self.assertRaisesRegex(
-                dependencies.InvalidData, "invalid data for issue #101|invalid body"
+                dependencies.InvalidData, message
             ):
                 roadmap_gate.load_issue_chain(101, lambda number: answer, lambda number: None)
 

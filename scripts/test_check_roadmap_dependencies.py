@@ -718,8 +718,12 @@ class DependencyCliTest(unittest.TestCase):
 
 
 class EvaluateAssessTest(unittest.TestCase):
-    ROADMAP = '## Planned Specs\n\n### Foundation\n\n' + entry('001', depends='002, 003') + entry('002', status='implemented') + \
-        entry('003', status='planned')
+    ROADMAP = (
+        '## Planned Specs\n\n### Foundation\n\n'
+        + entry('001', depends='002, 003')
+        + entry('002', status='implemented')
+        + entry('003', status='planned')
+    )
 
     def parsed(self):
         return dependencies.parse_roadmap(self.ROADMAP, {})
