@@ -38,7 +38,7 @@ sync-project-status.py (--issue N | --all) [--apply]
   with `Board is off; board statuses skipped.`
 - Label lines: `#N: add status: in progress`, `#N: remove status: planned`; dry run prefix
   `[dry-run] `.
-- Exit 0 when nothing differs; non-zero on an API error, as today.
+- Exit 0 on success; non-zero on an API error, as today.
 
 ## Roadmap and Phase issue syncs
 

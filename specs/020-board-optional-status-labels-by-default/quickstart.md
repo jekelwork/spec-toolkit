@@ -29,10 +29,10 @@ that has no label yet, and none for typed or Planning issues.
 | P1 | Personal-account pilot: run `python3 scripts/bootstrap.py start`, press Enter at `Use a Projects board? [y/N]` | No owner question, no board created; `check --json` has `"board": false`, both board steps `done`, result `complete` after merge and first sync |
 | P2 | Organization pilot: the same                                                               | The same steps and questions as P1 (US1 scenario 2)                                         |
 | P3 | P1 pilot: add a roadmap entry, merge, let the roadmap sync apply                           | Epic and provisional Phase 1 carry `status: planned`; the Planning issue has no status label |
-| P4 | Push the Phase 1 branch; open a pull request; merge it                                     | Phase and Epic: `status: in progress`, then `status: in review`; the Phase `status: done`, the Epic not `done` until it is closed |
+| P4 | Push the Phase 1 branch; open a pull request; merge it; close the Phase issue as completed (a Phase PR says `Part of #N`, and a provisional Phase 1 has no `tasks.md` to close it from) | Phase and Epic: `status: in progress`, then `status: in review`; after the close the Phase is `status: done`, the Epic not `done` until it is closed |
 | P5 | Add `status: done` by hand to an open Phase; add `status: needs-info` to it                | The sync puts back the derived label; `status: needs-info` stays                            |
-| P6 | Open a pull request from a fork of the public pilot whose branch names the Phase           | The status sync's jobs are skipped; labels do not change                                   |
-| P7 | This repository (board on): run the status sync for all issues                             | The board Status is unchanged; every Epic and Phase gets the label matching it (SC-004)     |
+| P6 | From a second account that is not a collaborator (the owner's own fork is trusted), open a pull request from a fork of the public pilot whose branch names the Phase | The status sync's jobs are skipped; labels do not change                                   |
+| P7 | This repository (board on): run the status sync for all issues                             | Every Epic and Phase gets a label, and its board Status matches it (SC-004); Epics without work move to Planned (or Backlog for `needs-info`) on the board |
 | P8 | P1 pilot: run `bootstrap.py init --create-board`, then `bootstrap.py github --apply`       | `[github_project]` added, nothing else changed; board steps appear in `check` as today      |
 
 Record the walkthrough in the Phase 2 pull request (constitution IV).

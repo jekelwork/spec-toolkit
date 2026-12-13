@@ -43,7 +43,8 @@ reconcile, flags, token routing, foreign labels, non-roadmap issues), new
 `test_project_context.py`, `test_bootstrap.py`, `test_bootstrap_start.py`,
 `test_bootstrap_steps.py`, `test_bootstrap_github.py`, the guide's `test_bootstrap_guide_skill.py`
 and `test_bootstrap_guide_safety.py`, and the offline eval scenario tests in
-`evals/bootstrap-guide/`. `fake_github.py` gains label create and edit calls.
+`evals/bootstrap-guide/`. `fake_github.py` already handles `--add-label` and `--remove-label`; it
+gains `gh label list` and `gh label create`.
 
 **Target Platform**: GitHub Actions (ubuntu) and the adopter's or maintainer's machine with `gh`.
 
@@ -69,7 +70,7 @@ or issue of this repository (constitution VI); no paid eval run.
 | II. Spec-Driven Development | Entry 020 is `planned`; spec and plan go in their own PR; `tasks.md` is generated on the Phase 1 branch after the merge. | Pass |
 | III. Traceable Work Tracking | Two Phases become two Phase issues through the roadmap sync; labels add a view and change no issue the syncs create. | Pass |
 | IV. Quality Gate | Every behaviour change gets a failing test first; the FR-007 guard is shown failing with the rule removed; skill text gets reference tests and the pilot walkthrough (quickstart.md). | Pass |
-| V. Security | The status sync gains `issues: write` only in a job without secrets and actions other than checkout; untrusted fork PRs start neither job; trusted code only. `security-auditor` reviewed the spec (8 findings, all in the spec) and reviews the Phase 1 workflow change before its pull request. | Pass |
+| V. Security | The status sync gains `issues: write` only in a job without secrets and actions other than checkout; untrusted fork PRs start neither job; trusted code only. `security-auditor` reviewed the spec and this plan (the plan's critical review that the Blast radius section asks for), and reviews the Phase 1 workflow change and the Phase 2 credential-gating change (`board-token` action, `board_owner_or_skip`) before their pull requests. | Pass |
 | VI. Neutrality | Label names and texts are generic; the docs name no adopter or issue of this repository. | Pass |
 | VII. Git Workflow | Issue-backed branches, maintainer-approved commits, 0 required approvals. | Pass |
 | VIII. Automated Enforcement | "No workflow starts on a status label" (FR-007), "labels only through `GITHUB_TOKEN`" (FR-019), the job split and trust condition (FR-008, FR-021, FR-022) and "labels never count as done" (FR-016, FR-020) are tests, not only text. | Pass |
@@ -127,12 +128,14 @@ evals/bootstrap-guide/         # offline fixtures and scenario tests for the boa
 
 ## Phases
 
-### Phase 1: Status labels and their security rules (US2; FR-001 to FR-008, FR-015, FR-016, FR-018 to FR-023)
+### Phase 1: Status labels and their security rules (US2; FR-001 to FR-008, FR-011's board value, FR-012, FR-015, FR-016, FR-019 to FR-023, and FR-018's label tests)
 
 Works with the board on or off, so this repository uses it at once.
 
 1. Tests first, each shown failing:
-   - the derivation tables in data-model.md, every row, Phase and Epic;
+   - the derivation tables in data-model.md, every row, Phase and Epic, for the label and, with
+     the board on, the board Status (an open Epic without work gets Planned, or Backlog with
+     `needs-info`);
    - reconcile: adds the derived label, removes the other status labels, leaves
      `status: needs-info` and every non-status label, writes nothing when nothing differs, prints
      only number and label, leaves Planning and non-roadmap issues (also one carrying
@@ -148,15 +151,23 @@ Works with the board on or off, so this repository uses it at once.
    - the five names: the label writer refuses any other name; the repository test allows the
      names only in `bootstrap_github.py`, the three syncs and `roadmap_status.py`; the `LABELS`
      guard covers `sync-project-status.py` with exactly the five;
-   - the roadmap sync reconciles labels for the Epics and Phases it closes or reopens;
+   - the roadmap sync reconciles labels for the Epics and Phases it closes or reopens; the Phase
+     sync records `retire_removed_phases` and `reopen_incomplete_epic` in `state_changes`, so a
+     retired Phase loses its label and a reopened Epic loses `status: done` in the same run;
+   - FR-012: in the roadmap and Phase syncs a failing board call is reported and the labels are
+     still written (label part first); in the status sync the `labels` job does not depend on the
+     `board` job;
+   - `ensure_status_labels`: more than 30 existing labels, a case variant counts as present, and
+     "already exists" from a concurrent create counts as success; its dry-run lines count as
+     pending changes;
    - roadmap sync and Phase sync create Epics and Phases with `status: planned`, Planning issues
      without it; `sync_phase_statuses` writes labels with `--skip-project`;
    - `roadmap_status.py`: `Status label` column and `status_label` key from the Epic's labels, no
      Project call; an open Epic labelled `status: done` and a closed-completed Epic labelled
      `status: backlog` give the same `--id --json` results as with no labels;
    - `test_workflow_status_labels.py`: each FR-007 form in a fixture fails (whole-text scan,
-     research D6, including the `toJSON` and `run:` forms), the allowlisted pull request label
-     read and the unfiltered
+     research D6, including the `toJSON`, `run:` and `GITHUB_EVENT_PATH` forms), the allowlisted
+     role-label conditions and the unfiltered
      `issues: labeled` trigger passes; the status sync has workflow-level `contents: read`, a
      `labels` job with `issues: write`, no `secrets.` and only `actions/checkout`, a `board` job
      with `issues: read`; both jobs carry the fork trust condition and the role-label condition for
@@ -175,29 +186,36 @@ Works with the board on or off, so this repository uses it at once.
    says so, and right after the merge run `python3 scripts/bootstrap.py github --apply` (labels),
    then the status sync once for all issues, and check this repository against quickstart P7.
 
-### Phase 2: Board optional in the bootstrap (US1, US3; FR-009 to FR-014, FR-017)
+### Phase 2: Board optional in the bootstrap (US1, US3; FR-009, FR-010, FR-013, FR-014, FR-017, and FR-018's bootstrap and `check --json` tests)
 
 1. Tests first, each shown failing: `parse_context` accepts a file without `[github_project]` and
    still rejects a partial section; every reader of `[github_project]` handles its absence
    (`bootstrap_github.plan_settings` and its owner check at about line 906, `run_github` at about
    992, `bootstrap_steps._board_context` at about 915, `project_context.board_owner_or_skip` and the
-   `--repository-owner` CLI check), and `github --check --no-board`, which the ruleset check
+   `--repository-owner` CLI check, `sync-task-issues.project_arguments`, which the roadmap sync
+   also calls, `sync-project-status.parse_arguments`, and the `validate_context` preview in
+   `bootstrap_start.py` at about 1094): with the board off and no `--skip-project`, each skips the
+   board with the "board is off" notice instead of a traceback, and `github --check --no-board`, which the ruleset check
    workflow runs, passes on a context without a board; `board_owner_or_skip` prints the "board is off" notice;
    `init` with no board flag writes no section and needs no owner, and on an existing file adds
-   only the section; `start` asks `Use a Projects board? [y/N]`, Enter means no board, `y` reaches
+   only the section, keeping comments, `project.description` and `[blast_radius]` byte for byte; `start` asks `Use a Projects board? [y/N]`, Enter means no board, `y` reaches
    the number prompt, the preview shows `project board = none`; `check --json` with the board off
    (contract), result `complete`, `format_version` 2, all 12 steps; `github` with the board off
    makes no board call and creates the status labels; the guide's reference and phrase tests for
    the new text; the offline eval scenarios for a board-off bootstrap.
 2. Implement in `project_context.py`, `bootstrap.py`, `bootstrap_start.py`, `bootstrap_steps.py`,
-   `bootstrap_github.py`, the `board-token` action.
+   `bootstrap_github.py`, `sync-task-issues.py`, `sync-project-status.py`, the `board-token`
+   action. `security-auditor` reviews the `board-token` action and `board_owner_or_skip` change
+   before the pull request (constitution V).
 3. Guide and docs (research D11): `bootstrap-guide` asks the board question once with "No board"
    recommended and skips every board instruction when `board` is `false`; `docs/bootstrap.md`
    quick start without the owner decision, "Choose the owner" and "Board credentials" under an
    "Optional: a Projects board" section with the opt-in and the later `init --create-board`;
    `project-context.example.toml` marks `[github_project]` optional;
-   `.agents/skills/github-project-tasks/SKILL.md`; the guide's `references/completion.md` (no board
-   workflow check without a board).
+   `.agents/skills/github-project-tasks/SKILL.md`; `.agents/skills/start-work/SKILL.md`; the
+   guide's `references/completion.md` (no board workflow check without a board); the root
+   `README.md`; the Epic body text in `roadmap_issues.py` (names the status label instead of the
+   board).
 4. Pilot walkthrough P1-P6 and P8 (quickstart.md), recorded in the pull request.
 
 ## Blast radius
@@ -206,12 +224,12 @@ Irreversible failure in reach: protection-weakened — a real repository's rules
 
 Irreversible failure in reach: leak-to-template — a published file names this repository, its maintainers or its issues, or carries a secret, and every new project copies it.
 - Escalated: shared contract changes; needs a `critical-review` review of this plan before the branch starts.
-- Files: `.github/workflows/sync-project-status.yml`, `.github/workflows/sync-roadmap-issues.yml`, `.github/workflows/sync-phase-issues.yml`, `.github/actions/board-token/action.yml`, `scripts/sync-project-status.py`, `scripts/sync-roadmap-issues.py`, `scripts/sync-task-issues.py`, `scripts/roadmap_status.py`, `scripts/project_context.py`, `scripts/bootstrap.py`, `scripts/bootstrap_start.py`, `scripts/bootstrap_steps.py`, `scripts/bootstrap_github.py`, `scripts/fake_github.py`, `.agents/skills/bootstrap-guide/SKILL.md`, `.agents/skills/bootstrap-guide/references/board.md`, `.agents/skills/bootstrap-guide/references/decisions.md`, `.agents/skills/bootstrap-guide/references/completion.md`, `.agents/skills/github-project-tasks/SKILL.md`, `.agents/skills/roadmap-dependency-check/SKILL.md`, `docs/bootstrap.md`, `docs/spec-workflow.md`, `docs/roadmap-format.md`, `docs/rule-map.md`, `docs/ci-and-conventions.md`, `scripts/README.md`, `./project-context.example.toml`
+- Files: `.github/workflows/sync-project-status.yml`, `.github/workflows/sync-roadmap-issues.yml`, `.github/workflows/sync-phase-issues.yml`, `.github/actions/board-token/action.yml`, `scripts/sync-project-status.py`, `scripts/sync-roadmap-issues.py`, `scripts/sync-task-issues.py`, `scripts/roadmap_status.py`, `scripts/roadmap_issues.py`, `scripts/project_context.py`, `scripts/bootstrap.py`, `scripts/bootstrap_start.py`, `scripts/bootstrap_steps.py`, `scripts/bootstrap_github.py`, `scripts/fake_github.py`, `.agents/skills/bootstrap-guide/SKILL.md`, `.agents/skills/bootstrap-guide/references/board.md`, `.agents/skills/bootstrap-guide/references/decisions.md`, `.agents/skills/bootstrap-guide/references/completion.md`, `.agents/skills/github-project-tasks/SKILL.md`, `.agents/skills/roadmap-dependency-check/SKILL.md`, `.agents/skills/start-work/SKILL.md`, `docs/bootstrap.md`, `docs/spec-workflow.md`, `docs/roadmap-format.md`, `docs/rule-map.md`, `docs/ci-and-conventions.md`, `scripts/README.md`, `./README.md`, `./project-context.example.toml`
 - Route: github-write · profile: critical-review
-- Overlaps: #45 changes the same file `scripts/sync-task-issues.py`: fine in parallel, expect merge conflicts; #221 changes the same file `.github/workflows/sync-project-status.yml`: fine in parallel, expect merge conflicts; #317 changes the same file `scripts/README.md`: fine in parallel, expect merge conflicts; #318 changes the same file `docs/spec-workflow.md`: fine in parallel, expect merge conflicts; #323 changes the same file `scripts/README.md`: fine in parallel, expect merge conflicts
-- Compared: 15 issues and 4 features in progress (8 name no files; skipped 0 from outside contributors)
+- Overlaps: #45 changes the same file `scripts/sync-task-issues.py`: fine in parallel, expect merge conflicts; #221 changes the same file `.github/workflows/sync-project-status.yml`: fine in parallel, expect merge conflicts; #317 changes the same file `scripts/README.md`: fine in parallel, expect merge conflicts; #318 changes the same file `docs/spec-workflow.md`: fine in parallel, expect merge conflicts; #323 changes the same file `scripts/README.md`: fine in parallel, expect merge conflicts; #324 changes the same file `scripts/sync-task-issues.py`: fine in parallel, expect merge conflicts; #325 changes the same file `scripts/fake_github.py`: fine in parallel, expect merge conflicts
+- Compared: 17 issues and 4 features in progress (8 name no files; skipped 0 from outside contributors)
 
-<!-- blast-radius: route=github-write profile=critical-review compared=19 -->
+<!-- blast-radius: route=github-write profile=critical-review compared=21 -->
 
 ## Complexity Tracking
 

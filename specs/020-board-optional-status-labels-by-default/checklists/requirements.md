@@ -34,6 +34,5 @@
 - The users of this toolkit are its adopters and maintainers, so the spec names the toolkit's own
   commands, workflows and the `GITHUB_TOKEN` limit where they are the user-visible surface; it
   does not choose how they are implemented.
-- The points the roadmap entry leaves to clarify (first label of a new Epic or Phase, planning
-  issues, existing boards, how the opt-in is offered, label-change triggers) carry provisional
-  defaults in FR-004, FR-005, FR-009, FR-013 and FR-007; `speckit-clarify` confirms or changes them.
+- The points the roadmap entry leaves to clarify are settled in the spec's Clarifications section
+  (session 2026-12-13); FR-007 covers the label-change trigger check.

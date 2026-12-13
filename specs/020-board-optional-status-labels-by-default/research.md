@@ -22,15 +22,18 @@ and validate).
 
 **Decision**:
 
-- `bootstrap.py init`: no board flag means no board. `--create-board` and `--project-number N` opt
-  in, as today. The "GitHub owner" value is asked for and written only when the board is on.
+- `bootstrap.py init`: no board flag means no board, and an interactive `init` no longer prompts
+  for a board. `--create-board` and `--project-number N` opt in, as today. The "GitHub owner" value
+  is asked for and written only when the board is on.
 - `bootstrap.py start` (`project_context` step): when neither board flag is given, it asks
   `Use a Projects board? [y/N]: `; Enter or `n` keeps the board off. Only `y` leads to the existing
   `GitHub Project number (empty to create one): ` prompt. The preview shows `project board = none`
   when the board is off.
 - Turning the board on later: `bootstrap.py init --create-board` (or `--project-number N`) on an
-  existing, valid `project-context.toml` without a board adds only the `[github_project]` section
-  and leaves every other value as it is; any other change to an existing file still needs
+  existing, valid `project-context.toml` without a board adds only the `[github_project]` section,
+  inserted as text after `[project]`, so every other line (comments, `project.description`,
+  `[blast_radius]`) stays byte for byte; `emit_toml` is not used here because it writes only the
+  sections it knows and drops comments. Any other change to an existing file still needs
   `--force`. Then `bootstrap.py github --apply` and the board credential, as documented.
 - The guide's decision rules ask the board question as one choice with "No board" first and
   recommended.
@@ -52,21 +55,24 @@ separate `bootstrap.py board` command for later (more surface than reusing `init
   closed as not planned that is not retired). A retired Phase (`sync.is_retired`) gets no status
   label.
 - Epic: closed → `Done`, or `Backlog` when closed as not planned; open → the rule's value, and
-  `Planned` where the board rule returns "leave as it is" (no child work yet).
+  where the board rule returns "leave as it is" today (no child work yet): `Backlog` while the Epic
+  has the `needs-info` label, otherwise `Planned`. `desired_epic_status` itself returns this value,
+  so the board gets it too.
 - Any other issue (no `roadmap_role` of `epic` or `phase`, a Planning issue, a `Story` issue
   without a Phase marker): no change at all (FR-005, FR-023).
 
 The reconcile reads the issue's current labels only to compute what to add and remove among the
-five names of FR-001 (FR-020). The board path keeps its own "leave as it is" for an open Epic
-without work, so a board Status set by hand is not overwritten; the label is fully derived, so a
-label set by hand is put back.
+five names of FR-001 (FR-020). A label or board Status set by hand is put back on the next run.
 
 **Rationale**: FR-002 needs exactly one label on every Epic and Phase, so the label cannot "stay
-as it is" when it is missing; deriving `Planned` keeps the label a pure function of repository data
-and never an input.
+as it is" when it is missing. Deriving the value keeps the label a pure function of repository
+data, and giving the board the same value removes the only case where board and label could differ
+(SC-004, FR-011). The roadmap sync adds Epics to the board without a Status today, so this also
+fills that gap.
 
-**Alternatives**: copy the board Status into the label (needs the board, and makes the label an
-input to itself); a second rule set for labels (two sets of rules drift).
+**Alternatives**: keep the board's "leave as it is" (board and label would differ for every new
+Epic); copy the board Status into the label (needs the board, and makes the label an input to
+itself); a second rule set for labels (two sets of rules drift).
 
 ## D4. Who writes labels, and with which token
 
@@ -79,7 +85,15 @@ input to itself); a second rule set for labels (two sets of rules drift).
   set labels with `GITHUB_TOKEN`.
 - The Phase issue sync's `sync_phase_statuses` (it calls the status sync's `reconcile` for the
   issues it closed or reopened, because changes made with `GITHUB_TOKEN` start no workflow) runs
-  for labels always and for the board only when the board is not skipped.
+  for labels always and for the board only when the board is not skipped. Today only Phase closes
+  and reopens and the Epic close are recorded in `state_changes`; the retire path
+  (`retire_removed_phases`) and the Epic reopen (`reopen_incomplete_epic`) are added, so a retired
+  Phase loses its label and a reopened Epic loses `status: done` in the same run.
+- In the roadmap and Phase issue syncs, label writes run before any board call, and a board call
+  that fails is reported and does not stop the label writes (FR-012). Today `sync_project` runs
+  before the closes and `sync_phase_statuses`; the order changes so the label part comes first.
+- The status-label writer is new: the existing `update_labels` of the roadmap sync does nothing on
+  an issue closed as completed, so it cannot set `status: done`.
 - The roadmap sync collects the Epics and Phases it closes or reopens (`close_as_not_planned`,
   `reopen_if_deferred`, `reopen_paused_phase`) and reconciles their labels the same way at the end
   of an applying run.
@@ -97,11 +111,15 @@ input to itself); a second rule set for labels (two sets of rules drift).
   only labels listed in `LABELS` is extended to `sync-project-status.py`, whose set must be exactly
   the five names.
 - One helper, `ensure_status_labels(repository)`, runs once per applying run in all three syncs,
-  before any issue is created or edited: one `gh label list`, then `gh label create` for each of
-  the five `LABELS` status entries that is missing, with its fixed name, color and description, and
-  nothing else. `gh issue create --label` fails when a label does not exist, so the labels must
-  exist before the roadmap or Phase sync creates an issue (also on a repository bootstrapped before
-  this feature). A dry run only prints the labels it would create.
+  before any issue is created or edited. It reuses the label listing of
+  `bootstrap_github.plan_labels` (`--limit 500`, names compared ignoring case), then runs
+  `gh label create` for each of the five `LABELS` status entries that is missing, with its fixed
+  name, color and description, and nothing else; an "already exists" answer (another sync created
+  it at the same moment) counts as success. `gh issue create --label` fails when a label does not
+  exist, so the labels must exist before the roadmap or Phase sync creates an issue (also on a
+  repository bootstrapped before this feature). A dry run prints the labels it would create; like
+  every other `[dry-run]` line, these and the label changes count as pending changes in
+  `sync-task-issues.py --check` and in `first_sync`'s `details.pending_changes`.
 
 **Rationale**: The first label must exist as soon as the issue does: issues created with
 `GITHUB_TOKEN` start no `issues` event, and the status sync does not listen to `opened` anyway.
@@ -162,10 +180,12 @@ file (comments included), case-insensitively. It fails when the text contains:
 - any of the five status label names;
 - the string prefix `'status:` or `"status:`;
 - `github.event.label` (any property);
-- `github.event.issue.labels`.
+- `github.event.issue.labels`;
+- `GITHUB_EVENT_PATH` (a `run:` step could read the event file with `jq '.label.name'`).
 
-Exact allowlist entries: `github.event.pull_request.labels.*.name` in `spec-pr-phases.yml` (pull
-request labels, never status labels) and the three role-label conditions of the status sync (D5). No workflow uses any of these forms today (checked on
+Exact allowlist entries: the three role-label conditions of the status sync (D5). Pull request
+label reads such as `spec-pr-phases.yml`'s `github.event.pull_request.labels.*.name` match none of
+the patterns, so they need no entry. No workflow uses any of these forms today (checked on
 `main`, 2026-12-13). It passes the status sync's unfiltered `issues: labeled` trigger, and text
 outside these files, such as `ROADMAP.md`'s `[status: planned]`, is not scanned. Fixture tests cover
 each failing form, including an `if:` with `contains(toJSON(github.event.issue), 'status: done')`
@@ -241,7 +261,11 @@ credentials, the workflow table and the `GITHUB_TOKEN` note, the `check --json` 
 Phase sync adds Phases to the board), `scripts/README.md`,
 `project-context.example.toml`, the `bootstrap-guide` skill and its `references/board.md` and
 `references/decisions.md` and `references/completion.md` (the board workflow check), and
-`.agents/skills/github-project-tasks/SKILL.md`. Test fixtures under `scripts/` are published, so
+`.agents/skills/github-project-tasks/SKILL.md`, `.agents/skills/start-work/SKILL.md` (the status
+sync moves Phases and Epics, not planning issues), and the root `README.md` (it lists the board
+and its credential among the default bootstrap steps). The Epic body that
+`roadmap_issues.py` writes ("or on the board") changes to name the status label; the next roadmap
+sync rewrites every Epic body once, which is accepted. Test fixtures under `scripts/` are published, so
 they use generic names (such as `example-org/example`) and no real issue numbers. The guide's offline
 eval fixtures and scenario tests are updated; no paid eval run.
 

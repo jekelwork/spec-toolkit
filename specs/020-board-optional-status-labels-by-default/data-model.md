@@ -19,7 +19,7 @@ First match wins. Signals are the ones `sync-project-status.py` already reads.
 
 | Phase issue                                              | Label                 |
 | -------------------------------------------------------- | --------------------- |
-| Retired (closed as not planned by the Phase sync)        | none (all removed)    |
+| Retired (`is_retired`: closed as not planned, not paused) | none (all removed)   |
 | Closed as not planned, not retired (paused)              | `status: backlog`     |
 | Closed (completed)                                       | `status: done`        |
 | Open, a trusted open pull request closes it or its Phase branch has one | `status: in review` |
@@ -34,15 +34,16 @@ First match wins. Signals are the ones `sync-project-status.py` already reads.
 | Closed (completed)                                                | `status: done`        |
 | Open, a child (spec-plan issue or Phase) has a trusted open PR    | `status: in review`   |
 | Open, a child has a branch or is closed as completed              | `status: in progress` |
+| Open, otherwise, with the `needs-info` label                      | `status: backlog`     |
 | Open, otherwise                                                   | `status: planned`     |
 
-The last row differs from the board on purpose: the board leaves such an Epic's Status as it is;
-the label is always derived ([research D3](research.md#d3-one-derivation-two-outputs)).
+With the board on, the board Status follows the same table; the board no longer leaves an open
+Epic without work as it is ([research D3](research.md#d3-one-derivation-two-outputs)).
 
 ### First label
 
-A new Epic, a new provisional Phase 1 and every new Phase are created with `status: planned`
-(FR-004).
+A new Epic, a new provisional Phase 1 and every new Phase are created with `status: planned`; a
+new Epic of a `needs-info` entry with `status: backlog` (FR-004).
 
 ### Reconcile
 
@@ -67,7 +68,7 @@ the fields.
 
 | Field                                   | Board on            | Board off                                   |
 | --------------------------------------- | ------------------- | ------------------------------------------- |
-| `board` (new, top level)                | `true`              | `false`                                     |
+| `board` (new, top level)                | `true`              | `false` (`null` when the context is missing or invalid) |
 | `board_credential` state, title         | as today            | `done`, `No board: no board credential needed` |
 | `board_workflows` state, title          | as today            | `done`, `No board: no board workflows to set`  |
 | `details.board` of both steps (new)     | `true`              | `false`                                     |
@@ -78,7 +79,7 @@ the fields.
 
 | Key (JSON)     | Column         | Value                                                         |
 | -------------- | -------------- | ------------------------------------------------------------- |
-| `status_label` | `Status label` | The status label's words (`planned`, `in progress`, …), `-` with none, names joined by `, ` with several |
+| `status_label` | `Status label` | The status label's name (`status: planned`), `-` with none, names joined by `, ` with several |
 
 Replaces `board_status` / `Board Status`. Completion columns (`Epic state`, `Open blockers`) and
 `--id NNN --json` evaluation do not change.

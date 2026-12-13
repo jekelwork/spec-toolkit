@@ -14,7 +14,7 @@
 
 - Q: What happens to an existing project that already has a Projects board when it takes this update? → A: Nothing special: no other project uses the template yet, so no migration path is built or tested; a configuration that names a board is simply opted in.
 - Q: How does a new project opt in to the Projects board? → A: `start` asks one question, "Use a Projects board?", with No as the default; the docs show how to turn the board on later.
-- Q: Which issues get a status label, and what is the first one? → A: Only Epics and Phases; a new Epic or Phase starts as Planned, as on the board today. Planning (`SPEC:`) issues get no status label; their branch and pull request move their Epic's label.
+- Q: Which issues get a status label, and what is the first one? → A: Only Epics and Phases; a new Epic or Phase starts as Planned. Planning (`SPEC:`) issues get no status label; their branch and pull request move their Epic's label.
 - Q: How are the five status labels spelled? → A: Lowercase with a space after the colon: `status: backlog`, `status: planned`, `status: in progress`, `status: in review`, `status: done`.
 
 ## User Scenarios & Testing *(mandatory)*
@@ -31,15 +31,16 @@ the bootstrap today, and the reason a personal-account adopter is pushed to crea
 Removing them from the default path is the main value of this entry.
 
 **Independent Test**: Bootstrap a fresh repository from the template with the default answers, once
-under a personal account and once under an organization. Count the steps: neither run shows the
-owner question, a board credential step, a board workflows step or a board views step, and `check`
-reports the bootstrap complete.
+under a personal account and once under an organization. Count the to-dos and questions: neither
+run asks the owner question or shows a board credential, board workflows or board views to-do, and
+`check` reports the bootstrap complete.
 
 **Acceptance Scenarios**:
 
 1. **Given** a new repository under a personal account, **When** the adopter runs the bootstrap with
-   the defaults, **Then** no Projects board is created, no board credential is asked for, no
-   board-only step appears in `check` or `check --json`, and the bootstrap completes.
+   the defaults, **Then** no Projects board is created, no board credential is asked for, the
+   board-only steps in `check` and `check --json` are reported as done "No board" steps and never
+   as to-dos, and the bootstrap completes.
 2. **Given** the same under an organization, **When** the adopter runs the bootstrap with the
    defaults, **Then** the steps and the questions are the same as on a personal account.
 3. **Given** a bootstrapped project without a board, **When** any status sync workflow runs, **Then**
@@ -66,7 +67,7 @@ same value in its status column.
 **Acceptance Scenarios**:
 
 1. **Given** the roadmap sync creates a new Epic and its provisional Phase, **When** the sync
-   finishes, **Then** each carries exactly one status label, the first label defined for new issues.
+   finishes, **Then** each carries exactly one status label, `status: planned`.
 2. **Given** an open Phase with no branch, **When** a Phase branch is pushed, **Then** the Phase's
    label becomes `status: in progress` and its Epic's label becomes `status: in progress`.
 3. **Given** a Phase with a branch, **When** a trusted pull request for it opens, **Then** the
@@ -116,8 +117,9 @@ label.
 - A status label is missing from the repository (deleted by hand, or a project bootstrapped before
   this feature): the sync creates it, or reports clearly what is missing, rather than failing
   silently.
-- A Phase retired by the Phase sync (closed as not planned): it carries no status label, as it
-  leaves the board today.
+- A retired Phase (closed as not planned by the Phase sync, or by hand without the paused marker):
+  it carries no status label, as it leaves the board today. A paused Phase (closed as not planned
+  with the paused marker) carries `status: backlog`.
 - An Epic closed as not planned: its label is `status: backlog`, as its board Status is today.
 - An issue that is neither an Epic nor a Phase (typed issues, bugs, the bootstrap issue): no status
   label is added and an existing one is left alone.
@@ -141,17 +143,18 @@ label.
 - **FR-001**: The toolkit MUST define five status labels, one per status, named exactly
   `status: backlog`, `status: planned`, `status: in progress`, `status: in review` and
   `status: done`, and the bootstrap MUST create them with the other labels it creates.
-- **FR-002**: Every open or completed Epic and Phase issue MUST carry exactly one status label,
+- **FR-002**: Every Epic and Phase issue MUST carry exactly one status label,
   derived by the same rules that derive its board Status today (issue state and reason, branches,
   trusted open pull requests, and for an Epic its spec-plan issue and Phases). A retired Phase MUST
-  carry none.
+  carry none. An open Epic with no child work yet is `status: planned`, or `status: backlog` while
+  it has the `needs-info` label, and with the board on its board Status is set the same way.
 - **FR-003**: The status sync, the roadmap sync and the Phase issue sync MUST set the status labels
   with the workflow's own token, whether or not a board is configured, and MUST remove any other of
   the five status labels from the issue. A status label is exactly one of the five names of FR-001
   (matched as GitHub matches label names, ignoring case, so `Status: Done` is `status: done`); the
   syncs MUST NOT add, remove or change any other label.
-- **FR-004**: A new Epic and a new Phase MUST start with `status: planned`, the first status they
-  get on the board today.
+- **FR-004**: A new Epic and a new Phase MUST start with `status: planned` (a new Epic of a
+  `needs-info` entry with `status: backlog`).
 - **FR-005**: Planning (spec-plan) issues MUST NOT get a status label, as they get no board Status
   today; their branch and pull request move their Epic's label.
 - **FR-006**: A sync run MUST change a label only when it differs from the derived one, and MUST
@@ -174,11 +177,13 @@ label.
   the docs MUST show how to turn the board on later.
 - **FR-010**: With the board off, the bootstrap MUST NOT ask the owner question, create a board, ask
   for a board credential, or show the board settings, board workflows, board credential or board
-  views steps, and `check` MUST count the bootstrap complete without them.
+  views as to-dos; `check` MUST report the board-only steps as done "No board" steps and count the
+  bootstrap complete without them.
 - **FR-011**: With the board on, the bootstrap MUST offer the board steps and 005's credential flow
   as before this feature, and the board Status MUST be set by the same logic as the labels.
 - **FR-012**: With the board on and its credential missing or failing, the syncs MUST still set the
-  labels and MUST report that the board was skipped, as they report it today.
+  labels (label writes run before board calls, and a failing board call never stops them) and MUST
+  report that the board was skipped or failed, as they report it today.
 - **FR-013**: The board setting MUST be read from the project's configuration, so a project that
   names a board there (such as this repository) is opted in. No migration path, migration step or
   migration test for other existing projects is in scope.
@@ -222,8 +227,9 @@ label.
 - **FR-022**: The status sync MUST run only code from the default branch or, for
   `pull_request_target`, the pull request's base commit; never code from the pull request head, and
   never with checkout credentials persisted.
-- **FR-023**: The syncs MUST change labels only on issues the existing logic identifies as an Epic
-  or a Phase (roadmap marker plus the Epic or Story label), and MUST NOT change the labels, body,
+- **FR-023**: The syncs MUST change labels only on Epic and Phase issues that carry both the
+  roadmap marker and the Epic or Story label (stricter than today's board rule, which takes any
+  `Story` issue), and MUST NOT change the labels, body,
   state or comments of any other issue. When concurrent syncs leave an Epic or Phase with no, two or
   a wrong status label, the next status sync run MUST correct it; the scheduled full reconcile is the
   authority.
@@ -242,7 +248,7 @@ label.
 
 - **SC-001**: A default bootstrap asks for no board credential and has zero manual steps on GitHub's
   web page for the board, on both a personal account and an organization.
-- **SC-002**: A default bootstrap has at least three fewer steps or questions than today (owner
+- **SC-002**: A default bootstrap has at least three fewer to-dos or questions than today (owner
   question, board credential, board workflows).
 - **SC-003**: After each status-changing event, 100% of open Epics and Phases carry exactly one
   status label that matches the derived status, within one sync run, and at the latest after the

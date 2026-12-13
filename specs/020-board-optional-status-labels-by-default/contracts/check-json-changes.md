@@ -27,7 +27,7 @@ Additions to the report documented in `docs/bootstrap.md` ("Machine-readable sta
 }
 ```
 
-`board_workflows` is the same with the title `No board: no board workflows to set` and
+`board_workflows` is the same (its `actor` stays `user_web`) with the title `No board: no board workflows to set` and
 `details` `{"board": false, "workflows": {…all null}, "not_listed": []}`. With the board on, both
 steps are as before and carry `details.board: true`.
 
