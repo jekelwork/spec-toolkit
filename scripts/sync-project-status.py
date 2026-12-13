@@ -19,6 +19,7 @@ import json
 import re
 import sys
 
+import bootstrap_github
 import display_text
 import project_board
 import project_context
@@ -93,13 +94,13 @@ def desired_status(
     return desired
 
 
-def desired_epic_status(state, state_reason, work):
-    """Return an Epic's Status from the work of its spec-plan issue and Phases, or None.
+def desired_epic_status(state, state_reason, work, needs_info=False):
+    """Return an Epic's Status from the work of its spec-plan issue and Phases.
 
     `work` holds one dict per child issue with `branch_exists`, `completed` (closed as completed)
     and `open_pr`. A closed Epic is Done (Backlog when closed as not planned). An open Epic is
     In review while a child has an open pull request, In progress once a child has a branch or
-    is completed, and otherwise left as it is.
+    is completed, and otherwise Planned (Backlog while it `needs_info`).
     """
     if state.lower() == "closed":
         return "Backlog" if state_reason == "not_planned" else "Done"
@@ -107,7 +108,7 @@ def desired_epic_status(state, state_reason, work):
         return "In review"
     if any(child["branch_exists"] or child["completed"] for child in work):
         return "In progress"
-    return None
+    return "Backlog" if needs_info else "Planned"
 
 
 ROADMAP_MARKERS = {
@@ -130,6 +131,41 @@ def roadmap_role(issue):
         if match and ROADMAP_LABELS[role] in issue_labels:
             return role, match.group(1)
     return None
+
+
+# Status label of each board Status value, taken from the names in bootstrap_github.LABELS.
+STATUS_LABEL_OF_BOARD_STATUS = {
+    label.partition(": ")[2].capitalize(): label for label in bootstrap_github.STATUS_LABELS
+}
+
+
+def desired_status_label(issue, *, work=(), branch_exists=False, open_pr=False):
+    """Return the status label of an Epic or Phase issue, or None when it gets no status label.
+
+    The label follows the rules that set the board Status. Only an Epic or Phase that
+    `roadmap_role` identifies gets one; a retired Phase, a Planning issue and every other issue
+    get none. `work` is the Epic's child work and `branch_exists` and `open_pr` the Phase's
+    signals, as for `desired_epic_status` and `desired_status`.
+    """
+    role = roadmap_role(issue)
+    if role is None:
+        return None
+    issue_labels = labels(issue)
+    if role[0] == "epic":
+        status = desired_epic_status(
+            issue["state"], issue.get("state_reason"), work,
+            needs_info="needs-info" in issue_labels,
+        )
+    elif role[0] == "phase" and not sync.is_retired(issue):
+        status = desired_status(
+            issue_labels, issue["state"], state_reason=issue.get("state_reason"),
+            branch_exists=branch_exists, open_pr=open_pr,
+        )
+    else:
+        return None
+    if status is None:
+        return None
+    return STATUS_LABEL_OF_BOARD_STATUS[status]
 
 
 def issue_branch_numbers(branches):
@@ -306,7 +342,8 @@ def reconcile(
                 issue, owner=owner, repo=repo, project=project, apply=apply,
                 project_owner=project_owner, project_number=project_number,
                 desired_for=lambda current: desired_epic_status(
-                    issue["state"], issue.get("state_reason"), work
+                    issue["state"], issue.get("state_reason"), work,
+                    needs_info="needs-info" in labels(issue),
                 ),
             )
             continue

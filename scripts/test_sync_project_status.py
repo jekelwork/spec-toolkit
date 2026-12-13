@@ -468,8 +468,8 @@ class EpicStatusTest(unittest.TestCase):
         cases = [
             ("closed as completed", ("closed", "completed", []), "Done"),
             ("closed as not planned", ("closed", "not_planned", [(False, False, True)]), "Backlog"),
-            ("nothing started is left alone", ("open", None, [(False, False, False)]), None),
-            ("no child issues is left alone", ("open", None, []), None),
+            ("nothing started is planned", ("open", None, [(False, False, False)]), "Planned"),
+            ("no child issues is planned", ("open", None, []), "Planned"),
             ("a child branch starts it", ("open", None, [(True, False, False)]), "In progress"),
             ("a finished child keeps it going", ("open", None, [(False, True, False)]), "In progress"),
             (
@@ -487,6 +487,145 @@ class EpicStatusTest(unittest.TestCase):
                 self.assertEqual(
                     expected, sync_project_status.desired_epic_status(state, reason, work)
                 )
+
+    def test_an_open_epic_that_needs_info_without_work_is_backlog(self):
+        self.assertEqual(
+            "Backlog",
+            sync_project_status.desired_epic_status("open", None, [], needs_info=True),
+        )
+
+    def test_needs_info_does_not_hold_back_an_epic_with_work(self):
+        work = [{"branch_exists": True, "completed": False, "open_pr": False}]
+        self.assertEqual(
+            "In progress",
+            sync_project_status.desired_epic_status("open", None, work, needs_info=True),
+        )
+
+
+class DesiredStatusLabelTest(unittest.TestCase):
+    """The status label of an Epic or Phase, derived by the same rules as the board Status."""
+
+    PAUSED_MARKER = sync_project_status.sync.PHASE_PAUSED_MARKER
+    RETIRED_MARKER = sync_project_status.sync.PHASE_RETIRED_MARKER
+
+    @staticmethod
+    def phase(state="open", state_reason=None, body_extra="", labels=("Story",)):
+        return {
+            "number": 1, "title": "Phase 1: Example", "state": state,
+            "state_reason": state_reason,
+            "labels": [{"name": name} for name in labels],
+            "body": "<!-- speckit-roadmap-phase: 001#phase-1 -->" + body_extra,
+        }
+
+    @staticmethod
+    def epic(state="open", state_reason=None, labels=("Epic",)):
+        return {
+            "number": 2, "title": "Feature: 001 Example", "state": state,
+            "state_reason": state_reason,
+            "labels": [{"name": name} for name in labels],
+            "body": "<!-- speckit-roadmap: 001 -->",
+        }
+
+    @staticmethod
+    def work(branch_exists=False, completed=False, open_pr=False):
+        return {"branch_exists": branch_exists, "completed": completed, "open_pr": open_pr}
+
+    def test_phase_label_rules(self):
+        cases = [
+            ("retired phase has none", self.phase("closed", "not_planned"), {}, None),
+            (
+                "paused and retired marker together is retired",
+                self.phase("closed", "not_planned", self.PAUSED_MARKER + self.RETIRED_MARKER),
+                {}, None,
+            ),
+            (
+                "paused phase is backlog",
+                self.phase("closed", "not_planned", self.PAUSED_MARKER), {}, "status: backlog",
+            ),
+            (
+                "closed phase is done",
+                self.phase("closed", "completed"),
+                {"branch_exists": True, "open_pr": True}, "status: done",
+            ),
+            (
+                "open pull request is in review",
+                self.phase(), {"branch_exists": True, "open_pr": True}, "status: in review",
+            ),
+            ("phase branch is in progress", self.phase(), {"branch_exists": True}, "status: in progress"),
+            ("otherwise planned", self.phase(), {}, "status: planned"),
+        ]
+        for name, issue, signals, expected in cases:
+            with self.subTest(name=name):
+                self.assertEqual(
+                    expected, sync_project_status.desired_status_label(issue, **signals)
+                )
+
+    def test_epic_label_rules(self):
+        cases = [
+            ("closed as not planned", self.epic("closed", "not_planned"), [], "status: backlog"),
+            ("closed as completed", self.epic("closed", "completed"), [], "status: done"),
+            (
+                "a child with an open pull request",
+                self.epic(), [self.work(open_pr=True)], "status: in review",
+            ),
+            ("a child with a branch", self.epic(), [self.work(branch_exists=True)], "status: in progress"),
+            ("a completed child", self.epic(), [self.work(completed=True)], "status: in progress"),
+            ("open without work", self.epic(), [self.work()], "status: planned"),
+            ("open without children", self.epic(), [], "status: planned"),
+            (
+                "open without work and needing info",
+                self.epic(labels=("Epic", "needs-info")), [], "status: backlog",
+            ),
+            (
+                "needing info does not hold back work",
+                self.epic(labels=("Epic", "needs-info")),
+                [self.work(branch_exists=True)], "status: in progress",
+            ),
+        ]
+        for name, issue, work, expected in cases:
+            with self.subTest(name=name):
+                self.assertEqual(
+                    expected, sync_project_status.desired_status_label(issue, work=work)
+                )
+
+    def test_a_label_is_always_one_of_the_five_status_labels(self):
+        issues = [self.epic(), self.phase(), self.epic("closed", "completed")]
+        for issue in issues:
+            with self.subTest(issue=issue["title"], state=issue["state"]):
+                label = sync_project_status.desired_status_label(issue)
+                self.assertIn(label, sync_project_status.bootstrap_github.STATUS_LABELS)
+
+    def test_the_board_statuses_map_one_to_one_onto_the_status_labels(self):
+        mapping = sync_project_status.STATUS_LABEL_OF_BOARD_STATUS
+        board_statuses = {name for name, _ in sync_project_status.bootstrap_github.STATUS_OPTIONS}
+        self.assertEqual(board_statuses, set(mapping))
+        self.assertEqual(set(sync_project_status.bootstrap_github.STATUS_LABELS), set(mapping.values()))
+
+    def test_other_issues_get_no_label(self):
+        planning = {
+            "number": 3, "title": "SPEC: 001 Create and approve spec and plan", "state": "open",
+            "labels": [{"name": "Planning"}], "body": "<!-- speckit-planning: 001#spec-plan -->",
+        }
+        story_without_phase_marker = {
+            "number": 4, "title": "A story", "state": "open",
+            "labels": [{"name": "Story"}], "body": "Just a story.",
+        }
+        unlabeled_marker = {
+            **self.phase(), "labels": [],
+        }
+        plain = {"number": 5, "title": "Bug", "state": "closed", "labels": [], "body": ""}
+        for name, issue in (
+            (
+                "Phase marker with the Planning label too",
+                self.phase(labels=("Story", "Planning")),
+            ),
+            ("Planning issue", planning),
+            ("Story without a Phase marker", story_without_phase_marker),
+            ("marker without the Story label", unlabeled_marker),
+            ("plain issue", plain),
+        ):
+            with self.subTest(name=name):
+                self.assertIsNone(sync_project_status.desired_status_label(issue))
 
 
 class EpicReconcileTest(unittest.TestCase):
@@ -584,7 +723,8 @@ class EpicReconcileTest(unittest.TestCase):
             [self.OTHER_EPIC, self.PLANNING, self.PHASE],
             branches=["108-phase-1-configuration"],
         )
-        self.assertEqual({"item-108": "In progress"}, changes)
+        # The other Epic has no work of its own, so it is Planned, not In progress.
+        self.assertEqual({"item-108": "In progress", "item-300": "Planned"}, changes)
 
     def test_a_marker_pasted_by_an_outsider_does_not_move_the_epic(self):
         planted = {
@@ -594,7 +734,8 @@ class EpicReconcileTest(unittest.TestCase):
             "user": {"login": "someone"}, "author_association": "NONE",
         }
         changes, _ = self.reconcile([self.EPIC, planted])
-        self.assertEqual({}, changes)
+        # The planted Phase counts as no work: the Epic is Planned, not Done or In progress.
+        self.assertEqual({"item-106": "Planned"}, changes)
 
     def test_one_phase_issue_also_reconciles_its_epic(self):
         changes, output = self.reconcile(

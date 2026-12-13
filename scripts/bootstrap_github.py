@@ -45,7 +45,14 @@ LABELS = (
      "Human-only: a person approved the combined spec-and-plan PR"),
     ("prerequisites-acknowledged", "B60205",
      "Human-only: a person acknowledged the known roadmap prerequisite blockers"),
+    ("status: backlog", "EDEDED", "Status of an Epic or Phase, set by the sync"),
+    ("status: planned", "1D76DB", "Status of an Epic or Phase, set by the sync"),
+    ("status: in progress", "FEF2C0", "Status of an Epic or Phase, set by the sync"),
+    ("status: in review", "C5DEF5", "Status of an Epic or Phase, set by the sync"),
+    ("status: done", "2DA44E", "Status of an Epic or Phase, set by the sync"),
 )
+# The status label names in `LABELS`, the one place the syncs and roadmap_status.py take them from.
+STATUS_LABELS = tuple(name for name, _, _ in LABELS if name.startswith("status: "))
 STATUS_OPTIONS = (
     ("Backlog", "GRAY"), ("Planned", "BLUE"), ("In progress", "YELLOW"),
     ("In review", "PURPLE"), ("Done", "GREEN"),
