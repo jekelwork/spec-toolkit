@@ -90,8 +90,9 @@ class FakeGitHub:
         # When set, called as (issue number, base, branch name) by `gh issue develop`, so a test
         # can create the branch in its own Git remote.
         self.on_develop = None
-        # Repository permission by login for `collaborators/<login>/permission` (default: write),
-        # and the host of the repository URL `gh repo view --json url` answers.
+        # Role by login for `collaborators/<login>/permission` (admin, maintain, write, triage or
+        # read; a login not listed is not a collaborator and answers read, like a public
+        # repository does), and the host of the repository URL `gh repo view --json url` answers.
         self.permissions = {}
         self.host = "github.com"
         # Files the contents API serves: (branch, path) -> text. Anything else answers 404.
@@ -128,7 +129,7 @@ class FakeGitHub:
             "id": number * 1000,
             "node_id": f"I_{number}",
             "title": title,
-            "body": body,
+            "body": body,  # None is an issue without a description (JSON null)
             "state": state,
             "state_reason": state_reason,
             "assignees": list(assignees),
@@ -219,7 +220,8 @@ class FakeGitHub:
         if self.before_call:
             self.before_call(args)
         if self.unauthenticated:
-            return self._result(1, stderr="gh: To get started with GitHub CLI, please run: "
+            # Like gh: exit 4 and no "gh:" prefix.
+            return self._result(4, stderr="To get started with GitHub CLI, please run:  "
                                           "gh auth login", check=check, args=args)
         if self.fail_on and self.fail_on(args):
             return self._result(1, stderr="simulated failure", check=check, args=args)
@@ -323,9 +325,12 @@ class FakeGitHub:
         if args[0] == "api":
             return self._api(args)
         if args[:2] == ["repo", "view"]:
-            if "url" in args:
+            # Only the two full forms the scripts use; a dropped flag fails the call.
+            if args[2:] == ["--json", "url", "--jq", ".url"]:
                 return self._result(stdout=f"https://{self.host}/{OWNER}/{REPO}\n")
-            return self._result(stdout=f"{OWNER}/{REPO}\n")
+            if args[2:] == ["--json", "nameWithOwner", "--jq", ".nameWithOwner"]:
+                return self._result(stdout=f"{OWNER}/{REPO}\n")
+            raise AssertionError(f"Unexpected gh repo view call: {args}")
         if args[:2] == ["issue", "create"]:
             number = max(self.issues, default=0) + 1
             body = Path(self._option(args, "--body-file")).read_text(encoding="utf-8")
@@ -400,6 +405,25 @@ class FakeGitHub:
             return self._emit(args, {"resources": resources})
         if path == "graphql":
             query = fields.get("query", "")
+            # `-f` always sends a string and `-F` a number for digits, so an `Int!` variable
+            # given with `-f` is refused, as GitHub does.
+            for name, value in fields.items():
+                if f"${name}: Int!" in query and not isinstance(value, int):
+                    body = {"errors": [{"message": f"Variable ${name} of type Int! was provided "
+                                                   "invalid value"}]}
+                    return self._result(1, stdout=json.dumps(body),
+                                        stderr=f"gh: Variable ${name} of type Int! was provided "
+                                               "invalid value", check=self._check, args=args)
+            repository = "repository(owner:" in query
+            if repository and "owner" in fields and (fields["owner"], fields.get(
+                    "name", fields.get("repo"))) != (OWNER, REPO):
+                message = (f"Could not resolve to a Repository with the name "
+                           f"'{fields['owner']}/{fields.get('name', fields.get('repo'))}'.")
+                body = {"data": {"repository": None},
+                        "errors": [{"type": "NOT_FOUND", "path": ["repository"],
+                                    "message": message}]}
+                return self._result(1, stdout=json.dumps(body), stderr=f"gh: {message}",
+                                    check=self._check, args=args)
             if "lastEditedAt" in query:
                 edited = self.issues[int(fields["number"])].get("last_edited_at")
                 issue = {"lastEditedAt": edited}
@@ -549,9 +573,10 @@ class FakeGitHub:
             return self._emit(args, listing, listing=True)
         permission = re.match(rf"{API}/collaborators/([^/]+)/permission$", path)
         if permission:
-            role = self.permissions.get(permission.group(1), "write")
-            return self._emit(args, {"permission": "write" if role == "maintain" else role,
-                                     "role_name": role})
+            role = self.permissions.get(permission.group(1), "read")
+            # `permission` is the legacy four-level value; `role_name` is the role itself.
+            legacy = {"maintain": "write", "triage": "read"}.get(role, role)
+            return self._emit(args, {"permission": legacy, "role_name": role})
         comment_path = re.match(rf"{API}/issues/comments/(\d+)$", path)
         if comment_path and method in ("PATCH", "DELETE"):
             number, index = divmod(int(comment_path.group(1)), 1000)
@@ -577,7 +602,10 @@ class FakeGitHub:
         if rest == "/parent":
             if number in self.parents:
                 return self._emit(args, self.raw_issue(self.issues[self.parents[number]]))
-            return self._result(1, stderr="gh: Not Found (HTTP 404)", check=False)
+            # Like gh: the message on stderr, the error body on stdout.
+            return self._result(1, stdout=json.dumps({"message": "No parent issue found",
+                                                      "status": "404"}),
+                                stderr="gh: No parent issue found (HTTP 404)", check=False)
         if rest == "/sub_issues" and method == "POST":
             child = self.by_id(fields["sub_issue_id"])
             if child["number"] in self.parents and fields.get("replace_parent") is not True:
