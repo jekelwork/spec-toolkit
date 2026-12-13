@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -299,13 +299,13 @@ for (const [label, sample] of samples) {
   })
 }
 
-test('scans a file named check-secrets.mjs in another folder', () => {
+test('scans a file whatever its name', () => {
   const result = scan('app/check-secrets.mjs', `const t = '${githubToken}'\n`)
   assert.equal(result.status, 1)
   assert.ok(result.stderr.includes('check-secrets.mjs:1: looks like a GitHub personal token'))
 })
 
-test('scans the scanner source itself', () => {
+test('the scanner source has no credential-shaped text', () => {
   const result = spawnSync(process.execPath, [scanner, scanner], { encoding: 'utf8' })
   assert.ifError(result.error)
   assert.equal(result.status, 0)
@@ -321,6 +321,51 @@ test('scans a token directly after a NUL byte', () => {
   const result = scan('data.bin', Buffer.from(`\0${githubToken}`))
   assert.equal(result.status, 1)
   assert.ok(result.stderr.includes('data.bin:1: looks like a GitHub personal token'))
+})
+
+test('finds a token followed by a NUL byte and more word characters', () => {
+  const result = scan('data.bin', Buffer.from(`${githubToken}\0abc`))
+  assert.equal(result.status, 1)
+  assert.ok(result.stderr.includes('data.bin:1: looks like a GitHub personal token'))
+})
+
+// File modes do not restrict root or Windows.
+const modesEnforced = process.platform !== 'win32' && process.getuid?.() !== 0
+
+test('reports a file inside a folder it cannot enter', { skip: !modesEnforced }, () => {
+  const locked = join(directory, 'locked')
+  mkdirSync(locked)
+  const file = join(locked, 'secret.txt')
+  writeFileSync(file, `TOKEN=${githubToken}\n`)
+  chmodSync(locked, 0o000)
+  try {
+    const result = spawnSync(process.execPath, [scanner, file], { encoding: 'utf8' })
+    assert.ifError(result.error)
+    assert.equal(result.status, 1)
+    assert.ok(result.stderr.includes('secret.txt: cannot be read (EACCES); check it by hand'))
+    assert.ok(!result.stderr.includes('    at '))
+  } finally {
+    chmodSync(locked, 0o755)
+  }
+})
+
+test('reports an unreadable file and still scans the next one', { skip: !modesEnforced }, () => {
+  const unreadable = join(directory, 'unreadable.txt')
+  const later = join(directory, 'later.txt')
+  writeFileSync(unreadable, 'x\n')
+  writeFileSync(later, `TOKEN=${githubToken}\n`)
+  chmodSync(unreadable, 0o000)
+  try {
+    const result = spawnSync(process.execPath, [scanner, unreadable, later], { encoding: 'utf8' })
+    assert.ifError(result.error)
+    assert.equal(result.status, 1)
+    assert.ok(result.stderr.includes('unreadable.txt: could not be scanned (EACCES)'))
+    assert.ok(result.stderr.includes('check it by hand'))
+    assert.ok(result.stderr.includes('later.txt:1: looks like a GitHub personal token'))
+    assert.ok(!result.stderr.includes('    at '))
+  } finally {
+    chmodSync(unreadable, 0o644)
+  }
 })
 
 const utf16Text = `A=1\r\nB=2\nTOKEN=${githubToken}\n`
