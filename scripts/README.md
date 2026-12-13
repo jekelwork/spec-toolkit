@@ -908,10 +908,19 @@ Agent-level acceptance scenarios:
 
 ## check-secrets.mjs
 
-Scans files passed as arguments for credential-shaped values. The pre-commit hook
-passes staged files, including `.env.example` files. It reads every file it is
-given, including UTF-16 text and files with NUL bytes, and reports a file it
-cannot read or scan (the run fails and goes on to the next file). OpenAI-style detection covers
+Scans files for credential-shaped values. `node scripts/check-secrets.mjs --staged`
+(what the pre-commit hook runs) lists the staged entries with `git diff --cached`
+and scans each one's content as the Git index holds it, not the copy on disk,
+including `.env.example` files. It names each file by its staged path. A staged
+symlink is scanned as Git stores it (its link path), and a submodule is skipped.
+Any Git error, or output from Git it does not expect, fails the run.
+`node scripts/check-secrets.mjs <paths>` scans the files at those paths on disk.
+No arguments, `--staged` with other arguments, and any other argument that starts
+with `-` print a usage line and exit 2. File names and Git messages are printed
+with control and bidirectional characters as `\uXXXX` escapes. Both modes read
+every file, including UTF-16 text and files with NUL bytes, and report a file
+they cannot read or scan (the run fails and goes on to the next file).
+OpenAI-style detection covers
 legacy, project (`sk-proj-`), and service-account (`sk-svcacct-`) keys, including
 underscores and hyphens in key material. Detects GitHub tokens with the
 prefixes `ghp_`, `gho_`, `ghs_`, `ghu_`, `ghr_` and `github_pat_`. Use
@@ -1102,7 +1111,10 @@ numbered spec directory when a feature branch resembles an issue branch, and
 `validate-spec-branch` to require changed files under that directory. `check-merge-danger` fails
 when the PR body has no `Door: one-way` or `Door: two-way` line outside comments and code blocks
 (the bootstrap branch is exempt; see
-[Merge danger](../docs/review-and-approvals.md#merge-danger)). It is run by the
+[Merge danger](../docs/review-and-approvals.md#merge-danger)). A `<!--` hides the text after it,
+up to the next `-->` or the end of the body, even inside inline code or a code block; for inline
+code the error says how to write it instead.
+It is run by the
 [PR conventions workflow](../.github/workflows/pr-conventions.yml) and, through
 `check-push`, by the `branch-name` pre-push hook in
 [lefthook.yml](../lefthook.yml). `check-push` reads Git's pre-push lines from
