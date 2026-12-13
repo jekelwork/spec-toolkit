@@ -463,6 +463,15 @@ python3 -m unittest scripts.test_start_work
   other way past a blocker. Pass it only after the person agreed (the `start-work` skill); the
   command prints the exact option when it stops.
 
+After it fast-forwards `main` (so only when the current branch is `main`), it removes each linked
+worktree whose pull request merged, and its local branch: only when the branch tip is the merged
+head or an ancestor of it (no local commit is lost) and `git status --porcelain` is empty. Ignored
+files in the worktree (such as `.env` or `node_modules`) are deleted with it. The main checkout, the
+current one, and detached, locked or prunable worktrees are never touched. It prints one line per
+removal and per worktree it kept (with the reason); a failure there is a warning only. With
+`--here` it then reminds you to run `npx --no-install lefthook install`, because the Git hooks may
+point at a removed checkout.
+
 Branch names: `<issue>-phase-<N>-<slug>` for a Phase, `<issue>-<type>-<slug>` for a typed issue,
 `<issue>-spec-<ID>-<slug>` for a planning issue; the slug is the lowercase title with other
 characters turned into hyphens. The name is checked with `pr_conventions.py`.
@@ -899,10 +908,19 @@ Agent-level acceptance scenarios:
 
 ## check-secrets.mjs
 
-Scans files passed as arguments for credential-shaped values. The pre-commit hook
-passes staged files, including `.env.example` files. It reads every file it is
-given, including UTF-16 text and files with NUL bytes, and reports a file it
-cannot read or scan (the run fails and goes on to the next file). OpenAI-style detection covers
+Scans files for credential-shaped values. `node scripts/check-secrets.mjs --staged`
+(what the pre-commit hook runs) lists the staged entries with `git diff --cached`
+and scans each one's content as the Git index holds it, not the copy on disk,
+including `.env.example` files. It names each file by its staged path. A staged
+symlink is scanned as Git stores it (its link path), and a submodule is skipped.
+Any Git error, or output from Git it does not expect, fails the run.
+`node scripts/check-secrets.mjs <paths>` scans the files at those paths on disk.
+No arguments, `--staged` with other arguments, and any other argument that starts
+with `-` print a usage line and exit 2. File names and Git messages are printed
+with control and bidirectional characters as `\uXXXX` escapes. Both modes read
+every file, including UTF-16 text and files with NUL bytes, and report a file
+they cannot read or scan (the run fails and goes on to the next file).
+OpenAI-style detection covers
 legacy, project (`sk-proj-`), and service-account (`sk-svcacct-`) keys, including
 underscores and hyphens in key material. Detects GitHub tokens with the
 prefixes `ghp_`, `gho_`, `ghs_`, `ghu_`, `ghr_` and `github_pat_`. Use

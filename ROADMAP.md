@@ -247,8 +247,9 @@ progress; see [docs/roadmap-format.md](docs/roadmap-format.md) for the format.
   use (see Notes); the bot opening, approving or merging pull requests; labels, assignments and
   board changes, which stay with the person so they still trigger the workflows; Git commit
   authorship (commits keep the co-author line); writes by CI workflows; platforms other than GitHub.
-- **Depends on:** none
-- **Notes:** Rewritten after 005 was finished. The first version made agent writes appear as a
+- **Depends on:** 022
+- **Notes:** Waits for 022, so the toolkit's scripts add the mark in its command module rather
+  than in each script. Rewritten after 005 was finished. The first version made agent writes appear as a
   GitHub App bot, minted from a local private key. It was narrowed because nothing in the toolkit
   needs an agent's comment to have an author other than the person. The Factory Kit is different,
   because its state machine needs an author that is never a person. The first version also needed a
@@ -623,7 +624,7 @@ progress; see [docs/roadmap-format.md](docs/roadmap-format.md) for the format.
   (using 016's dependency annotations when they exist, the Phase order otherwise). Phase 3 worktree
   commands: `scripts/worktree.py list` (each worktree with its issue, pull request and check state)
   and `prune` (remove worktrees whose branch is merged, skip those with uncommitted changes, point
-  lefthook back at the main checkout). Across Phases: documentation in `docs/` and a pointer in the "Where to find what" table.
+  lefthook back at the main checkout; moved to `start_work.py` in #323, see Notes). Across Phases: documentation in `docs/` and a pointer in the "Where to find what" table.
 - **Scope (out):** a UI, dashboard or notifications; changing issue state, assignments or labels
   (the scripts do not change GitHub); starting work on an issue (see Notes); a lease or heartbeat system; each agent session's status on the board
   (needs hooks and the 006 bot, which is no longer planned; see 006); platforms other than GitHub.
@@ -652,6 +653,8 @@ progress; see [docs/roadmap-format.md](docs/roadmap-format.md) for the format.
   work moved to 019's `start_work.py`, which also runs the collision recheck; this entry keeps the
   attention list, the ready queue and the worktree `list` and `prune` commands, and Phase 3's
   `worktree.py start` and Phase 4 are dropped.
+  On 2026-12-13 (#323) the maintainer moved pruning to `start_work.py`, which removes the
+  worktrees of merged pull requests each time it starts work; this entry no longer needs `prune`.
 
 ### 016 — Living system spec and task dependencies [status: deferred]
 
@@ -952,3 +955,57 @@ progress; see [docs/roadmap-format.md](docs/roadmap-format.md) for the format.
   the local file's name and format; whether a session-only grant is supported, and how; whether any
   dropped control (veto window, daily limit, expiry) is needed after all; the wording of principle
   VII in the template's constitution.
+
+### 022 — One command module for gh and git [status: planned]
+
+- **Description:** Put every `gh` and `git` call that the toolkit's Python scripts make behind one
+  command module, so building the command, running it, retrying, mapping errors and parsing JSON
+  happen in one place, and give the tests one stand-in for it.
+- **Outcome:** No Python script in `scripts/` other than the module and the tests builds a `gh` or
+  `git` command line or starts `gh` or `git` itself; each calls the module. A rate-limited `gh` call
+  is retried the same way in every script, and a failed call is reported the same way everywhere.
+  The tests swap the module for `scripts/fake_github.py` instead of passing their own `run`
+  functions or patching each script's helpers, and no script swaps another module's `gh` at
+  runtime. Commands, their effects and the meaning of messages do not change; the wording of a
+  message may.
+- **Scope (in):** The module, which owns the command's arguments, working directory and
+  environment (such as the token a call uses), the retry on rate limits, the mapping of failures to
+  errors, and JSON parsing. Moving onto it the `gh` and `git` calls and command helpers of every
+  Python script other than the tests (the inventory in Notes is where to start). Moving the rate-limit retry into the
+  module. Replacing the runtime swap of `project_board.sync.gh` in `bootstrap_steps.py` by passing
+  the module in. Making `scripts/fake_github.py` the module's second implementation, extended to the
+  commands the moved scripts use, and changing the tests to use it. Adding the module to the
+  `protection-weakened` and `leak-to-template` paths in `project-context.toml`, since every
+  ruleset, board and export command will pass through it. A test that fails when a Python script
+  outside the module and the tests starts `gh` or `git` itself.
+- **Scope (out):** Parsing `ROADMAP.md`; narrowing the bootstrap `Env`, a possible later entry once
+  this one lands; shell scripts such as `scripts/specify.sh`; changing what any command does; a
+  migration path, since no project uses the template yet; platforms other than GitHub.
+- **Depends on:** none
+- **Notes:** From an architecture review on 2026-12-13. Inventory on that day: 47 `["gh", ...]`
+  argument lists in 7 scripts (`bootstrap_github.py` 17, `bootstrap_steps.py` 14,
+  `bootstrap_start.py` 9, `roadmap_gate.py` 4, and one each in `bootstrap.py`, `bootstrap_check.py`
+  and `sync-task-issues.py`), and command helpers in many scripts, for example `run`, `gh` and
+  `gh_read` in `blast_radius.py`, `gh_json` in `bootstrap_github.py`, `gh` in `sync-task-issues.py`,
+  `project_gh` in `project_board.py`, `run_command` in `bootstrap.py`, `run_timed` and
+  `run_captured` in `bootstrap_start.py`, `run_git` in `agent_setup.py`, and `git` and `git_output`
+  in `pr_ready.py` and `start_work.py`, and `git` and `git_text` in `export_toolkit.py`. Two helpers
+  are already shared: `sync-task-issues.py`'s `gh`, the only one that retries on a rate limit, which
+  the board sync scripts and `project_board.py` use, and `blast_radius.gh`, without a retry, which
+  `start_work.py`, `work_status.py`, `open_decisions.py` and `pr_blast_radius.py` use. The
+  bootstrap scripts pass their own `run`, `bootstrap_steps.py` redirects `project_board.py`'s
+  commands by replacing `project_board.sync.gh` while it runs, and the rest start `gh` or `git`
+  directly. 006 and 020 change how scripts call `gh`. 020 (board writes moved to status labels
+  with `GITHUB_TOKEN`) goes first, as the maintainer decided on 2026-12-13: its spec and plan were
+  merged, and it removes the board credential step for every new project, so 022 then moves 020's
+  new calls onto the module too. 006 (a mark on agent-written bodies) waits for 022 and lists it
+  under Depends on, because the mark is far simpler to add in one module than in each script. 005,
+  also named in the review, is already done. The move changes `bootstrap_github.py`, `project_board.py` and
+  `project_context.py` (`protection-weakened`) and `export_toolkit.py` (`leak-to-template`), so
+  those pull requests need a `critical-review` plan and review. The module decides which token each
+  call carries (the board credential is passed as `GH_TOKEN`), so run `security-auditor` on the
+  spec. Open questions for clarify: whether one of the two shared helpers grows into the module;
+  one module for both `gh` and `git` or one for each; how a caller chooses the token; whether
+  `fake_github.py` should also fake `git` or the tests keep real temporary repositories; how to
+  split the move into Phases (for example the module and its tests first, then the bootstrap
+  scripts, then the sync scripts).
