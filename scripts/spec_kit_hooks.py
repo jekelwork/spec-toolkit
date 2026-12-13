@@ -3,8 +3,9 @@
 
 It reads only the subset Spec Kit writes (hooks as `- extension:` entries under an event, plus the
 `installed:` list), so the toolkit needs no YAML library. Values stay text (`true`, `false`).
-Checks: every hook the toolkit ships as mandatory is present, enabled and `optional: false`
-(adopters may add hooks), and no skill or extension named `taskstoissues` is installed.
+Checks: every hook the toolkit ships as mandatory is present, enabled, `optional: false`
+and without a `condition` (adopters may add hooks), and no skill or extension named
+`taskstoissues` is installed.
 """
 
 from pathlib import Path
@@ -24,6 +25,8 @@ MANDATORY_HOOKS = {
     "code-review-and-quality": "after_implement",
 }
 FORBIDDEN_NAME = "taskstoissues"
+# A `condition` the speckit skills treat as none; any other value makes them skip the hook.
+EMPTY_CONDITIONS = {"", "null", "~", '""', "''"}
 
 EVENT = re.compile(r"  ((?:before|after)_\w+):")
 ENTRY = re.compile(r" {2,4}- extension: (\S+)")
@@ -110,6 +113,9 @@ def hook_problems(path):
             if hook.get("optional") != "false":
                 problems.append(f"{EXTENSIONS_FILE}: the mandatory hook {command} must be "
                                 "`optional: false`.")
+            if hook.get("condition", "").lower() not in EMPTY_CONDITIONS:
+                problems.append(f"{EXTENSIONS_FILE}: the mandatory hook {command} must have no "
+                                "`condition`: the skills skip a hook that has one.")
     return problems
 
 

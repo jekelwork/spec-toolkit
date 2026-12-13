@@ -1,6 +1,8 @@
 import importlib.util
 import io
 from pathlib import Path
+import subprocess
+import sys
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -52,6 +54,16 @@ class CheckTasksOrderTest(unittest.TestCase):
         code, _, err = self.check(tasks(test, IMPL_TASK))
 
         self.assertEqual(0, code, err)
+        self.assertNotIn("warning", err)  # the first line alone names no file
+
+    def test_a_task_naming_its_file_in_a_continuation_line_is_classified_as_implementation(self):
+        impl = "- [ ] T001 [US1] Implement the parser in\n  `scripts/parser.py`"
+        test = TEST_TASK.replace("T001", "T002")
+
+        code, _, err = self.check(tasks(impl, test))
+
+        self.assertEqual(1, code)
+        self.assertIn("implementation task T001", err)
 
     def test_untagged_tasks_in_a_phase_without_a_user_story_are_not_checked(self):
         impl = "- [ ] T002 Implement `scripts/boards.py`"
@@ -249,6 +261,32 @@ class CheckTasksOrderTest(unittest.TestCase):
         code, _, err = self.check(tasks(IMPL_TASK))
 
         self.assertEqual(0, code, err)
+
+    def test_implementation_tasks_are_found_however_the_path_is_written(self):
+        lines = (
+            "- [ ] T001 [US1] Implement it in scripts/parser.py.",
+            "- [ ] T001 [US1] Implement it in setup.py",
+            "- [ ] T001 [US1] Implement it in src/app.config.js",
+        )
+        test = TEST_TASK.replace("T001", "T002")
+        for first in lines:
+            with self.subTest(first=first):
+                code, _, err = self.check(tasks(first, test))
+
+                self.assertEqual(1, code, err)
+                self.assertIn("implementation task T001", err)
+
+    def test_the_command_line_checks_the_file_it_is_given(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "tasks.md"
+            path.write_text(tasks(IMPL_TASK.replace("T002", "T001"),
+                                  TEST_TASK.replace("T001", "T002")))
+
+            run = subprocess.run([sys.executable, str(SCRIPT_PATH), str(path)],
+                                 capture_output=True, text=True)
+
+        self.assertEqual(1, run.returncode)
+        self.assertIn("T001", run.stderr)
 
     def test_missing_file_fails(self):
         with patch("sys.stderr", io.StringIO()):
