@@ -246,7 +246,7 @@ holds; the full test suite passes; reviewers confirm one concept per module (no 
 - **Violation**: one finding of the check: its rule, file and name (or a short description of the
   raise), and the line where it was found (shown, not used for matching).
 - **Baseline**: the committed list of known violations, keyed by rule, file and name; it can only
-  shrink, and CI compares it with the base branch's copy.
+  shrink, and the check compares it with the base branch's copy.
 - **Rule**: one of the five checks (bare-role file name, duplicate body, non-literal error message,
   one-word or undocumented imported name, module size), each with its own fix hint.
 

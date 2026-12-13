@@ -144,13 +144,13 @@ the concept each holds; the tasks decide their exact names.
 3. **Names and messages (US3, P3).**
    - First, a constitution PATCH amendment in its own pull request (D12), approved by the
      maintainer.
-   - Then rename the sync scripts in their own pull request with no other edits to those files, so
-     Git reports the renames and the baseline follows them (D9), updating every reference,
-     including the `importlib` loaders (FR-011).
-   - Then rename the generic imported names, add docstrings and literal error openings.
-   - Prune the baseline, which follows the renames.
-   - The pull request touches `project_board.py` (`protection-weakened`), so it gets a critical
-     review and a filled `Door:` line.
+   - Then rename the sync scripts in their own pull request, editing those files only where they
+     name the renamed scripts, so Git reports the renames and the baseline follows them (D9). It
+     updates every reference, including the `importlib` loaders (FR-011), and prunes the baseline.
+     It touches `project_board.py` (`protection-weakened`), so it gets a critical review and a
+     filled `Door:` line.
+   - Then rename the generic imported names, add docstrings and literal error openings, and prune
+     the baseline.
 4. **Split the large modules (US4, P4).** Split the three modules by concept until every resulting
    module is 800 lines or shorter, prune their size entries, and check that the export still
    passes.

@@ -141,8 +141,8 @@ Decisions for the plan. Each names what was chosen, why, and what else was consi
     file`. A test pins that a new entry for a renamed file fails. When the base has no baseline yet
     (the pull request that adds the check), the comparison is skipped.
   - Rename detection uses Git's similarity rule, so Phase 3 renames the sync scripts in their own
-    pull request with no other edits to those files; otherwise Git may report a delete and an add,
-    and the size entries could not follow.
+    pull request, editing those files only where they name the renamed scripts; otherwise Git may
+    report a delete and an add, and the size entries could not follow.
 - **Rationale:** text diffs show each fixed entry on its own line. The base comparison turns "the
   baseline only shrinks" (SC-003) into a check, catching hand edits and a delete-and-reinit, and
   still lets renames through. An entry re-keyed by a rename of its function or message counts as
