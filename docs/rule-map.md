@@ -104,7 +104,7 @@ Rules that no longer have a bullet in `AGENTS.md`, and where each went.
   (lefthook `pre-commit/agent-setup` and the "Repository tools" job), the approval count (the ruleset
   rule `pull_request`), the Phase issue board status (`scripts/sync-project-status.py`), running the
   formatter (lefthook `pre-commit/prettier` and "YAML and JSON format"), and secrets in commits
-  (lefthook `pre-commit/secrets`).
+  (lefthook `pre-commit/secrets` and the "Secret scan" job).
 - **Already in the docs or skills, text removed:** the main session owns the three roadmap hooks, runs
   them once per feature or phase and hands `tdd-implementer` the guard result
   (`docs/roadmap-format.md`, `agent-definitions/tdd-implementer.md`); `roadmap-write` is the only

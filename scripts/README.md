@@ -179,7 +179,8 @@ use a fake and never reach GitHub. What it manages:
   `required_approvals` approvals (approval of the last push when that is 1 or more, and dismissal of
   stale approvals on push when it is 2 or more), and the
   required checks `Spec and plan merge before tasks`, `Validate branch and link issue`,
-  `Repository tools` and `Roadmap prerequisites` from GitHub Actions. When it exists, only these
+  `Repository tools`, `Roadmap prerequisites`, `YAML and JSON format` and `Secret scan` from
+  GitHub Actions. When it exists, only these
   values change; every other rule and setting (Copilot code review, bypass actors) is kept. With
   `required_approvals = 0` the pull request rule stays, so a solo project still uses pull requests
   but needs no approval; GitHub's "Require an additional approval for unattributed Copilot pull
