@@ -133,8 +133,8 @@ settle — flag them for the caller.
 
 ## Hard rules
 
-- Make your own file changes only with the Edit and Write tools (project tools such as the formatter may
-  still change files). Never rewrite a file with a Python, `sed -i` or heredoc script; a bad string slice
+- Make your own file changes only with your agent's file-editing tool (Edit and Write in Claude Code and
+  Copilot, `apply_patch` in Codex); project tools such as the formatter may still change files. Never rewrite a file with a Python, `sed -i` or heredoc script; a bad string slice
   silently corrupts uncommitted work.
 - Never edit, skip (`it.skip`, `test.skip`, `it.todo`) or delete an existing test to make new code pass. If a
   test looks genuinely wrong, leave it, and report it as a separate finding.

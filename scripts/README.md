@@ -637,6 +637,27 @@ Exit `1` prints both task IDs when a Phase's first certain implementation task c
 first certain test task; it also fails on a line that starts like a task but is not read as one
 (see [task_line.py](#task_linepy)), and when a file cannot be read.
 
+## check_tool_neutral_text.py
+
+Checks that the exported prose works the same in GitHub Copilot, Codex and Claude Code. It reads
+`AGENTS.md`, `README.md`, `agent-definitions/*.md`, `.agents/skills/**/*.md` and the `docs/*.md`
+files that `scripts/toolkit-export.toml` includes (all `docs/*.md` without that manifest). A line is
+a finding when it names a Claude Code tool as a tool (`Edit`, `Write`, `Read`, `Grep`, `Glob`,
+`Bash`, `MultiEdit`, `NotebookEdit`, `WebFetch`, `WebSearch`, `TodoWrite`, `AskUserQuestion` or
+`ExitPlanMode` followed by "tool" or "tools", also "Edit and Write tools"), or names `TodoWrite`,
+`AskUserQuestion`, `ExitPlanMode`, `MultiEdit` or `NotebookEdit` at all, and does not also name
+Codex or `apply_patch`. YAML frontmatter is skipped, because the sub-agent `tools:` lists use Claude
+Code names on purpose. The "Repository tools" job runs it through `repository_checks.py`.
+
+```bash
+python3 scripts/check_tool_neutral_text.py [ROOT]
+python3 -m unittest scripts.test_check_tool_neutral_text
+```
+
+Exit `1` prints one `path:line: Claude Code tool name without a Codex alternative: ...` per
+finding, with the fix: name each tool's own tool on the same line, for example "Edit and Write in
+Claude Code and Copilot, `apply_patch` in Codex".
+
 ## task_line.py
 
 The one definition of a task line in `tasks.md` (standard library only): a `-` or `*` bullet at
@@ -676,7 +697,8 @@ python3 -m unittest scripts.test_repository_checks
 The checks: the secret-scanner tests (`node --test`; reported as skipped when Node is not
 installed outside CI; with `GITHUB_ACTIONS` set a missing Node fails), the unit tests in
 `scripts/`, with `--template` the check that the template repository stays uninitialized, `check_roadmap.py` and `project_context.py` (both skipped with a notice while
-the repository is not initialized), and `agent_setup.py check`. The job passes `--template` when
+the repository is not initialized), `agent_setup.py check` and
+[`check_tool_neutral_text.py`](#check_tool_neutral_textpy). The job passes `--template` when
 the repository is a GitHub template; elsewhere leave it out. With `GITHUB_ACTIONS` set, messages
 use `::error::` and `::notice::` annotations. The last line of a failure is always `FAIL: <check>`.
 
