@@ -21,7 +21,7 @@ changes a rule fills the `Rule change` line of its template (see
 | Suggest a roadmap entry for cross-cutting work. | AGENTS.md | judgment |  | Only a person or agent can see that work spans several Phases |
 | Never go beyond the requested task or phase. | AGENTS.md | judgment |  | Scope is what the person asked for |
 | Delegate by trigger, one writer per file. | AGENTS.md | judgment |  | Which agent takes a task is a call, and two writers cannot be seen by a check |
-| Never edit generated files by hand. | AGENTS.md | partly | scripts/agent_setup.py check; CI: Repository tools | The check finds generated agent files that differ from their source; hand edits to Spec Kit files are judgment |
+| Never edit generated files by hand. | AGENTS.md | partly | scripts/agent_setup.py check; CI: Repository tools | The check fails when a generated Spec Kit file listed in `.specify/integrations/*.manifest.json` is missing or differs from its recorded hash; hand edits to the generated sub-agent files are judgment, because they are git-ignored and `sync` rewrites them |
 | Relay every review finding to the user. | AGENTS.md | judgment |  | What an agent tells the user cannot be checked |
 | Keep findings that bear on security out of issues and pull requests. | AGENTS.md | judgment |  | Whether a finding bears on security is a call; tests pin the wording in `test_blast_radius_rules.py` |
 | GitHub is the worklog. | AGENTS.md | partly | scripts/open_decisions.py | The command keeps exactly one marked "Open decisions" comment per issue and edits it in place; what the items say, and where else an agent keeps notes, are judgment |
