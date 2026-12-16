@@ -86,7 +86,12 @@ stdout = '''[
   {"name":"needs-info","color":"FBCA04","description":"Roadmap entry needs additional information"},
   {"name":"abandoned","color":"CFD3D7","description":"Roadmap entry was abandoned or removed"},
   {"name":"combined-spec-pr-approved","color":"0E8A16","description":"Human-only: a person approved the combined spec-and-plan PR"},
-  {"name":"prerequisites-acknowledged","color":"B60205","description":"Human-only: a person acknowledged the known roadmap prerequisite blockers"}
+  {"name":"prerequisites-acknowledged","color":"B60205","description":"Human-only: a person acknowledged the known roadmap prerequisite blockers"},
+  {"name":"status: backlog","color":"EDEDED","description":"Status of an Epic or Phase, set by the sync"},
+  {"name":"status: planned","color":"1D76DB","description":"Status of an Epic or Phase, set by the sync"},
+  {"name":"status: in progress","color":"FEF2C0","description":"Status of an Epic or Phase, set by the sync"},
+  {"name":"status: in review","color":"C5DEF5","description":"Status of an Epic or Phase, set by the sync"},
+  {"name":"status: done","color":"2DA44E","description":"Status of an Epic or Phase, set by the sync"}
 ]'''
 
 [[call]]
@@ -153,7 +158,8 @@ stdout = '''{
         {"context": "Validate branch and link issue", "integration_id": 15368},
         {"context": "Repository tools", "integration_id": 15368},
         {"context": "Roadmap prerequisites", "integration_id": 15368},
-        {"context": "YAML and JSON format", "integration_id": 15368}
+        {"context": "YAML and JSON format", "integration_id": 15368},
+        {"context": "Secret scan", "integration_id": 15368}
       ]
     }}
   ],

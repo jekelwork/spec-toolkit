@@ -96,6 +96,7 @@ STEPS = (
     ("project context",
      when_initialized([PYTHON, "scripts/project_context.py"], quiet=True), False),
     ("agent setup", command_step([PYTHON, "scripts/agent_setup.py", "check"]), False),
+    ("tool-neutral text", command_step([PYTHON, "scripts/check_tool_neutral_text.py"]), False),
 )
 
 

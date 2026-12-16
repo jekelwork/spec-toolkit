@@ -1470,6 +1470,43 @@ class MidRunAgentConfigTest(RepoTestCase):
         self.assertTrue(harness.check_integrity(run))
 
 
+class FixtureLabelListTest(unittest.TestCase):
+    """A fixture whose repository has every label set up lists exactly the labels bootstrap creates.
+
+    Without this, adding a label to `bootstrap_github.LABELS` leaves such a fixture at the GitHub
+    settings step, and its scenario tests a different step than it was written for.
+    """
+
+    FIXTURES = Path(__file__).resolve().parent / "fixtures"
+
+    def bootstrap_labels(self):
+        scripts = str(Path(__file__).resolve().parents[2] / "scripts")
+        if scripts not in sys.path:
+            sys.path.append(scripts)
+        import bootstrap_github
+
+        return {name: (color, description) for name, color, description in bootstrap_github.LABELS}
+
+    def test_a_fixture_with_every_label_set_up_lists_each_bootstrap_label(self):
+        expected = self.bootstrap_labels()
+        checked = 0
+        for gh_toml in sorted(self.FIXTURES.glob("*/gh.toml")):
+            calls = harness.tomllib.loads(gh_toml.read_text(encoding="utf-8")).get("call", [])
+            for call in calls:
+                if call.get("argv", [])[:2] != ["label", "list"]:
+                    continue
+                listed = {
+                    label["name"]: (label["color"], label["description"])
+                    for label in json.loads(call["stdout"])
+                }
+                if "prerequisites-acknowledged" not in listed:
+                    continue  # this fixture's repository has the labels deliberately not set up
+                checked += 1
+                with self.subTest(fixture=gh_toml.parent.name):
+                    self.assertEqual(listed, expected)
+        self.assertGreater(checked, 0)
+
+
 class MergeStepFixtureTest(unittest.TestCase):
     """The `open-bootstrap-pr-on-issue-branch` fixture makes the real engine report `merge`."""
 

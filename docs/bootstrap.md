@@ -308,6 +308,14 @@ file, except those in `.prettierignore` (the JSON that Spec Kit writes). Add you
 Once the job is on `main`, an admin runs `python3 scripts/bootstrap.py github --apply`; until then
 the "Default branch ruleset" check reports drift.
 
+**Secret scan** (a job in the Toolkit workflow) runs `scripts/check-secrets.mjs`, the scanner of the
+pre-commit hook, in CI on every file a pull request adds or changes: first the net change, then each
+non-merge commit, so a token added in one commit and removed in a later one still fails. It uses the
+scanner from the base branch. The check is in the ruleset's required checks: once the job is on
+`main`, an admin runs `python3 scripts/bootstrap.py github --apply`; until then the "Default branch
+ruleset" check reports drift. To undo it, an admin removes the check in Settings → Rules first, then
+the revert or fix merges, then `--apply` adds it back; `--apply` never removes a check.
+
 Details are in [scripts/README.md](../scripts/README.md#bootstrappy). It only reports secrets and
 variables (a missing board credential is a warning, not drift). Run `github --apply` **before**
 opening the bootstrap pull request: the ruleset then applies to that pull request, so with 1 or more
@@ -371,12 +379,13 @@ added all at once: each is added only when it is next updated.
 
 No token is required. The workflows that update the GitHub Project board (`sync-roadmap-issues`,
 `sync-phase-issues`, `sync-project-status`) work without a board credential: board sync is skipped with
-a notice and issues are still synced. To enable board sync, configure one of the two credentials
-below: a GitHub App is preferred when an organization owns the repository, and a classic token is
+a notice and issues are still synced. The status labels need no credential: the `labels` job of
+`sync-project-status` writes them with `GITHUB_TOKEN`. To enable board sync, configure one of the
+two credentials below: a GitHub App is preferred when an organization owns the repository, and a classic token is
 the fallback and the only option for a personal account (see [Choose the owner](#choose-the-owner)).
-Issue writes always use the workflow's own `GITHUB_TOKEN`; the board credential is used only
-for the board. The board owner (`github_project.owner`) must match the repository owner for both
-credentials (case-insensitive). On GitHub Free, organization secrets may not be available to
+Issue writes, including the status labels, always use the workflow's own `GITHUB_TOKEN`; the board
+credential is used only for the board, and only the `board` job of `sync-project-status` holds it.
+The board owner (`github_project.owner`) must match the repository owner for both credentials (case-insensitive). On GitHub Free, organization secrets may not be available to
 private repositories; repository secrets always work.
 
 The `*_APP_ID` secrets may hold the App's Client ID or its numeric App ID; the workflows pass the
@@ -635,7 +644,7 @@ value was pasted into a chat, delete that message from the chat history if your 
 Anyone with write access can read repository secrets from a workflow they push. To narrow this, store
 the credentials as secrets of a GitHub Environment that is restricted to the default branch, and name
 that environment in the jobs that use them. Note that `sync-project-status` also has a trigger for
-pushes to Phase and spec-plan branches, so its job would need to run from the default branch only
+pushes to Phase and spec-plan branches, so its `board` job would need to run from the default branch only
 (or skip board updates on those branches) before it can use such an environment.
 
 ### Local fallback
@@ -659,8 +668,8 @@ credential is configured.
   `<issue>-chore-bootstrap` (`gh issue develop <issue> --base main --name <issue>-chore-bootstrap --checkout`);
   the **Validate branch and link issue** check rejects other names.
 - **Required checks** (from the ruleset): `Validate branch and link issue`,
-  `Spec and plan merge before tasks`, `Repository tools`, `Roadmap prerequisites` and
-  `YAML and JSON format`.
+  `Spec and plan merge before tasks`, `Repository tools`, `Roadmap prerequisites`,
+  `YAML and JSON format` and `Secret scan`.
 - **Approvals:** the number in `[review] required_approvals`; with 0 you merge it yourself.
 - **Review before it opens:** like every pull request, the bootstrap pull request gets the
   `code-review-and-quality` review on its exact final diff before it is opened (see the `open-pull-request` skill),
@@ -691,13 +700,14 @@ credential is configured.
 ## How the syncs behave
 
 Three workflows keep GitHub in step with `ROADMAP.md` and `tasks.md`, and a fourth, `sync-roadmap-preview`, previews the roadmap sync on pull requests. Without a board credential they
-skip board updates and still sync issues (`sync-project-status` skips entirely).
+skip board updates and still sync issues. `sync-project-status` still writes the status labels and
+skips only its board job.
 
 | Workflow                                             | Runs on                                                                 | Preview or apply                                                                                                                      |
 | ---------------------------------------------------- | ----------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
 | `sync-roadmap-issues` (Epics, Planning, Phase 1)     | Push to `main` changing the roadmap or specs; daily; manual             | A push applies once the first sync has run; before that, and on daily runs, it only previews. Manual runs preview unless **Apply changes** is checked. |
 | `sync-phase-issues` (Phase issues from `tasks.md`)     | A merged PR to `main`; daily; manual (optional `feature` input)         | A merged PR that changes `tasks.md` applies. Daily runs preview unless `PHASE_SYNC_AUTO_APPLY` is `true`. Manual runs need **Apply**. |
-| `sync-project-status` (board Status of Phases and Epics) | Phase or spec-plan branch and PR events; issue close, reopen or label; daily; manual | Always applies; changes the Status of existing Phase issues and Epics and takes retired Phases off the board; it creates and closes no issues. |
+| `sync-project-status` (status labels, and board Status, of Phases and Epics) | Phase or spec-plan branch and PR events (pull requests into the default branch only); issue close, reopen or label change; daily; manual | Always applies; sets the status label of existing Phase issues and Epics, and with a board credential their board Status, and takes retired Phases off the board; it creates and closes no issues. |
 
 - **Retired Phases leave the board.** A Phase removed from `tasks.md` is closed as not planned and
   its card is taken off the Project (removed again by any later run if it is still there); the
@@ -734,11 +744,13 @@ skip board updates and still sync issues (`sync-project-status` skips entirely).
   while changes are pending.
 - **No issue templates that apply labels.** Do not add issue templates that apply the `Epic`, `Story`
   or `Planning` label automatically: the roadmap and Phase sync trust an issue that carries one of
-  those labels, so such a template would let outsiders create trusted marker issues.
+  those labels, so such a template would let outsiders create trusted marker issues. An issue
+  template must also never apply them because those role labels decide which issues the status
+  sync writes status labels on.
 - **Never point an unreviewed apply at a board that matters.** Review a preview first, and test a
   new setup against a scratch repository and board.
-- Issue changes made with `GITHUB_TOKEN` do not trigger `sync-project-status`; a board Status can be
-  stale until its daily run (05:17 UTC).
+- Issue changes made with `GITHUB_TOKEN` do not trigger `sync-project-status`; a status label or
+  board Status can be stale until its daily run (05:17 UTC).
 
 ## Your first feature
 
@@ -758,7 +770,7 @@ own pull request; `tasks.md` is generated afterwards on the Phase 1 implementati
 No application pipeline ships with the template. Add your own workflow file under
 `.github/workflows/` (separate from `toolkit.yml`) with its own job names. To make a job block
 merging, add its name to the ruleset's required checks (Settings → Rules → Rulesets; a check is
-searchable there after it has run once on a pull request). `bootstrap.py github` adds its four
+searchable there after it has run once on a pull request). `bootstrap.py github` adds its six
 required checks and keeps any others you add.
 
 ## The Node version
@@ -1498,6 +1510,7 @@ the reason in `title` and the fix in `action`, and `result` is `incomplete`.
 | `Missing project context` in a workflow                      | Commit `project-context.toml` (`python3 scripts/bootstrap.py init`).                               |
 | **Repository tools** fails at setup-node                     | `.nvmrc` is missing.                                                                               |
 | A pull request waits for a required check that never runs    | The job name or workflow changed; update the ruleset's required checks.                            |
+| **Secret scan** fails on a commit that is no longer in the diff | An earlier commit of the branch holds the value. Remove it from the branch history (rewrite the branch and force-push), then rotate the credential. |
 | Branch name rejected                                         | Use `<issue>-chore-<title>` (or `<issue>-phase-<n>-<title>`) from `gh issue develop`.              |
 | "Board sync skipped" notice                                  | No board credential or no `project-context.toml` yet; see [Board credentials](#board-credentials). |
 | Sub-agents not found or out of date                          | `python3 scripts/agent_setup.py sync`, then restart the agent session. |

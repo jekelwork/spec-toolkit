@@ -45,7 +45,15 @@ LABELS = (
      "Human-only: a person approved the combined spec-and-plan PR"),
     ("prerequisites-acknowledged", "B60205",
      "Human-only: a person acknowledged the known roadmap prerequisite blockers"),
+    ("status: backlog", "EDEDED", "Status of an Epic or Phase, set by the sync"),
+    ("status: planned", "1D76DB", "Status of an Epic or Phase, set by the sync"),
+    ("status: in progress", "FEF2C0", "Status of an Epic or Phase, set by the sync"),
+    ("status: in review", "C5DEF5", "Status of an Epic or Phase, set by the sync"),
+    ("status: done", "2DA44E", "Status of an Epic or Phase, set by the sync"),
 )
+# The status label names in `LABELS`, the one place the syncs and roadmap_status.py take them from.
+STATUS_LABELS = tuple(name for name, _, _ in LABELS if name.startswith("status: "))
+
 STATUS_OPTIONS = (
     ("Backlog", "GRAY"), ("Planned", "BLUE"), ("In progress", "YELLOW"),
     ("In review", "PURPLE"), ("Done", "GREEN"),
@@ -56,12 +64,14 @@ AREAS = ("Labels", "Board", "Ruleset", "Actions", "Views")
 ORDER_FIELD = "Roadmap order"
 RULESET_NAME = "Default branch protection"
 GITHUB_ACTIONS_APP_ID = 15368
+
 REQUIRED_CHECKS = (
     "Spec and plan merge before tasks",
     "Validate branch and link issue",
     "Repository tools",
     "Roadmap prerequisites",
     "YAML and JSON format",
+    "Secret scan",
 )
 APP_SECRETS = ("PROJECT_STATUS_APP_ID", "PROJECT_BOARD_APP_PRIVATE_KEY")
 TOKEN_SECRET = "PROJECT_BOARD_TOKEN"
@@ -204,6 +214,12 @@ class Plan:
         self.warnings += other.warnings
         self.owner_type = self.owner_type or other.owner_type
         self.after_notes += other.after_notes
+
+
+def ascii_lowercase(name):
+    """Lowercase the ASCII letters only, so a non-ASCII look-alike never matches a status label."""
+    return "".join(character.lower() if character.isascii() else character for character in name)
+
 
 
 def gh_json(run, argv, body=None, cwd=None):

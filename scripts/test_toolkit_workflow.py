@@ -157,6 +157,204 @@ class RepositoryToolsJobTest(unittest.TestCase):
             self.assertNotIn(command, text.replace("scripts/repository_checks.py", ""))
 
 
+SECRET_SCAN_STEP = "Scan what the pull request adds or changes"
+SCANNER_PATH = "scripts/check-secrets.mjs"
+# Built from parts so this file holds no token-shaped text itself.
+SAMPLE_GITHUB_TOKEN = "ghp_" + "a" * 36
+ALWAYS_PASSING_SCANNER = "process.exit(0)\n"
+
+
+def secret_scan_job_block():
+    return job_block(WORKFLOW, "secret-scan")
+
+
+def hermetic_git_env(extra):
+    env = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
+    env.update(GIT_CONFIG_GLOBAL="/dev/null", GIT_CONFIG_NOSYSTEM="1",
+               GIT_AUTHOR_NAME="Test", GIT_AUTHOR_EMAIL="test@example.invalid",
+               GIT_COMMITTER_NAME="Test", GIT_COMMITTER_EMAIL="test@example.invalid")
+    env.update(extra)
+    return env
+
+
+class SecretScanJobDefinitionTest(unittest.TestCase):
+    """The `Secret scan` job scans what a pull request adds or changes, with the base branch's scanner."""
+
+    def test_the_job_name_stays_stable_for_the_required_check(self):
+        self.assertIn("    name: Secret scan\n", secret_scan_job_block())
+
+    def test_the_job_has_read_only_permissions_and_a_full_history_checkout(self):
+        block = secret_scan_job_block()
+        self.assertIn("    permissions:\n      contents: read\n", block)
+        self.assertIn("          persist-credentials: false\n", block)
+        self.assertIn("          fetch-depth: 0\n", block)
+        self.assertRegex(block, r"actions/checkout@[0-9a-f]{40} ")
+        self.assertRegex(block, r"actions/setup-node@[0-9a-f]{40} ")
+
+    def test_the_base_branch_is_passed_through_env_not_interpolated(self):
+        block = secret_scan_job_block()
+        self.assertIn("BASE_REF: ${{ github.base_ref }}", block)
+        self.assertNotIn("${{", step_script(SECRET_SCAN_STEP))
+
+    def test_the_scanner_comes_from_the_base_branch(self):
+        script = step_script(SECRET_SCAN_STEP)
+        self.assertIn(f'git show "origin/$BASE_REF:{SCANNER_PATH}"', script)
+        self.assertIn('scanner="$RUNNER_TEMP/check-secrets.mjs"', script)
+        self.assertIn('node "$scanner" --staged', script)
+        self.assertNotIn(f"node {SCANNER_PATH}", script)
+
+
+@unittest.skipUnless(shutil.which("git") and shutil.which("node"),
+                     "git and node are needed to run the Secret scan script")
+class SecretScanScriptTest(unittest.TestCase):
+    """Runs the job's own `run` script in a temporary repository with an `origin/main` base."""
+
+    def setUp(self):
+        self.root = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.root, ignore_errors=True)
+        self.repo = self.root / "repo"
+        self.runner_temp = self.root / "runner-temp"
+        self.runner_temp.mkdir()
+        (self.repo / "scripts").mkdir(parents=True)
+        scanner = Path(__file__).resolve().parent / "check-secrets.mjs"
+        shutil.copy(scanner, self.repo / SCANNER_PATH)
+        self.git("init", "-q", "-b", "main")
+
+    def git(self, *args):
+        result = subprocess.run(["git", *args], cwd=self.repo, check=True, capture_output=True,
+                                text=True, env=hermetic_git_env({}))
+        return result.stdout.strip()
+
+    def commit(self, files, message="change"):
+        for name, content in files.items():
+            path = self.repo / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(content, encoding="utf-8")
+        self.git("add", "-A")
+        self.git("commit", "-q", "-m", message)
+
+    def remove_and_commit(self, name):
+        self.git("rm", "-q", name)
+        self.git("commit", "-q", "-m", "remove")
+
+    def start_pull_request(self):
+        """Marks the current commit as `origin/main` and moves to a PR branch."""
+        self.git("update-ref", "refs/remotes/origin/main", "HEAD")
+        self.git("checkout", "-q", "-b", "pull-request")
+
+    def run_scan(self, base_ref="main"):
+        env = hermetic_git_env({"RUNNER_TEMP": str(self.runner_temp), "BASE_REF": base_ref})
+        return subprocess.run(["bash", "-c", step_script(SECRET_SCAN_STEP)], cwd=self.repo,
+                              capture_output=True, text=True, env=env)
+
+    def test_a_pull_request_commit_adding_a_token_fails(self):
+        self.commit({"README.md": "base\n"})
+        self.start_pull_request()
+        self.commit({"config.txt": f"TOKEN={SAMPLE_GITHUB_TOKEN}\n"})
+        result = self.run_scan()
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("config.txt:1", result.stderr)
+
+    def test_a_clean_pull_request_passes(self):
+        self.commit({"README.md": "base\n"})
+        self.start_pull_request()
+        self.commit({"notes.txt": "nothing secret\n"})
+        result = self.run_scan()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_a_token_only_on_the_base_and_unchanged_is_not_reported(self):
+        self.commit({"old.txt": f"TOKEN={SAMPLE_GITHUB_TOKEN}\n"})
+        self.start_pull_request()
+        self.commit({"notes.txt": "nothing secret\n"})
+        result = self.run_scan()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_a_token_added_and_removed_within_the_pull_request_fails_naming_the_commit(self):
+        self.commit({"README.md": "base\n"})
+        self.start_pull_request()
+        self.commit({"temp.txt": f"TOKEN={SAMPLE_GITHUB_TOKEN}\n"}, "add token")
+        token_commit = self.git("rev-parse", "HEAD")
+        self.remove_and_commit("temp.txt")
+        result = self.run_scan()
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn(token_commit, result.stderr)
+
+    def test_the_actions_merge_commit_with_a_base_that_moved_on_passes(self):
+        """Actions checks out a --no-ff merge of the pull request into the current base."""
+        self.commit({"README.md": "base\n"})
+        self.start_pull_request()
+        self.commit({"notes.txt": "nothing secret\n"})
+        self.git("checkout", "-q", "main")
+        self.commit({"base-only.txt": f"TOKEN={SAMPLE_GITHUB_TOKEN}\n"}, "base moves on")
+        self.git("update-ref", "refs/remotes/origin/main", "HEAD")
+        self.git("checkout", "-q", "-b", "actions-merge")
+        self.git("merge", "-q", "--no-ff", "-m", "merge pull request", "pull-request")
+        result = self.run_scan()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_a_base_branch_merged_into_the_pull_request_is_not_reported(self):
+        self.commit({"README.md": "base\n"})
+        self.start_pull_request()
+        self.commit({"notes.txt": "nothing secret\n"})
+        self.git("checkout", "-q", "main")
+        self.commit({"base-only.txt": f"TOKEN={SAMPLE_GITHUB_TOKEN}\n"}, "base moves on")
+        self.git("update-ref", "refs/remotes/origin/main", "HEAD")
+        self.git("checkout", "-q", "pull-request")
+        self.git("merge", "-q", "--no-ff", "-m", "update from main", "main")
+        result = self.run_scan()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_a_token_that_only_a_merge_commit_adds_fails(self):
+        """Merge commits are skipped per commit, so the net-change scan must catch this."""
+        self.commit({"README.md": "base\n"})
+        self.start_pull_request()
+        self.git("checkout", "-q", "-b", "side")
+        self.commit({"side.txt": "nothing secret\n"})
+        self.git("checkout", "-q", "pull-request")
+        self.commit({"notes.txt": "nothing secret\n"})
+        self.git("merge", "-q", "--no-ff", "--no-commit", "side")
+        self.commit({"config.txt": f"TOKEN={SAMPLE_GITHUB_TOKEN}\n"}, "merge side")
+        result = self.run_scan()
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("config.txt:1", result.stderr)
+        self.assertIn("rotate the credential", result.stderr)
+
+    def test_deleting_a_base_file_that_contains_a_token_passes(self):
+        self.commit({"old.txt": f"TOKEN={SAMPLE_GITHUB_TOKEN}\n"})
+        self.start_pull_request()
+        self.remove_and_commit("old.txt")
+        result = self.run_scan()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_a_parentless_commit_merged_into_the_pull_request_fails(self):
+        self.commit({"README.md": "base\n"})
+        self.start_pull_request()
+        self.git("checkout", "-q", "--orphan", "unrelated")
+        self.commit({"other.txt": "nothing secret\n"}, "parentless")
+        parentless_commit = self.git("rev-parse", "HEAD")
+        self.git("checkout", "-q", "pull-request")
+        self.git("merge", "-q", "--allow-unrelated-histories", "-m", "merge unrelated", "unrelated")
+        result = self.run_scan()
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn(parentless_commit, result.stderr)
+
+    def test_a_missing_base_branch_fails_instead_of_scanning_nothing(self):
+        self.commit({"README.md": "base\n"})
+        self.start_pull_request()
+        self.commit({"config.txt": f"TOKEN={SAMPLE_GITHUB_TOKEN}\n"})
+        result = self.run_scan(base_ref="missing")
+        self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_a_scanner_change_in_the_pull_request_is_not_used(self):
+        self.commit({"README.md": "base\n"})
+        self.start_pull_request()
+        self.commit({SCANNER_PATH: ALWAYS_PASSING_SCANNER,
+                     "config.txt": f"TOKEN={SAMPLE_GITHUB_TOKEN}\n"})
+        result = self.run_scan()
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("config.txt:1", result.stderr)
+
+
 WORKFLOWS = WORKFLOW.parent
 OWNER_STEP = "Read configured Project owner"
 BOARD_STEP = "Set up the board credential"
@@ -251,20 +449,70 @@ class SyncWorkflowHardeningTest(unittest.TestCase):
 class ProjectStatusTriggerTest(unittest.TestCase):
     """Trigger and job condition of sync-project-status.yml (see the comment at the top of the workflow)."""
 
-    def condition(self):
-        text = workflow_text("sync-project-status.yml").split("jobs:\n")[1]
+    ROLE_CONDITIONS = {
+        "contains(github.event.issue.labels.*.name, 'Epic')": "role.epic",
+        "contains(github.event.issue.labels.*.name, 'Story')": "role.story",
+        "contains(github.event.issue.labels.*.name, 'Planning')": "role.planning",
+        """contains(fromJSON('["OWNER", "MEMBER", "COLLABORATOR"]'), github.event.pull_request.author_association)""":
+            "pull_request.trusted_association",
+    }
+
+    def condition(self, job="labels"):
+        """The job's `if:` with the `contains(...)` calls the small evaluator lacks as names."""
+        text = job_block("sync-project-status.yml", job)
         match = re.search(r"^    if: >-\n((?:      .*\n)+)", text, re.MULTILINE)
         self.assertIsNotNone(match)
-        return " ".join(match.group(1).split())
+        condition = " ".join(match.group(1).split())
+        for call, name in self.ROLE_CONDITIONS.items():
+            self.assertIn(call, condition)
+            condition = condition.replace(call, name)
+        return condition
 
-    def runs(self, **overrides):
+    def runs(self, job="labels", **overrides):
         context = {
             "github.event_name": "push",
             "github.ref": "refs/heads/1-phase-1-x",
             "github.event.repository.default_branch": "main",
+            "github.repository": "example-org/example",
+            "github.event.pull_request.head.repo.full_name": "example-org/example",
+            "github.event.pull_request.base.ref": "main",
+            "pull_request.trusted_association": False,
+            "role.epic": False,
+            "role.story": False,
+            "role.planning": False,
         }
         context.update(overrides)
-        return bool(evaluate(self.condition(), context))
+        return bool(evaluate(self.condition(job), context))
+
+    def test_both_jobs_run_under_the_same_condition(self):
+        self.assertEqual(self.condition("labels"), self.condition("board"))
+
+    def test_a_pull_request_runs_only_for_the_default_branch_and_a_trusted_author(self):
+        pull_request = {"github.event_name": "pull_request_target"}
+        cases = (
+            # (base ref, head repository, trusted association) -> runs
+            ("main", "example-org/example", False, True),
+            ("main", "fork-owner/example", False, False),
+            ("main", "fork-owner/example", True, True),
+            ("feature", "example-org/example", False, False),
+            ("feature", "fork-owner/example", True, False),
+        )
+        for base, head, trusted, expected in cases:
+            with self.subTest(base=base, head=head, trusted=trusted):
+                context = {
+                    **pull_request,
+                    "github.event.pull_request.base.ref": base,
+                    "github.event.pull_request.head.repo.full_name": head,
+                    "pull_request.trusted_association": trusted,
+                }
+                for job in ("labels", "board"):
+                    self.assertEqual(expected, self.runs(job, **context))
+
+    def test_an_issue_event_runs_only_for_an_epic_story_or_planning_issue(self):
+        self.assertFalse(self.runs(**{"github.event_name": "issues"}))
+        for role in ("role.epic", "role.story", "role.planning"):
+            with self.subTest(role=role):
+                self.assertTrue(self.runs(**{"github.event_name": "issues", role: True}))
 
     def test_create_trigger_is_absent(self):
         head = workflow_text("sync-project-status.yml").split("jobs:\n")[0]
@@ -288,8 +536,8 @@ class ProjectStatusTriggerTest(unittest.TestCase):
         head = workflow_text("sync-project-status.yml").split("jobs:\n")[0]
         self.assertIn("branches: ['**-phase-**', '**-spec-**']", head)
 
-    def reconcile_step(self, branch):
-        """Run the Reconcile statuses step for a push; the status script is a stub."""
+    def reconcile_step(self, branch, step="Reconcile status labels"):
+        """Run a reconcile step for a push; the status script is a stub."""
         with tempfile.TemporaryDirectory() as directory:
             scripts = Path(directory) / "scripts"
             scripts.mkdir()
@@ -298,7 +546,7 @@ class ProjectStatusTriggerTest(unittest.TestCase):
                 "import sys\nprint('status', *sys.argv[1:])\n", encoding="utf-8"
             )
             return subprocess.run(
-                ["bash", "-e", "-c", step_script("Reconcile statuses", WORKFLOWS / "sync-project-status.yml")],
+                ["bash", "-e", "-c", step_script(step, WORKFLOWS / "sync-project-status.yml")],
                 cwd=directory, capture_output=True, text=True, check=False,
                 env={
                     "PATH": "/usr/bin:/bin:/usr/local/bin:/opt/homebrew/bin:" + str(Path(sys.executable).parent),
@@ -307,11 +555,20 @@ class ProjectStatusTriggerTest(unittest.TestCase):
             ).stdout
 
     def test_spec_plan_and_phase_branches_reconcile_their_issue(self):
-        self.assertIn("status --issue 107 --apply", self.reconcile_step("107-spec-003-create-and-approve"))
-        self.assertIn("status --issue 108 --apply", self.reconcile_step("108-phase-1-configuration"))
+        for step, only in (("Reconcile status labels", "--labels-only"), ("Reconcile board statuses", "--board-only")):
+            with self.subTest(step=step):
+                self.assertIn(
+                    f"status --issue 107 --apply {only}",
+                    self.reconcile_step("107-spec-003-create-and-approve", step),
+                )
+                self.assertIn(
+                    f"status --issue 108 --apply {only}", self.reconcile_step("108-phase-1-configuration", step)
+                )
 
     def test_feature_branches_without_an_issue_do_nothing(self):
-        self.assertIn("nothing to do", self.reconcile_step("003-blast-radius-report"))
+        for step in ("Reconcile status labels", "Reconcile board statuses"):
+            with self.subTest(step=step):
+                self.assertIn("nothing to do", self.reconcile_step("003-blast-radius-report", step))
 
 
 class BoardOwnerStepTest(unittest.TestCase):
@@ -361,7 +618,7 @@ class BoardOwnerStepTest(unittest.TestCase):
         self.assertNotIn("if:", action_step_block(OWNER_STEP))
         self.assertIn("steps.project-config.outputs.owner != ''", action_step_block(TOKEN_STEP))
         self.assertIn(
-            "steps.board.outputs.owner != ''", step_block("sync-project-status.yml", "Reconcile statuses")
+            "steps.board.outputs.owner != ''", step_block("sync-project-status.yml", "Reconcile board statuses")
         )
 
     def test_the_duplicated_board_steps_are_gone(self):
@@ -516,7 +773,8 @@ class UnbufferedSyncStepTest(unittest.TestCase):
         for workflow, step in (
             ("sync-roadmap-issues.yml", "Synchronize roadmap issues"),
             ("sync-phase-issues.yml", "Synchronize Phase issues"),
-            ("sync-project-status.yml", "Reconcile statuses"),
+            ("sync-project-status.yml", "Reconcile status labels"),
+            ("sync-project-status.yml", "Reconcile board statuses"),
         ):
             with self.subTest(workflow=workflow):
                 self.assertEqual("'1'", env_expression(workflow, step, "PYTHONUNBUFFERED"))
@@ -550,7 +808,7 @@ class BoardCredentialTest(unittest.TestCase):
                     self.assertEqual(evaluate(expression, context), expected)
 
     def test_the_status_board_token_follows_the_credential_order(self):
-        expression = env_expression("sync-project-status.yml", "Reconcile statuses", "BOARD_GH_TOKEN")
+        expression = env_expression("sync-project-status.yml", "Reconcile board statuses", "BOARD_GH_TOKEN")
         cases = (
             ("app-token", "", "app-token"),
             ("app-token", "pat", "app-token"),
@@ -565,16 +823,24 @@ class BoardCredentialTest(unittest.TestCase):
                 }
                 self.assertEqual(evaluate(expression, context), expected)
 
-    def test_the_status_job_keeps_repository_reads_on_the_workflow_token(self):
-        self.assertEqual(
-            env_expression("sync-project-status.yml", "Reconcile statuses", "GH_TOKEN"),
-            "${{ github.token }}",
-        )
+    def test_both_status_jobs_use_the_workflow_token_for_repository_calls(self):
+        for step in ("Reconcile status labels", "Reconcile board statuses"):
+            with self.subTest(step=step):
+                self.assertEqual(
+                    env_expression("sync-project-status.yml", step, "GH_TOKEN"), "${{ github.token }}"
+                )
+
+    def test_only_the_labels_job_can_write_and_only_the_board_job_holds_the_board_credential(self):
         text = workflow_text("sync-project-status.yml")
-        permissions = text.split("permissions:\n")[1].split("\n\n")[0]
+        workflow_permissions = text.split("permissions:\n")[1].split("\n\n")[0]
+        self.assertEqual("  contents: read", workflow_permissions)
+        labels = job_block("sync-project-status.yml", "labels")
+        board = job_block("sync-project-status.yml", "board")
+        self.assertIn("issues: write", labels)
+        self.assertNotIn("BOARD_GH_TOKEN", labels)
+        self.assertNotIn("write", board)
         for line in ("contents: read", "issues: read", "pull-requests: read"):
-            self.assertIn(line, permissions)
-        self.assertNotIn("write", permissions)
+            self.assertIn(line, board)
 
     def test_the_app_token_is_only_created_when_the_app_is_set(self):
         condition = action_step_condition(TOKEN_STEP)

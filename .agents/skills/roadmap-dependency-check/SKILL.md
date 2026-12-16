@@ -57,7 +57,7 @@ implementation work is resumed.
 4. Evaluate **every** listed prerequisite. Only its unique roadmap Epic
    **closed as completed** satisfies an ordinary completion dependency. An open Epic,
    an Epic closed as not planned, or a missing Epic is unsatisfied. Plan status,
-   historical progress notes and board Status are not completion evidence. Missing
+   historical progress notes, status labels and board Status are not completion evidence. Missing
    blocker links do not waive a prerequisite. Honor a narrower condition only for the
    work that the roadmap explicitly permits. Verify its evidence against the
    refreshed `origin/main` and, when needed, the relevant merged PR: identify

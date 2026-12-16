@@ -6,8 +6,8 @@ from pathlib import Path
 import subprocess
 import sys
 
+import bootstrap_github
 import check_roadmap_dependencies as dependencies
-import display_text
 import project_board
 import project_context
 import roadmap_issues
@@ -84,8 +84,23 @@ def evaluate_status(entries, number, epics):
     return dependencies.evaluate(entries, number, assess=assess)
 
 
-def status_rows(entries, epics, owner, repo, board_statuses=None):
-    """Return file-ordered progress rows; board status is optional display data only."""
+STATUS_LABELS_IGNORING_CASE = frozenset(
+    bootstrap_github.ascii_lowercase(name) for name in bootstrap_github.STATUS_LABELS
+)
+
+
+def status_label_of(issue):
+    """The status label names of an Epic joined by `, `, or `-` with none; display data only.
+
+    Names match ignoring ASCII case, like the status sync writer.
+    """
+    names = [name for name in (issue or {}).get("labels", [])
+             if bootstrap_github.ascii_lowercase(name) in STATUS_LABELS_IGNORING_CASE]
+    return ", ".join(names) or "-"
+
+
+def status_rows(entries, epics, owner, repo):
+    """Return file-ordered progress rows; the status label is display data, never an input."""
     rows = []
     for number, entry in entries.items():
         issue = epics.get(number)
@@ -100,35 +115,11 @@ def status_rows(entries, epics, owner, repo, board_statuses=None):
                     f" {issue['state_reason']}" if issue["state"] == "closed" else ""
                 ) if issue else "missing"
             ),
-            "board_status": (board_statuses or {}).get(number),
+            "status_label": status_label_of(issue),
             "url": f"https://github.com/{owner}/{repo}/issues/{issue['number']}" if issue else None,
             "open_blockers": [item["id"] for item in evaluation["dependencies"] if not item["satisfied"]],
         })
     return rows
-
-
-def load_board_statuses(epics, owner, repo):
-    """Read optional Project status; warn explicitly when board access is unavailable."""
-    statuses = {}
-    try:
-        context = sync.project_context.load_context(sync.project_context.DEFAULT_CONFIG)
-    except (OSError, ValueError) as error:
-        print("Warning: roadmap board configuration unavailable: "
-              f"{display_text.error_text(error, single_line=True)}", file=sys.stderr)
-        return statuses
-    project = context["github_project"]
-    for number, issue in epics.items():
-        if not issue:
-            continue
-        try:
-            item = project_board.project_item_details(
-                owner, repo, issue["number"], project["owner"], project["number"]
-            )
-        except (SystemExit, OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError) as error:
-            print(f"Warning: roadmap board status unavailable: {error}", file=sys.stderr)
-            break
-        statuses[number] = item[1] if item else None
-    return statuses
 
 
 def main(argv=None):
@@ -138,7 +129,6 @@ def main(argv=None):
     parser.add_argument("--json", action="store_true", help="output dependency object or progress rows")
     parser.add_argument("--roadmap", type=Path, default=None,
                         help="alternate roadmap file for synthetic tests only")
-    parser.add_argument("--skip-project", action="store_true", help="omit optional board status")
     entries, args = {}, None
     try:
         args = parser.parse_args(argv)
@@ -185,16 +175,15 @@ def main(argv=None):
             else:
                 dependencies.print_human(data)
             return 0 if data["result"] == "ready" else 1
-        statuses = {} if args.skip_project else load_board_statuses(epics, owner, repo)
-        rows = status_rows(entries, epics, owner, repo, statuses)
+        rows = status_rows(entries, epics, owner, repo)
         if args.json:
             print(json.dumps(rows, ensure_ascii=False))
         else:
-            print("ID\tTitle\tPlan status\tEpic\tEpic state\tBoard Status\tURL\tOpen blockers")
+            print("ID\tTitle\tPlan status\tEpic\tEpic state\tStatus label\tURL\tOpen blockers")
             for row in rows:
                 print("\t".join(str(value) if value is not None else "-" for value in (
                     row["id"], row["title"], row["plan_status"], row["epic"], row["epic_state"],
-                    row["board_status"], row["url"], ", ".join(row["open_blockers"]) or "none",
+                    row["status_label"], row["url"], ", ".join(row["open_blockers"]) or "none",
                 )))
         return 0
     except (dependencies.InvalidData, OSError, UnicodeError, subprocess.SubprocessError,

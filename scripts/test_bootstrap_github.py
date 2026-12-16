@@ -505,7 +505,7 @@ class ModesTest(GitHubTestCase):
         run = FakeGitHub()
         self.github(run, "--apply")
         kinds = [call[:3] for call in run.writes if call[:2] == ["gh", "label"]]
-        self.assertEqual(len(kinds), 7)
+        self.assertEqual(len(kinds), len(bootstrap_github.LABELS))
         self.assertEqual(sum(call[:3] == ["gh", "api", "graphql"] for call in run.writes), 3)
         posts = [call for call in run.writes if "-X" in call]
         self.assertEqual(len(posts), 1)
@@ -527,7 +527,7 @@ class ModesTest(GitHubTestCase):
         self.assertEqual(code, 2)
         self.assertIn("Applied completely: Labels", err)
         self.assertIn("failed: Board", err)
-        self.assertEqual(len(run.labels), 7)
+        self.assertEqual(len(run.labels), len(bootstrap_github.LABELS))
         self.assertEqual(run.rulesets, [])
 
     def test_missing_context_file_points_to_init(self):
@@ -1204,6 +1204,18 @@ class RulesetTest(GitHubTestCase):
             c for c in checks["required_status_checks"] if c["context"] != "YAML and JSON format"]
         _, out, _ = self.github(run, "--apply")
         self.assertIn("Ruleset: add required check YAML and JSON format", out)
+
+    def test_the_secret_scan_check_is_required_and_added_to_an_existing_ruleset(self):
+        self.assertIn("Secret scan", bootstrap_github.REQUIRED_CHECKS)
+        run = FakeGitHub()
+        self.existing(run)
+        checks = self.rule(run, "required_status_checks")["parameters"]
+        checks["required_status_checks"] = [
+            c for c in checks["required_status_checks"] if c["context"] != "Secret scan"]
+        _, out, _ = self.github(run, "--apply")
+        self.assertIn("Ruleset: add required check Secret scan", out)
+        code, _, _ = self.github(run, "--check")
+        self.assertEqual(code, 0)
 
     def strict_setting(self, run):
         return self.rule(run, "required_status_checks")["parameters"]
@@ -2050,7 +2062,7 @@ class ViewsRunTest(ViewsTestCase):
         self.assertEqual(2, code)
         self.assertIn("Applied completely: Labels, Board, Ruleset, Actions; failed: Views: ", err)
         self.assertIn("(run `gh auth refresh -s project`)", err)
-        self.assertEqual(7, len(run.labels))
+        self.assertEqual(len(bootstrap_github.LABELS), len(run.labels))
         self.assertTrue(run.rulesets)
         self.assertEqual("all_external_contributors", run.fork_approval)
         self.assertEqual(["View 1"], self.names(run))
@@ -2364,7 +2376,11 @@ class ConstantsTest(unittest.TestCase):
             if isinstance(node, ast.Assign) and any(
                 isinstance(t, ast.Name) and t.id.endswith("_LABELS") for t in node.targets
             ):
-                found |= self.strings(node.value)
+                # A *_LABELS dict is read by its values only: its keys are role names such as
+                # "epic" (ROADMAP_LABELS), not labels.
+                names = node.value.values if isinstance(node.value, ast.Dict) else [node.value]
+                for name_node in names:
+                    found |= self.strings(name_node)
             elif isinstance(node, ast.Call):
                 name = getattr(node.func, "attr", getattr(node.func, "id", ""))
                 if name == "update_labels":
@@ -2375,12 +2391,39 @@ class ConstantsTest(unittest.TestCase):
                     found |= self.strings(node.args[3])
         return found
 
+    def status_label_literals_in(self, script):
+        """Every string literal of the script that spells a `status: ...` label name."""
+        tree = ast.parse((SCRIPTS / script).read_text(encoding="utf-8"))
+        return {
+            value for value in self.strings(tree)
+            if value.casefold().startswith("status: ")
+        }
+
     def test_labels_cover_the_labels_the_sync_scripts_apply(self):
         used = self.labels_used_by("sync-roadmap-issues.py") | self.labels_used_by(
-            "sync-task-issues.py")
+            "sync-task-issues.py") | self.labels_used_by("sync-project-status.py")
         # The extraction must find the labels it is meant to guard.
         self.assertTrue({"Epic", "Story", "Planning", "needs-info", "abandoned"} <= used, used)
         self.assertEqual(used - {name for name, _, _ in bootstrap_github.LABELS}, set())
+
+    def test_status_labels_are_the_five_of_the_design(self):
+        expected = {
+            "status: backlog": "EDEDED",
+            "status: planned": "1D76DB",
+            "status: in progress": "FEF2C0",
+            "status: in review": "C5DEF5",
+            "status: done": "2DA44E",
+        }
+        description = "Status of an Epic or Phase, set by the sync"
+        listed = {name: (color, text) for name, color, text in bootstrap_github.LABELS}
+        for name, color in expected.items():
+            with self.subTest(name=name):
+                self.assertEqual((color, description), listed.get(name))
+        self.assertEqual(tuple(expected), bootstrap_github.STATUS_LABELS)
+
+    def test_status_sync_names_only_the_five_status_labels(self):
+        literals = self.status_label_literals_in("sync-project-status.py")
+        self.assertEqual(literals - set(bootstrap_github.STATUS_LABELS), set())
 
 
 BIDI, LRM, ZWSP, BOM = chr(0x202E), chr(0x200E), chr(0x200B), chr(0xFEFF)

@@ -44,7 +44,13 @@ import github_issue_comments  # noqa: E402
 from task_line import read_task_line  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
-ENV = dict(os.environ, GH_PAGER="cat", GH_PROMPT_DISABLED="1")
+# The environment of every `gh` call except the board's: no BOARD_GH_TOKEN, so label and issue
+# writes run with GITHUB_TOKEN only. `project_board.project_gh` reads the board token itself.
+ENV = {
+    **{name: value for name, value in os.environ.items() if name != "BOARD_GH_TOKEN"},
+    "GH_PAGER": "cat",
+    "GH_PROMPT_DISABLED": "1",
+}
 # Changes a dry run or --check would have made; --check fails when this is not empty.
 PENDING = []
 RATE_LIMIT_RETRIES = 5
@@ -191,6 +197,8 @@ def parse_feature(path):
 
 PHASE_PAUSED_MARKER = "<!-- speckit-phase-paused -->"
 PHASE_RETIRED_MARKER = "<!-- speckit-phase-retired -->"
+# The labels of a new Phase issue: it starts Planned.
+NEW_PHASE_LABELS = ("Story", "status: planned")
 
 
 def phase_marker(feature_path, phase_key):
@@ -622,8 +630,11 @@ def reopen_incomplete_phases(api, feature, phase_issues, apply, state_changes=No
     return reopened
 
 
-def reopen_incomplete_epic(api, epic, all_complete, apply):
-    """Reopen a completed Epic when its current tasks.md has incomplete Phases again."""
+def reopen_incomplete_epic(api, epic, all_complete, apply, state_changes=None):
+    """Reopen a completed Epic when its current tasks.md has incomplete Phases again.
+
+    A reopened Epic is recorded in `state_changes`, so it loses its `status: done` label.
+    """
     if (
         not epic
         or epic.get("state") != "closed"
@@ -631,6 +642,8 @@ def reopen_incomplete_epic(api, epic, all_complete, apply):
         or all_complete
     ):
         return False
+    if state_changes is not None:
+        state_changes[epic["number"]] = ("open", None)
     if not apply:
         dry_run(f"reopen epic #{epic['number']} (tasks.md has incomplete Phases)")
         return True
@@ -703,10 +716,16 @@ def update_existing_issues(
     return updated
 
 
-def retire_removed_phases(api, removed, apply):
-    """Close open Planned Phase issues deleted from tasks.md as not planned (retiring the number)."""
+def retire_removed_phases(api, removed, apply, state_changes=None):
+    """Close open Planned Phase issues deleted from tasks.md as not planned (retiring the number).
+
+    Every removed Phase it is given is recorded in `state_changes`, so it loses its status label.
+    The dry-run preview of that label is approximate: the retired marker is not yet in the body.
+    """
     closed = 0
     for key, issue in removed:
+        if state_changes is not None:
+            state_changes[issue["number"]] = ("closed", "not_planned")
         if issue.get("state") == "closed":
             if issue.get("state_reason") == "not_planned":
                 body = (issue.get("body") or "").replace(PHASE_PAUSED_MARKER, "").rstrip()
@@ -799,12 +818,14 @@ def sync_project(owner, repo, args, phase_issues, feature, apply, removed=()):
     return changed
 
 
-def sync_phase_statuses(owner, repo, args, state_changes, apply):
-    """Set the board Status of Phases and Epics this run closed or reopened (status sync rules).
+def sync_phase_statuses(owner, repo, args, state_changes, apply, *, write_labels, update_board):
+    """Set the status labels and the board Status of Phases and Epics this run changed.
 
-    Changes made with GITHUB_TOKEN do not trigger the status workflow, so the board would stay
-    stale until its daily run. A dry run previews the status the new state will get; every call
-    sees all the run's changes, so a Phase's Epic is previewed with its own new state too.
+    Changes made with GITHUB_TOKEN do not trigger the status workflow, so the labels and the
+    board would stay stale until its daily run. A dry run previews the status the new state will
+    get; every call sees all the run's changes, so a Phase's Epic is previewed with its own new
+    state too. `write_labels` and `update_board` choose the parts; the board needs `args` to
+    carry the Project owner and number.
     """
     status = load_status_sync()
     for number in sorted(state_changes):
@@ -813,9 +834,11 @@ def sync_phase_statuses(owner, repo, args, state_changes, apply):
             repo,
             issue_number=number,
             apply=apply,
-            project_owner=args.project_owner,
-            project_number=args.project_number,
+            project_owner=args.project_owner if update_board else None,
+            project_number=args.project_number if update_board else None,
             state_overrides=state_changes,
+            write_labels=write_labels,
+            update_board=update_board,
         )
 
 
@@ -935,13 +958,16 @@ def main(argv=None):
         f"{len(feature['phases'])} phases, {len(feature['tasks'])} tasks"
     )
     print(f"Using roadmap epic #{roadmap_epic['number']} for roadmap entry {roadmap_id}")
+    load_status_sync().ensure_status_labels(repository, args.apply)
 
     missing = [phase for phase in feature["phases"] if not phase_issues.get(phase["key"])]
     created = []
     for phase in missing:
         title = phase_title(phase)
         if args.apply:
-            url = create_issue(repository, title, phase_body(feature_path, feature, phase), "Story")
+            url = create_issue(
+                repository, title, phase_body(feature_path, feature, phase), NEW_PHASE_LABELS
+            )
             print(f"{phase['key']} created {url}")
             created.append(fetch_issue(api, issue_number(url)))
         else:
@@ -969,7 +995,7 @@ def main(argv=None):
     issues_updated = update_existing_issues(
         api, feature_path, feature, roadmap_epic, phase_issues, args.apply, epic_content
     )
-    removed_closed = retire_removed_phases(api, removed, args.apply)
+    removed_closed = retire_removed_phases(api, removed, args.apply, state_changes)
 
     hierarchy_results = []
     parent_cache = {}
@@ -986,14 +1012,10 @@ def main(argv=None):
             )
         )
 
-    project_changes = 0
-    if not args.skip_project:
-        project_changes = sync_project(
-            owner, repo, args, phase_issues, feature, args.apply, removed
-        )
-
     all_complete = all(phase_complete(feature, phase) for phase in feature["phases"])
-    epic_reopened = reopen_incomplete_epic(api, roadmap_epic, all_complete, args.apply)
+    epic_reopened = reopen_incomplete_epic(
+        api, roadmap_epic, all_complete, args.apply, state_changes
+    )
     closed, already_closed = close_completed_issues(
         api,
         completed_issues(
@@ -1005,8 +1027,22 @@ def main(argv=None):
         args.apply,
         state_changes,
     )
-    if not args.skip_project and state_changes:
-        sync_phase_statuses(owner, repo, args, state_changes, args.apply)
+    # Labels first: a failing board call below must not leave a status label unwritten.
+    if state_changes:
+        sync_phase_statuses(
+            owner, repo, args, state_changes, args.apply, write_labels=True, update_board=False
+        )
+
+    project_changes = 0
+    if not args.skip_project:
+        project_changes = sync_project(
+            owner, repo, args, phase_issues, feature, args.apply, removed
+        )
+        if state_changes:
+            sync_phase_statuses(
+                owner, repo, args, state_changes, args.apply,
+                write_labels=False, update_board=True,
+            )
     if roadmap_epic.get("state") != "closed":
         reasons = roadmap_issues.epic_close_blockers(all_complete, planning_issues)
         if reasons:
