@@ -354,7 +354,12 @@ python3 scripts/blast_radius.py issue-block NUMBER [--route ROUTE] --files PATH[
     tag alone on a line (also right after a paragraph line, where GitHub reads a paragraph), or
     at `<?`, `<!` and a letter, `<![CDATA[`, `<pre`, `<script`, `<style` or `<textarea`; a line such
     as `<span>text` is plain text. Most blocks end at the next blank line; the last four kinds end
-    at their terminator (`?>`, `>`, `]]>`, the closing tag) and a blank line does not end them. A
+    at their terminator (`?>`, `>`, `]]>`, the closing tag) and a blank line does not end them.
+    GitHub shows none of the text of the first three of those: from the line after the opener up
+    to the terminator line it is hidden, like an open comment, so a block there is not visible, and
+    a body ending inside one gets its terminator line added before a new block is appended (GitHub
+    needs `<!` and an uppercase letter for the `>` kind; matching a lowercase one too reads more
+    text as hidden, the safe side). An open `<pre>` at the end is not closed. A
     code span starts at a backtick that is not escaped (`\``) and not inside a tag or an
     autolink, and ends at the next backtick run of the same length, on the same line or a later
     line of the paragraph (only from a paragraph line, not a heading or HTML-block line); a

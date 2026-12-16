@@ -2106,13 +2106,60 @@ class RenderedReadingTest(unittest.TestCase):
         self.assertFalse(self.is_open("<pre>\nx</pre>\n```\n<!-- x\n```"))
         self.assertFalse(self.is_open("<pre>x</pre>\n```\n<!-- x\n```"))
 
-    def test_a_processing_instruction_declaration_or_cdata_block_runs_to_its_terminator(self):
-        # rendered: a blank line does not end these blocks, the terminator does
-        for start, end in (("<?x", "?>"), ("<!X", ">"), ("<![CDATA[", "]]>")):
+    HIDDEN_KINDS = (("<?x", "?>"), ("<!X", ">"), ("<![CDATA[ x", "]]>"))
+
+    def test_a_processing_instruction_declaration_or_cdata_block_hides_its_content_to_its_terminator(self):
+        # rendered: GitHub shows nothing of these blocks, from the opener to the terminator; a
+        # blank line does not end them. Their fence lines are not fences either
+        for start, end in self.HIDDEN_KINDS:
+            for inside in ("", "```\n", "```\n\n"):
+                with self.subTest(start=start, inside=inside):
+                    text = f"Goal.\n\n{start}\n{inside}## Blast radius\n{end}\n\n## Blast radius"
+                    lines = text.split("\n")
+                    hidden = self.hidden(text)
+                    self.assertTrue(hidden[lines.index("## Blast radius")])
+                    self.assertTrue(hidden[lines.index(end)])  # the terminator line
+                    self.assertFalse(hidden[-1])  # visible after the block
+                    self.assertFalse(self.fenced(text)[lines.index("## Blast radius")])
+
+    def test_a_block_inside_a_hidden_html_block_is_left_in_place(self):
+        for start, _ in self.HIDDEN_KINDS:
             with self.subTest(start=start):
-                self.assertTrue(self.is_open(f"{start}\n\n```\n<!-- x\n```\n{end}"))
+                body = f"Goal.\n\n{start}\n```\n\n{OLD_BLOCK}\n"
+                self.assertEqual(blast_radius.classify_block(body.split("\n"))[1],
+                                 blast_radius.HIDDEN)
+                self.assertTrue(blast_radius.replace_block(body, BLOCK).startswith(body))
+
+    def test_a_processing_instruction_declaration_or_cdata_that_ends_on_its_line_hides_nothing_after(self):
+        for start, end in self.HIDDEN_KINDS:
+            with self.subTest(start=start):
+                text = f"{start} {end}\n## Blast radius\n```\n<!-- x\n```"
+                self.assertEqual(self.hidden(text), [False] * 5)
+                self.assertFalse(self.is_open(text))
                 self.assertFalse(self.is_open(f"{start}\n{end}\n```\n<!-- x\n```"))
-                self.assertFalse(self.is_open(f"{start} {end}\n```\n<!-- x\n```"))
+
+    def test_a_processing_instruction_declaration_or_cdata_block_open_at_the_end_is_open(self):
+        for start, end in self.HIDDEN_KINDS:
+            with self.subTest(start=start):
+                self.assertTrue(self.is_open(f"intro\n\n{start}"))
+                self.assertTrue(self.is_open(f"intro\n\n{start}\n\n```\n"))
+                self.assertFalse(self.is_open(f"intro\n\n{start}\n{end}"))
+
+    def test_a_block_added_after_an_open_processing_instruction_declaration_or_cdata_is_visible(self):
+        # rendered: the added terminator closes the block, then the new block shows
+        for start, end in self.HIDDEN_KINDS:
+            for inside in ("", "\n```\n"):
+                with self.subTest(start=start, inside=inside):
+                    body = f"intro\n\n{start}{inside}"
+                    result = blast_radius.replace_block(body, BLOCK)
+                    lines = result.split("\n")
+                    self.assertTrue(result.startswith(body))
+                    self.assertTrue(result.endswith(BLOCK))
+                    self.assertIn(end, lines)
+                    self.assertFalse(blast_radius.comment_is_open(lines))
+                    self.assertFalse(blast_radius.scan(lines)[1][lines.index("## Blast radius")])
+                    self.assertIsNone(blast_radius.classify_block(lines)[1])
+                    self.assertEqual(blast_radius.replace_block(result, BLOCK), result)
 
     def test_a_tag_that_is_not_complete_on_its_line_does_not_start_an_html_block(self):
         for first in ("<span", "<span >text", '<a href="x>', "<span> text"):

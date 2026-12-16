@@ -754,24 +754,29 @@ OTHER_COMMENT = "other"
 
 
 BLANK_LINE = re.compile(r"^[ \t]*$")
-SPECIAL_HTML_BLOCKS = (  # (start, end) of CommonMark HTML block types 1, 3, 4 and 5: a blank line
-    # does not end them, a line holding `end` does
-    (re.compile(r" {0,3}<(?:pre|script|style|textarea)(?:[ \t>]|$)", re.IGNORECASE),
-     re.compile(r"</(?:pre|script|style|textarea)>", re.IGNORECASE)),
-    (re.compile(r" {0,3}<\?"), re.compile(r"\?>")),
-    (re.compile(r" {0,3}<![A-Za-z]"), re.compile(">")),
-    (re.compile(r" {0,3}<!\[CDATA\["), re.compile(r"\]\]>")),
+PRE_HTML_BLOCK = (  # (start, end) of CommonMark HTML block type 1: a blank line does not end it
+    re.compile(r" {0,3}<(?:pre|script|style|textarea)(?:[ \t>]|$)", re.IGNORECASE),
+    re.compile(r"</(?:pre|script|style|textarea)>", re.IGNORECASE),
 )
+HIDDEN_HTML_BLOCKS = (  # (start, end, terminator line) of types 3, 4 and 5: GitHub shows none of
+    # their text, from the opener up to the `end`; a blank line does not end them. Type 4 needs
+    # `<!` and an uppercase letter on GitHub: matching a lowercase one too reads more text as
+    # hidden, the safe side
+    (re.compile(r" {0,3}<\?"), re.compile(r"\?>"), "?>"),
+    (re.compile(r" {0,3}<![A-Za-z]"), re.compile(">"), ">"),
+    (re.compile(r" {0,3}<!\[CDATA\["), re.compile(r"\]\]>"), "]]>"),
+)
+HIDDEN_BLOCK_TERMINATORS = {end: terminator for _, end, terminator in HIDDEN_HTML_BLOCKS}
 
 
 def html_block_end(text):
     """For a line that starts an HTML block still open after it (research R8, as GitHub renders
     it), the pattern of the line that ends the block: a blank line for a block tag name or one
-    complete tag alone on a line, the terminator for the special blocks of `SPECIAL_HTML_BLOCKS`.
+    complete tag alone on a line, the terminator for `PRE_HTML_BLOCK` and `HIDDEN_HTML_BLOCKS`.
     None for any other line, such as `<span>text`. A lone complete tag counts even right after a
     paragraph line, where GitHub reads a paragraph line: reading more text as hidden is safe,
     while a fence read as a fence would hide a real `<!--` from the scan."""
-    for start, end in SPECIAL_HTML_BLOCKS:
+    for start, end, *_ in (PRE_HTML_BLOCK, *HIDDEN_HTML_BLOCKS):
         opening = start.match(text)
         if opening:
             return None if end.search(text, opening.end()) else end
@@ -860,9 +865,24 @@ def paragraph_lines_after(texts, index):
 
 
 def scan(lines):
-    """`(fenced, hidden, marker, comment)` for the lines: whether each line is part of a fenced code
-    block, whether an HTML comment was open when each line began, the fence marker still open after
-    the last line (None when closed), and whether a comment is still open there. The rule is
+    """`(fenced, hidden, marker, open_at_end)` for the lines, as `scan_state` reads them, where
+    `open_at_end` is whether a comment or a hidden HTML block is still open after the last line."""
+    flags, hidden, marker, comment_open, block_end = scan_state(lines)
+    return flags, hidden, marker, comment_open or block_end in HIDDEN_BLOCK_TERMINATORS
+
+
+def open_block_terminator(lines):
+    """The line that closes the `<?`, `<!` or `<![CDATA[` block still open after the last line
+    (`?>`, `>` or `]]>`), or None when no such block is open."""
+    return HIDDEN_BLOCK_TERMINATORS.get(scan_state(lines)[4])
+
+
+def scan_state(lines):
+    """`(fenced, hidden, marker, comment, block_end)` for the lines: whether each line is part of a
+    fenced code block, whether an HTML comment or a hidden HTML block (`HIDDEN_HTML_BLOCKS`: GitHub
+    shows none of its text) was open when each line began, the fence marker still open after the
+    last line (None when closed), whether a comment is still open there, and the pattern that ends
+    the HTML block still open there (None when closed). The rule is
     research R8: one comment state, no nesting, each line read left to right. Outside code fences
     and code spans, a `<!--` not followed by `-->` later on its line opens a comment. Code spans
     are paired as `read_text` describes. A line comment (a `<!--` in column 0 when no HTML block
@@ -870,7 +890,10 @@ def scan(lines):
     comment) closes at the first `-->`, and while it is open a `<!--`, fence lines and backticks do
     not count. Within an HTML block, from its first line to the line that ends it (a blank line
     for most blocks), fence lines do not count either (GitHub reads them as part of the HTML
-    block), so a `<!--` there opens the other kind. When unsure, text is read as hidden. Any
+    block), so a `<!--` there opens the other kind. The lines of a hidden block after its opener,
+    up to and including its terminator line, are `hidden`; the opener line is not marked, which is
+    safe as a heading or provenance line never starts with `<?` or `<!`. When unsure, text is read
+    as hidden. Any
     other open comment stays open through later `-->` lines, fences and code spans still count,
     and only a line comment that closes closes it."""
     flags, hidden, marker, comment = [], [], None, None
@@ -881,7 +904,7 @@ def scan(lines):
     index = -1
     for line_parts in parts:
         fenced = False
-        hidden.append(comment is not None)
+        hidden.append(comment is not None or html_block in HIDDEN_BLOCK_TERMINATORS)
         for text in line_parts:
             index += 1
             in_line_comment, in_fence = comment == LINE_COMMENT, False
@@ -907,7 +930,7 @@ def scan(lines):
             elif not (in_fence or in_line_comment):
                 html_block = html_block_end(text)
         flags.append(fenced)
-    return flags, hidden, marker, comment is not None
+    return flags, hidden, marker, comment is not None, html_block
 
 
 ISSUE_BLOCK_OPENINGS = (
@@ -964,7 +987,7 @@ def classify_block(lines, openings=ISSUE_BLOCK_OPENINGS, whole=()):
 
 
 def comment_is_open(lines):
-    """Whether the lines end inside an HTML comment (`scan`)."""
+    """Whether the lines end inside an HTML comment or a hidden HTML block (`scan`)."""
     return scan(lines)[3]
 
 
@@ -998,6 +1021,9 @@ def replace_block(body, block, openings=ISSUE_BLOCK_OPENINGS, whole=(), before=N
     marker = fence_state(lines)[1]
     if marker:  # the body ends inside a code fence: close it, so the block is not part of it
         body += ("" if body.endswith("\n") else "\n") + marker + "\n"
+    terminator = open_block_terminator(lines)
+    if terminator:  # likewise an open `<?`, `<!` or `<![CDATA[` block, whose text GitHub hides
+        body += ("" if body.endswith("\n") else "\n") + terminator + "\n"
     if comment_is_open(body.split("\n")):  # likewise an open HTML comment, which would hide it
         # the closing form of research R8: a blank line, then a `<!-- -->` line
         body += ("" if body.endswith("\n") else "\n") + "\n<!-- -->\n"
