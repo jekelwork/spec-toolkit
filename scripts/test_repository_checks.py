@@ -54,7 +54,8 @@ class CommandListTest(unittest.TestCase):
         code, _ = run_checks(fake)
         self.assertEqual(code, 0)
         self.assertEqual(fake.scripts(), [
-            "node", "-m", "check_roadmap.py", "project_context.py", "agent_setup.py"])
+            "node", "-m", "check_roadmap.py", "project_context.py", "agent_setup.py",
+            "check_tool_neutral_text.py"])
         self.assertIn([sys.executable, "-m", "unittest", "discover", "-s", "scripts", "-p", "test_*.py"],
                       fake.calls)
 
