@@ -2040,9 +2040,9 @@ class OpenCommentRuleTest(unittest.TestCase):
 class RenderedReadingTest(unittest.TestCase):
     """How `scan` reads HTML-block starts and code spans (#339). Each expectation was checked
     against GitHub's renderer (`gh api -X POST /markdown -f mode=gfm`). Where the reading is not
-    certain, text is read as hidden: a `<!--` opens a comment, and a line that may sit in an HTML
-    block is read as part of it. A fence line that is not one for GitHub is not safe to count: it
-    would hide the `<!--` inside it from the scan."""
+    certain, a `<!--` opens a comment. Only an exact match with GitHub is safe: a line read as an
+    HTML block that is none for GitHub, or a fence line GitHub does not open, puts the fence
+    pairing out of step, and a real `<!--` is then read as fenced code."""
 
     def is_open(self, text):
         return blast_radius.comment_is_open(text.split("\n"))
@@ -2083,10 +2083,41 @@ class RenderedReadingTest(unittest.TestCase):
             with self.subTest(before=before):
                 self.assertTrue(self.is_open(f"{before}\n<span>\n```\n<!-- x\n```"))
 
-    def test_a_line_holding_one_complete_tag_after_a_paragraph_line_is_read_as_an_html_block(self):
-        # rendered: here it is a paragraph line and the fence below is a code block; the reading
-        # stays on the hidden side, because a fence read as a fence would hide a real `<!--`
-        self.assertTrue(self.is_open("text\n<span>\n```\n<!-- x\n```"))
+    # a fence that holds a blank line, then a comment line GitHub reads as a real comment when
+    # the fence pairing is right, hiding the heading after it
+    FENCE_THEN_COMMENT = "```\n\n```\n<!--\n```\n## Blast radius\n\n- Files: a\n-->"
+
+    def heading_is_hidden(self, text):
+        return self.hidden(text)[text.split("\n").index("## Blast radius")]
+
+    def test_a_line_holding_one_complete_tag_after_a_paragraph_line_is_a_paragraph_line(self):
+        # rendered: the fence below is a code block, the comment after it is real, the heading
+        # is hidden
+        for before in ("text", "text\n    more", "2024 was good"):
+            with self.subTest(before=before):
+                self.assertTrue(self.heading_is_hidden(f"{before}\n<span>\n{self.FENCE_THEN_COMMENT}"))
+        self.assertFalse(self.is_open("text\n<span>\n```\n<!-- x\n```"))
+
+    def test_a_line_holding_one_complete_tag_after_a_line_that_is_no_paragraph_starts_a_block(self):
+        # rendered: the fence lines stay literal in the block, a blank line ends it, the later
+        # fence holds the comment line, so the heading shows
+        for before in ("# h", "---", "Title\n===", "- item", "> q", "<?x ?>", "text\n\n    code",
+                       "a | b\n--|--\nc | d", "<!-- c -->", "```\nx\n```"):
+            with self.subTest(before=before):
+                text = f"{before}\n<span>\n{self.FENCE_THEN_COMMENT}"
+                self.assertFalse(self.heading_is_hidden(text))
+
+    def test_a_lowercase_declaration_opener_is_no_block_so_a_fence_below_counts(self):
+        # rendered: `<!x` and `<!doctype x` are paragraph text; the fence is a code block
+        # (the `>` inside the fence must not end a block, or the fence pairing goes out of step)
+        for opener in ("<!x", "<!doctype x"):
+            with self.subTest(opener=opener):
+                text = f"Goal.\n\n{opener}\n```\n>\n```\n<!--\n```\n## Blast radius\n\n- Files: a\n-->"
+                self.assertTrue(self.heading_is_hidden(text))
+
+    def test_the_search_tag_is_no_block_tag(self):
+        # rendered: `<search>text` is a paragraph, the fence below is a code block
+        self.assertTrue(self.heading_is_hidden(f"<search>text\n{self.FENCE_THEN_COMMENT}"))
 
     def test_the_source_tag_starts_an_html_block(self):
         # rendered: `<source>text` is an HTML block, the fence lines stay literal
