@@ -18,6 +18,9 @@ DRY_RUN = "[dry-run] "
 EPIC_STATE = re.compile(r"^Roadmap Epic exists: (yes|no)$", re.MULTILINE)
 KINDS = ("created", "updated", "closed", "reopened", "labels", "board", "links and other")
 BOARD_LINE = re.compile(r"^(?:(?:add|remove) .* (?:to|from) project |set .* Roadmap order to )")
+# A status label change of one issue: `#7: add status: done` or `#7: remove status: planned`.
+# The writer removes case variants too (`#7: remove Status: Done`), so the match ignores case.
+STATUS_LABEL_LINE = re.compile(r"^#\d+: (?:add|remove) status: ", re.IGNORECASE)
 CODE_CHANGED = (
     "This pull request changes files other than ROADMAP.md and specs/ (the sync scripts, "
     "workflows or project settings may be among them). This preview used the base branch's code, "
@@ -29,12 +32,14 @@ def kind_of(line):
     text = line[len(DRY_RUN) :]
     if BOARD_LINE.match(text):
         return "board"
+    if STATUS_LABEL_LINE.match(text):
+        return "labels"
     for kind, prefixes in (
+        ("labels", ("create label ", "add label ", "remove label ")),
         ("created", ("create ",)),
         ("updated", ("update ",)),
         ("closed", ("close ",)),
         ("reopened", ("reopen ",)),
-        ("labels", ("add label ", "remove label ")),
     ):
         if text.startswith(prefixes):
             return kind

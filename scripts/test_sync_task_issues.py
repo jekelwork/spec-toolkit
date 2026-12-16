@@ -301,7 +301,9 @@ class SyncTaskIssuesTest(unittest.TestCase):
         args = unittest.mock.Mock(project_owner="example-org", project_number=42)
         changes = {1: ("closed", "completed"), 20: ("closed", "completed")}
         with patch.object(sync_task_issues, "load_status_sync", return_value=status):
-            sync_task_issues.sync_phase_statuses("o", "r", args, changes, False)
+            sync_task_issues.sync_phase_statuses(
+                "o", "r", args, changes, False, write_labels=False, update_board=True
+            )
 
         self.assertEqual([1, 20], [c.kwargs["issue_number"] for c in status.reconcile.call_args_list])
         for call in status.reconcile.call_args_list:
@@ -662,6 +664,116 @@ class PhaseSyncTest(unittest.TestCase):
 
     def phases(self, fake):
         return {n: i for n, i in fake.issues.items() if i["label"] == "Story"}
+
+    @staticmethod
+    def status_labels_of(issue):
+        return sorted(name for name in issue["labels"] if name.startswith("status: "))
+
+    def test_the_status_labels_are_ensured_before_the_first_phase_is_created(self):
+        fake = self.initialized()
+
+        self.run_sync(fake, "--apply")
+
+        kinds = [call[:2] for call in fake.calls]
+        self.assertLess(kinds.index(("label", "create")), kinds.index(("issue", "create")))
+
+    def test_a_new_phase_is_created_with_the_planned_label(self):
+        fake = self.initialized()
+
+        self.run_sync(fake, "--apply")
+
+        new_phases = [issue for number, issue in self.phases(fake).items() if number != 3]
+        self.assertTrue(new_phases)
+        for issue in new_phases:
+            self.assertEqual(["status: planned"], self.status_labels_of(issue))
+
+    def test_a_retired_phase_loses_its_status_label_in_the_same_run(self):
+        fake = self.initialized()
+        fake.add_issue(
+            7,
+            phase_issue_body(3) + "\n" + sync_task_issues.roadmap_issues.roadmap_phase_marker(
+                "900", "phase-3"
+            ),
+            title="Phase 3: Gone", parent=1, label="Story",
+        )
+        fake.issues[7]["labels"].append("status: planned")
+        self.write_tasks("x", "x", "x")
+
+        self.run_sync(fake, "--apply")
+
+        self.assertEqual("not_planned", fake.issues[7]["state_reason"])
+        self.assertEqual([], self.status_labels_of(fake.issues[7]))
+
+    def test_a_reopened_epic_loses_its_done_label_in_the_same_run(self):
+        self.write_tasks("x", " ", "x")
+        fake = self.initialized()
+        fake.issues[1].update(state="closed", state_reason="completed")
+        fake.issues[1]["labels"].append("status: done")
+
+        self.run_sync(fake, "--apply")
+
+        self.assertEqual("open", fake.issues[1]["state"])
+        self.assertEqual(["status: in progress"], self.status_labels_of(fake.issues[1]))
+
+    def test_an_epic_reopened_alone_loses_its_done_label(self):
+        self.write_tasks(" ", " ", " ")
+        fake = self.initialized()
+        fake.issues[1].update(state="closed", state_reason="completed")
+        fake.issues[1]["labels"].append("status: done")
+
+        self.run_sync(fake, "--apply")
+
+        self.assertEqual("open", fake.issues[1]["state"])
+        self.assertEqual(["status: planned"], self.status_labels_of(fake.issues[1]))
+
+    def test_the_labels_follow_the_closes_even_when_the_board_is_skipped(self):
+        self.write_tasks("x", "x", "x")
+        fake = self.initialized()
+
+        self.run_sync(fake, "--apply", skip_project=True)
+
+        for number in (*self.phases(fake), 1):
+            self.assertEqual(["status: done"], self.status_labels_of(fake.issues[number]))
+        self.assertEqual([], [c for c in fake.calls if "graphql" in c])
+
+    def test_a_failing_board_call_leaves_the_labels_written_and_the_run_failing(self):
+        self.write_tasks("x", "x", "x")
+        fake = self.initialized()
+        fake.fail_on = lambda args: "graphql" in args
+
+        result, _ = self.run_sync(
+            fake, "--apply", *self.BOARD, skip_project=False
+        )
+
+        self.assertNotIn(result, (0, None))
+        for number in (*self.phases(fake), 1):
+            self.assertEqual(["status: done"], self.status_labels_of(fake.issues[number]))
+
+    def test_the_label_dry_run_lines_are_pending_changes_for_check(self):
+        self.write_tasks("x", "x", "x")
+        fake = self.initialized()
+        fake.issues[3]["body"] += "\n" + sync_task_issues.roadmap_issues.roadmap_phase_marker(
+            "900", "phase-1"
+        )
+        fake.repo_labels = {
+            name: {"name": name, "color": "ABCDEF", "description": ""}
+            for name in sync_task_issues.load_status_sync().bootstrap_github.STATUS_LABELS
+        }
+
+        result, output = self.run_sync(fake, "--check")
+
+        self.assertEqual(1, result)
+        self.assertIn("[dry-run] #3: add status: done", output)
+        self.assertIn("[dry-run] #1: add status: done", output)
+
+    def test_a_missing_status_label_is_a_pending_change_for_check(self):
+        fake = self.initialized()
+
+        result, output = self.run_sync(fake, "--check")
+
+        self.assertEqual(1, result)
+        self.assertIn("[dry-run] create label status: planned", output)
+        self.assertEqual([], fake.mutations())
 
     def test_workflow_uses_minimal_repository_permissions_and_project_token(self):
         workflow = (Path(__file__).parent.parent / ".github/workflows/sync-phase-issues.yml").read_text(

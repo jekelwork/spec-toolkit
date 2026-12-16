@@ -417,6 +417,129 @@ class RoadmapIssueSyncTest(unittest.TestCase):
 
         self.assertIn(f"to project {project_owner}/{project_number}", output)
 
+    def issue_mutations(self):
+        """The recorded writes other than the creation of missing status labels."""
+        return [call for call in self.fake.mutations() if call[:2] != ("label", "create")]
+
+    def status_labels_of(self, issue):
+        return sorted(name for name in issue["labels"] if name.startswith("status: "))
+
+    def set_900(self, status):
+        self.write_roadmap(roadmap_entry("900", "Planned Feature", status))
+
+    def test_the_status_labels_are_ensured_before_the_first_issue_is_created(self):
+        self.run_sync("--apply", "--id", "900")
+
+        kinds = [call[:2] for call in self.fake.calls]
+        self.assertLess(kinds.index(("label", "create")), kinds.index(("issue", "create")))
+        self.assertEqual(5,sum(call[:2] == ("label", "create") for call in self.fake.calls))
+
+    def test_a_dry_run_ensures_no_label_and_creates_nothing(self):
+        _, output = self.run_sync("--id", "900")
+
+        self.assertEqual([], self.fake.mutations())
+        self.assertIn("[dry-run] create label status: planned", output)
+
+    def test_new_issues_get_their_first_status_label(self):
+        self.run_sync("--apply", "--id", "900")
+        self.run_sync("--apply", "--id", "902")
+
+        epic = self.find(roadmap_issues.roadmap_marker("900"))
+        planning = self.find(roadmap_issues.planning_marker("900", "spec-plan"))
+        needs_info_epic = self.find(roadmap_issues.roadmap_marker("902"))
+        self.assertEqual(["status: planned"], self.status_labels_of(epic))
+        self.assertEqual(["status: planned"], self.status_labels_of(self.phase1()))
+        self.assertEqual([], self.status_labels_of(planning))
+        self.assertEqual(["status: backlog"], self.status_labels_of(needs_info_epic))
+
+    def test_closing_and_reopening_an_entry_moves_the_labels_in_the_same_run(self):
+        self.run_sync("--apply", "--id", "900")
+
+        self.set_900("deferred")
+        self.run_sync("--apply", "--id", "900")
+        epic = self.find(roadmap_issues.roadmap_marker("900"))
+        self.assertEqual(["status: backlog"], self.status_labels_of(epic))
+        self.assertEqual(["status: backlog"], self.status_labels_of(self.phase1()))
+
+        self.set_900("planned")
+        self.run_sync("--apply", "--id", "900")
+        self.assertEqual(["status: planned"], self.status_labels_of(epic))
+        self.assertEqual(["status: planned"], self.status_labels_of(self.phase1()))
+
+    def test_an_abandoned_entry_loses_the_label_of_its_retired_phase(self):
+        self.run_sync("--apply", "--id", "900")
+
+        self.set_900("abandoned")
+        self.run_sync("--apply", "--id", "900")
+
+        self.assertEqual([], self.status_labels_of(self.phase1()))
+        self.assertEqual(
+            ["status: backlog"],
+            self.status_labels_of(self.find(roadmap_issues.roadmap_marker("900"))),
+        )
+
+    def test_adding_and_removing_needs_info_moves_an_epic_between_backlog_and_planned(self):
+        self.run_sync("--apply", "--id", "900")
+        epic = self.find(roadmap_issues.roadmap_marker("900"))
+
+        self.set_900("needs-info")
+        self.run_sync("--apply", "--id", "900")
+        self.assertEqual(["status: backlog"], self.status_labels_of(epic))
+        self.assertIn("needs-info", epic["labels"])
+
+        self.set_900("planned")
+        self.run_sync("--apply", "--id", "900")
+        self.assertEqual(["status: planned"], self.status_labels_of(epic))
+        self.assertNotIn("needs-info", epic["labels"])
+
+    def test_a_needs_info_epic_without_phases_becomes_planned_when_the_entry_does(self):
+        self.run_sync("--apply", "--id", "902")
+        epic = self.find(roadmap_issues.roadmap_marker("902"))
+        self.assertEqual(["status: backlog"], self.status_labels_of(epic))
+
+        self.write_roadmap(roadmap_entry("902", "Needs Information"))
+        self.run_sync("--apply", "--id", "902")
+
+        self.assertNotIn("needs-info", epic["labels"])
+        self.assertEqual(["status: planned"], self.status_labels_of(epic))
+
+    def test_a_needs_info_label_change_keeps_the_state_a_reopen_already_recorded(self):
+        epic = {
+            "number": 5, "state": "closed", "state_reason": "not_planned",
+            "labels": ["Epic", "needs-info"],
+        }
+        sync_roadmap_issues.STATUS_LABEL_CHANGES.clear()
+        self.addCleanup(sync_roadmap_issues.STATUS_LABEL_CHANGES.clear)
+
+        with contextlib.redirect_stdout(io.StringIO()):
+            sync_roadmap_issues.reopen_if_deferred("o/r", epic, False)
+            sync_roadmap_issues.update_labels("o/r", epic, remove=("needs-info",), apply=False)
+
+        self.assertEqual({5: ("open", None)}, sync_roadmap_issues.STATUS_LABEL_CHANGES)
+
+    def test_a_failing_board_call_still_leaves_the_labels_written(self):
+        self.run_sync("--apply", "--id", "900")
+        self.set_900("deferred")
+        self.fake.fail_on = lambda args: "graphql" in args
+
+        with self.assertRaises(SystemExit):
+            self.run_sync("--apply", "--id", "900", skip_project=False)
+
+        epic = self.find(roadmap_issues.roadmap_marker("900"))
+        self.assertEqual(["status: backlog"], self.status_labels_of(epic))
+
+    def test_a_dry_run_prints_the_label_changes_and_writes_none(self):
+        self.run_sync("--apply", "--id", "900")
+        self.set_900("deferred")
+        epic_number = self.find(roadmap_issues.roadmap_marker("900"))["number"]
+        mutations = list(self.fake.mutations())
+
+        _, output = self.run_sync("--id", "900")
+
+        self.assertIn(f"[dry-run] #{epic_number}: add status: backlog", output)
+        self.assertIn(f"[dry-run] #{epic_number}: remove status: planned", output)
+        self.assertEqual(mutations, self.fake.mutations())
+
     def run_sync(self, *argv, skip_project=True):
         output = io.StringIO()
         command = list(argv)
@@ -480,7 +603,7 @@ class RoadmapIssueSyncTest(unittest.TestCase):
         phase1 = self.phase1()
         self.assertEqual("Epic", epic["labels"][0])
         self.assertCountEqual(["Planning"], spec_plan["labels"])
-        self.assertEqual(["Story"], phase1["labels"])
+        self.assertEqual(["Story", "status: planned"], phase1["labels"])
         self.assertEqual("900 · Phase 1: Kickoff — Planned Feature", phase1["title"])
         self.assertIn(
             roadmap_issues.roadmap_phase_marker("900", "phase-1"), phase1["body"]
@@ -802,7 +925,7 @@ class RoadmapIssueSyncTest(unittest.TestCase):
         self.run_sync("--id", "902", "--apply")
 
         epic = self.find(roadmap_issues.roadmap_marker("902"))
-        self.assertCountEqual(["Epic", "needs-info"], epic["labels"])
+        self.assertCountEqual(["Epic", "needs-info", "status: backlog"], epic["labels"])
         self.assertNotIn(roadmap_issues.planning_marker("902", "spec-plan"), epic["body"])
         self.assertFalse(any(roadmap_issues.planning_marker("902", key) in issue["body"]
                              for issue in self.fake.issues.values()
@@ -832,7 +955,7 @@ class RoadmapIssueSyncTest(unittest.TestCase):
 
         self.run_sync("--id", "903", "--apply")
 
-        self.assertEqual([], self.fake.mutations())
+        self.assertEqual([], self.issue_mutations())
         self.assertEqual("open", self.fake.issues[1]["state"])
 
     def test_deferred_reopens_not_planned_issues_when_entry_returns_to_planned(self):
@@ -1214,7 +1337,7 @@ class RoadmapIssueSyncTest(unittest.TestCase):
 
         self.run_sync("--id", "900", "--apply")
 
-        self.assertEqual([], self.fake.mutations())
+        self.assertEqual([], self.issue_mutations())
 
     def test_project_items_receive_file_order_without_changing_status(self):
         self.write_roadmap(
@@ -1662,7 +1785,7 @@ class RoadmapIssueSyncTest(unittest.TestCase):
         with self.assertRaisesRegex(SystemExit, "Multiple issues match roadmap epic 900"):
             self.run_sync("--id", "900", "--apply")
 
-        self.assertEqual([], self.fake.mutations())
+        self.assertEqual([], self.issue_mutations())
 
     def test_marker_copy_by_a_public_outsider_is_ignored_and_does_not_stop_the_sync(self):
         self.write_roadmap(roadmap_entry("900", "Planned Feature"))
@@ -1735,7 +1858,7 @@ class RoadmapIssueSyncTest(unittest.TestCase):
         with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
             self.run_sync("--apply")
 
-        self.assertEqual([], self.fake.mutations())
+        self.assertEqual([], self.issue_mutations())
         for number in (1, 2, 3):
             self.assertEqual("open", self.fake.issues[number]["state"])
             self.assertNotIn("abandoned", self.fake.issues[number]["labels"])
