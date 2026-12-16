@@ -1309,6 +1309,7 @@ A shortened report: a real one always lists all 12 steps.
 ```json
 {
   "format_version": 2,
+  "board": true,
   "result": "incomplete",
   "next_step": "project_brief",
   "bootstrap_merged": false,
@@ -1416,6 +1417,7 @@ A shortened report: a real one always lists all 12 steps.
 | Field              | Meaning                                                                                  |
 | ------------------ | ---------------------------------------------------------------------------------------- |
 | `format_version`   | The format version, see above.                                                           |
+| `board`            | `true` when `project-context.toml` has a `[github_project]` section, `false` when it has none, `null` when the file is missing or invalid. |
 | `result`           | `complete`, `complete_with_manual_settings` or `incomplete`.                             |
 | `next_step`        | The `id` of the first blocking step that is not `done`, or `null` when there is none.    |
 | `bootstrap_merged` | Whether the bootstrap files are on the default branch, or `null` when it cannot be read. |
@@ -1471,8 +1473,8 @@ The steps are in report order. A `details` key is present only when it applies: 
 | `constitution`     | `required_approvals`: the approval count to give the constitution skill, or `null` when `project-context.toml` cannot be read. |
 | `roadmap`          | none                                                                                                 |
 | `github_settings`  | `ruleset_warning`: a note when the ruleset could not be read as expected.                            |
-| `board_credential` | `secrets`: the names of the board secrets that exist, never their values. `owner_type`: `Organization` or `User`, absent when it could not be read. `recommended`: `app` or `token`, absent when unknown. `app_registration_url`: GitHub's pre-filled App registration link, present when the App is recommended and not configured. |
-| `board_workflows`  | `workflows`: the three workflow names ("Pull request linked to issue", "Auto-add sub-issues to project", "Auto-add to project") to `true`, `false` or `null` (not readable); `not_listed`: the workflows the board's list does not contain (only "Auto-add to project" can appear; `[]` otherwise), and such a workflow is `null` in `workflows`. |
+| `board_credential` | `board`: `true` when the project has a board, `false` when it has none (the step is then `done` with the title "No board: no board credential needed"). `secrets`: the names of the board secrets that exist, never their values. `owner_type`: `Organization` or `User`, absent when it could not be read. `recommended`: `app` or `token`, absent when unknown. `app_registration_url`: GitHub's pre-filled App registration link, present when the App is recommended and not configured. |
+| `board_workflows`  | `board`: `true` when the project has a board, `false` when it has none (the step is then `done` with the title "No board: no board workflows to set", `workflows` all `null`). `workflows`: the three workflow names ("Pull request linked to issue", "Auto-add sub-issues to project", "Auto-add to project") to `true`, `false` or `null` (not readable); `not_listed`: the workflows the board's list does not contain (only "Auto-add to project" can appear; `[]` otherwise), and such a workflow is `null` in `workflows`. |
 | `pull_request`     | `pull_request`: `{number, branch}` of the open one; `earlier_pull_request`: `{number, state}` of an earlier one, `state` being `merged` or `closed`. |
 | `merge`            | `pull_request`: `{number, branch}` of the open one; `failing_checks`: the names of failing checks.   |
 | `first_sync`       | `pending_changes`: an integer, or `null` when the dry run did not run or failed; information only, it never changes a `state` or `result`. |

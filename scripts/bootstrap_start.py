@@ -1942,15 +1942,21 @@ class FirstSyncAction(StepAction):
     def _dry_run(self, env):
         """(exit code, stdout lines, stderr lines, argv, board note) of the sync's dry run,
         raw (the caller escapes the lines where it prints them); only the note is escaped already. The note says why the board is not covered when its credential is unreadable."""
-        credential = bootstrap_steps.detect_board_credential(
-            env.repo(), env.run, owner_type=_owner_type(env, env.repo().split("/", 1)[0]))
-        skip = credential.state != "done"
+        # the first sync runs after the merge, on the default tip: the local file is the merged one
+        local_context = bootstrap_steps.RepositoryContext(None, False, None)
+        if bootstrap_steps.board_state(env.root, local_context) is False:
+            skip, note = True, None  # no board: no credential or owner read, no board note
+        else:
+            credential = bootstrap_steps.detect_board_credential(
+                env.repo(), env.run, owner_type=_owner_type(env, env.repo().split("/", 1)[0]))
+            skip = credential.state != "done"
+            details = getattr(credential, "details", None) or {}
+            app_on_personal = (details.get("owner_type") == "User"
+                               and set(bootstrap_github.APP_SECRETS)
+                               <= set(details.get("secrets", ())))
+            note = (f"Board changes are not previewed: {_printable(credential.title)}"
+                    if credential.state == "not_checked" or app_on_personal else None)
         argv = SYNC_COMMAND + (["--skip-project"] if skip else [])
-        details = getattr(credential, "details", None) or {}
-        app_on_personal = (details.get("owner_type") == "User"
-                           and set(bootstrap_github.APP_SECRETS) <= set(details.get("secrets", ())))
-        note = (f"Board changes are not previewed: {_printable(credential.title)}"
-                if credential.state == "not_checked" or app_on_personal else None)
         try:
             if env.run_captured is None:
                 try:

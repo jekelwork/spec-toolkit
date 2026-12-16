@@ -3018,6 +3018,125 @@ class RealDetectorsTest(unittest.TestCase):
             self.assertNotIn("positional argument", step["title"])
 
 
+BOARD_SECTION = '[github_project]\nowner = "acme"\nnumber = 3\n\n'
+NO_BOARD_CONTEXT = CHECK_CONTEXT.format(approvals=1).replace(BOARD_SECTION, "")
+
+
+class ContextRun(SetUpRepositoryRun):
+    """A set-up repository whose default branch holds the given project-context.toml."""
+
+    def __init__(self, context_text):
+        super().__init__()
+        self.context_text = context_text
+
+    def __call__(self, argv, cwd=None):
+        if argv[:2] == ["gh", "api"] and argv[-1].split("?")[0].endswith("/contents/project-context.toml"):
+            self.calls.append(list(argv))
+            return self.context_text
+        return super().__call__(argv, cwd)
+
+
+class BoardOffReportTest(unittest.TestCase):
+    """check --json with no [github_project] section (contracts/check-json-changes.md)."""
+
+    def report(self, context_text=NO_BOARD_CONTEXT):
+        root = RealDetectorsTest.set_up_root(self)
+        (root / "project-context.toml").write_text(context_text)
+        self.run_used = ContextRun(context_text)
+        return bootstrap_steps.build_report(root, self.run_used, lambda: None)
+
+    def step(self, report, step_id):
+        return next(step for step in report["steps"] if step["id"] == step_id)
+
+    def test_the_board_field_is_false_and_the_report_is_still_format_two_with_all_steps(self):
+        report = self.report()
+
+        self.assertIs(False, report["board"])
+        self.assertEqual(2, report["format_version"])
+        self.assertEqual(list(IDS), [step["id"] for step in report["steps"]])
+
+    def test_the_board_steps_are_done_no_board_steps_with_no_action(self):
+        report = self.report()
+
+        credential = self.step(report, "board_credential")
+        workflows = self.step(report, "board_workflows")
+        self.assertEqual(
+            ("done", "No board: no board credential needed", "user", None, {"board": False}),
+            (credential["state"], credential["title"], credential["actor"],
+             credential["action"], credential["details"]))
+        self.assertEqual(
+            ("done", "No board: no board workflows to set", "user_web", None),
+            (workflows["state"], workflows["title"], workflows["actor"], workflows["action"]))
+        self.assertEqual(
+            {"board": False,
+             "workflows": {"Pull request linked to issue": None,
+                           "Auto-add sub-issues to project": None,
+                           "Auto-add to project": None},
+             "not_listed": []},
+            workflows["details"])
+        for step in (credential, workflows):
+            self.assertEqual((False, False, False, False),
+                             (step["blocking"], step["needs_decision"],
+                              step["needs_confirmation"], step["performable"]))
+
+    def test_no_board_call_is_made_for_the_board_steps(self):
+        self.report()
+
+        board_calls = [call for call in self.run_used.calls
+                       if call[:3] in (["gh", "secret", "list"], ["gh", "api", "graphql"])
+                       or any("users/acme" in part for part in call)]
+        self.assertEqual([], board_calls)
+
+    def test_the_github_settings_title_names_only_what_is_checked(self):
+        with mock.patch.object(bootstrap_steps.bootstrap_github, "plan_settings",
+                               return_value=(bootstrap_steps.bootstrap_github.Plan(), None)):
+            report = self.report()
+
+        self.assertEqual("GitHub settings match (labels, ruleset, fork approval)",
+                         self.step(report, "github_settings")["title"])
+
+    def test_the_first_sync_preview_skips_the_board(self):
+        self.report()
+
+        sync_calls = [call for call in self.run_used.calls if call[0] == "python3"]
+        self.assertTrue(sync_calls)
+        for call in sync_calls:
+            self.assertIn("--skip-project", call)
+
+    def test_the_result_is_complete_once_the_blocking_steps_are_done(self):
+        with mock.patch.object(bootstrap_steps.bootstrap_github, "plan_settings",
+                               return_value=(bootstrap_steps.bootstrap_github.Plan(), None)), \
+                mock.patch.object(bootstrap_steps, "detect_first_sync", return_value=(
+                    bootstrap_steps.make_step("first_sync", "done", "Nothing to sync"))):
+            report = self.report()
+
+        self.assertEqual("complete", report["result"], [
+            (s["id"], s["state"]) for s in report["steps"]])
+
+    def test_with_the_board_on_the_board_fields_are_true_and_the_steps_are_as_before(self):
+        report = self.report(CHECK_CONTEXT.format(approvals=1))
+
+        self.assertIs(True, report["board"])
+        for step_id in ("board_credential", "board_workflows"):
+            self.assertIs(True, self.step(report, step_id)["details"]["board"])
+        self.assertNotIn("No board", self.step(report, "board_credential")["title"])
+
+    def test_the_board_field_is_null_when_the_context_is_invalid(self):
+        report = self.report("garbage = [")
+
+        self.assertIsNone(report["board"])
+
+    def test_the_board_workflows_detector_handles_a_context_without_a_board(self):
+        root = RealDetectorsTest.set_up_root(self)
+        (root / "project-context.toml").write_text(NO_BOARD_CONTEXT)
+        ctx = bootstrap_steps.RepositoryContext("main", False, "abc")
+
+        step = bootstrap_steps.detect_board_workflows(root, SetUpRepositoryRun(), ctx)
+
+        self.assertEqual(("done", "No board: no board workflows to set"),
+                         (step.state, step.title))
+
+
 BOOTSTRAP_DOC = Path(__file__).resolve().parent.parent / "docs" / "bootstrap.md"
 SECTION_HEADING = "## Machine-readable status"
 
@@ -3372,8 +3491,8 @@ class ReportTest(unittest.TestCase):
         report = self.build()
 
         self.assertEqual(
-            ["format_version", "result", "next_step", "bootstrap_merged", "default_branch",
-             "steps", "commands"], list(report))
+            ["format_version", "board", "result", "next_step", "bootstrap_merged",
+             "default_branch", "steps", "commands"], list(report))
         self.assertEqual(2, report["format_version"])
         self.assertEqual((False, "trunk"), (report["bootstrap_merged"], report["default_branch"]))
         self.assertEqual(list(IDS), [step["id"] for step in report["steps"]])

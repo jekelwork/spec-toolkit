@@ -49,6 +49,9 @@ SCHEMA = {
 # A project has a Projects board only when the file has a [github_project] section.
 OPTIONAL_SECTIONS = ("github_project",)
 REQUIRED_SECTIONS = tuple(section for section in SCHEMA if section not in OPTIONAL_SECTIONS)
+# What a sync prints when it skips the board because the project has none.
+BOARD_OFF_SYNC_LINE = "Board is off; board statuses skipped."
+BOARD_OFF_FLAGS_LINE = "--project-owner and --project-number are ignored: the board is off"
 BOARD_OFF_NOTICE = (
     f"{SKIP_NOTICE_PREFIX}: the board is off (project-context.toml has no [github_project] "
     "section)."

@@ -5790,6 +5790,20 @@ class FirstSyncActionTest(unittest.TestCase):
         self.assertIn("HTTP 403", output(env))
         self.assertNotIn("\x1b", output(env))
 
+    def test_without_a_board_the_dry_run_skips_the_board_and_reads_no_credential_or_owner(self):
+        (self.root / "project-context.toml").write_text(
+            '[project]\nname = "Example"\n\n[review]\nrequired_approvals = 0\n')
+        run = SyncRun(extra={("gh", "secret", "list"): bootstrap_github.CommandError(
+            "HTTP 403", returncode=1)})
+
+        _, env = self.preview(run)
+
+        self.assertEqual([(*SYNC_ARGV, "--skip-project")], run.dry_runs())
+        self.assertNotIn("Board changes are not previewed", output(env))
+        self.assertEqual([], [call for call in run.calls
+                              if call[:3] == ("gh", "secret", "list")
+                              or call[:3] == ("gh", "api", "users/acme")])
+
     def test_no_board_note_for_a_credential_that_is_not_configured_or_is(self):
         token = '[{"name": "%s"}]' % bootstrap_github.TOKEN_SECRET
         for answer in ("[]", token):

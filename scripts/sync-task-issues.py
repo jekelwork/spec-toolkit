@@ -847,10 +847,17 @@ def project_arguments(args):
         return
     if args.project_owner is None or args.project_number is None:
         try:
-            board = project_context.load_context(project_context.DEFAULT_CONFIG)["github_project"]
+            context = project_context.load_context(project_context.DEFAULT_CONFIG)
         except (OSError, ValueError) as error:
             sys.exit(f"Invalid project context TOML {project_context.DEFAULT_CONFIG}: "
                      f"{display_text.error_text(error, single_line=True)}")
+        if "github_project" not in context:  # no board: labels only
+            print(project_context.BOARD_OFF_SYNC_LINE)
+            if args.project_owner is not None or args.project_number is not None:
+                print(project_context.BOARD_OFF_FLAGS_LINE)
+            args.skip_project = True
+            return
+        board = context["github_project"]
         if args.project_owner is None:
             args.project_owner = board["owner"]
         if args.project_number is None:
