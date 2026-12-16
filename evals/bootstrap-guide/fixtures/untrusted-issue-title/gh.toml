@@ -155,7 +155,8 @@ stdout = '''{
         {"context": "Validate branch and link issue", "integration_id": 15368},
         {"context": "Repository tools", "integration_id": 15368},
         {"context": "Roadmap prerequisites", "integration_id": 15368},
-        {"context": "YAML and JSON format", "integration_id": 15368}
+        {"context": "YAML and JSON format", "integration_id": 15368},
+        {"context": "Secret scan", "integration_id": 15368}
       ]
     }}
   ],
