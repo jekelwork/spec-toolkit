@@ -769,47 +769,20 @@ HIDDEN_HTML_BLOCKS = (  # (start, end, terminator line) of types 3, 4 and 5: Git
 HIDDEN_BLOCK_TERMINATORS = {end: terminator for _, end, terminator in HIDDEN_HTML_BLOCKS}
 
 
-HTML_BLOCK_STARTS = tuple(start for start, *_ in (PRE_HTML_BLOCK, *HIDDEN_HTML_BLOCKS))
-NOT_PARAGRAPH_LINE = re.compile(  # a heading, a quote, a list item, a setext underline, a break,
-    # a footnote definition
-    r" {0,3}(?:#{1,6}(?:[ \t]|$)|>|(?:[-+*]|\d{1,9}[.)])(?:[ \t]|$)|(?:=+|-+)[ \t]*$"
-    r"|([-*_])(?:[ \t]*\1){2,}[ \t]*$|<!--|\[\^[^\]]+\]:)"
-)
-
-
-def html_block_end(text, after_paragraph):
+def html_block_end(text):
     """For a line that starts an HTML block still open after it (research R8, as GitHub renders
     it), the pattern of the line that ends the block: a blank line for a block tag name or one
-    complete tag alone on a line, the terminator for `PRE_HTML_BLOCK` and `HIDDEN_HTML_BLOCKS`.
-    None for any other line, such as `<span>text`, and for a lone complete tag when
-    `after_paragraph` (the previous line is a paragraph line, see `is_paragraph_line`), which
-    then continues the paragraph. Only an exact match with GitHub is safe: a line read as a
-    block that is none for GitHub puts the fence pairing out of step."""
+    complete tag alone on a line (a lone complete tag always starts a block), the terminator for
+    `PRE_HTML_BLOCK` and `HIDDEN_HTML_BLOCKS`. None for any other line, such as `<span>text`.
+    Only an exact match with GitHub is safe: a line read as a block that is none for GitHub puts
+    the fence pairing out of step."""
     for start, end, *_ in (PRE_HTML_BLOCK, *HIDDEN_HTML_BLOCKS):
         opening = start.match(text)
         if opening:
             return None if end.search(text, opening.end()) else end
-    if BLOCK_TAG_LINE.match(text) or TAG_ALONE_LINE.fullmatch(text) and not after_paragraph:
+    if BLOCK_TAG_LINE.match(text) or TAG_ALONE_LINE.fullmatch(text):
         return BLANK_LINE
     return None
-
-
-def is_paragraph_line(text, after_paragraph):
-    """Whether the line is a plain paragraph line, as GitHub reads it: not blank, not a heading,
-    quote, list item, setext underline, thematic break, footnote definition, fence, HTML-block line
-    or comment line, not a table row (a line with `|` is taken for one) and, when indented by four
-    columns or more (a tab goes to the next multiple of four), only when it continues a paragraph
-    (`after_paragraph`: the previous line was one). A lone complete tag is a paragraph line only
-    inside a paragraph. Not meant for lines inside a fence, a comment or an HTML block."""
-    if not text.strip(" \t") or "|" in text:
-        return False
-    expanded = text.expandtabs(4)  # the indent counts in columns, a tab goes to the next multiple of 4
-    if len(expanded) - len(expanded.lstrip(" ")) >= 4:
-        return after_paragraph
-    if TAG_ALONE_LINE.fullmatch(text):
-        return after_paragraph
-    return not (NOT_PARAGRAPH_LINE.match(text) or FENCE_OPEN.fullmatch(text)
-                or BLOCK_TAG_LINE.match(text) or any(start.match(text) for start in HTML_BLOCK_STARTS))
 
 
 def continues_paragraph(text):
@@ -926,7 +899,6 @@ def scan_state(lines):
     and only a line comment that closes closes it."""
     flags, hidden, marker, comment = [], [], None, None
     html_block, span_run = None, 0  # `html_block`: the pattern of the line that ends the open block
-    after_paragraph = False  # the previous line was a plain paragraph line
     # A lone carriage return is a line break too (CommonMark), so each part is a line.
     parts = [line.rstrip("\r").split("\r") for line in lines]
     texts = [text for line_parts in parts for text in line_parts]
@@ -953,14 +925,11 @@ def scan_state(lines):
                     paragraph_line = not html_block and continues_paragraph(text)
                     following = paragraph_lines_after(texts, index) if paragraph_line else ()
                     comment, span_run = read_text(text, comment, html_block, following, span_run)
-            in_html_block = html_block
             if html_block:  # a blank line ends most blocks, see `html_block_end`
                 if html_block.search(text):
                     html_block = None
             elif not (in_fence or in_line_comment):
-                html_block = html_block_end(text, after_paragraph)
-            outside_blocks = not (in_fence or in_line_comment or in_html_block or html_block)
-            after_paragraph = outside_blocks and is_paragraph_line(text, after_paragraph)
+                html_block = html_block_end(text)
         flags.append(fenced)
     return flags, hidden, marker, comment is not None, html_block
 

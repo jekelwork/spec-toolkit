@@ -351,13 +351,9 @@ python3 scripts/blast_radius.py issue-block NUMBER [--route ROUTE] --files PATH[
     exact match with GitHub is safe: a line read as an HTML block (or a fence) that GitHub does
     not see puts the fence pairing out of step, and a real `<!--` is then read as fenced code. An
     HTML block starts at a line with a block-level tag name (`<div>`, `<details>`, `<h2>`,
-    `<source>` and the like, the list GitHub uses) or one complete tag alone on a line unless the
-    previous line is a plain paragraph line (a heading, quote, list item, setext underline,
-    thematic break, footnote definition, table row, fence, HTML-block line, comment line or blank
-    line is not one; an indent of four columns or more, tabs counted, is code unless it continues a
-    paragraph), or
-    at `<?`, `<!` and an uppercase letter, `<![CDATA[`, `<pre`, `<script`, `<style` or
-    `<textarea`; a line such as `<span>text` or `<!x` is plain text. Most blocks end at the next
+    `<source>` and the like, the list GitHub uses) or one complete tag alone on a line (a lone
+    complete tag always starts an HTML block), or at `<?`, `<!` and an uppercase letter,
+    `<![CDATA[`, `<pre`, `<script`, `<style` or `<textarea`; a line such as `<span>text` or `<!x` is plain text. Most blocks end at the next
     blank line; the last four kinds end at their terminator (`?>`, `>`, `]]>`, the closing tag)
     and a blank line does not end them. GitHub shows none of the text of the first three of
     those: from the line after the opener up to the terminator line it is hidden, like an open

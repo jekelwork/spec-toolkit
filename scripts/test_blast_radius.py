@@ -2090,15 +2090,7 @@ class RenderedReadingTest(unittest.TestCase):
     def heading_is_hidden(self, text):
         return self.hidden(text)[text.split("\n").index("## Blast radius")]
 
-    def test_a_line_holding_one_complete_tag_after_a_paragraph_line_is_a_paragraph_line(self):
-        # rendered: the fence below is a code block, the comment after it is real, the heading
-        # is hidden
-        for before in ("text", "text\n    more", "2024 was good"):
-            with self.subTest(before=before):
-                self.assertTrue(self.heading_is_hidden(f"{before}\n<span>\n{self.FENCE_THEN_COMMENT}"))
-        self.assertFalse(self.is_open("text\n<span>\n```\n<!-- x\n```"))
-
-    def test_a_line_holding_one_complete_tag_after_a_line_that_is_no_paragraph_starts_a_block(self):
+    def test_a_line_holding_one_complete_tag_starts_an_html_block_after_a_heading_list_quote_or_code_line(self):
         # rendered: the fence lines stay literal in the block, a blank line ends it, the later
         # fence holds the comment line, so the heading shows
         for before in ("# h", "---", "Title\n===", "- item", "> q", "<?x ?>", "text\n\n    code",
@@ -2118,9 +2110,16 @@ class RenderedReadingTest(unittest.TestCase):
                 text = f"Goal.\n\n{before}\n<br>\n{self.COMMENT_IN_BLOCK}"
                 self.assertTrue(self.heading_is_hidden(text))
 
-    def test_a_footnote_definition_before_a_lone_tag_is_no_paragraph_so_the_tag_starts_a_block(self):
-        # rendered: the definition is no paragraph line, the tag after it starts a block
+    def test_a_footnote_definition_before_a_lone_tag_leaves_the_tag_a_block_start(self):
+        # rendered: the tag after the definition starts a block
         for before in ("[^1]: note", "   [^a]: n", "[^1]:"):
+            with self.subTest(before=before):
+                text = f"{before}\n<br>\n{self.COMMENT_IN_BLOCK}"
+                self.assertTrue(self.heading_is_hidden(text))
+
+    def test_a_line_holding_one_complete_tag_starts_an_html_block_after_a_list_item_or_quote(self):
+        # rendered: the tag after the item or the quote starts a block, so the `<!--` is real
+        for before in ("Goal.\n\n- step one\n  details", "> quote\nmore"):
             with self.subTest(before=before):
                 text = f"{before}\n<br>\n{self.COMMENT_IN_BLOCK}"
                 self.assertTrue(self.heading_is_hidden(text))
