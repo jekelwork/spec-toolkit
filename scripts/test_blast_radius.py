@@ -2107,6 +2107,24 @@ class RenderedReadingTest(unittest.TestCase):
                 text = f"{before}\n<span>\n{self.FENCE_THEN_COMMENT}"
                 self.assertFalse(self.heading_is_hidden(text))
 
+    # the fence lines stay literal inside an HTML block, so the `<!--` opens a real comment there
+    COMMENT_IN_BLOCK = "```\n<!--\n```\n## Blast radius\n\n- Files: a\n-->"
+
+    def test_a_tab_indented_line_before_a_lone_tag_is_code_so_the_tag_starts_a_block(self):
+        # rendered: the indent counts in columns, a tab up to the next multiple of four, so each
+        # of these is an indented code line, and the tag after it starts a block
+        for before in (" \tcode", "  \tcode", "   \tcode", "  \t- a", " \t# h"):
+            with self.subTest(before=before):
+                text = f"Goal.\n\n{before}\n<br>\n{self.COMMENT_IN_BLOCK}"
+                self.assertTrue(self.heading_is_hidden(text))
+
+    def test_a_footnote_definition_before_a_lone_tag_is_no_paragraph_so_the_tag_starts_a_block(self):
+        # rendered: the definition is no paragraph line, the tag after it starts a block
+        for before in ("[^1]: note", "   [^a]: n", "[^1]:"):
+            with self.subTest(before=before):
+                text = f"{before}\n<br>\n{self.COMMENT_IN_BLOCK}"
+                self.assertTrue(self.heading_is_hidden(text))
+
     def test_a_lowercase_declaration_opener_is_no_block_so_a_fence_below_counts(self):
         # rendered: `<!x` and `<!doctype x` are paragraph text; the fence is a code block
         # (the `>` inside the fence must not end a block, or the fence pairing goes out of step)

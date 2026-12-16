@@ -353,7 +353,9 @@ python3 scripts/blast_radius.py issue-block NUMBER [--route ROUTE] --files PATH[
     HTML block starts at a line with a block-level tag name (`<div>`, `<details>`, `<h2>`,
     `<source>` and the like, the list GitHub uses) or one complete tag alone on a line unless the
     previous line is a plain paragraph line (a heading, quote, list item, setext underline,
-    thematic break, table row, fence, HTML-block line, comment line or blank line is not one), or
+    thematic break, footnote definition, table row, fence, HTML-block line, comment line or blank
+    line is not one; an indent of four columns or more, tabs counted, is code unless it continues a
+    paragraph), or
     at `<?`, `<!` and an uppercase letter, `<![CDATA[`, `<pre`, `<script`, `<style` or
     `<textarea`; a line such as `<span>text` or `<!x` is plain text. Most blocks end at the next
     blank line; the last four kinds end at their terminator (`?>`, `>`, `]]>`, the closing tag)

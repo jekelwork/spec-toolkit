@@ -770,9 +770,10 @@ HIDDEN_BLOCK_TERMINATORS = {end: terminator for _, end, terminator in HIDDEN_HTM
 
 
 HTML_BLOCK_STARTS = tuple(start for start, *_ in (PRE_HTML_BLOCK, *HIDDEN_HTML_BLOCKS))
-NOT_PARAGRAPH_LINE = re.compile(  # a heading, a quote, a list item, a setext underline, a break
+NOT_PARAGRAPH_LINE = re.compile(  # a heading, a quote, a list item, a setext underline, a break,
+    # a footnote definition
     r" {0,3}(?:#{1,6}(?:[ \t]|$)|>|(?:[-+*]|\d{1,9}[.)])(?:[ \t]|$)|(?:=+|-+)[ \t]*$"
-    r"|([-*_])(?:[ \t]*\1){2,}[ \t]*$|<!--)"
+    r"|([-*_])(?:[ \t]*\1){2,}[ \t]*$|<!--|\[\^[^\]]+\]:)"
 )
 
 
@@ -795,14 +796,15 @@ def html_block_end(text, after_paragraph):
 
 def is_paragraph_line(text, after_paragraph):
     """Whether the line is a plain paragraph line, as GitHub reads it: not blank, not a heading,
-    quote, list item, setext underline, thematic break, fence, HTML-block line or comment line,
-    not a table row (a line with `|` is taken for one) and, when indented by four spaces or
-    more, only when it continues a paragraph (`after_paragraph`: the previous line was one). A
-    lone complete tag is a paragraph line only inside a paragraph. Not meant for lines inside a
-    fence, a comment or an HTML block."""
+    quote, list item, setext underline, thematic break, footnote definition, fence, HTML-block line
+    or comment line, not a table row (a line with `|` is taken for one) and, when indented by four
+    columns or more (a tab goes to the next multiple of four), only when it continues a paragraph
+    (`after_paragraph`: the previous line was one). A lone complete tag is a paragraph line only
+    inside a paragraph. Not meant for lines inside a fence, a comment or an HTML block."""
     if not text.strip(" \t") or "|" in text:
         return False
-    if re.match(r" {4}|\t", text):
+    expanded = text.expandtabs(4)  # the indent counts in columns, a tab goes to the next multiple of 4
+    if len(expanded) - len(expanded.lstrip(" ")) >= 4:
         return after_paragraph
     if TAG_ALONE_LINE.fullmatch(text):
         return after_paragraph
