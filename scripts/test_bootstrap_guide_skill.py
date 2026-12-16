@@ -430,6 +430,25 @@ class SkillReferenceTest(unittest.TestCase):
         self.assertTrue(check_commands(board + "`python3 scripts/bootstrap.py made-up`",
                                        self.options))
 
+    def test_the_board_choice_names_only_what_exists(self):
+        # spec 020: the loop reads `board`, a board step reads `details.board`, and the board
+        # question names the init flag; every name, command and anchor must exist, and a
+        # made-up one must fail
+        decisions = section_of(
+            (SKILL.parent / "references" / "decisions.md").read_text(),
+            r"^the `project_context` step$")
+        loop = section_of(SKILL.read_text(), r"^the loop$")
+        for name in ("`board`", "`details.board`"):
+            self.assertIn(name, loop)
+        self.assertIn("python3 scripts/bootstrap.py init --create-board", decisions)
+        for part in (decisions, loop):
+            self.assertEqual([], check_names(part, known_names(self.doc)))
+            self.assertEqual([], check_commands(part, self.options))
+            self.assertEqual([], check_anchors(part, doc_anchors(self.doc)))
+        self.assertTrue(check_commands(
+            decisions + "`python3 scripts/bootstrap.py init --made-up`", self.options))
+        self.assertTrue(check_names(loop + "`details.made_up`", known_names(self.doc)))
+
     def test_board_settings_passes_on_the_view_notes_once(self):
         # FR-013: the guide passes on each `Note:` printed after `Done: github_settings: …`
         # (the drag note and the missing-field note) once and does not block on them

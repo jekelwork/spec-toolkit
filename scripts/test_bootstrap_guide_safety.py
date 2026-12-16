@@ -343,6 +343,14 @@ SKILL_RULES = {
         "`true`), first read [the decision rules](references/decisions.md)",
         "When `details.candidates` of the `bootstrap_issue` step lists more than one issue",
         "read them too, before the preview",
+        # spec 020: both board references are read only with a board
+        "[Board settings](references/board.md#board-settings) when `board` is `true` and "
+        "`board_workflows` is `manual` or `done`",
+        "when the engine first reports `board_credential`, and only when `board` is `true`",
+        # spec 020: with the board off the guide never raises the board steps or the owner
+        "When `board` is `false`",
+        "never mention `board_workflows`, `board_credential`, the board credential or the "
+        "owner question",
         'A `github_settings` title containing "to decide" is a decision for the user: first read '
         "[the decision rules](references/decisions.md)",
         "The user cannot choose to set up something nobody mentioned",
@@ -632,7 +640,13 @@ SKILL_RULES = {
         "**Do you approve this version of the constitution? Answer yes to continue.**",
         "an offer to show the file", "structured-question tool",
         # research D21: an amended constitution keeps 1.0.0 until the pull request is committed
-        "keeps version 1.0.0", "no earlier version was ever committed"),
+        "keeps version 1.0.0", "no earlier version was ever committed",
+        # spec 020: one board question, one choice, "No board" first and recommended
+        "Ask the board question once, as one choice",
+        '"No board" first and recommended',
+        '"No board" passes no board flag and nothing more is asked about the board',
+        '"Create a board" (`--create-board`)',
+        '"Use a board I already have" (`--project-number N`)'),
     "formatting": (
         r"^formatting during the bootstrap$",
         # FR-023b: Prettier may be missing before `npm ci`
@@ -647,6 +661,7 @@ SKILL_RULES = {
         "on its SPEC issue branch", "The agent derives the feature directory from the roadmap entry",
         "do not ask the user to set `SPECIFY_FEATURE_DIRECTORY` or to run the entry check",
         "name the board workflow check only if you have not named it yet",
+        "and only when `board` is `true`",
         # the word order: the change line, the indented calls, then the `Next:` line
         "The project brief, the constitution and the roadmap can be changed at any time:\n"
         "  /project-brief <change>\n  /speckit-constitution <change>\n"
@@ -933,7 +948,19 @@ OWNER_RULE = (
     "git remote set-url",
     "Never move the repository yourself",
     "the owner kind could not be read",
+    # spec 020: the question belongs to the board on; with the board off it is never asked
+    "Ask it only when the user chose to create a board",
 )
+
+# spec 020: the board reference opens by saying all of it applies only with a board.
+BOARD_REFERENCE_CONDITION = "Only when `board` is `true`."
+
+
+def check_board_reference_condition(board_text):
+    opening = squash(board_text.split("## ", 1)[0])
+    if squash(BOARD_REFERENCE_CONDITION) in opening:
+        return []
+    return [f"board.md does not open with {BOARD_REFERENCE_CONDITION!r}"]
 
 
 def check_owner_rule(board_text):
@@ -969,6 +996,9 @@ class SkillSafetyTest(unittest.TestCase):
 
     def test_the_owner_question_is_stated_in_the_board_reference(self):
         self.assertEqual([], check_owner_rule(board_text()))
+
+    def test_the_board_reference_opens_with_the_board_on_condition(self):
+        self.assertEqual([], check_board_reference_condition(board_text()))
 
     def test_review_exception_is_stated_where_the_pull_request_rules_live(self):
         self.assertEqual([], check_review_exception(review_texts()))
@@ -1090,6 +1120,12 @@ class SafetyGuardTest(unittest.TestCase):
                     broken = remove_phrase(text, needle)
                     self.assertIn(f"section {pattern!r} lacks {needle!r}",
                                   check_rule(rule, broken))
+
+    def test_the_board_reference_condition_is_guarded(self):
+        broken = remove_phrase(board_text(), BOARD_REFERENCE_CONDITION)
+        self.assertEqual(
+            [f"board.md does not open with {BOARD_REFERENCE_CONDITION!r}"],
+            check_board_reference_condition(broken))
 
     def test_the_owner_question_rule_is_guarded(self):
         pattern, *needles = OWNER_RULE

@@ -131,7 +131,8 @@ def board_owner_or_skip(config, root, repository_owner, environ):
 
     The owner is empty when the board is skipped: no credential is configured, the repository
     is not initialized yet and has no project-context.toml, or the file has no [github_project]
-    section (the board is off). Raises ValueError (or OSError and
+    section (the board is off; a board credential still configured is then a warning to delete
+    it). Raises ValueError (or OSError and
     tomllib.TOMLDecodeError) when the board is wanted but the file is missing or invalid.
     """
     app = environ.get("HAS_BOARD_APP") == "true"
@@ -153,7 +154,15 @@ def board_owner_or_skip(config, root, repository_owner, environ):
         raise ValueError("::error::" + missing_context_message(config))
     context = load_context(config)
     if "github_project" not in context:
-        return "", [BOARD_OFF_NOTICE]
+        # a board secret kept with the board off is unused: ask to delete it, but do not fail the run
+        names = ["PROJECT_STATUS_APP_ID", "PROJECT_BOARD_APP_PRIVATE_KEY"] if app else []
+        names += ["PROJECT_BOARD_TOKEN"] if token else []
+        secrets = ", ".join(names)
+        return "", [
+            "::warning::Board sync skipped: the board is off (project-context.toml has no "
+            f"[github_project] section); delete the unused board secrets ({secrets}) or add the "
+            "section."
+        ]
     try:
         validate_repository_owner(context, repository_owner)
     except ValueError as error:

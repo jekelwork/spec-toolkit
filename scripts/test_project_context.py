@@ -529,8 +529,21 @@ class BoardOwnerOrSkipTest(unittest.TestCase):
                 result = self.run_mode(app=app, pat=pat, config=NO_BOARD, files=("ROADMAP.md",))
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertEqual(result.stdout, "")
-                self.assertIn(BOARD_OFF_NOTICE, result.stderr)
+                self.assertIn("Board sync skipped: the board is off", result.stderr)
                 self.assertNotIn("Board sync uses", result.stderr)
+
+    def test_a_credential_kept_while_the_board_is_off_is_a_warning_to_delete_it(self):
+        for app, pat, secret in (
+            ("true", "false", "PROJECT_STATUS_APP_ID, PROJECT_BOARD_APP_PRIVATE_KEY"),
+            ("false", "true", "PROJECT_BOARD_TOKEN"),
+        ):
+            with self.subTest(app=app, pat=pat):
+                result = self.run_mode(app=app, pat=pat, config=NO_BOARD, files=("ROADMAP.md",))
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(result.stdout, "")
+                self.assertIn("::warning::Board sync skipped: the board is off", result.stderr)
+                self.assertIn("delete the unused board secrets", result.stderr)
+                self.assertIn(secret, result.stderr)
 
     def test_an_owner_other_than_the_repository_owner_fails(self):
         result = self.run_mode(app="true", config=VALID, owner="another-org")

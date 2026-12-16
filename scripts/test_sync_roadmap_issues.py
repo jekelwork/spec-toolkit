@@ -517,6 +517,18 @@ class RoadmapIssueSyncTest(unittest.TestCase):
 
         self.assertEqual({5: ("open", None)}, sync_roadmap_issues.STATUS_LABEL_CHANGES)
 
+    def test_the_epic_completion_text_names_the_status_label_and_not_the_board(self):
+        self.run_sync("--apply", "--id", "900")
+
+        epic = self.find(roadmap_issues.roadmap_marker("900"))
+
+        completion = epic["body"].split("## Completion")[1]
+        self.assertIn("status label", completion)
+        self.assertIn(
+            "A dependency on this epic is met only when it is closed as completed, "
+            "not by its status label.", completion)
+        self.assertNotIn("on the board", completion)
+
     def test_without_a_board_section_and_without_skip_project_the_board_is_skipped(self):
         _, output = self.run_sync("--apply", "--id", "900", skip_project=False, board=False)
 
