@@ -2140,6 +2140,36 @@ class RenderedReadingTest(unittest.TestCase):
         # rendered: `<source>text` is an HTML block, the fence lines stay literal
         self.assertTrue(self.is_open("<source>text\n```\n<!-- x\n```"))
 
+    # -- raw HTML inside a block ---------------------------------------------------------------
+
+    HEADING_AFTER = "\n\n## Blast radius\n\n- Files: a"
+
+    def test_a_bogus_comment_opener_inside_an_html_block_hides_the_text_after_it(self):
+        # rendered: inside a block the text is raw HTML, where `<?`, `<!` and `</` open a bogus
+        # comment (or an unfinished closing tag) that runs to the next `>`: the heading is not shown
+        for body in ("Goal.\n\n<pre>\n\n<?x\n```", "Goal.\n\n<textarea>\n\n```\n<?x",
+                     "Goal.\n\n<pre>\n\n<!DOCTYPE x\n~~~", "<div>\n<?x", "<div>\n<!x", "<div>\n</ x",
+                     "<div>\n<![CDATA[ x", "<div> <?x", "<pre>\n\n</", "<div>\n</div"):
+            with self.subTest(body=body):
+                self.assertTrue(self.heading_is_hidden(body + self.HEADING_AFTER))
+
+    def test_a_bogus_comment_opener_inside_an_html_block_closes_at_a_greater_than_sign(self):
+        # rendered: `<?x> vis` ends at the `>`, so the heading after the block is shown
+        for line in ("<?x> vis", "<!x> vis", "</ x> vis", "<?x ?> vis"):
+            with self.subTest(line=line):
+                self.assertFalse(self.heading_is_hidden(f"<div>\n{line}{self.HEADING_AFTER}"))
+
+    def test_a_closing_tag_or_a_closed_comment_inside_an_html_block_hides_nothing(self):
+        for line in ("</div> x", "<!-- c --> x"):
+            with self.subTest(line=line):
+                self.assertFalse(self.heading_is_hidden(f"<div>\n{line}{self.HEADING_AFTER}"))
+
+    def test_a_bogus_comment_opener_outside_an_html_block_is_plain_text(self):
+        # rendered: in a paragraph `<?x` is text, so the heading is shown
+        for opener in ("<?x", "<!x", "</ x"):
+            with self.subTest(opener=opener):
+                self.assertFalse(self.heading_is_hidden(f"Goal. {opener}{self.HEADING_AFTER}"))
+
     # -- where an HTML block ends ----------------------------------------------------------------
 
     def test_a_pre_script_style_or_textarea_block_runs_to_its_closing_tag_past_blank_lines(self):

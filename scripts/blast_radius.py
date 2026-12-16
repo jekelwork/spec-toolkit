@@ -806,11 +806,20 @@ def scan_text(text, comment, html_block):
     return read_text(text, comment, html_block)[0]
 
 
-def read_text(text, comment, html_block, following=(), span_run=0):
+BOGUS_COMMENT_OPENER = re.compile(r"<\?|<!(?!--)|</")
+
+
+def read_text(text, comment, html_block, following=(), span_run=0, raw_html=False):
     """`(comment, span_run)` after one line (research R8). `span_run` is the length of a backtick
     run whose code span is still open: it started on an earlier line, which `following` showed
     has a closing run of that length in the same paragraph. `following` holds the next lines of
     the text while they continue the paragraph (see `continues_paragraph`).
+
+    In `raw_html` (the line is in an HTML block, which GitHub passes through as raw HTML), a
+    `<?`, a `<!` not followed by `--` or a `</` opens a bogus comment (or, for `</div`, an
+    unfinished tag) that a browser ends at the next `>`: it ends there when a `>` follows on the
+    line, and otherwise stays open like a `<!--`, which ends later than the browser's `>` and so
+    reads more as hidden.
 
     A code span starts at a backtick run that is not escaped (`\\``) and not inside a tag or an
     autolink, and ends at the next run of the same length, in this line or a later one of its
@@ -850,6 +859,13 @@ def read_text(text, comment, html_block, following=(), span_run=0):
                 comment, i = None, end + 3
             else:
                 return (LINE_COMMENT if is_line_comment else OTHER_COMMENT), 0
+            continue
+        bogus = raw_html and comment is None and BOGUS_COMMENT_OPENER.match(text, i)
+        if bogus:
+            end = text.find(">", bogus.end())
+            if end < 0:
+                return OTHER_COMMENT, 0
+            i = end + 1
             continue
         tag = text[i] == "<" and INLINE_TAG_OR_AUTOLINK.match(text, i)
         i = tag.end() if tag else i + 1  # a backtick inside a tag or an autolink is not a span
@@ -909,6 +925,7 @@ def scan_state(lines):
         for text in line_parts:
             index += 1
             in_line_comment, in_fence = comment == LINE_COMMENT, False
+            opening = None if html_block else html_block_end(text)  # the block this line starts
             if comment != LINE_COMMENT and marker is not None:
                 fenced = in_fence = True
                 if re.fullmatch(rf" {{0,3}}{re.escape(marker[0])}{{{len(marker)},}}[ \t]*", text):
@@ -924,12 +941,15 @@ def scan_state(lines):
                     # a code span runs into later lines only from a paragraph line
                     paragraph_line = not html_block and continues_paragraph(text)
                     following = paragraph_lines_after(texts, index) if paragraph_line else ()
-                    comment, span_run = read_text(text, comment, html_block, following, span_run)
+                    block = html_block or opening
+                    raw_html = bool(block) and block not in HIDDEN_BLOCK_TERMINATORS
+                    comment, span_run = read_text(
+                        text, comment, html_block, following, span_run, raw_html)
             if html_block:  # a blank line ends most blocks, see `html_block_end`
                 if html_block.search(text):
                     html_block = None
             elif not (in_fence or in_line_comment):
-                html_block = html_block_end(text)
+                html_block = opening
         flags.append(fenced)
     return flags, hidden, marker, comment is not None, html_block
 

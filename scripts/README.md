@@ -353,12 +353,16 @@ python3 scripts/blast_radius.py issue-block NUMBER [--route ROUTE] --files PATH[
     HTML block starts at a line with a block-level tag name (`<div>`, `<details>`, `<h2>`,
     `<source>` and the like, the list GitHub uses) or one complete tag alone on a line (a lone
     complete tag always starts an HTML block), or at `<?`, `<!` and an uppercase letter,
-    `<![CDATA[`, `<pre`, `<script`, `<style` or `<textarea`; a line such as `<span>text` or `<!x` is plain text. Most blocks end at the next
-    blank line; the last four kinds end at their terminator (`?>`, `>`, `]]>`, the closing tag)
-    and a blank line does not end them. GitHub shows none of the text of the first three of
-    those: from the line after the opener up to the terminator line it is hidden, like an open
-    comment, so a block there is not visible, and a body ending inside one gets its terminator
-    line added before a new block is appended. An open `<pre>` at the end is not closed. A
+    `<![CDATA[`, `<pre`, `<script`, `<style` or `<textarea`; a line such as `<span>text` or `<!x`
+    is plain text. Most blocks end at the next blank line; the last four kinds end at their
+    terminator (`?>`, `>`, `]]>`, the closing tag) and a blank line does not end them. GitHub shows
+    none of the text of the first three of those: from the line after the opener up to the
+    terminator line it is hidden, like an open comment, so a block there is not visible, and a body
+    ending inside one gets its terminator line added before a new block is appended. An open
+    `<pre>` at the end is not closed. Inside an HTML block the text is raw HTML for the browser, so
+    there a `<?`, a `<!` not followed by `--` or a `</` opens a comment
+    like a `<!--` unless a `>` follows on the same line (the browser ends it at the next `>`; the
+    scan ends it later, which reads more as hidden). A
     code span starts at a backtick that is not escaped (`\``) and not inside a tag or an
     autolink, and ends at the next backtick run of the same length, on the same line or a later
     line of the paragraph (only from a paragraph line, not a heading or HTML-block line); a
