@@ -1,6 +1,7 @@
 # Contract: `[autonomy]` in `project-context.toml`
 
-Optional section. Read only from the default branch (or the base commit for `can-merge`).
+Optional section. Read only from the default branch as last fetched; `can-merge` fetches it
+first.
 
 ```toml
 [autonomy]
@@ -19,5 +20,6 @@ Unknown keys in `[autonomy]` fail the `project_context.py` check. `project-conte
 gets the block above, commented out, with a pointer to `docs/autonomy-modes.md`. Bootstrap never
 writes the section (FR-005).
 
-This repository's `protection-weakened` failure gains the control paths of FR-022
+This repository's `protection-weakened` failure gains only `scripts/autonomy.py`, the modules it
+imports and the generated hook files
 ([research.md R7](../research.md#r7-control-files-and-the-import-closure)).

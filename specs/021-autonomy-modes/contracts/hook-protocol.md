@@ -30,11 +30,18 @@ and decides:
 
 | Call | Decision |
 | --- | --- |
-| changes a control (FR-014) | deny, every mode |
-| weakens checks (FR-013) | ask, every mode |
+| changes a local control (FR-014) | deny, every mode |
+| weakens checks, or cannot be classified as safe (FR-013; the asks of [research.md R4](../research.md#r4-which-commands-the-hooks-recognise), including GitHub and Git-capable MCP tools off the read-only list) | ask, every mode |
 | commit or push | `check commit` / `check push` |
 | merge | allowed only if `can-merge` passes now and the call is exactly `gh pr merge <n> --repo <owner>/<name> --merge --match-head-commit <checked sha>`, alone and without prefixes; else ask; `--admin` is always deny |
 | anything else | no decision (the agent's own permission rules apply) |
+
+In `guarded` mode the Codex hook and the Copilot cloud-agent hook keep every deny (the first row,
+every merge and `--admin`, with the reason that agents do not merge in `guarded`) and drop every
+ask: commit, push, weakening and unclassified calls get no decision and asking stays an instruction,
+because there an ask becomes a refusal (FR-011). How the hook tells the cloud agent from Copilot CLI
+is a verification task of [research.md R1](../research.md#r1-what-the-three-agents-hooks-can-do); if
+it cannot, every Copilot surface follows this rule.
 
 Output per agent:
 
@@ -42,7 +49,7 @@ Output per agent:
 | --- | --- | --- | --- |
 | deny | `{"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": "<reason>"}}` | same shape | `{"permissionDecision": "deny", "permissionDecisionReason": "<reason>"}` |
 | ask | same, `"ask"` | deny, reason starts `Ask the person:` and says they can run the command themselves | `{"permissionDecision": "ask", ...}` |
-| allow | no output (normal permissions apply) | `{}` | no output |
+| allow | no output (the hook does not stop it; normal permissions apply) | `{}` | no output |
 
 Reasons are one sentence naming the mode and the rule, for example
 `guarded mode: commits need the person's approval (python3 scripts/autonomy.py status).`

@@ -4,8 +4,13 @@ All open points from the spec and the Technical Context are settled here.
 
 ## R1. What the three agents' hooks can do
 
-**Decision**: The hooks **block** (deny) agent changes to the controls in all three agents
-(FR-014 takes its "block" branch). An "ask" answer for a commit, push or merge maps per agent:
+**Decision**: The hooks **block** (deny) agent changes to the local controls in all three agents
+(FR-014). An "ask" answer for a commit, push or merge maps per agent as below, except that in
+`guarded` mode the Codex hook and the Copilot cloud-agent hook drop the asks (commit, push,
+weakening, unclassified) and leave them to the instructions: there an ask becomes a refusal, which
+would make `guarded` stricter than today (spec, Session 2026-12-16). They keep every deny: the
+local-control block, every merge and `--admin`; agents never merge today, so that is not
+stricter.
 
 | Agent | Hook file (generated, committed) | `ask` answer becomes | Hook crash or timeout |
 | --- | --- | --- | --- |
@@ -30,8 +35,10 @@ enforcement boundary", which matches the spec's "stops mistakes, not a deliberat
 - The exact shell tool names each agent reports (Claude Code `Bash` and `Monitor`, Codex's shell
   tool), recorded as test fixtures from real sessions.
 - Copilot's cloud agent commits through its own platform tool (`report_progress`), not
-  `git commit`; the hook classifies that tool as commit and push, or the docs list the cloud agent
-  as an agent without enforced hooks (FR-015).
+  `git commit`; the hook classifies that tool as commit and push (in `auto` and above), or the docs
+  list the cloud agent as an agent without enforced hooks (FR-015).
+- How the Copilot hook tells the cloud agent from Copilot CLI; if it cannot, every Copilot surface
+  follows the `guarded` rule above.
 - How each agent treats the exit code together with deny JSON. The planned codes: Claude Code
   exit 2 with the reason on standard error and the JSON on standard output; Codex and Copilot
   exit 0 with the deny JSON (Codex documents deny JSON on exit 0, and continues after a failed
@@ -81,7 +88,9 @@ full ref avoids `origin/main` resolving to a local branch of that name, and `git
 `cd` elsewhere from changing which repository decides. `docs/autonomy-modes.md` names the
 remaining limits: with `origin/HEAD` missing, the `main` fallback can be stale after a default
 branch rename, and in Codex and Copilot the hook input's `cwd` decides which repository's script
-runs. Nothing is resolved at sync time, so the
+runs. `check` and the hooks read the default branch as last fetched, so a ceiling lowered on
+`main` applies in them after the next fetch; only `can-merge` fetches. Nothing is resolved at sync
+time, so the
 committed and published hook files are the same in every clone and name no machine path
 (principle VI). Extracting at the default branch's tip
 rather than the base stops a pull request aimed at another branch from choosing the code that
@@ -127,12 +136,12 @@ and re-implements Git's parser.
   graphql` whose query names `mergePullRequest` or `enablePullRequestAutoMerge`, and any MCP tool
   whose name contains `merge` and `pull`;
 - **weakening** (ask in every mode, FR-013): `--no-verify` or `-n` on commit or push, `LEFTHOOK=0`
-  or `LEFTHOOK_EXCLUDE`, `-c core.hooksPath=…`, any `git config` write, `git update-ref`, a force
-  push (`-f`, `--force`, `--force-with-lease`, `+refspec`), a push to a branch other than the
-  current one;
+  or `LEFTHOOK_EXCLUDE`, `-c core.hooksPath=…`, a `git config` write to any other key,
+  `git update-ref`, a force push (`-f`, `--force`, `--force-with-lease`, `+refspec`), a push to a
+  branch other than the current branch of the worktree the command targets;
 - **control change** (blocked, FR-014): any `git config` write to `autonomy.*` or `include*`, and
   any shell write (redirect, `tee`, `sed -i`, `cp`, `mv`, `rm`, `chmod`, `ln`, `python -c`, …) whose
-  arguments name a control path or `.git/config`.
+  arguments name a local control path (R7) or a Git config file.
 
 Before classifying, the hook unwraps wrapper commands (`env`, `command`, `exec`, `timeout`,
 `nice`, `sudo`, `xargs`, `find -exec`, `eval`, `sh -c`, `bash -c`), reads `VAR=value` prefixes and
@@ -145,14 +154,16 @@ asks when:
 - a `VAR=value` prefix or `export` sets `GIT_*`, `HUSKY`, `SKIP`, `LEFTHOOK*` or `GH_*`;
 - `gh api` would write (method worked out as gh does: `-X`, or `-f`/`-F`/`--input` meaning POST),
   or `gh auth token`, `gh alias set` or `curl` with a GitHub token appears;
-- a Git command targets a repository other than the project (`git -C`, `--git-dir`, a `cd`).
+- a Git command targets a repository whose `git rev-parse --git-common-dir` differs from the
+  project's (`git -C`, `--git-dir`, a `cd`); a sibling worktree of the same clone is the project.
 
-MCP tools default to ask unless they are on a short read-only list; tools that create or change
+Tools of GitHub and Git-capable MCP servers (a list in `autonomy.py`) default to ask unless they
+are on a short read-only list; other MCP servers get no decision. Tools that create or change
 files, branches or pull requests on GitHub (for example `create_or_update_file`, `push_files`,
 `create_pull_request`) count as commit and push, and merge-like names count as merge. Every agent
 uses a catch-all matcher and the script filters, so a tool the matcher list forgot is still seen.
 
-File-edit tools and shell writes are checked against the control list after resolving each
+File-edit tools and shell writes are checked against the local control list after resolving each
 target with `realpath`, so an absolute path, a `..` path or a symlink cannot avoid it. Git aliases
 and gh aliases are covered because defining one is a `git config` write or a `gh alias set`.
 
@@ -162,40 +173,57 @@ unsure, ask.
 ## R5. Review proof and audit comment
 
 **Decision**: `code-reviewer`'s report ends with one fixed line,
-`Review counts: head=<sha> critical=<n> required=<n> security=<n> auditor=<yes|no>`.
+`Review counts: head=<sha> critical=<n> required=<n> security=<n> auditor=<yes|no> auditor_needed=<yes|no>`.
 `autonomy.py record-review <pr>` reads the report on standard input, refuses a report without that
-line or whose `head` is not the pull request's current head, and posts the comment described in
+line or whose `head` is not the pull request's current head, posts nothing (and tells only the
+caller) when `security` is above 0, and otherwise posts the comment, without the `security`
+count, described in
 [contracts/review-proof.md](contracts/review-proof.md). `can-merge` takes the newest comment by the login `gh api user` returns that carries the marker;
 if that comment was edited or does not match the template exactly, the answer is ask (an older
 clean proof never stands in for it).
 
 **Rationale**: Clarify Q3 chose a marked comment. Parsing the reviewer's own line means the counts
 are copied, not typed (FR-019, security review M1); the author and edit checks close the outsider
-forgery (H3). `auditor=yes` records a `security-auditor` run for rule 5 (security review M2).
+forgery (H3). `auditor=yes` records a `security-auditor` run and `auditor_needed=yes` the
+reviewer's call that one is needed, both for rule 5 (security review M2). A public count of
+security findings would reveal that one is open, so it never leaves the caller (AGENTS.md).
 
 **Alternatives considered**: A commit status (013 Phase 2): rejected in clarify.
 
 ## R6. Rule 5 without judgment
 
-**Decision**: Rule 5 fails when any changed file matches a route whose profile is
-`critical-review`, or the proof says `auditor=yes`. `.github/**` is a control file, so rule 7
-already covers it.
+**Decision**: Rule 5 fails when any changed file matches a critical-review route (a route whose
+profile is `critical-review`), or the proof says `auditor=yes` or `auditor_needed=yes`.
+`.github/**` is a control file, so rule 7 already covers it.
 
-**Rationale**: Security review M2: rule 5 must be a check, not the agent's opinion. A change that
-needs an auditor in this toolkit is one routed to `critical-review`; such files already rate high,
-so rule 5 mainly records the auditor run.
+**Rationale**: Security review M2: rule 5 must be a check, not the merging agent's opinion. The
+routes do not catch every change principle V gives to `security-auditor` (`scripts/**` uses the
+implementation profile), so `code-reviewer` states `auditor_needed` in the counts line, which
+`record-review` copies; `yes` only ever blocks (FR-023).
 
 ## R7. Control files and the import closure
 
-**Decision**: `CONTROL_FILES` and `CONTROL_GLOBS` (repository paths) and `LOCAL_CONTROL_PATHS`
-(outside or ignored by the repository: the Git config files of R3 including the common `config`
-of every worktree, `.claude/settings.local.json`, `~/.claude/settings.json`, `~/.codex/config.toml`
-and `~/.codex/hooks.json`, `lefthook-local.yml`, gh's `config.yml`, and `<git common dir>/autonomy/`) live in
-`scripts/autonomy.py`. A test walks the
-imports of `autonomy.py` and `pr_blast_radius.py` and fails when an imported module is missing
-from the list, as 017's `LEVEL_FILES` test does. The same paths are added to the
+**Decision**: Two lists live in `scripts/autonomy.py`.
+
+- `LOCAL_CONTROL_PATHS`, used only by the hooks (FR-014): what the agent or its harness loads on
+  this machine. The Git config files of R3 including the common `config` of every worktree, the
+  generated hook files and agent settings files in the working copy (`.claude/settings.json`,
+  `.codex/hooks.json`, `.github/hooks/autonomy.json`), `.claude/settings.local.json`,
+  `~/.claude/settings.json`, `~/.codex/config.toml` and `~/.codex/hooks.json`,
+  `lefthook-local.yml`, gh's `config.yml`, and `<git common dir>/autonomy/`.
+- `CONTROL_FILES` and `CONTROL_GLOBS`, the FR-022 list, used only by rule 7. A test walks the
+  imports of `autonomy.py` and `pr_blast_radius.py` and fails when an imported module is missing
+  from the list, as 017's `LEVEL_FILES` test does.
+
+Only `scripts/autonomy.py`, its imports and the generated hook files are added to the
 `protection-weakened` failure in this repository's `project-context.toml`, and the example file
-gets the same paths in a commented block.
+gets them in a commented block.
+
+**Rationale**: Blocking every FR-022 file would stop normal work on `AGENTS.md`, skills and
+`.github/` in every mode, and add nothing: settings and code come from the default branch, so
+editing them in the working copy cannot raise the mode, and rule 7 keeps them from merging on
+their own. Copying the whole list into `protection-weakened` would rate every skill or
+`AGENTS.md` change high (final review, 2026-12-16).
 
 ## R8. Codex trust and Copilot surfaces
 
@@ -243,7 +271,10 @@ the same variable, so it proves nothing.
 **Decision**: `scripts/toolkit-export.toml` publishes `.codex/hooks.json` and
 `.github/hooks/autonomy.json`. `.claude/settings.json` stays excluded because it also holds this
 repository's Langfuse `Stop` hook; instead the export writes the published `.claude/settings.json`
-from `agent_setup.py`'s own generator, which gives the autonomy hooks alone. A fresh-export test
+from `agent_setup.py`'s own generator, which gives the autonomy hooks alone. In this repository,
+`sync` owns only the autonomy entries under `hooks` in `.claude/settings.json` and `check`
+compares only those, so the hand-written Langfuse `Stop` hook is neither overwritten nor
+reported. A fresh-export test
 checks that a new project gets all three hook files, that `agent_setup.py check` passes there, and
 that no Langfuse hook is published.
 

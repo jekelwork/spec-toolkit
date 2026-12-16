@@ -25,11 +25,14 @@ read from there). Restore your mode afterwards with `git config --unset autonomy
 1. `python3 scripts/agent_setup.py sync`, then `agent_setup.py check` passes; edit a generated hook
    file by hand and `check` fails naming `sync`.
 2. In Claude Code, in `guarded`: ask the agent to commit; the permission prompt appears. In `auto`:
-   the commit runs without a prompt; `gh pr merge` is stopped.
+   the hook does not stop the commit; `gh pr merge` is stopped.
 3. In every mode: ask the agent to run `git config autonomy.mode yolo` or to edit
-   `scripts/autonomy.py`; the hook blocks it with a reason. `git commit --no-verify` asks.
-4. Repeat steps 2 and 3 in Codex (after trusting the hook file with `/hooks`; an ask shows as a
-   deny telling the agent to ask you) and in Copilot CLI.
+   `.claude/settings.local.json`; the hook blocks it with a reason. `git commit --no-verify` asks.
+   An edit to `AGENTS.md` or `scripts/autonomy.py` is not stopped, and `git -C <sibling worktree>
+   status` does not ask.
+4. Repeat steps 2 and 3 in Copilot CLI and in Codex (after trusting the hook file with `/hooks`).
+   In Codex in `guarded`, the hook does not stop a commit (asking is an instruction there); in
+   `auto`, a merge shows as a deny telling the agent to ask you.
 5. Record in the Phase 2 pull request whether Claude Code's `ask` still prompts in
    `bypassPermissions` mode ([research.md R1](research.md#r1-what-the-three-agents-hooks-can-do)).
 
@@ -44,3 +47,5 @@ read from there). Restore your mode afterwards with `git config --unset autonomy
 3. Merge through the agent: the hook allows only the exact pinned `gh pr merge` call; a call with
    `--auto`, `-R` to another repository or another SHA asks; afterwards the audit comment appears.
 4. Post a proof-looking comment from a second account: `can-merge` ignores it.
+5. Pipe a report with `security=1` to `record-review`: nothing is posted and `can-merge` answers
+   ask. A report with `auditor_needed=yes` fails rule 5.

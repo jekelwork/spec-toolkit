@@ -31,14 +31,30 @@ setting that a script reads, not a grant the user retypes in every session."
   Git config key is the only way to set the local mode. For one session the person sets it and
   unsets it afterwards.
 
+### Session 2026-12-16
+
+- Q: Which files should the hooks stop the agent from changing? → A: Only the local controls the
+  agent or its harness loads on this machine (Git config files, the generated hook and agent
+  settings files in the working copy, `.claude/settings.local.json`, the person's `~/.claude` and
+  `~/.codex` settings, and `<git common dir>/autonomy/`); the full control list is used only by
+  merge rule 7.
+- Q: Which paths join 017's `protection-weakened` failure? → A: Only the autonomy script, the
+  modules it imports and the generated hook files.
+- Q: What do the Codex and Copilot cloud-agent hooks do in `guarded` mode, where those agents
+  cannot ask the person? → A: They only block changes to the local controls; asking stays an
+  instruction, so `guarded` works as today.
+- Q: How does a `yolo` merge know a change needs `security-auditor` outside the critical-review
+  routes? → A: `code-reviewer`'s counts line adds `auditor_needed=yes|no`; `yes` fails rule 5.
+
 ## User Scenarios & Testing *(mandatory)*
 
 ### User Story 1 - Nothing changes without a setting (Priority: P1)
 
 A person who creates a project from the template and never touches autonomy gets today's
-behaviour: the agent asks before every issue, branch, commit, push and pull request, relays review
+answers: the agent asks before every issue, branch, commit, push and pull request, relays review
 findings instead of fixing them on its own (outside an explicit delegation), and never merges.
-Bootstrap asks nothing about autonomy.
+Bootstrap asks nothing about autonomy. The only new stop is that the hooks keep the agent from
+changing the local controls (FR-014); every other file stays as editable as today.
 
 **Why this priority**: The template's safe default must not move. Every other story builds on a
 mode answer that is `guarded` when nothing is set.
@@ -56,6 +72,8 @@ bootstrap check and see no autonomy step.
    commit, push, pull request, review fix, merge), **Then** the answer is ask.
 3. **Given** a freshly bootstrapped project, **When** bootstrap finishes, **Then** no autonomy
    question was asked and `project-context.toml` has no `[autonomy]` section.
+4. **Given** the mode `guarded`, **When** the agent edits `AGENTS.md`, a skill or a file under
+   `.github/` other than the generated hook file, **Then** the hooks do not stop it.
 
 ---
 
@@ -94,21 +112,23 @@ local mode; every answer goes back to ask.
 
 For agents that support hooks (Claude Code, Codex and Copilot), generated hooks ask the autonomy
 script before `git commit`, `git push` and a pull request merge, and ask the person or block when
-the answer is ask. Instructions remain for agents without hooks.
+the answer is ask. Codex cannot ask and Copilot's cloud agent has no one to ask, so in `guarded`
+mode their hooks only block changes to the local controls and asking stays an instruction.
+Instructions remain for agents without hooks.
 
 **Why this priority**: The mode is only as good as its enforcement. Hooks turn the script's answer
 into a stop the agent cannot forget, but the script must exist first.
 
 **Independent Test**: With the mode `guarded`, have the agent attempt a commit; the hook stops it
-and asks the person. Switch to `auto`; the same commit goes through without a prompt, and a merge
-is still stopped.
+and asks the person. Switch to `auto`; the hook does not stop the same commit, and a merge is
+still stopped.
 
 **Acceptance Scenarios**:
 
 1. **Given** the mode `guarded`, **When** the agent runs `git commit`, **Then** the hook asks the
    person before the commit runs.
-2. **Given** the mode `auto`, **When** the agent runs `git push`, **Then** the hook lets it run
-   without a prompt.
+2. **Given** the mode `auto`, **When** the agent runs `git push`, **Then** the hook does not stop
+   it.
 3. **Given** the mode `auto`, **When** the agent tries to merge a pull request, **Then** the hook
    stops it.
 4. **Given** the hook setup was changed by hand, **When** the repository checks run, **Then** they
@@ -171,6 +191,9 @@ breaks none; the merge check refuses each of the first set, naming the rule, and
 - Someone other than the person posts a comment that looks like the review proof: it is ignored.
 - The Open decisions comment, the `Door:` line or the review proof cannot be read: `can-merge`
   answers ask; every input that cannot be read blocks the merge.
+- A Git command aimed at a sibling worktree of the same clone (`git -C <worktree>`, same
+  `git rev-parse --git-common-dir`) counts as the project; the current branch is read in that
+  worktree.
 - The person lowers their local mode mid-session: the next answer uses the new mode; nothing is
   cached.
 - A sub-agent asks the script: the answer is the same, but sub-agents still never commit, push or
@@ -192,7 +215,8 @@ breaks none; the merge check refuses each of the first set, naming the rule, and
   the clone. The active mode MUST be the lower of the local mode and `max_mode`; with no local mode
   it is `guarded`.
 - **FR-004**: The script MUST accept `autonomy.mode` only from the repository's own config file
-  (`.git/config`), the global config file or the system config file, read with Git's
+  (`.git/config`), the global config files (`~/.gitconfig`, `~/.config/git/config`) or the system
+  config file, read with Git's
   environment overrides cleared. A value from anywhere else (environment variables, command-line
   options, a worktree config file, an included file), more than one value, or an unknown or
   unreadable value in either setting MUST make the active mode `guarded`, with a message naming
@@ -228,20 +252,32 @@ breaks none; the merge check refuses each of the first set, naming the rule, and
 
 - **FR-011**: `agent_setup.py sync` MUST generate Claude Code, Codex and Copilot hooks that run the
   default branch's copy of the script before `git commit`, `git push` and any pull request merge,
-  and ask the person or block when the answer is ask.
+  and ask the person or block when the answer is ask. In `guarded` mode the Codex hooks and the
+  Copilot cloud-agent hooks MUST drop only the asks (commit, push, FR-013), leaving them to the
+  instructions, because there an ask becomes a refusal; they still block changes to the local
+  controls (FR-014), every merge and any administrator override.
 - **FR-012**: The hooks MUST treat as a merge every way to merge a pull request they can recognise
   (`gh pr merge`, `gh api` calls to the merge endpoint, the GraphQL merge and auto-merge
   mutations, GitHub MCP merge tools). In `yolo` the only merge the hooks let through without asking
-  is `gh pr merge <number> --match-head-commit <sha>` for the commit `can-merge` checked, without
-  `--auto` and without `--admin`; an administrator override MUST never be allowed, in any mode.
-- **FR-013**: In every mode the hooks MUST ask before commands that skip or weaken the checks
-  around a commit or push: `--no-verify`, variables or options that turn off Git hooks, any
-  `git config` write, a force push, and a push to a branch other than the current one.
-- **FR-014**: The hooks MUST stop the agent from changing the controls themselves: its own local
-  mode (any `git config` write and any edit to a Git config file), the autonomy script and the
-  files it uses, the generated hook files and the agent settings files that load them. They block
-  every such change when Claude Code, Codex and Copilot can all block it, and otherwise ask the
-  person before every such change, in all three. Planning research settles which applies.
+  is exactly `gh pr merge <number> --repo <owner>/<name> --merge --match-head-commit <sha>` for the
+  commit `can-merge` checked (so never `--auto` or `--admin`); an administrator override MUST
+  never be allowed, in any mode.
+- **FR-013**: In every mode, except as FR-011 allows, the hooks MUST ask before commands that skip
+  or weaken the checks around a commit or push: `--no-verify`, variables or options that turn off
+  Git hooks, a `git config` write to any key other than `autonomy.*` and `include*` (those are
+  blocked, FR-014), a force push, and a push to a branch other than the current branch of the
+  worktree the command targets. They MUST also ask, with the same exception, for what they cannot
+  classify as safe: a command that mentions `git` or `gh` but cannot be parsed, `gh api` writes,
+  `gh auth token`, `gh alias set`, a request carrying a GitHub token, a Git command aimed at a
+  repository with a different Git common directory, and tools of GitHub or Git-capable MCP servers
+  that are not on a short read-only list. Other MCP servers are not affected.
+- **FR-014**: The hooks MUST block, in every mode, changes to the local controls the agent or its
+  harness loads on this machine: `git config` writes to `autonomy.*` or `include*` keys, edits to
+  Git config files, the generated hook files and agent settings files in the working copy,
+  `.claude/settings.local.json`, the person's `~/.claude` and `~/.codex` settings, and
+  `<git common dir>/autonomy/`. Claude Code, Codex and Copilot can all block (research R1). Other
+  control files (FR-022) are not blocked: their edits cannot raise the mode, because settings and
+  code are read from the default branch, and merge rule 7 keeps them from merging on their own.
 - **FR-015**: An agent whose hooks cannot enforce FR-011 to FR-014 MUST be capped at `auto`: it
   follows the script by instruction and never merges on its own; the documentation says which
   agents this applies to.
@@ -257,33 +293,39 @@ breaks none; the merge check refuses each of the first set, naming the rule, and
   1. the active mode is `yolo`;
   2. the pull request's blast radius level, computed by the merge check from the checked commit's
      changed files with 017's rules, is at most `max_level`;
-  3. the review proof (FR-019) covers the checked commit and has no open Critical, Required or
-     security findings;
+  3. the review proof (FR-019) covers the checked commit and has no open Critical or Required
+     findings;
   4. the `Door:` line says two-way;
   5. no changed file is in a path that needs `security-auditor` (`.github/**` and the paths of a
-     security route set in `project-context.toml`), and no `security-auditor` run is recorded on
-     the pull request;
+     critical-review route, a route whose profile is `critical-review` in `project-context.toml`),
+     the review proof says `auditor_needed=no`, and no `security-auditor` run is recorded on the
+     pull request;
   6. the issue's Open decisions comment has no open items;
   7. no changed file is a control file (FR-022), and no file under `specs/`, so spec-and-plan pull
      requests never merge themselves;
   8. the pull request targets the default branch, its head branch is in the same repository, and
      it was opened by the person whose credential the agent uses.
 - **FR-019**: The review proof MUST be a pull request comment written by a script from the
-  reviewer's output, with a fixed marker, the full head commit SHA and the counts of open Critical,
-  Required and security-bearing findings, and no finding text. The merge check MUST read only
-  unedited comments by the person whose credential the agent uses, take the latest, and answer ask
-  unless its commit is the checked commit and all counts are 0. The proof guards against mistakes;
+  reviewer's output, with a fixed marker, the full head commit SHA, the counts of open Critical and
+  Required findings and `auditor_needed=yes|no`, and no finding text and no count of findings that
+  bear on security. When the reviewer reports any finding that bears on security, the script MUST
+  post nothing and tell only the caller, so the merge check finds no proof. The merge check MUST
+  read only unedited comments by the person whose credential the agent uses, take the latest, and
+  answer ask unless its commit is the checked commit, both counts are 0 and `auditor_needed` is
+  `no`. The proof guards against mistakes;
   it does not prove a review ran.
 - **FR-020**: The merge check MUST return the commit it checked, and rules 3 to 8 MUST NOT be
   configurable.
 - **FR-021**: The merge check MUST read its settings and its own code from the default branch,
   never from the pull request.
-- **FR-022**: One list in the default branch's code MUST name the control files, kept complete by a
-  test: `project-context.toml`, the constitution, the autonomy script and every module it imports,
-  `agent_setup.py`, the generated hook and agent settings files, the agent definitions and
-  `.agents/skills/`, `AGENTS.md`, `docs/review-and-approvals.md`, `docs/autonomy-modes.md`,
-  `.specify/`, the Git hook and secret-scanner configuration, and `.github/`. The same paths MUST
-  be added to the `protection-weakened` failure, so 017 rates a change to them high.
+- **FR-022**: One list in the default branch's code MUST name the control files merge rule 7 uses,
+  kept complete by a test: `project-context.toml`, the constitution, the autonomy script and every
+  module it imports, `agent_setup.py`, the generated hook and agent settings files, the agent
+  definitions and `.agents/skills/`, `AGENTS.md`, `docs/review-and-approvals.md`,
+  `docs/autonomy-modes.md`, `.specify/`, the Git hook and secret-scanner configuration, and
+  `.github/`. The hooks do not use this list (FR-014). Only the autonomy script, the modules it
+  imports and the generated hook files MUST be added to the `protection-weakened` failure, so 017
+  rates a change to them high.
 - **FR-023**: Inputs written by the agent that wants to merge (the `Door:` line, the review proof,
   the Open decisions comment) MUST only ever block a merge on their own; a missing or unreadable
   input MUST block it.
@@ -307,6 +349,8 @@ breaks none; the merge check refuses each of the first set, naming the rule, and
   committed and reviewed like any other setting.
 - **Local mode**: one person's choice, in the `autonomy.mode` Git config key, capped by the
   ceiling.
+- **Local controls**: the files and Git config keys the agent or its harness loads on this machine;
+  the hooks block changes to them (FR-014).
 - **Action**: issue, branch, commit, push, pull request, review fix, merge.
 - **Answer**: allowed or ask, with the mode, the sources and, for a merge, the rules checked.
 - **Merge level cap** (`max_level`): the highest blast radius level a `yolo` merge may have.
@@ -315,8 +359,8 @@ breaks none; the merge check refuses each of the first set, naming the rule, and
 
 ### Measurable Outcomes
 
-- **SC-001**: With no setting, 100% of the seven actions answer ask, and a bootstrapped project's
-  files and steps are unchanged.
+- **SC-001**: With no setting, 100% of the seven actions answer ask, the hooks stop no edit outside
+  the local controls, and bootstrap asks the same questions and runs the same steps.
 - **SC-002**: In `auto`, a person grants commit, push and pull request rights once per repository
   instead of once per session (zero retyped grants).
 - **SC-003**: For every fixed merge rule there is a test pull request breaking only that rule, and
@@ -341,6 +385,8 @@ breaks none; the merge check refuses each of the first set, naming the rule, and
 - 013 Phase 3 and 006 Phase 1 plan hooks of their own; all share one generated hook setup, and
   whichever entry lands first builds it.
 - `security-auditor` reviewed this spec on 2026-12-13, since it changes who may merge; its High
-  findings were folded into the requirements above.
+  findings were folded into the requirements above. The final `code-reviewer` review of the spec
+  and plan (2026-12-16) narrowed the hooks to the local controls; its decisions are recorded in
+  Clarifications.
 - Each phase lands in its own pull request; the constitution amendments go through the
   constitution process.

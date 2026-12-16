@@ -12,10 +12,11 @@ the person's `autonomy.mode` Git config key (read only from the normal config fi
 or ask for each action. Instructions point to it instead of stating the approval rule. Phase 2 has
 `agent_setup.py sync` generate `PreToolUse` hooks for Claude Code, Codex and Copilot that run the
 default branch's copy of the script through a small fail-closed loader on every tool call: they
-block changes to the controls, ask before commands that weaken the checks, and apply the mode to
-commits, pushes and merges. Phase 3 adds `can-merge`, which fetches the default branch and runs
-017's level code and eight fixed rules from its tip, a review proof comment parsed from `code-reviewer`'s report, a pinned merge
-command and an audit comment. Details: [research.md](research.md).
+block changes to the local controls the agent loads, ask before commands that weaken the checks,
+and apply the mode to commits, pushes and merges (in `guarded`, the Codex and Copilot cloud-agent
+hooks only block). Phase 3 adds `can-merge`, which fetches the default branch and runs 017's level
+code and eight fixed rules from its tip, a review proof comment parsed from `code-reviewer`'s
+report, a pinned merge command and an audit comment. Details: [research.md](research.md).
 
 ## Technical Context
 
@@ -32,7 +33,8 @@ generated hook files
 `test_project_context.py`); fake `gh` (`scripts/fake_github.py`); temporary Git repositories for
 config scopes; recorded hook inputs for all three agents
 
-**Target Platform**: macOS and Linux developer machines; Copilot cloud agent on GitHub runners
+**Target Platform**: macOS and Linux developer machines; the Copilot cloud agent on GitHub runners
+(guarding an agent the person runs, not running agents in CI)
 
 **Project Type**: CLI script plus generated agent configuration in the toolkit template
 
@@ -54,7 +56,7 @@ the pull request; no secrets; no finding text in comments; bootstrap untouched
 | II. Spec-driven | Pass: planned roadmap entry 021; spec and plan merge before tasks. |
 | III. Traceable work | Pass: Phases come from `tasks.md` on the Phase 1 branch (#322). |
 | IV. Test-first | Pass: every rule, source check and hook decision gets a failing test first; guard tests for the control list and for "never widen on bad input" are shown failing with the rule removed. |
-| V. Security | Pass: fail closed (the loader denies on any failure), default-branch code only, no secrets, author and edit checks on the proof, pinned merge call, `--admin` never. `security-auditor` reviewed the spec and this plan; each Phase pull request gets its own pass, since each changes who may commit or merge. |
+| V. Security | Pass: fail closed (the loader denies on any failure), default-branch code only, no secrets, author and edit checks on the proof, no count of security findings in the public proof, the reviewer's `auditor_needed` blocks a merge, pinned merge call, `--admin` never. `security-auditor` reviewed the spec and this plan; each Phase pull request gets its own pass, since each changes who may commit or merge. |
 | VI. Neutrality | Pass: no names of this repository in published files; this repository's ceiling and control paths stay in its unpublished `project-context.toml`. |
 | VII. Git workflow | Amendment needed (Complexity Tracking): agents committing, pushing and opening pull requests without per-change approval (Phase 1) and merging (Phase 3). |
 | VIII. Automated enforcement | Pass: `autonomy.py` is the enforcer and the three agents' hooks only call it, so enforcement does not depend on one agent; the approval rule moves from prose to the script; the one instruction-only part (agents without hooks never merge) is justified in research R9. |
@@ -96,7 +98,7 @@ scripts/
 ├── toolkit-export.toml          # changed: publishes the hook files
 ├── test_export_toolkit.py       # changed: fresh-export test
 └── README.md                    # changed: the command
-.claude/settings.json            # generated: PreToolUse and PostToolUse hooks
+.claude/settings.json            # generated hook entries only; the repository-only Langfuse Stop hook stays
 .codex/hooks.json                # new, generated
 .github/hooks/autonomy.json      # new, generated
 agent-definitions/code-reviewer.md  # changed: the Review counts line (Phase 3)
@@ -105,7 +107,7 @@ AGENTS.md                        # changed: approval rule points to autonomy.py
 .specify/memory/constitution.md  # changed: principle VII (Phase 1), VII and Merge Gates (Phase 3)
 docs/autonomy-modes.md           # new
 docs/rule-map.md                 # changed
-project-context.toml             # changed: protection-weakened gains the control paths
+project-context.toml             # changed: protection-weakened gains autonomy.py, its imports, hook files
 project-context.example.toml     # changed: commented [autonomy] block
 ```
 
@@ -121,18 +123,25 @@ repository; generated hook files sit where each agent looks for them.
    constitution process. The Phase pull request gets a `security-auditor` pass. After this Phase
    `auto` works by instruction.
 2. **Agent hooks (US3, P2)**: the loader and its fail-closed tests (missing ref, missing file,
-   missing `python3`, input on standard input); command classification; control-file block with
-   `realpath`; weakening asks; MCP defaults; the three hook files, their catch-all matchers,
-   timeouts and output mapping; `agent_setup.py sync` and `check`; publishing the hooks (R11); the
-   control lists and the import-closure test; `protection-weakened` paths; the verification tasks
-   of research R1. `docs/autonomy-modes.md` lists the known limits: repository scripts that push or
-   open pull requests from inside Python are not seen by the hooks, and a clone without the
-   default-branch ref denies every call. The Phase pull request gets a `security-auditor` pass.
-3. **`yolo` (US4, P3)**: the `Review counts` line; `record-review`; `can-merge` from the fetched
-   default branch with rules 1–8 and a local `git diff -M`; the exact pinned merge call in the
-   hook; the merge record, `audit` and the after-tool hook;
-   the principle VII and Merge Gates amendment; the scratch-repository runs in the quickstart. The
-   Phase pull request gets a `security-auditor` pass.
+   missing `python3`, input on standard input); command classification, with sibling worktrees of
+   the same clone counted as the project; the local-control block with `realpath` (FR-014);
+   weakening and unclassified asks; MCP defaults for GitHub and Git-capable servers; `guarded` in
+   Codex and the Copilot cloud agent keeping the denies and dropping the asks; the three hook files, their
+   catch-all matchers, timeouts and output mapping; `agent_setup.py sync` and `check` (owning only
+   the hook entries of `.claude/settings.json`); publishing the hooks (R11); the two control lists
+   and the import-closure test; the narrower `protection-weakened` paths; the verification tasks of
+   research R1. `docs/autonomy-modes.md` lists the known limits: repository scripts that push or
+   open pull requests from inside Python are not seen by the hooks, a clone without the
+   default-branch ref denies every call, and `check` and the hooks use the default branch as last
+   fetched, so a lowered ceiling applies after the next fetch. The limits also name indirect
+   writes to the local controls by a script, including `agent_setup.py sync` run from an edited
+   working copy. The Phase pull request gets a `security-auditor` pass.
+3. **`yolo` (US4, P3)**: the `Review counts` line with `auditor_needed`; `record-review`, which
+   posts nothing when a finding bears on security; `can-merge` from the fetched default branch with
+   rules 1–8 and a local `git diff -M`; the exact pinned merge call in the hook; the merge record,
+   `audit` and the after-tool hook; the principle VII and Merge Gates amendment; the
+   scratch-repository runs in the quickstart. The Phase pull request gets a `security-auditor`
+   pass.
 
 ## Blast radius
 
@@ -140,12 +149,12 @@ Irreversible failure in reach: protection-weakened — a real repository's rules
 
 Irreversible failure in reach: leak-to-template — a published file names this repository, its maintainers or its issues, or carries a secret, and every new project copies it.
 - Escalated: shared contract changes; needs a `critical-review` review of this plan before the branch starts.
-- Files: `scripts/agent_setup.py`, `scripts/test_agent_setup.py`, `scripts/project_context.py`, `scripts/test_project_context.py`, `scripts/fake_github.py`, `scripts/README.md`, `.claude/settings.json`, `agent-definitions/code-reviewer.md`, `./AGENTS.md`, `.agents/skills/start-work/SKILL.md`, `.agents/skills/open-pull-request/SKILL.md`, `.specify/memory/constitution.md`, `docs/rule-map.md`, `./project-context.toml`, `./project-context.example.toml`
+- Files: `scripts/agent_setup.py`, `scripts/test_agent_setup.py`, `scripts/project_context.py`, `scripts/test_project_context.py`, `scripts/fake_github.py`, `scripts/README.md`, `scripts/export_toolkit.py`, `scripts/toolkit-export.toml`, `scripts/test_export_toolkit.py`, `.claude/settings.json`, `agent-definitions/code-reviewer.md`, `./AGENTS.md`, `.agents/skills/start-work/SKILL.md`, `.agents/skills/open-pull-request/SKILL.md`, `.specify/memory/constitution.md`, `docs/rule-map.md`, `./project-context.toml`, `./project-context.example.toml`
 - Route: github-write · profile: critical-review
-- Overlaps: #45 changes the same file `scripts/README.md`: fine in parallel, expect merge conflicts; #221 changes the same file `scripts/README.md`: fine in parallel, expect merge conflicts; #340 changes the same file `scripts/README.md`: fine in parallel, expect merge conflicts; specs/020-board-optional-status-labels-by-default changes the same file `scripts/agent_setup.py`: fine in parallel, expect merge conflicts
-- Compared: 12 issues and 6 features in progress (9 name no files; skipped 0 from outside contributors)
+- Overlaps: #45 changes the same file `scripts/README.md`: fine in parallel, expect merge conflicts; #221 changes the same file `scripts/README.md`: fine in parallel, expect merge conflicts; #349 changes the same file `docs/rule-map.md`: fine in parallel, expect merge conflicts; #355 changes the same file `scripts/agent_setup.py`: fine in parallel, expect merge conflicts; specs/020-board-optional-status-labels-by-default changes the same file `scripts/project_context.py`: fine in parallel, expect merge conflicts
+- Compared: 14 issues and 6 features in progress (9 name no files; skipped 0 from outside contributors)
 
-<!-- blast-radius: route=github-write profile=critical-review compared=18 -->
+<!-- blast-radius: route=github-write profile=critical-review compared=20 -->
 
 ## Complexity Tracking
 

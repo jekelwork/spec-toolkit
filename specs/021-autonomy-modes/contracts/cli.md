@@ -13,7 +13,8 @@ Active mode: auto
   Repository ceiling: yolo (project-context.toml on origin/main)
 ```
 
-Lowering reasons are printed under the line they affect, for example
+The ceiling is the default branch as last fetched. Lowering reasons are printed under the line
+they affect, for example
 `Your mode yolo comes from global config; a global yolo counts as auto.`
 
 ## `check <action>`
@@ -40,7 +41,8 @@ the error as the reason and uses that agent's deny exit code ([hook-protocol.md]
 Reads `code-reviewer`'s report on standard input, takes its `Review counts:` line, checks that
 `head` is the pull request's current head, and posts the proof comment
 ([review-proof.md](review-proof.md)). Exit 1 with a message when the line is missing or malformed
-or the head differs.
+or the head differs. When the line's `security` count is above 0 it posts nothing and exits 1,
+telling only the caller.
 
 ## `can-merge <pr>` (Phase 3)
 
@@ -48,7 +50,7 @@ or the head differs.
 $ python3 scripts/autonomy.py can-merge 412
 ask: merge #412 at 3f2c…e91 (mode yolo, level normal, max_level low)
   fail  2 level: normal is above max_level low
-  pass  1 mode, 3 review, 4 door, 5 security, 6 open decisions, 7 control files, 8 origin
+  pass  1 mode, 3 review, 4 door, 5 auditor, 6 open decisions, 7 control files, 8 origin
 ```
 
 Fetches the default branch, then reads its settings and runs its rules from `scripts/` extracted
