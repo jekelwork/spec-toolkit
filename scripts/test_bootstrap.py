@@ -1297,7 +1297,7 @@ class HumanCommandsUnchangedTest(test_bootstrap_check.CheckTestCase):
         self.assertIn("Preview only; run with --apply to make these changes.", outputs["github"])
         self.assertIn("Ruleset: create Default branch protection (required approvals 1)",
                       outputs["github"])
-        self.assertIn("Applied 14 change(s).", outputs["--apply"])
+        self.assertIn("Applied 19 change(s).", outputs["--apply"])
         self.assertIn("Nothing to change: labels, board, views, ruleset and fork PR approval match.",
                       outputs["--check"])
 

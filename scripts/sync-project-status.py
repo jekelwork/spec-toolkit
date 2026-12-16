@@ -1,16 +1,20 @@
 #!/usr/bin/env python3
-"""Reconcile GitHub Project statuses for Phase issues and their Epics.
+"""Reconcile status labels and GitHub Project statuses for Phase issues and their Epics.
 
-Phase (Story) issues and roadmap Epics are tracked; all other issues are left untouched. A retired
-Phase (closed as not planned by the Phase sync, or by hand) is removed from the board instead of
-getting a Status; the dry run prints that as `[dry-run] remove #N from project ...`.
+Phase (Story) issues and roadmap Epics are tracked; all other issues are left untouched. Each
+gets exactly one status label (`desired_status_label`); a retired Phase (closed as not planned by
+the Phase sync, or by hand) gets none and is removed from the board instead of getting a Status;
+the dry run prints that as `[dry-run] remove #N from project ...`.
 
 An Epic follows the work of its spec-plan issue and its Phases (see `desired_epic_status`).
 `--issue N` for a Phase or spec-plan issue also reconciles its Epic.
 
-Usage: scripts/sync-project-status.py (--issue N | --all)
+Usage: scripts/sync-project-status.py (--issue N | --all) [--labels-only | --board-only]
        [--project-owner OWNER] [--project-number N] [--apply]
 
+Neither flag: labels first, then the board; a failing board call is reported, the labels stay
+written and the script exits non-zero. `--labels-only` never reads the board configuration or
+calls the board. `--board-only` sets board Statuses only.
 Without --apply, the script prints the status changes it would make.
 """
 
@@ -19,6 +23,7 @@ import json
 import re
 import sys
 
+import bootstrap_github
 import display_text
 import project_board
 import project_context
@@ -93,13 +98,13 @@ def desired_status(
     return desired
 
 
-def desired_epic_status(state, state_reason, work):
-    """Return an Epic's Status from the work of its spec-plan issue and Phases, or None.
+def desired_epic_status(state, state_reason, work, needs_info=False):
+    """Return an Epic's Status from the work of its spec-plan issue and Phases.
 
     `work` holds one dict per child issue with `branch_exists`, `completed` (closed as completed)
     and `open_pr`. A closed Epic is Done (Backlog when closed as not planned). An open Epic is
     In review while a child has an open pull request, In progress once a child has a branch or
-    is completed, and otherwise left as it is.
+    is completed, and otherwise Planned (Backlog while it `needs_info`).
     """
     if state.lower() == "closed":
         return "Backlog" if state_reason == "not_planned" else "Done"
@@ -107,7 +112,7 @@ def desired_epic_status(state, state_reason, work):
         return "In review"
     if any(child["branch_exists"] or child["completed"] for child in work):
         return "In progress"
-    return None
+    return "Backlog" if needs_info else "Planned"
 
 
 ROADMAP_MARKERS = {
@@ -130,6 +135,122 @@ def roadmap_role(issue):
         if match and ROADMAP_LABELS[role] in issue_labels:
             return role, match.group(1)
     return None
+
+
+# Status label of each board Status value, taken from the names in bootstrap_github.LABELS.
+STATUS_LABEL_OF_BOARD_STATUS = {
+    label.partition(": ")[2].capitalize(): label for label in bootstrap_github.STATUS_LABELS
+}
+
+
+def desired_status_label(issue, *, work=(), branch_exists=False, open_pr=False):
+    """Return the status label of an Epic or Phase issue, or None when it gets no status label.
+
+    The label follows the rules that set the board Status. Only an Epic or Phase that
+    `roadmap_role` identifies gets one; a retired Phase, a Planning issue and every other issue
+    get none. `work` is the Epic's child work and `branch_exists` and `open_pr` the Phase's
+    signals, as for `desired_epic_status` and `desired_status`.
+    """
+    role = roadmap_role(issue)
+    if role is None:
+        return None
+    issue_labels = labels(issue)
+    if role[0] == "epic":
+        status = desired_epic_status(
+            issue["state"], issue.get("state_reason"), work,
+            needs_info="needs-info" in issue_labels,
+        )
+    elif role[0] == "phase" and not sync.is_retired(issue):
+        status = desired_status(
+            issue_labels, issue["state"], state_reason=issue.get("state_reason"),
+            branch_exists=branch_exists, open_pr=open_pr,
+        )
+    else:
+        return None
+    if status is None:
+        return None
+    return STATUS_LABEL_OF_BOARD_STATUS[status]
+
+
+ascii_lowercase = bootstrap_github.ascii_lowercase
+
+
+def report_label_change(apply, message):
+    """Print a label change; a dry run goes through `sync.dry_run`, so it counts as pending."""
+    if apply:
+        print(message)
+    else:
+        sync.dry_run(message)
+
+
+def write_status_labels(repository, issue_number, current_labels, desired_label, apply):
+    """Bring one issue's status labels to `desired_label` (None: no status label); True if changed.
+
+    Only the five status labels are touched; names match ignoring ASCII case, so `Status: Done`
+    counts as `status: done`. Every other label stays. Writes with `gh issue edit` through
+    `sync.gh`, not through the roadmap sync's `update_labels`, which skips completed issues.
+    Prints the issue number and label name only, never the title or body.
+    """
+    status_names = {ascii_lowercase(name) for name in bootstrap_github.STATUS_LABELS}
+    if desired_label is not None and desired_label not in bootstrap_github.STATUS_LABELS:
+        raise ValueError(f"Status label refused: {desired_label!r} is not one of the status labels")
+    current_status_labels = [
+        name for name in current_labels if ascii_lowercase(name) in status_names
+    ]
+    wanted = None if desired_label is None else ascii_lowercase(desired_label)
+    already_present = wanted in {ascii_lowercase(name) for name in current_status_labels}
+    additions = [] if desired_label is None or already_present else [desired_label]
+    removals = [name for name in current_status_labels if ascii_lowercase(name) != wanted]
+    if not additions and not removals:
+        return False
+    for name in additions:
+        report_label_change(apply, f"#{issue_number}: add {name}")
+    for name in removals:
+        report_label_change(apply, f"#{issue_number}: remove {name}")
+    if apply:
+        arguments = ["issue", "edit", str(issue_number), "--repo", repository]
+        for name in additions:
+            arguments += ["--add-label", name]
+        for name in removals:
+            arguments += ["--remove-label", name]
+        sync.gh(*arguments)
+    return True
+
+
+ALREADY_EXISTS_ERROR = re.compile(r"already exists", re.IGNORECASE)
+
+
+def ensure_status_labels(repository, apply):
+    """Create the status labels the repository lacks, so a label write never meets a missing one.
+
+    Names match ignoring ASCII case. Creates only the missing ones of the
+    five, with the colors and descriptions of `bootstrap_github.LABELS`. A create that answers
+    "already exists" (a parallel run made it) counts as done.
+    """
+    listing = sync.gh(
+        "label", "list", "--repo", repository, "--limit", "500",
+        "--json", "name,color,description",
+    )
+    try:
+        existing = {ascii_lowercase(label["name"]) for label in json.loads(listing.stdout)}
+    except (json.JSONDecodeError, TypeError, KeyError) as error:
+        sys.exit(f"Could not parse the GitHub label list: {error}")
+    for name, color, description in bootstrap_github.LABELS:
+        if name not in bootstrap_github.STATUS_LABELS or ascii_lowercase(name) in existing:
+            continue
+        if not apply:
+            sync.dry_run(f"create label {name}")
+            continue
+        result = sync.gh(
+            "label", "create", name, "--repo", repository,
+            "--color", color, "--description", description, check=False,
+        )
+        if result.returncode == 0:
+            print(f"create label {name}")
+        elif ALREADY_EXISTS_ERROR.search(result.stderr):
+            print(f"label {name} already exists")
+        else:
+            sys.exit(f"Could not create status label {name}: {result.stderr.strip()}")
 
 
 def issue_branch_numbers(branches):
@@ -237,15 +358,25 @@ def reconcile(
     issue_number=None,
     apply=False,
     *,
-    project_owner,
-    project_number,
+    project_owner=None,
+    project_number=None,
     state_overrides=None,
+    write_labels,
+    update_board,
 ):
-    """Reconcile Phase and Epic statuses.
+    """Reconcile Phase and Epic status labels and board Statuses; False when the board part failed.
+
+    `write_labels` writes each Epic's and Phase's status label, `update_board` sets the board
+    Status. With both, every label is written first, and a failing board call is reported on
+    stderr without undoing the labels (the return value is then False). Only `SystemExit` from the
+    board part is caught, because `project_board` fails with `sys.exit`. With only the board, a
+    failing board call stops the script as it always did.
 
     `state_overrides` maps an issue number to the (state, state_reason) it has or is about to
     have, for a caller that just changed it (or previews the change in a dry run).
     """
+    if update_board and (project_owner is None or project_number is None):
+        sys.exit("Board owner and number are required to set board Statuses.")
     issues = target_issues(owner, repo, issue_number)
     targets = set(issues)
     if issue_number is not None:
@@ -268,7 +399,7 @@ def reconcile(
     if not tracked:
         if issue_number is not None:
             print(f"#{issue_number} is not a Phase or Epic issue; nothing to do.")
-        return
+        return True
 
     branches = api_collection(owner, repo, "branches?per_page=100")
     pull_requests = api_collection(owner, repo, "pulls?state=open&per_page=100")
@@ -278,7 +409,6 @@ def reconcile(
     active_issue_branches = issue_branch_numbers(branch_names)
     active_review_phases = open_pr_closing_issues(pull_requests, repository)
     review_phase_branches = open_pr_phase_branches(pull_requests, repository)
-    project = project_board.Project(project_owner, project_number)
 
     def work_of(issue, role):
         """Branch, completion and pull request signals of one spec-plan or Phase issue."""
@@ -294,29 +424,58 @@ def reconcile(
             or (role == "phase" and has_active_phase_branch(issue, review_phase_branches)),
         }
 
-    for issue in sorted((issues[number] for number in tracked), key=lambda item: item["number"]):
+    def epic_work_of(role):
+        """Work signals of the spec-plan issue and Phases of the Epic with this roadmap role."""
+        return [
+            work_of(issues[number], child[0])
+            for number, child in roles.items()
+            if child and child[0] in ("planning", "phase") and child[1] == role[1]
+        ]
+
+    ordered_issues = sorted((issues[number] for number in tracked), key=lambda item: item["number"])
+
+    if write_labels:
+        for issue in ordered_issues:
+            role = roles[issue["number"]]
+            if role is None or role[0] not in ("epic", "phase"):
+                continue  # Only Epics and Phases get a status label; others are left alone.
+            if role[0] == "epic":
+                label = desired_status_label(issue, work=epic_work_of(role))
+            else:
+                phase_work = work_of(issue, "phase")
+                label = desired_status_label(
+                    issue, branch_exists=phase_work["branch_exists"],
+                    open_pr=phase_work["open_pr"],
+                )
+            write_status_labels(
+                repository, issue["number"],
+                [entry["name"] for entry in issue.get("labels", [])], label, apply,
+            )
+    if not update_board:
+        return True
+
+    project = project_board.Project(project_owner, project_number)
+
+    def update_board_status(issue):
         role = roles[issue["number"]]
         if role and role[0] == "epic":
-            work = [
-                work_of(issues[number], child[0])
-                for number, child in roles.items()
-                if child and child[0] in ("planning", "phase") and child[1] == role[1]
-            ]
+            work = epic_work_of(role)
             set_desired(
                 issue, owner=owner, repo=repo, project=project, apply=apply,
                 project_owner=project_owner, project_number=project_number,
                 desired_for=lambda current: desired_epic_status(
-                    issue["state"], issue.get("state_reason"), work
+                    issue["state"], issue.get("state_reason"), work,
+                    needs_info="needs-info" in labels(issue),
                 ),
             )
-            continue
+            return
         if sync.is_retired(issue):
             # A retired Phase (closed as not planned by the Phase sync) leaves the board.
             project_board.ensure_removed(
                 owner, repo, project, issue, apply,
                 lambda message: print(f"[dry-run] {message}"),
             )
-            continue
+            return
         set_desired(
             issue, owner=owner, repo=repo, project=project, apply=apply,
             project_owner=project_owner, project_number=project_number,
@@ -330,6 +489,16 @@ def reconcile(
                 current_status=current,
             ),
         )
+
+    try:
+        for issue in ordered_issues:
+            update_board_status(issue)
+    except SystemExit as failure:
+        if not write_labels:
+            raise
+        print(f"Board update failed: {failure.code or 'unknown error'}", file=sys.stderr)
+        return False
+    return True
 
 
 def set_desired(issue, *, owner, repo, project, apply, project_owner, project_number, desired_for):
@@ -358,6 +527,14 @@ def parse_arguments():
     target.add_argument("--issue", type=int, help="reconcile one Phase, spec-plan or Epic issue (and its Epic)")
     target.add_argument("--all", action="store_true", help="reconcile all Phase and Epic issues")
     parser.add_argument("--apply", action="store_true", help="apply changes instead of dry-run")
+    parts = parser.add_mutually_exclusive_group()
+    parts.add_argument(
+        "--labels-only", action="store_true",
+        help="write status labels only; never read the board configuration or call the board",
+    )
+    parts.add_argument(
+        "--board-only", action="store_true", help="set board Statuses only; write no label",
+    )
     parser.add_argument("--project-owner", help="override github_project.owner from project-context.toml")
     parser.add_argument("--project-number", type=int, help="override github_project.number from project-context.toml")
     args = parser.parse_args()
@@ -367,7 +544,7 @@ def parse_arguments():
         parser.error("--project-owner must be a GitHub owner login")
     if args.project_number is not None and args.project_number < 1:
         parser.error("--project-number must be a positive integer")
-    if args.project_owner is None or args.project_number is None:
+    if not args.labels_only and (args.project_owner is None or args.project_number is None):
         try:
             board = project_context.load_context(project_context.DEFAULT_CONFIG)["github_project"]
         except (OSError, ValueError) as error:
@@ -385,14 +562,22 @@ def main():
     if args.issue is not None and args.issue < 1:
         sys.exit("--issue must be a positive issue number")
     owner, repo = sync.origin_repo()
-    reconcile(
+    write_labels = not args.board_only
+    update_board = not args.labels_only
+    if write_labels:
+        ensure_status_labels(f"{owner}/{repo}", args.apply)
+    succeeded = reconcile(
         owner,
         repo,
         issue_number=args.issue,
         apply=args.apply,
         project_owner=args.project_owner,
         project_number=args.project_number,
+        write_labels=write_labels,
+        update_board=update_board,
     )
+    if not succeeded:
+        sys.exit(1)
 
 
 if __name__ == "__main__":

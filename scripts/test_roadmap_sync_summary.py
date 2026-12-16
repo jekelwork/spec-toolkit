@@ -47,6 +47,19 @@ class SummaryTest(unittest.TestCase):
             with self.subTest(expected=expected):
                 self.assertIn(expected, text)
 
+    def test_status_label_lines_are_counted_as_labels(self):
+        output = (
+            "[dry-run] create label status: planned\n"
+            "[dry-run] #7: add status: done\n"
+            "[dry-run] #7: remove status: planned\n"
+            "[dry-run] #7: remove Status: Done\n"
+            "[dry-run] create Feature: 900 Planned Feature\n"
+        )
+        text = summarize(output)
+        self.assertIn("created: 1", text)
+        self.assertIn("labels: 4", text)
+        self.assertNotIn("links and other", text)
+
     def test_board_lines_are_recognised_by_their_shape(self):
         output = (
             "[dry-run] add #1 to project o/1\n"

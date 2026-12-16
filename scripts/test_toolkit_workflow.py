@@ -449,20 +449,70 @@ class SyncWorkflowHardeningTest(unittest.TestCase):
 class ProjectStatusTriggerTest(unittest.TestCase):
     """Trigger and job condition of sync-project-status.yml (see the comment at the top of the workflow)."""
 
-    def condition(self):
-        text = workflow_text("sync-project-status.yml").split("jobs:\n")[1]
+    ROLE_CONDITIONS = {
+        "contains(github.event.issue.labels.*.name, 'Epic')": "role.epic",
+        "contains(github.event.issue.labels.*.name, 'Story')": "role.story",
+        "contains(github.event.issue.labels.*.name, 'Planning')": "role.planning",
+        """contains(fromJSON('["OWNER", "MEMBER", "COLLABORATOR"]'), github.event.pull_request.author_association)""":
+            "pull_request.trusted_association",
+    }
+
+    def condition(self, job="labels"):
+        """The job's `if:` with the `contains(...)` calls the small evaluator lacks as names."""
+        text = job_block("sync-project-status.yml", job)
         match = re.search(r"^    if: >-\n((?:      .*\n)+)", text, re.MULTILINE)
         self.assertIsNotNone(match)
-        return " ".join(match.group(1).split())
+        condition = " ".join(match.group(1).split())
+        for call, name in self.ROLE_CONDITIONS.items():
+            self.assertIn(call, condition)
+            condition = condition.replace(call, name)
+        return condition
 
-    def runs(self, **overrides):
+    def runs(self, job="labels", **overrides):
         context = {
             "github.event_name": "push",
             "github.ref": "refs/heads/1-phase-1-x",
             "github.event.repository.default_branch": "main",
+            "github.repository": "example-org/example",
+            "github.event.pull_request.head.repo.full_name": "example-org/example",
+            "github.event.pull_request.base.ref": "main",
+            "pull_request.trusted_association": False,
+            "role.epic": False,
+            "role.story": False,
+            "role.planning": False,
         }
         context.update(overrides)
-        return bool(evaluate(self.condition(), context))
+        return bool(evaluate(self.condition(job), context))
+
+    def test_both_jobs_run_under_the_same_condition(self):
+        self.assertEqual(self.condition("labels"), self.condition("board"))
+
+    def test_a_pull_request_runs_only_for_the_default_branch_and_a_trusted_author(self):
+        pull_request = {"github.event_name": "pull_request_target"}
+        cases = (
+            # (base ref, head repository, trusted association) -> runs
+            ("main", "example-org/example", False, True),
+            ("main", "fork-owner/example", False, False),
+            ("main", "fork-owner/example", True, True),
+            ("feature", "example-org/example", False, False),
+            ("feature", "fork-owner/example", True, False),
+        )
+        for base, head, trusted, expected in cases:
+            with self.subTest(base=base, head=head, trusted=trusted):
+                context = {
+                    **pull_request,
+                    "github.event.pull_request.base.ref": base,
+                    "github.event.pull_request.head.repo.full_name": head,
+                    "pull_request.trusted_association": trusted,
+                }
+                for job in ("labels", "board"):
+                    self.assertEqual(expected, self.runs(job, **context))
+
+    def test_an_issue_event_runs_only_for_an_epic_story_or_planning_issue(self):
+        self.assertFalse(self.runs(**{"github.event_name": "issues"}))
+        for role in ("role.epic", "role.story", "role.planning"):
+            with self.subTest(role=role):
+                self.assertTrue(self.runs(**{"github.event_name": "issues", role: True}))
 
     def test_create_trigger_is_absent(self):
         head = workflow_text("sync-project-status.yml").split("jobs:\n")[0]
@@ -486,8 +536,8 @@ class ProjectStatusTriggerTest(unittest.TestCase):
         head = workflow_text("sync-project-status.yml").split("jobs:\n")[0]
         self.assertIn("branches: ['**-phase-**', '**-spec-**']", head)
 
-    def reconcile_step(self, branch):
-        """Run the Reconcile statuses step for a push; the status script is a stub."""
+    def reconcile_step(self, branch, step="Reconcile status labels"):
+        """Run a reconcile step for a push; the status script is a stub."""
         with tempfile.TemporaryDirectory() as directory:
             scripts = Path(directory) / "scripts"
             scripts.mkdir()
@@ -496,7 +546,7 @@ class ProjectStatusTriggerTest(unittest.TestCase):
                 "import sys\nprint('status', *sys.argv[1:])\n", encoding="utf-8"
             )
             return subprocess.run(
-                ["bash", "-e", "-c", step_script("Reconcile statuses", WORKFLOWS / "sync-project-status.yml")],
+                ["bash", "-e", "-c", step_script(step, WORKFLOWS / "sync-project-status.yml")],
                 cwd=directory, capture_output=True, text=True, check=False,
                 env={
                     "PATH": "/usr/bin:/bin:/usr/local/bin:/opt/homebrew/bin:" + str(Path(sys.executable).parent),
@@ -505,11 +555,20 @@ class ProjectStatusTriggerTest(unittest.TestCase):
             ).stdout
 
     def test_spec_plan_and_phase_branches_reconcile_their_issue(self):
-        self.assertIn("status --issue 107 --apply", self.reconcile_step("107-spec-003-create-and-approve"))
-        self.assertIn("status --issue 108 --apply", self.reconcile_step("108-phase-1-configuration"))
+        for step, only in (("Reconcile status labels", "--labels-only"), ("Reconcile board statuses", "--board-only")):
+            with self.subTest(step=step):
+                self.assertIn(
+                    f"status --issue 107 --apply {only}",
+                    self.reconcile_step("107-spec-003-create-and-approve", step),
+                )
+                self.assertIn(
+                    f"status --issue 108 --apply {only}", self.reconcile_step("108-phase-1-configuration", step)
+                )
 
     def test_feature_branches_without_an_issue_do_nothing(self):
-        self.assertIn("nothing to do", self.reconcile_step("003-blast-radius-report"))
+        for step in ("Reconcile status labels", "Reconcile board statuses"):
+            with self.subTest(step=step):
+                self.assertIn("nothing to do", self.reconcile_step("003-blast-radius-report", step))
 
 
 class BoardOwnerStepTest(unittest.TestCase):
@@ -559,7 +618,7 @@ class BoardOwnerStepTest(unittest.TestCase):
         self.assertNotIn("if:", action_step_block(OWNER_STEP))
         self.assertIn("steps.project-config.outputs.owner != ''", action_step_block(TOKEN_STEP))
         self.assertIn(
-            "steps.board.outputs.owner != ''", step_block("sync-project-status.yml", "Reconcile statuses")
+            "steps.board.outputs.owner != ''", step_block("sync-project-status.yml", "Reconcile board statuses")
         )
 
     def test_the_duplicated_board_steps_are_gone(self):
@@ -714,7 +773,8 @@ class UnbufferedSyncStepTest(unittest.TestCase):
         for workflow, step in (
             ("sync-roadmap-issues.yml", "Synchronize roadmap issues"),
             ("sync-phase-issues.yml", "Synchronize Phase issues"),
-            ("sync-project-status.yml", "Reconcile statuses"),
+            ("sync-project-status.yml", "Reconcile status labels"),
+            ("sync-project-status.yml", "Reconcile board statuses"),
         ):
             with self.subTest(workflow=workflow):
                 self.assertEqual("'1'", env_expression(workflow, step, "PYTHONUNBUFFERED"))
@@ -748,7 +808,7 @@ class BoardCredentialTest(unittest.TestCase):
                     self.assertEqual(evaluate(expression, context), expected)
 
     def test_the_status_board_token_follows_the_credential_order(self):
-        expression = env_expression("sync-project-status.yml", "Reconcile statuses", "BOARD_GH_TOKEN")
+        expression = env_expression("sync-project-status.yml", "Reconcile board statuses", "BOARD_GH_TOKEN")
         cases = (
             ("app-token", "", "app-token"),
             ("app-token", "pat", "app-token"),
@@ -763,16 +823,24 @@ class BoardCredentialTest(unittest.TestCase):
                 }
                 self.assertEqual(evaluate(expression, context), expected)
 
-    def test_the_status_job_keeps_repository_reads_on_the_workflow_token(self):
-        self.assertEqual(
-            env_expression("sync-project-status.yml", "Reconcile statuses", "GH_TOKEN"),
-            "${{ github.token }}",
-        )
+    def test_both_status_jobs_use_the_workflow_token_for_repository_calls(self):
+        for step in ("Reconcile status labels", "Reconcile board statuses"):
+            with self.subTest(step=step):
+                self.assertEqual(
+                    env_expression("sync-project-status.yml", step, "GH_TOKEN"), "${{ github.token }}"
+                )
+
+    def test_only_the_labels_job_can_write_and_only_the_board_job_holds_the_board_credential(self):
         text = workflow_text("sync-project-status.yml")
-        permissions = text.split("permissions:\n")[1].split("\n\n")[0]
+        workflow_permissions = text.split("permissions:\n")[1].split("\n\n")[0]
+        self.assertEqual("  contents: read", workflow_permissions)
+        labels = job_block("sync-project-status.yml", "labels")
+        board = job_block("sync-project-status.yml", "board")
+        self.assertIn("issues: write", labels)
+        self.assertNotIn("BOARD_GH_TOKEN", labels)
+        self.assertNotIn("write", board)
         for line in ("contents: read", "issues: read", "pull-requests: read"):
-            self.assertIn(line, permissions)
-        self.assertNotIn("write", permissions)
+            self.assertIn(line, board)
 
     def test_the_app_token_is_only_created_when_the_app_is_set(self):
         condition = action_step_condition(TOKEN_STEP)

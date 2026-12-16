@@ -54,6 +54,8 @@ def is_mutating(args):
         return args[1] in {"create", "edit", "close", "reopen", "develop", "delete", "comment"}
     if args[:1] == ["repo"]:
         return args[1] != "view"
+    if args[:1] == ["label"]:
+        return args[1] != "list"
     if args[:1] == ["project"]:
         return args[1] not in {"view", "field-list", "list", "item-list"}
     return True
@@ -74,6 +76,9 @@ class FakeGitHub:
         self.parents = {}
         self.blockers = {}
         self.project_items = {}
+        # Repository labels by name, as `gh label list` returns them: name -> {"name", "color",
+        # "description"}.
+        self.repo_labels = {}
         self.pull_requests = {}
         # Check runs by commit SHA: [{"name", "status", "conclusion"}].
         self.check_runs = {}
@@ -371,6 +376,25 @@ class FakeGitHub:
             issue["state"] = "open"
             issue["state_reason"] = None
             return self._result(stdout="")
+        if args[:2] == ["label", "list"]:
+            # Like gh, a listing shows 30 labels unless `--limit` asks for more.
+            if self._option(args, "--json") != "name,color,description":
+                raise AssertionError(f"Unexpected gh label list call: {args}")
+            limit = int(self._option(args, "--limit") or 30)
+            return self._result(stdout=json.dumps(list(self.repo_labels.values())[:limit]))
+        if args[:2] == ["label", "create"]:
+            name = args[2]
+            if name.casefold() in {existing.casefold() for existing in self.repo_labels}:
+                return self._result(
+                    1, check=self._check, args=args,
+                    stderr=f'label with name "{name}" already exists; use `--force` to update '
+                           "its color and description",
+                )
+            self.repo_labels[name] = {
+                "name": name, "color": self._option(args, "--color"),
+                "description": self._option(args, "--description") or "",
+            }
+            return self._result(stdout=f"https://github.com/{OWNER}/{REPO}/labels/{name}\n")
         if args[:1] == ["project"]:
             # gh checks token scopes client-side for every `gh project` subcommand.
             return self._result(
