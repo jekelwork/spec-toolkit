@@ -1,0 +1,155 @@
+# Implementation Plan: Autonomy modes
+
+**Branch**: `321-spec-021-create-and-approve-spec-and-plan` | **Date**: 2026-12-13 | **Spec**: [spec.md](spec.md)
+
+**Input**: Feature specification from `specs/021-autonomy-modes/spec.md`
+
+## Summary
+
+A new standard-library script, `scripts/autonomy.py`, works out the active mode as the lower of
+the person's `autonomy.mode` Git config key (read only from the normal config files) and the
+`[autonomy] max_mode` ceiling in `project-context.toml` on the default branch, and answers allowed
+or ask for each action. Instructions point to it instead of stating the approval rule. Phase 2 has
+`agent_setup.py sync` generate `PreToolUse` hooks for Claude Code, Codex and Copilot that run the
+default branch's copy of the script through a small fail-closed loader on every tool call: they
+block changes to the controls, ask before commands that weaken the checks, and apply the mode to
+commits, pushes and merges. Phase 3 adds `can-merge`, which fetches the default branch and runs
+017's level code and eight fixed rules from its tip, a review proof comment parsed from `code-reviewer`'s report, a pinned merge
+command and an audit comment. Details: [research.md](research.md).
+
+## Technical Context
+
+**Language/Version**: Python 3.11+, standard library only; one-line shell launchers in the
+generated hook files
+
+**Primary Dependencies**: `git`, `gh` CLI; existing modules `project_context`, `pr_blast_radius`,
+`pr_conventions` (Door line), `open_decisions`, `agent_setup`
+
+**Storage**: none; Git config, `project-context.toml` and pull request comments
+
+**Testing**: `unittest` (`scripts/test_autonomy.py`, `scripts/test_autonomy_hooks.py`,
+`scripts/test_autonomy_merge.py`, additions to `test_agent_setup.py` and
+`test_project_context.py`); fake `gh` (`scripts/fake_github.py`); temporary Git repositories for
+config scopes; recorded hook inputs for all three agents
+
+**Target Platform**: macOS and Linux developer machines; Copilot cloud agent on GitHub runners
+
+**Project Type**: CLI script plus generated agent configuration in the toolkit template
+
+**Performance Goals**: a hook decision in under 2 seconds on every shell command (most calls need no
+Git or GitHub request); `can-merge` in under 20 seconds
+
+**Constraints**: fail closed on every error; never read settings or code from the working copy or
+the pull request; no secrets; no finding text in comments; bootstrap untouched
+
+**Scale/Scope**: seven actions, three agents, eight merge rules, one setting per person
+
+## Constitution Check
+
+*GATE: Must pass before Phase 0 research. Re-check after Phase 1 design.*
+
+| Principle | Status |
+| --- | --- |
+| I. Toolkit scope | Pass: a published script and generated hooks every adopter gets; `guarded` by default, the other modes documented only. |
+| II. Spec-driven | Pass: planned roadmap entry 021; spec and plan merge before tasks. |
+| III. Traceable work | Pass: Phases come from `tasks.md` on the Phase 1 branch (#322). |
+| IV. Test-first | Pass: every rule, source check and hook decision gets a failing test first; guard tests for the control list and for "never widen on bad input" are shown failing with the rule removed. |
+| V. Security | Pass: fail closed (the loader denies on any failure), default-branch code only, no secrets, author and edit checks on the proof, pinned merge call, `--admin` never. `security-auditor` reviewed the spec and this plan; each Phase pull request gets its own pass, since each changes who may commit or merge. |
+| VI. Neutrality | Pass: no names of this repository in published files; this repository's ceiling and control paths stay in its unpublished `project-context.toml`. |
+| VII. Git workflow | Amendment needed (Complexity Tracking): agents committing, pushing and opening pull requests without per-change approval (Phase 1) and merging (Phase 3). |
+| VIII. Automated enforcement | Pass: `autonomy.py` is the enforcer and the three agents' hooks only call it, so enforcement does not depend on one agent; the approval rule moves from prose to the script; the one instruction-only part (agents without hooks never merge) is justified in research R9. |
+
+Post-design re-check: unchanged; the amendments are listed below.
+
+## Project Structure
+
+### Documentation (this feature)
+
+```text
+specs/021-autonomy-modes/
+├── plan.md
+├── research.md
+├── data-model.md
+├── quickstart.md
+├── contracts/
+│   ├── cli.md
+│   ├── hook-protocol.md
+│   ├── project-context.md
+│   └── review-proof.md
+└── tasks.md             # generated on the Phase 1 branch
+```
+
+### Source Code (repository root)
+
+```text
+scripts/
+├── autonomy.py                  # new: status, check, hook, record-review, can-merge, audit
+├── test_autonomy.py             # new (Phase 1)
+├── test_autonomy_hooks.py       # new (Phase 2)
+├── test_autonomy_merge.py       # new (Phase 3)
+├── agent_setup.py               # changed: generate and check the hook files
+├── test_agent_setup.py          # changed
+├── project_context.py           # changed: [autonomy] validation
+├── test_project_context.py      # changed
+├── fake_github.py               # changed: comments with author and edit times, merge with SHA
+├── export_toolkit.py            # changed: writes the published .claude/settings.json (R11)
+├── toolkit-export.toml          # changed: publishes the hook files
+├── test_export_toolkit.py       # changed: fresh-export test
+└── README.md                    # changed: the command
+.claude/settings.json            # generated: PreToolUse and PostToolUse hooks
+.codex/hooks.json                # new, generated
+.github/hooks/autonomy.json      # new, generated
+agent-definitions/code-reviewer.md  # changed: the Review counts line (Phase 3)
+AGENTS.md                        # changed: approval rule points to autonomy.py
+.agents/skills/start-work/SKILL.md, .agents/skills/open-pull-request/SKILL.md  # changed
+.specify/memory/constitution.md  # changed: principle VII (Phase 1), VII and Merge Gates (Phase 3)
+docs/autonomy-modes.md           # new
+docs/rule-map.md                 # changed
+project-context.toml             # changed: protection-weakened gains the control paths
+project-context.example.toml     # changed: commented [autonomy] block
+```
+
+**Structure Decision**: Flat `scripts/` with a test file beside each script, as in the rest of the
+repository; generated hook files sit where each agent looks for them.
+
+## Phases (input for `speckit-tasks`)
+
+1. **The setting and `auto` (US1 and US2, P1)**: `[autonomy]` validation; reading `max_mode` from
+   `origin/<default>`; the Git config source rules; `status` and `check`; the action table;
+   `AGENTS.md`, `start-work`, `open-pull-request` and `docs/rule-map.md` point to the script;
+   `docs/autonomy-modes.md`; the example block; the principle VII amendment through the
+   constitution process. The Phase pull request gets a `security-auditor` pass. After this Phase
+   `auto` works by instruction.
+2. **Agent hooks (US3, P2)**: the loader and its fail-closed tests (missing ref, missing file,
+   missing `python3`, input on standard input); command classification; control-file block with
+   `realpath`; weakening asks; MCP defaults; the three hook files, their catch-all matchers,
+   timeouts and output mapping; `agent_setup.py sync` and `check`; publishing the hooks (R11); the
+   control lists and the import-closure test; `protection-weakened` paths; the verification tasks
+   of research R1. `docs/autonomy-modes.md` lists the known limits: repository scripts that push or
+   open pull requests from inside Python are not seen by the hooks, and a clone without the
+   default-branch ref denies every call. The Phase pull request gets a `security-auditor` pass.
+3. **`yolo` (US4, P3)**: the `Review counts` line; `record-review`; `can-merge` from the fetched
+   default branch with rules 1–8 and a local `git diff -M`; the exact pinned merge call in the
+   hook; the merge record, `audit` and the after-tool hook;
+   the principle VII and Merge Gates amendment; the scratch-repository runs in the quickstart. The
+   Phase pull request gets a `security-auditor` pass.
+
+## Blast radius
+
+Irreversible failure in reach: protection-weakened — a real repository's rulesets, required checks, approvals or board are weakened without notice, so changes merge unreviewed.
+
+Irreversible failure in reach: leak-to-template — a published file names this repository, its maintainers or its issues, or carries a secret, and every new project copies it.
+- Escalated: shared contract changes; needs a `critical-review` review of this plan before the branch starts.
+- Files: `scripts/agent_setup.py`, `scripts/test_agent_setup.py`, `scripts/project_context.py`, `scripts/test_project_context.py`, `scripts/fake_github.py`, `scripts/README.md`, `.claude/settings.json`, `agent-definitions/code-reviewer.md`, `./AGENTS.md`, `.agents/skills/start-work/SKILL.md`, `.agents/skills/open-pull-request/SKILL.md`, `.specify/memory/constitution.md`, `docs/rule-map.md`, `./project-context.toml`, `./project-context.example.toml`
+- Route: github-write · profile: critical-review
+- Overlaps: #45 changes the same file `scripts/README.md`: fine in parallel, expect merge conflicts; #221 changes the same file `scripts/README.md`: fine in parallel, expect merge conflicts; #340 changes the same file `scripts/README.md`: fine in parallel, expect merge conflicts; specs/020-board-optional-status-labels-by-default changes the same file `scripts/agent_setup.py`: fine in parallel, expect merge conflicts
+- Compared: 12 issues and 6 features in progress (9 name no files; skipped 0 from outside contributors)
+
+<!-- blast-radius: route=github-write profile=critical-review compared=18 -->
+
+## Complexity Tracking
+
+| Reading | Why needed | Simpler alternative rejected because |
+| --- | --- | --- |
+| Principle VII says agents never commit, push or open pull requests on their own and the maintainer merges. `auto` and `yolo` change that. | The roadmap entry's purpose: the maintainer grants these rights by hand in most sessions. A committed `max_mode` becomes the standing approval (Phase 1), and a `can-merge` pass stands in for the maintainer's merge (Phase 3). Each is a MINOR amendment through the constitution process, in its Phase's pull request. | Keeping the grant as a per-session prompt (`/autopilot`) leaves the rule unchecked and retyped every session. |
+| Agents without enforced hooks never merge: an instruction, not a check (principle VIII). | The script cannot tell which agent called it, and any marker a hook sets an agent can set too (research R9). | Detecting the agent from environment variables: forgeable, so it would be a check that proves nothing. |
