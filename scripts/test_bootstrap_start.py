@@ -6954,9 +6954,17 @@ class FirstSyncSummaryTest(unittest.TestCase):
         self.assertEqual(
             ["Repository: acme/widgets", "",
              "Will create 9 issues (3 Feature, 3 SPEC, 3 Phase 1)",
-             "6 sub-issue links", "9 board items", "7 other changes",
+             "6 sub-issue links", "9 board items", "12 other changes",
              "Roadmap issue sync (dry run; 3 entries)", "[skip] 004: blocked by 003",
              SENTENCE], lines[start:start + 9])
+
+    def test_a_label_to_create_is_an_other_change_not_an_issue(self):
+        summary, _ = bootstrap_start.summarize_dry_run([
+            "[dry-run] create label status: planned",
+            "[dry-run] create Feature: 001 Example",
+        ])
+
+        self.assertEqual(["Will create 1 issue (1 Feature)", "1 other change"], summary)
 
     def test_the_copied_dry_run_is_not_in_the_preview_by_default(self):
         shown = output(self.preview())
@@ -6969,7 +6977,7 @@ class FirstSyncSummaryTest(unittest.TestCase):
 
         shown = output(self.preview(noisy, full_dry_run=True))
 
-        self.assertIn("8 other changes", shown)
+        self.assertIn("13 other changes", shown)
         self.assertLess(shown.index("6 sub-issue links"),
                         shown.index("[dry-run] create Feature: 001"))
         self.assertIn("[dry-run] add the roadmap Epic for 003 to project example-org/123", shown)

@@ -22,6 +22,11 @@ import github_issue_comments  # noqa: E402
 sync = project_board.sync
 
 PLANNING_LABELS = ("Planning",)
+# The labels a new Epic and a new provisional Phase 1 start with (a Planning issue gets no status
+# label); an Epic of a needs-info entry starts in Backlog.
+NEW_EPIC_LABELS = ("Epic", "status: planned")
+NEW_NEEDS_INFO_EPIC_LABELS = ("Epic", "needs-info", "status: backlog")
+NEW_PHASE1_LABELS = ("Story", "status: planned")
 NOT_PLANNED_COMMENTS = {
     "deferred": "This roadmap entry is deferred. Its issues are closed as not planned.",
     "abandoned": "This roadmap entry is abandoned. Its issues are closed as not planned.",
@@ -76,6 +81,30 @@ def dry_run(message):
     print(f"[dry-run] {message}")
 
 
+# Epics and Phases whose state or needs-info label this run changes (or would change in a dry
+# run): issue number -> (state, state_reason), the first one recorded for the issue. Their status
+# labels are reconciled afterwards. A dry run previews a retired or paused Phase only
+# approximately: the pause and retire markers are not in the body the preview reads.
+STATUS_LABEL_CHANGES = {}
+
+
+def record_status_label_change(issue, state, state_reason):
+    """Remember an Epic or Phase whose status label must be reconciled after this change."""
+    if {"Epic", "Story"} & set(issue.get("labels") or []):
+        STATUS_LABEL_CHANGES.setdefault(issue["number"], (state, state_reason))
+
+
+def reconcile_status_labels(repository, apply):
+    """Write the status labels of the Epics and Phases this run changed; the board is not touched."""
+    status = sync.load_status_sync()
+    owner, repo = repository.split("/", 1)
+    for number in sorted(STATUS_LABEL_CHANGES):
+        status.reconcile(
+            owner, repo, issue_number=number, apply=apply, write_labels=True,
+            update_board=False, state_overrides=STATUS_LABEL_CHANGES,
+        )
+
+
 def phase_state_body(issue, marker):
     body = (issue.get("body") or "").replace(sync.PHASE_PAUSED_MARKER, "")
     body = body.replace(sync.PHASE_RETIRED_MARKER, "").rstrip()
@@ -95,6 +124,7 @@ def close_as_not_planned(api, issue, reason, apply, phase_marker=None):
             or body == (issue.get("body") or "")
         ):
             return False
+        record_status_label_change(issue, "closed", "not_planned")
         if not apply:
             dry_run(f"mark Phase #{issue['number']} as retired")
         else:
@@ -121,6 +151,7 @@ def close_as_not_planned(api, issue, reason, apply, phase_marker=None):
         f"<!-- speckit-roadmap-close: {reason} -->",
         apply,
     )
+    record_status_label_change(issue, "closed", "not_planned")
     if not apply:
         return True
     sync.gh(
@@ -198,6 +229,7 @@ def reopen_paused_phase(repository, issue, apply):
         or "abandoned" in (issue.get("labels") or [])
     ):
         return False
+    record_status_label_change(issue, "open", None)
     if not apply:
         dry_run(f"reopen deferred Phase #{issue['number']}")
     else:
@@ -227,6 +259,8 @@ def update_labels(repository, issue, add=(), remove=(), apply=False):
     removals = [label for label in remove if label in labels]
     if not additions and not removals:
         return False
+    if "needs-info" in additions or "needs-info" in removals:
+        record_status_label_change(issue, issue.get("state"), issue.get("state_reason"))
     if not apply:
         for label in additions:
             dry_run(f"add label {label} to #{issue['number']}")
@@ -257,6 +291,7 @@ def reopen_if_deferred(repository, issue, apply):
             f"{issue.get('state_reason') or 'unknown'}; it will not be reopened automatically"
         )
         return False
+    record_status_label_change(issue, "open", None)
     if not apply:
         dry_run(f"reopen deferred issue #{issue['number']}")
     else:
@@ -325,7 +360,7 @@ def sync_roadmap_entry(root, api, repository, entry, issues, apply):
                 repository,
                 roadmap_issues.epic_title(entry),
                 body,
-                ("Epic", "needs-info"),
+                NEW_NEEDS_INFO_EPIC_LABELS,
                 apply,
             )
         else:
@@ -357,7 +392,7 @@ def sync_roadmap_entry(root, api, repository, entry, issues, apply):
 
     if not epic:
         body = roadmap_issues.roadmap_epic_body(entry, {}, feature_path, roadmap_issues.existing_artifacts(root, feature_path))
-        create_if_missing(repository, roadmap_issues.epic_title(entry), body, "Epic", apply)
+        create_if_missing(repository, roadmap_issues.epic_title(entry), body, NEW_EPIC_LABELS, apply)
     else:
         reopen_if_deferred(repository, epic, apply)
         body = roadmap_issues.roadmap_epic_body(
@@ -436,7 +471,7 @@ def sync_roadmap_entry(root, api, repository, entry, issues, apply):
             repository,
             roadmap_issues.provisional_phase_title(entry),
             roadmap_issues.provisional_phase_body(entry, feature_path),
-            "Story",
+            NEW_PHASE1_LABELS,
             apply,
         )
 
@@ -837,6 +872,7 @@ def apply_sync(args, root):
     repository = f"{owner}/{repo}"
     api = f"repos/{owner}/{repo}"
     del CREATED[:]
+    STATUS_LABEL_CHANGES.clear()
     issues = sync.load_issues(api)
     if args.report_sync_state:
         print(f"Roadmap Epic exists: {'yes' if marker_roadmap_ids(issues) else 'no'}")
@@ -850,6 +886,7 @@ def apply_sync(args, root):
             )
     mode = "apply" if args.apply else "dry run"
     print(f"Roadmap issue sync ({mode}; {len(entries)} entr{'y' if len(entries) == 1 else 'ies'})")
+    sync.load_status_sync().ensure_status_labels(repository, args.apply)
 
     issue_map = {}
     phase_map = {}
@@ -921,6 +958,9 @@ def apply_sync(args, root):
         all_issue_map,
         args.apply,
     )
+
+    # Labels first: a failing board call below must not leave a status label unwritten.
+    reconcile_status_labels(repository, args.apply)
 
     if not args.skip_project:
         sync_project(
