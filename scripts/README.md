@@ -123,10 +123,15 @@ through the same injectable runner as `check` and `github`, `start` runs no writ
 confirmation, and the tests (`test_bootstrap_start.py`, `test_bootstrap_steps.py`) use a fake that
 never reaches GitHub.
 
-`init` writes `project-context.toml`: owner and name default from the `origin` remote, it prompts
-in a terminal, and with `--yes` or without a terminal it fails naming the missing flag. A board
-number comes from `--project-number` or `--create-board` (`gh project create`). The result is
-validated by `project_context.py` before an atomic write; an existing file needs `--force`.
+`init` writes `project-context.toml`: the name defaults from the `origin` remote, it prompts in a
+terminal, and with `--yes` or without a terminal it fails naming a missing flag. Without a board
+flag there is no board: no `[github_project]` section is written and no owner is needed. A board
+comes from `--project-number` or `--create-board` (`gh project create`), with the owner from
+`--owner` or the `origin` remote. On an existing valid file without a board, either flag adds only
+the `[github_project]` section after `[project]` (every other byte stays) and prints `Added the
+board to project-context.toml.`; any other change to an existing file needs `--force`. The result
+is validated by `project_context.py` before an atomic write. `start` asks `Use a Projects board?
+[y/N]` when no board flag is given; Enter means no board.
 
 `display_text.py` (standard library only) is the one definition of the characters that are unsafe
 on a single output line: control characters, invisible and bidirectional formatting characters,

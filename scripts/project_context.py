@@ -46,6 +46,13 @@ SCHEMA = {
     "github_project": {"owner", "number"},
     "review": {"required_approvals"},
 }
+# A project has a Projects board only when the file has a [github_project] section.
+OPTIONAL_SECTIONS = ("github_project",)
+REQUIRED_SECTIONS = tuple(section for section in SCHEMA if section not in OPTIONAL_SECTIONS)
+BOARD_OFF_NOTICE = (
+    f"{SKIP_NOTICE_PREFIX}: the board is off (project-context.toml has no [github_project] "
+    "section)."
+)
 # Accepted and ignored: older files carry project.description; the project brief replaced it.
 IGNORED_KEYS = {"project": {"description"}}
 NAME_PATTERN = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
@@ -119,14 +126,21 @@ def missing_context_message(path):
 def board_owner_or_skip(config, root, repository_owner, environ):
     """Return (owner, stderr lines) for a workflow that syncs the Project board.
 
-    The owner is empty when the board is skipped: no credential is configured, or the repository
-    is not initialized yet and has no project-context.toml. Raises ValueError (or OSError and
+    The owner is empty when the board is skipped: no credential is configured, the repository
+    is not initialized yet and has no project-context.toml, or the file has no [github_project]
+    section (the board is off). Raises ValueError (or OSError and
     tomllib.TOMLDecodeError) when the board is wanted but the file is missing or invalid.
     """
     app = environ.get("HAS_BOARD_APP") == "true"
     token = environ.get("HAS_BOARD_PAT") == "true"
     if not app and not token:
-        return "", [NO_CREDENTIAL_NOTICE]
+        # a project without a board never needs a credential, so it is not asked for one; a
+        # missing or invalid file keeps the credential notice (never an error here)
+        try:
+            board_is_off = config.exists() and "github_project" not in load_context(config)
+        except (OSError, ValueError):
+            board_is_off = False
+        return "", [BOARD_OFF_NOTICE if board_is_off else NO_CREDENTIAL_NOTICE]
     if not config.exists():
         if bootstrap_state(root) == "uninitialized":
             return "", [
@@ -135,6 +149,8 @@ def board_owner_or_skip(config, root, repository_owner, environ):
             ]
         raise ValueError("::error::" + missing_context_message(config))
     context = load_context(config)
+    if "github_project" not in context:
+        return "", [BOARD_OFF_NOTICE]
     try:
         validate_repository_owner(context, repository_owner)
     except ValueError as error:
@@ -156,7 +172,7 @@ def parse_context(text):
     context = tomllib.loads(text)
     # The optional blast_radius section is not a required section; check it on its own.
     unknown_sections = set(context) - set(SCHEMA) - {"blast_radius"}
-    missing_sections = set(SCHEMA) - set(context)
+    missing_sections = set(REQUIRED_SECTIONS) - set(context)
     if missing_sections == {"review"} and not unknown_sections:
         raise ValueError(MISSING_REVIEW_MESSAGE)
     if unknown_sections or missing_sections:
@@ -166,9 +182,11 @@ def parse_context(text):
         if missing_sections:
             problems.append(f"missing sections: {', '.join(sorted(missing_sections))}")
         raise ValueError(
-            f"{'; '.join(problems)} (required sections: {', '.join(SCHEMA)})"
+            f"{'; '.join(problems)} (required sections: {', '.join(REQUIRED_SECTIONS)})"
         )
     for section, keys in SCHEMA.items():
+        if section not in context:
+            continue
         values = context[section]
         if not isinstance(values, dict):
             raise ValueError(f"{section} must be a table")
@@ -184,12 +202,13 @@ def parse_context(text):
     if (not isinstance(value, str) or not value.strip()
             or any(display_text.is_input_forbidden(char) for char in value)):
         raise ValueError(f"project.name {SINGLE_LINE_MESSAGE}")
-    owner = context["github_project"]["owner"]
-    if not isinstance(owner, str) or len(owner) > 39 or not OWNER_PATTERN.fullmatch(owner):
-        raise ValueError("github_project.owner must be a GitHub owner login")
-    number = context["github_project"]["number"]
-    if type(number) is not int or number < 1:
-        raise ValueError("github_project.number must be a positive integer")
+    if "github_project" in context:
+        owner = context["github_project"]["owner"]
+        if not isinstance(owner, str) or len(owner) > 39 or not OWNER_PATTERN.fullmatch(owner):
+            raise ValueError("github_project.owner must be a GitHub owner login")
+        number = context["github_project"]["number"]
+        if type(number) is not int or number < 1:
+            raise ValueError("github_project.number must be a positive integer")
     approvals = context["review"]["required_approvals"]
     if type(approvals) is not int or approvals < 0:
         raise ValueError("review.required_approvals must be a non-negative integer")
@@ -390,6 +409,10 @@ def required_approvals(context):
 
 
 def validate_repository_owner(context, repository_owner):
+    """Raise ValueError when the board owner differs from the repository owner; a project
+    without a board has no owner to compare."""
+    if "github_project" not in context:
+        return
     project_owner = context["github_project"]["owner"]
     if project_owner.casefold() != repository_owner.casefold():
         raise ValueError(
@@ -427,8 +450,8 @@ def main():
         "--board-owner-or-skip",
         action="store_true",
         help="for the board workflows: print github_project.owner, or a skip notice on stderr "
-        "(no credential, or not initialized yet); fails once initialized without the file "
-        "(needs --repository-owner; reads HAS_BOARD_APP and HAS_BOARD_PAT)",
+        "(no credential, not initialized yet, or no [github_project] section); fails once "
+        "initialized without the file (needs --repository-owner; reads HAS_BOARD_APP and HAS_BOARD_PAT)",
     )
     args = parser.parse_args()
     if args.board_owner_or_skip:

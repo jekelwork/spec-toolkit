@@ -394,7 +394,6 @@ INIT_PLACEHOLDERS = {
     "--owner": "--owner <owner>",
     "--project-number": "--project-number <number>",
     "--required-approvals": "--required-approvals <number>",
-    "--project-number or --create-board": "(--project-number <number> | --create-board)",
 }
 CHANGED = ("the preview changed since you confirmed it; run `start` again to see the new one")
 
@@ -1020,6 +1019,14 @@ INIT_FIELDS = ("name", "owner", "project_number", "create_board",
 
 
 OWNER_TYPE = "owner_type"  # `Env.session` key: (owner, kind) of the last owner-kind read
+USE_BOARD_QUESTION = "Use a Projects board? [y/N]: "
+OWNER_IGNORED_NOTICE = "--owner is ignored without --project-number or --create-board"
+
+
+def _board_is_on(values):
+    """Whether the init values name a board: an existing one or one to create. Neither means the
+    project has no board (no `[github_project]` section is written)."""
+    return values["project_number"] is not None or bool(values["create_board"])
 
 
 def _owner_type(env, owner):
@@ -1072,10 +1079,8 @@ class ProjectContextAction(StepAction):
     def missing_flags(self, env, step):
         values = self._resolved(env)
         missing = []
-        if values["owner"] is None:
+        if _board_is_on(values) and values["owner"] is None:
             missing.append("--owner")
-        if values["project_number"] is None and not values["create_board"]:
-            missing.append("--project-number or --create-board")
         if values["required_approvals"] is None:
             missing.append("--required-approvals")
         return missing
@@ -1091,10 +1096,11 @@ class ProjectContextAction(StepAction):
 
         context = {
             "project": {"name": values["name"]},
-            "github_project": {"owner": given("owner", "x"),
-                               "number": given("project_number", 1)},
             "review": {"required_approvals": given("required_approvals", 0)},
         }
+        if _board_is_on(values):
+            context["github_project"] = {"owner": given("owner", "x"),
+                                         "number": given("project_number", 1)}
         validate = env.need("validate_context")  # outside the try: a missing one is not invalid
         try:
             validate(context)
@@ -1108,7 +1114,10 @@ class ProjectContextAction(StepAction):
         return None if error is None else str(error)
 
     def invalid_values(self, env, step):
-        return self._error(env, self._resolved(env))
+        values = self._resolved(env)
+        if self._values(env)["owner"] is not None and values["project_number"] is None:
+            values["project_number"] = 1  # a placeholder, so a given owner is checked
+        return self._error(env, values)
 
     def invalid_flags(self, env, step):
         """Every given init flag whose value fails the shared validation on its own, with the
@@ -1118,8 +1127,12 @@ class ProjectContextAction(StepAction):
         base.update(name="x", create_board=False)
         invalid = {}
         for key in ("name", "owner", "project_number", "required_approvals"):
-            error = (None if given[key] is None
-                     else self._failure(env, {**base, key: given[key]}))
+            if given[key] is None:
+                error = None
+            elif key == "owner":  # checked whatever the board answer is
+                error = self._failure(env, {**base, "owner": given[key], "project_number": 1})
+            else:
+                error = self._failure(env, {**base, key: given[key]})
             if error is not None:
                 flag = f"--{key.replace('_', '-')}"
                 invalid[flag] = self._reason(error, flag, given[key])
@@ -1156,16 +1169,31 @@ class ProjectContextAction(StepAction):
                 return value
             env.out(_printable(problem))
 
+    def _ask_use_board(self, env):
+        """Ask `Use a Projects board? [y/N]` until the answer is yes or no; Enter means no."""
+        while True:
+            answer = self._ask(env, USE_BOARD_QUESTION,
+                               "--no-input for no board, or a board flag")
+            if answer.lower() in ("", "n", "no"):
+                return False
+            if answer.lower() in ("y", "yes"):
+                return True
+
     def prepare(self, env, step):
         values = self._resolved(env)
-        if values["owner"] is None:
-            values["owner"] = self._ask_valid(
-                env, values, "owner", "GitHub owner: ", "--owner")
-        if values["project_number"] is None and not values["create_board"]:
-            number = self._ask_valid(
-                env, values, "project_number", "GitHub Project number (empty to create one): ",
-                "--project-number", convert=lambda answer: int(answer) if answer else None)
-            values["project_number"], values["create_board"] = number, number is None
+        board_decided = _board_is_on(values)  # a board flag answers the question
+        use_board = board_decided or self._ask_use_board(env)
+        if not use_board and self._values(env)["owner"] is not None:
+            env.out(OWNER_IGNORED_NOTICE)
+        if use_board:
+            if values["owner"] is None:
+                values["owner"] = self._ask_valid(
+                    env, {**values, "project_number": 1}, "owner", "GitHub owner: ", "--owner")
+            if not board_decided:
+                number = self._ask_valid(
+                    env, values, "project_number", "GitHub Project number (empty to create one): ",
+                    "--project-number", convert=lambda answer: int(answer) if answer else None)
+                values["project_number"], values["create_board"] = number, number is None
         if values["required_approvals"] is None:
             values["required_approvals"] = self._ask_valid(
                 env, values, "required_approvals",
@@ -1180,13 +1208,15 @@ class ProjectContextAction(StepAction):
         def shown(value):
             return "(missing)" if value is None else quote_text(value)
 
-        board = (f"a new board named {shown(values['name'])} will be created"
-                 if values["create_board"] else f"#{values['project_number']}")
         lines = [f"Will write {bootstrap_steps.CONTEXT_FILE} with:",
-                 f"  name = {shown(values['name'])}",
-                 f"  owner = {shown(values['owner'])}",
-                 f"  project board = {board}",
-                 f"  required_approvals = {values['required_approvals']}"]
+                 f"  name = {shown(values['name'])}"]
+        if _board_is_on(values):
+            board = (f"a new board named {shown(values['name'])} will be created"
+                     if values["create_board"] else f"#{values['project_number']}")
+            lines += [f"  owner = {shown(values['owner'])}", f"  project board = {board}"]
+        else:
+            lines.append("  project board = none")
+        lines.append(f"  required_approvals = {values['required_approvals']}")
         warning = (step.get("details") or {}).get("ruleset_warning")
         if warning:
             lines.append(f"Ruleset warning: {_printable(warning)}")

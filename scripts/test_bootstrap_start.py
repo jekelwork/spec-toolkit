@@ -6,7 +6,6 @@ import errno
 import functools
 import hashlib
 import io
-import itertools
 import json
 import os
 import re
@@ -969,14 +968,14 @@ class ConfirmTest(unittest.TestCase):
 
     def test_a_missing_init_flag_exits_two_naming_every_flag(self):
         init = step("project_context", "todo")
-        stub = StubAction(flags=["--description", "--project-number or --create-board"])
+        stub = StubAction(flags=["--description", "--required-approvals"])
 
         code, env, _ = self.confirm("project_context@0123456789ab", [report(init)], stub,
                                     step_id="project_context")
 
         self.assertEqual(2, code)
         self.assertIn("--description", problems(env))
-        self.assertIn("--project-number or --create-board", problems(env))
+        self.assertIn("--required-approvals", problems(env))
         self.assertEqual([], stub.performed)
 
     def test_not_performable_is_reported_before_a_missing_init_flag(self):
@@ -1876,7 +1875,7 @@ class ProjectContextActionTest(unittest.TestCase):
         self.assertNotIn("--description", bootstrap_start.build_parser().format_help())
 
     def test_no_description_prompt_preview_line_or_flag_is_offered(self):
-        prompt = prompter("3", "1", "y")
+        prompt = prompter("y", "3", "1", "y")
         code, env = self.start(arguments(), is_tty=True, prompt=prompt)
 
         self.assertEqual(0, code)
@@ -1892,7 +1891,7 @@ class ProjectContextActionTest(unittest.TestCase):
 
         code, missing = self.start(arguments(no_input=True))
         self.assertEqual(1, code)
-        self.assertIn("--project-number", output(missing))
+        self.assertIn("--required-approvals", output(missing))
         self.assertNotIn("description", output(missing).lower())
 
     OWNER_NOTE = [
@@ -1984,33 +1983,33 @@ class ProjectContextActionTest(unittest.TestCase):
                               bootstrap_start.StepAction)
 
     def test_missing_flags_without_a_terminal_stop_with_exit_one_naming_every_one(self):
-        names = {"required_approvals": "--required-approvals",
-                 "project_number": "--project-number"}
-        for size in range(len(FLAGS)):  # every proper subset of the two flags
-            for given in itertools.combinations(FLAGS, size):
-                values = {key: FLAGS[key] for key in given}
-                with self.subTest(given=given):
-                    run = self.run_for()
-                    code, env = self.start(arguments(no_input=True, **values), run=run)
+        cases = (  # (flags given, remote owner known, the flags that must be named)
+            ({}, True, {"--required-approvals"}),
+            ({"project_number": 3}, False, {"--required-approvals", "--owner"}),
+            ({"create_board": True}, False, {"--required-approvals", "--owner"}),
+        )
+        every_name = {"--required-approvals", "--owner", "--project-number", "--create-board"}
+        for given, remote_known, expected in cases:
+            with self.subTest(given=given, remote_known=remote_known):
+                run = self.run_for()
+                kwargs = {} if remote_known else {"remote_default": lambda: None}
+                code, env = self.start(arguments(no_input=True, **given), run=run, **kwargs)
 
-                    self.assertEqual(1, code)
-                    needs = next(line for line in output(env).splitlines()
-                                 if line.startswith("Next step project_context needs "))
-                    for key, name in names.items():
-                        self.assertEqual(key not in values, name in needs)
-                    if "project_number" not in values:
-                        self.assertIn("--create-board", needs)
-                    self.assertEqual("", problems(env))
-                    self.assertNotIn("confirm:", output(env))
-                    self.assertFalse(self.target.exists())
-                    self.assertEqual([], [c for c in run.calls if not is_read_only(c)])
+                self.assertEqual(1, code)
+                needs = next(line for line in output(env).splitlines()
+                             if line.startswith("Next step project_context needs "))
+                self.assertEqual(expected, {name for name in every_name if name in needs})
+                self.assertEqual("", problems(env))
+                self.assertNotIn("confirm:", output(env))
+                self.assertFalse(self.target.exists())
+                self.assertEqual([], [c for c in run.calls if not is_read_only(c)])
 
     def test_a_terminal_with_no_input_never_prompts_and_stops_with_exit_one_for_missing_flags(
             self):
         code, env = self.start(arguments(no_input=True), is_tty=True)  # a prompt would raise
 
         self.assertEqual(1, code)
-        self.assertIn("--project-number", output(env))
+        self.assertIn("--required-approvals", output(env))
         self.assertFalse(self.target.exists())
 
     def test_the_preview_shows_every_value_and_the_ruleset_warning_and_writes_nothing(self):
@@ -2038,13 +2037,13 @@ class ProjectContextActionTest(unittest.TestCase):
             self):
         run = self.run_for({("git", "remote", "get-url"): bootstrap_github.CommandError(
             "no remote", returncode=2)})
-        prompt = prompter("acme", "3", "1", "y")
+        prompt = prompter("y", "acme", "3", "1", "y")
 
         code, _ = self.start(arguments(), run=run, is_tty=True, prompt=prompt,
                              remote_default=lambda: None)
 
         self.assertEqual(0, code)
-        self.assertIn("owner", prompt.asked[0].lower())
+        self.assertIn("owner", prompt.asked[1].lower())
         context = project_context.load_context(self.target)
         self.assertEqual("acme", context["github_project"]["owner"])
         self.assertEqual(self.root.name, context["project"]["name"])
@@ -2056,6 +2055,186 @@ class ProjectContextActionTest(unittest.TestCase):
         self.assertEqual(3, code)
         self.assertIn("create", output(env).lower())
         self.assertIn("new board", output(env).lower())
+
+    BOARD_QUESTION = "Use a Projects board? [y/N]: "
+    NUMBER_QUESTION = "GitHub Project number (empty to create one): "
+
+    def test_a_terminal_without_a_board_flag_asks_the_board_question_first_and_nothing_about_a_board_after_no(
+            self):
+        prompt = prompter("", "", "y")
+
+        code, _ = self.start(arguments(), is_tty=True, prompt=prompt)
+
+        self.assertEqual(0, code)
+        self.assertEqual(self.BOARD_QUESTION, prompt.asked[0])
+        self.assertEqual(3, len(prompt.asked))  # the board question, the approvals, the yes
+        context = project_context.load_context(self.target)
+        self.assertNotIn("github_project", context)
+        self.assertEqual(0, context["review"]["required_approvals"])
+
+    def test_enter_n_and_no_mean_no_board_and_no_owner_or_number_prompt(self):
+        for answer in ("", "n", "no", "N", " No "):
+            with self.subTest(answer=answer):
+                self.target.unlink(missing_ok=True)
+                prompt = prompter(answer, "1", "y")
+
+                code, _ = self.start(
+                    arguments(), is_tty=True, prompt=prompt, remote_default=lambda: None)
+
+                self.assertEqual(0, code)
+                self.assertEqual(self.BOARD_QUESTION, prompt.asked[0])
+                self.assertFalse(any("owner" in text.lower() or "Project number" in text
+                                     for text in prompt.asked), prompt.asked)
+                self.assertNotIn("github_project", project_context.load_context(self.target))
+
+    def test_y_and_yes_lead_to_the_existing_number_prompt(self):
+        for answer in ("y", "yes", "Y", "YES"):
+            with self.subTest(answer=answer):
+                self.target.unlink(missing_ok=True)
+                prompt = prompter(answer, "3", "1", "y")
+
+                code, _ = self.start(arguments(), is_tty=True, prompt=prompt)
+
+                self.assertEqual(0, code)
+                self.assertEqual([self.BOARD_QUESTION, self.NUMBER_QUESTION],
+                                 prompt.asked[:2])
+                self.assertEqual({"owner": "acme", "number": 3}, project_context.load_context(
+                    self.target)["github_project"])
+
+    def test_y_without_a_derivable_owner_asks_for_the_owner_before_the_number(self):
+        prompt = prompter("y", "acme", "3", "1", "y")
+
+        code, _ = self.start(arguments(), is_tty=True, prompt=prompt, remote_default=lambda: None)
+
+        self.assertEqual(0, code)
+        self.assertEqual(self.BOARD_QUESTION, prompt.asked[0])
+        self.assertIn("owner", prompt.asked[1].lower())
+        self.assertEqual(self.NUMBER_QUESTION, prompt.asked[2])
+
+    def test_any_other_board_answer_asks_the_question_again(self):
+        prompt = prompter("maybe", "1", "n", "", "y")
+
+        code, _ = self.start(arguments(), is_tty=True, prompt=prompt)
+
+        self.assertEqual(0, code)
+        self.assertEqual([self.BOARD_QUESTION] * 3, prompt.asked[:3])
+        self.assertNotIn("github_project", project_context.load_context(self.target))
+
+    def test_a_board_flag_means_the_board_question_is_not_asked(self):
+        for flags in (dict(project_number=3), dict(create_board=True)):
+            with self.subTest(flags=flags):
+                self.target.unlink(missing_ok=True)
+                prompt = prompter("1", "y")
+
+                self.start(arguments(**flags), is_tty=True, prompt=prompt)
+
+                self.assertNotIn(self.BOARD_QUESTION, prompt.asked)
+
+    def test_an_invalid_owner_flag_stops_with_exit_two_before_any_question_whatever_the_board(self):
+        for label, flags, is_tty in (
+                ("terminal", {}, True),
+                ("no input", {"no_input": True, "required_approvals": 1}, False)):
+            with self.subTest(label):
+                prompt = prompter("y", "1", "1", "1", "1")  # never reached; ends the old loop
+
+                code, env = self.start(arguments(owner="bad name", **flags), is_tty=is_tty,
+                                       prompt=prompt)
+
+                self.assertEqual(2, code)
+                self.assertIn("project_context failed: --owner: must be a GitHub owner login",
+                              problems(env).splitlines())
+                self.assertNotIn("bad name", output(env) + problems(env))
+                self.assertEqual([], prompt.asked)
+                self.assertFalse(self.target.exists())
+
+    def test_an_invalid_owner_flag_with_a_missing_flag_is_one_more_decision_without_its_value(
+            self):
+        code, env = self.start(arguments(owner="bad name", no_input=True))
+
+        lines = output(env).splitlines()
+        self.assertEqual(1, code)
+        decisions = lines.index(
+            "Next step project_context needs your decisions: --required-approvals, --owner")
+        self.assertEqual("--owner: must be a GitHub owner login", lines[decisions + 1])
+        self.assertNotIn("bad name", output(env) + problems(env))
+
+    def test_an_invalid_project_number_is_not_hidden_by_a_given_owner(self):
+        code, env = self.start(arguments(
+            no_input=True, owner="acme", project_number=0, required_approvals=1))
+
+        self.assertEqual(2, code)
+        self.assertIn("project_context failed: --project-number: must be a positive integer",
+                      problems(env).splitlines())
+        self.assertNotIn("confirm:", output(env))
+        self.assertFalse(self.target.exists())
+
+    def test_a_valid_owner_flag_with_the_answer_no_is_ignored_with_one_line(self):
+        code, env = self.start(arguments(owner="acme"), is_tty=True,
+                               prompt=prompter("n", "1", "y"))
+
+        self.assertEqual(0, code)
+        self.assertIn("--owner is ignored without --project-number or --create-board",
+                      output(env).splitlines())
+        self.assertNotIn("github_project", project_context.load_context(self.target))
+
+    def test_a_valid_owner_flag_with_the_answer_yes_prints_no_ignored_line(self):
+        _, env = self.start(arguments(owner="acme"), is_tty=True,
+                            prompt=prompter("y", "3", "1", "y"))
+
+        self.assertNotIn("is ignored", output(env))
+
+    def test_end_of_input_at_the_board_question_names_the_ways_out(self):
+        def closed(text):
+            raise EOFError
+
+        code, env = self.start(arguments(), is_tty=True, prompt=closed)
+
+        self.assertEqual(2, code)
+        self.assertIn("project_context failed: input ended: pass --no-input for no board, "
+                      "or a board flag", problems(env))
+
+    def test_the_decisions_list_has_no_placeholder_for_the_removed_board_choice(self):
+        self.assertNotIn("--project-number or --create-board", bootstrap_start.INIT_PLACEHOLDERS)
+
+    def test_the_preview_says_project_board_none_and_has_no_owner_line(self):
+        code, env = self.start(arguments(no_input=True, required_approvals=1))
+
+        lines = output(env).splitlines()
+        self.assertEqual(3, code)
+        self.assertIn("  project board = none", lines)
+        self.assertFalse([line for line in lines if line.startswith("  owner =")], lines)
+        self.assertFalse(self.target.exists())
+
+    def test_confirm_without_a_board_flag_writes_a_file_with_no_board_and_calls_no_board_command(
+            self):
+        code, env, _, run = self.preview_then_confirm(dict(required_approvals=1))
+
+        self.assertEqual(0, code, problems(env))
+        context = project_context.load_context(self.target)
+        self.assertEqual({"project", "review"}, set(context))
+        self.assertEqual([], [c for c in run.calls if c[:2] == ("gh", "project")])
+
+    def test_the_personal_account_note_never_shows_with_the_board_off(self):
+        run = self.owner_run("User")
+
+        _, env = self.start(arguments(no_input=True, required_approvals=1), run=run)
+
+        self.assertNotIn("personal account", output(env))
+        self.assertEqual([], [c for c in run.calls if c[:3] == ("gh", "api", "users/acme")])
+
+    def test_the_validation_preview_builds_no_github_project_table_with_the_board_off(self):
+        contexts = []
+
+        def recording_validate(context):
+            contexts.append(context)
+            return bootstrap.validate(context)
+
+        code, _ = self.start(arguments(no_input=True, required_approvals=1),
+                             validate_context=recording_validate)
+
+        self.assertEqual(3, code)
+        self.assertTrue(contexts)
+        self.assertFalse([context for context in contexts if "github_project" in context])
 
     def test_without_a_warning_the_preview_has_none(self):
         _, env = self.start(arguments(no_input=True, **FLAGS), warning=None)
@@ -2136,8 +2315,7 @@ class ProjectContextActionTest(unittest.TestCase):
     def test_perform_never_lets_init_fill_in_a_decision_value(self):
         calls = []
         cases = (
-            ({}, None, ("--required-approvals", "--project-number")),
-            (dict(required_approvals=1), None, ("--project-number",)),
+            ({}, None, ("--required-approvals",)),
             (dict(project_number=3), None, ("--required-approvals",)),
             (dict(FLAGS), (lambda: None), ("--owner",)),
         )
@@ -2157,15 +2335,15 @@ class ProjectContextActionTest(unittest.TestCase):
         self.assertEqual([], calls)
 
     def test_a_missing_flag_is_reported_before_an_invalid_value(self):
-        for args in (arguments(no_input=True, required_approvals=-1),
+        for args in (arguments(no_input=True, project_number=3, required_approvals=-1),
                      arguments(confirm="project_context@0123456789ab", no_input=True,
-                               required_approvals=-1)):
+                               project_number=3, required_approvals=-1)):
             with self.subTest(confirm=args.confirm):
-                code, env = self.start(args)
+                code, env = self.start(args, remote_default=lambda: None)
 
                 # a plain run stops on stdout (exit 1); a confirmed one is a usage error (exit 2)
                 self.assertEqual(2 if args.confirm else 1, code)
-                self.assertIn("--project-number", problems(env) + output(env))
+                self.assertIn("--owner", problems(env) + output(env))
                 # the decisions list now also gives the reason of a plain run (issue #56)
                 self.assertEqual(not args.confirm,
                                  "non-negative" in problems(env) + output(env))
@@ -2173,14 +2351,14 @@ class ProjectContextActionTest(unittest.TestCase):
     def test_a_terminal_without_a_remote_asks_again_after_an_empty_owner(self):
         run = self.run_for({("git", "remote", "get-url"): bootstrap_github.CommandError(
             "no remote", returncode=2)})
-        prompt = prompter("", "acme", "3", "1", "y")
+        prompt = prompter("y", "", "acme", "3", "1", "y")
 
         code, env = self.start(arguments(), run=run, is_tty=True, prompt=prompt,
                                remote_default=lambda: None)
 
         self.assertEqual(0, code)
-        self.assertEqual(5, len(prompt.asked))
-        self.assertEqual(prompt.asked[0], prompt.asked[1])
+        self.assertEqual(6, len(prompt.asked))
+        self.assertEqual(prompt.asked[1], prompt.asked[2])
         self.assertIn("--owner", output(env))
         self.assertEqual("acme", project_context.load_context(
             self.target)["github_project"]["owner"])
@@ -2268,7 +2446,7 @@ class ProjectContextActionTest(unittest.TestCase):
         for flag, key in (("--name", "name"), ("--owner", "owner")):
             for character in ("\n", "\x85"):
                 with self.subTest(flag=flag, character=repr(character)):
-                    flags = {"required_approvals": 1, key: f"a{character}b"}
+                    flags = {"project_number": 3, key: f"a{character}b"}
 
                     code, env = self.start(arguments(no_input=True, **flags))
 
@@ -2297,11 +2475,16 @@ class ProjectContextActionTest(unittest.TestCase):
                 flags = {name: value for name, value in dict(FLAGS, owner="acme").items()
                          if name not in (key, "required_approvals" if key != "required_approvals"
                                          else "project_number")}
-                missing = ("--required-approvals" if key != "required_approvals"
-                           else "--project-number or --create-board")
+                missing = "--required-approvals"
+                kwargs = {}
+                if key == "required_approvals":  # board on, owner not derivable: it is missing
+                    flags = {"project_number": 3}
+                    missing = "--owner"
+                    kwargs = {"remote_default": lambda: None}
                 run = self.run_for()
 
-                code, env = self.start(arguments(no_input=True, **flags, **bad), run=run)
+                code, env = self.start(arguments(no_input=True, **flags, **bad), run=run,
+                                       **kwargs)
 
                 lines = output(env).splitlines()
                 shown = output(env) + problems(env)
@@ -2445,7 +2628,7 @@ class ProjectContextActionTest(unittest.TestCase):
     def test_a_terminal_asks_again_after_an_owner_with_a_control_character(self):
         run = self.run_for({("git", "remote", "get-url"): bootstrap_github.CommandError(
             "no remote", returncode=2)})
-        prompt = prompter("bad\x85value", "acme", "", "", "y")
+        prompt = prompter("y", "bad\x85value", "acme", "", "", "y")
 
         code, env = self.start(arguments(), run=run, is_tty=True, prompt=prompt,
                                remote_default=lambda: None)
@@ -2456,21 +2639,21 @@ class ProjectContextActionTest(unittest.TestCase):
             self.target)["github_project"]["owner"])
 
     def test_a_terminal_asks_for_the_missing_values_and_offers_zero_approvals(self):
-        prompt = prompter("", "", "y")
+        prompt = prompter("y", "", "", "y")
 
         code, env = self.start(arguments(), is_tty=True, prompt=prompt)
 
         self.assertEqual(0, code)
-        self.assertEqual(3, len(prompt.asked))
-        self.assertIn("approvals", prompt.asked[1].lower())
-        self.assertIn("[0]", prompt.asked[1])
-        self.assertEqual("Proceed? [y/N] ", prompt.asked[2])
+        self.assertEqual(4, len(prompt.asked))
+        self.assertIn("approvals", prompt.asked[2].lower())
+        self.assertIn("[0]", prompt.asked[2])
+        self.assertEqual("Proceed? [y/N] ", prompt.asked[3])
         context = project_context.load_context(self.target)
         self.assertEqual(0, context["review"]["required_approvals"])
         self.assertEqual(5, context["github_project"]["number"])  # empty answer: create a board
 
     def test_a_terminal_preview_shows_the_answers_before_the_yes(self):
-        prompt = prompter("7", "2", "n")
+        prompt = prompter("y", "7", "2", "n")
 
         code, env = self.start(arguments(), is_tty=True, prompt=prompt)
 
@@ -2504,14 +2687,14 @@ class ProjectContextActionTest(unittest.TestCase):
         self.assertIn("approvals", prompt.asked[0].lower())
 
     def test_a_terminal_asks_again_after_an_empty_or_invalid_answer(self):
-        # board: "x", "0", then 3; approvals: "many", "-1", then 2
-        prompt = prompter("x", "0", "3", "many", "-1", "2", "y")
+        # use a board: "y"; board: "x", "0", then 3; approvals: "many", "-1", then 2
+        prompt = prompter("y", "x", "0", "3", "many", "-1", "2", "y")
 
         code, env = self.start(arguments(), is_tty=True, prompt=prompt)
 
         self.assertEqual(0, code)
-        self.assertEqual(7, len(prompt.asked))
-        self.assertEqual(prompt.asked[0], prompt.asked[1])  # the same question again
+        self.assertEqual(8, len(prompt.asked))
+        self.assertEqual(prompt.asked[1], prompt.asked[2])  # the same question again
         self.assertIn("whole number", output(env))
         self.assertIn("--required-approvals", output(env))
         context = project_context.load_context(self.target)
@@ -2531,10 +2714,11 @@ class ProjectContextActionTest(unittest.TestCase):
         def closed(text):
             raise EOFError
 
-        code, env = self.start(arguments(), is_tty=True, prompt=closed)
+        code, env = self.start(arguments(project_number=3), is_tty=True, prompt=closed)
 
         self.assertEqual(2, code)
-        self.assertIn("project_context failed: input ended: pass --project-number", problems(env))
+        self.assertIn("project_context failed: input ended: pass --required-approvals",
+                      problems(env))
         self.assertFalse(self.target.exists())
 
     def test_an_invalid_existing_file_stops_with_exit_one_before_any_missing_flag(self):

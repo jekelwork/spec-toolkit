@@ -1303,7 +1303,7 @@ class GitHubSettingsTest(LocalFilesTestCase):
         step = self.detect(SettingsGitHub())
 
         self.assertEqual(("not_checked", False), (step.state, step.performable))
-        self.assertIn("missing sections", step.title)
+        self.assertIn("missing review.required_approvals", step.title)
         self.assertIsNotNone(step.action)
         self.assertNotIn("\n", step.title)
 
