@@ -345,7 +345,12 @@ python3 scripts/blast_radius.py issue-block NUMBER [--route ROUTE] --files PATH[
   the note says a new block "would be added".
   - The comment rule (research R8): the text is read line by line, left to right, with one comment
     state. Outside code fences and code spans, a `<!--` with no `-->` later on its line opens a
-    comment, so the block's own provenance line and a mid-line `<!-- a -->` open nothing. A `<!--`
+    comment, so the block's own provenance line and a mid-line `<!-- a -->` open nothing. An
+    HTML-block line starts with a block-level tag name (`<div>`, `<details>`, `<h2>` and the like)
+    or is one complete tag alone on a line right after a blank line; a line such as `<span>text` is
+    plain text. A code span starts at a backtick that is not escaped (`\``) and not inside a tag
+    or an autolink, and ends at the next backtick run of the same length, on the same line or a
+    later line of the paragraph; a backtick with no such partner opens no span. A `<!--`
     in column 0 (when no line since the last blank line is an HTML-block line such as `<div>`; a
     tag inside a fence or inside an open line comment does not count) closes at the first `-->`,
     and while it is open it ignores fences, backticks and other `<!--`. Any other (indented, after
