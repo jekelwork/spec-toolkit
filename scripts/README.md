@@ -345,17 +345,23 @@ python3 scripts/blast_radius.py issue-block NUMBER [--route ROUTE] --files PATH[
   the note says a new block "would be added".
   - The comment rule (research R8): the text is read line by line, left to right, with one comment
     state. Outside code fences and code spans, a `<!--` with no `-->` later on its line opens a
-    comment, so the block's own provenance line and a mid-line `<!-- a -->` open nothing. An
-    HTML-block line starts with a block-level tag name (`<div>`, `<details>`, `<h2>` and the like)
-    or is one complete tag alone on a line right after a blank line; a line such as `<span>text` is
-    plain text. A code span starts at a backtick that is not escaped (`\``) and not inside a tag
-    or an autolink, and ends at the next backtick run of the same length, on the same line or a
-    later line of the paragraph; a backtick with no such partner opens no span. A `<!--`
-    in column 0 (when no line since the last blank line is an HTML-block line such as `<div>`; a
+    comment, so the block's own provenance line and a mid-line `<!-- a -->` open nothing. Where
+    the reading is unsure, text is read as hidden: a fence that is none for GitHub would hide a
+    real `<!--` from the scan, so it is the wrong direction. An HTML block starts at a line with a
+    block-level tag name (`<div>`, `<details>`, `<h2>`, `<source>` and the like) or one complete
+    tag alone on a line (also right after a paragraph line, where GitHub reads a paragraph), or
+    at `<?`, `<!` and a letter, `<![CDATA[`, `<pre`, `<script`, `<style` or `<textarea`; a line such
+    as `<span>text` is plain text. Most blocks end at the next blank line; the last four kinds end
+    at their terminator (`?>`, `>`, `]]>`, the closing tag) and a blank line does not end them. A
+    code span starts at a backtick that is not escaped (`\``) and not inside a tag or an
+    autolink, and ends at the next backtick run of the same length, on the same line or a later
+    line of the paragraph (only from a paragraph line, not a heading or HTML-block line); a
+    backtick with no such partner opens no span. A `<!--`
+    in column 0 (when no HTML block is open; a
     tag inside a fence or inside an open line comment does not count) closes at the first `-->`,
     and while it is open it ignores fences, backticks and other `<!--`. Any other (indented, after
     `>` or a list marker, after an HTML-block line) stays open through later `-->` lines, and fences
-    and code spans still count. From an HTML-block line up to the next blank line, fence lines do
+    and code spans still count. Inside an HTML block, fence lines do
     not count (GitHub reads them as part of the HTML block), so a `<!--` there opens this kind too.
     It closes only at a line comment outside fences and code spans, once that comment's `-->`
     comes, such as a provenance line or a `<!-- -->` line; a `<!--` after an HTML-block line (since

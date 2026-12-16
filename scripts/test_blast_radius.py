@@ -2040,10 +2040,15 @@ class OpenCommentRuleTest(unittest.TestCase):
 class RenderedReadingTest(unittest.TestCase):
     """How `scan` reads HTML-block starts and code spans (#339). Each expectation was checked
     against GitHub's renderer (`gh api -X POST /markdown -f mode=gfm`). Where the reading is not
-    certain, a `<!--` opens a comment and a fence line is a fence."""
+    certain, text is read as hidden: a `<!--` opens a comment, and a line that may sit in an HTML
+    block is read as part of it. A fence line that is not one for GitHub is not safe to count: it
+    would hide the `<!--` inside it from the scan."""
 
     def is_open(self, text):
         return blast_radius.comment_is_open(text.split("\n"))
+
+    def hidden(self, text):
+        return blast_radius.scan(text.split("\n"))[1]
 
     def fenced(self, text):
         return blast_radius.scan(text.split("\n"))[0]
@@ -2072,9 +2077,42 @@ class RenderedReadingTest(unittest.TestCase):
                 self.assertTrue(self.is_open(f"{first}\n```\n<!-- x\n```"))
                 self.assertTrue(self.is_open(f"text\n\n{first}\n```\n<!-- x\n```"))
 
-    def test_a_line_holding_one_complete_tag_inside_a_paragraph_is_not_an_html_block(self):
-        # rendered: type 7 cannot interrupt a paragraph, so the fence below is a code block
-        self.assertFalse(self.is_open("text\n<span>\n```\n<!-- x\n```"))
+    def test_a_line_holding_one_complete_tag_starts_an_html_block_after_a_block_line(self):
+        # rendered: after each of these the tag line starts a block and the fence stays literal
+        for before in ("# h", "---", "```\nx\n```", "<!-- c -->", "Title\n==="):
+            with self.subTest(before=before):
+                self.assertTrue(self.is_open(f"{before}\n<span>\n```\n<!-- x\n```"))
+
+    def test_a_line_holding_one_complete_tag_after_a_paragraph_line_is_read_as_an_html_block(self):
+        # rendered: here it is a paragraph line and the fence below is a code block; the reading
+        # stays on the hidden side, because a fence read as a fence would hide a real `<!--`
+        self.assertTrue(self.is_open("text\n<span>\n```\n<!-- x\n```"))
+
+    def test_the_source_tag_starts_an_html_block(self):
+        # rendered: `<source>text` is an HTML block, the fence lines stay literal
+        self.assertTrue(self.is_open("<source>text\n```\n<!-- x\n```"))
+
+    # -- where an HTML block ends ----------------------------------------------------------------
+
+    def test_a_pre_script_style_or_textarea_block_runs_to_its_closing_tag_past_blank_lines(self):
+        # rendered: the blank line does not end the block, so the fence lines stay literal
+        for tag in ("pre", "PRE", "script", "style", "textarea"):
+            with self.subTest(tag=tag):
+                self.assertTrue(self.is_open(f"<{tag}>\n\n```\n<!-- x\n```\n</{tag}>\n\nb"))
+
+    def test_a_pre_block_ends_at_its_closing_tag_and_fences_count_again(self):
+        # rendered: the fence after `</pre>` is a code block
+        self.assertFalse(self.is_open("<pre>\n\n</pre>\n\n```\n<!-- x\n```"))
+        self.assertFalse(self.is_open("<pre>\nx</pre>\n```\n<!-- x\n```"))
+        self.assertFalse(self.is_open("<pre>x</pre>\n```\n<!-- x\n```"))
+
+    def test_a_processing_instruction_declaration_or_cdata_block_runs_to_its_terminator(self):
+        # rendered: a blank line does not end these blocks, the terminator does
+        for start, end in (("<?x", "?>"), ("<!X", ">"), ("<![CDATA[", "]]>")):
+            with self.subTest(start=start):
+                self.assertTrue(self.is_open(f"{start}\n\n```\n<!-- x\n```\n{end}"))
+                self.assertFalse(self.is_open(f"{start}\n{end}\n```\n<!-- x\n```"))
+                self.assertFalse(self.is_open(f"{start} {end}\n```\n<!-- x\n```"))
 
     def test_a_tag_that_is_not_complete_on_its_line_does_not_start_an_html_block(self):
         for first in ("<span", "<span >text", '<a href="x>', "<span> text"):
@@ -2102,6 +2140,13 @@ class RenderedReadingTest(unittest.TestCase):
         for between in ("", "- b", "# b", "> b", "```\nb\n```"):
             with self.subTest(between=between):
                 self.assertTrue(self.is_open(f"`a\n{between}\nc <!-- x ` d"))
+
+    def test_a_code_span_does_not_start_on_an_html_block_line_or_a_heading_line(self):
+        # rendered: the backtick is plain text there, so the `<!--` below it opens a comment
+        for first in ("<div>`a", "# `a"):
+            with self.subTest(first=first):
+                hidden = self.hidden(f"{first}\nb <!-- x ` c\nhidden line\n-->")
+                self.assertEqual(hidden, [False, False, True, True])
 
     def test_a_backtick_without_a_matching_one_in_its_paragraph_opens_no_code_span(self):
         self.assertTrue(self.is_open("`a\nb <!-- x"))

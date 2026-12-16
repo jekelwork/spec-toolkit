@@ -721,8 +721,9 @@ def fenced_lines(lines):
     backtick) and closes with a line of the same character, at least as long, and nothing else.
     An unclosed fence runs to the end, as in CommonMark. Fences are also found after a lone "\\r",
     which CommonMark treats as a line break; a line is fenced when any part of it is. One exception
-    to CommonMark's fences (research R8, see `scan`): from an HTML-block line up to the next blank
-    line, fence-looking lines are not fences, because GitHub reads them as part of the HTML block.
+    to CommonMark's fences (research R8, see `scan`): inside an HTML block (from its first line to
+    the line that ends it), fence-looking lines are not fences, because GitHub reads them as part
+    of the HTML block.
     """
     return fence_state(lines)[0]
 
@@ -733,19 +734,18 @@ def fence_state(lines):
     return flags, marker
 
 
-BLOCK_TAG_NAMES = (  # CommonMark HTML block types 1 and 6
+BLOCK_TAG_NAMES = (  # the list GitHub (cmark-gfm, CommonMark 0.29) uses; `search` is extra, which
+    # reads a line as an HTML block when it may not be one: the safe direction (text stays hidden)
     "address|article|aside|base|basefont|blockquote|body|caption|center|col|colgroup|dd|details|"
     "dialog|dir|div|dl|dt|fieldset|figcaption|figure|footer|form|frame|frameset|h[1-6]|head|"
     "header|hr|html|iframe|legend|li|link|main|menu|menuitem|nav|noframes|ol|optgroup|option|p|"
-    "param|pre|script|search|section|style|summary|table|tbody|td|textarea|tfoot|th|thead|title|"
-    "tr|track|ul"
+    "param|pre|script|search|section|source|style|summary|table|tbody|td|textarea|tfoot|th|thead|"
+    "title|tr|track|ul"
 )
 BLOCK_TAG_LINE = re.compile(rf" {{0,3}}</?(?:{BLOCK_TAG_NAMES})(?:[ \t>]|/>|$)", re.IGNORECASE)
 _TAG_ATTRIBUTE = r"""[ \t]+[A-Za-z_:][A-Za-z0-9_.:-]*(?:[ \t]*=[ \t]*(?:[^\s"'=<>`]+|'[^']*'|"[^"]*"))?"""
 _INLINE_TAG = rf"</[A-Za-z][A-Za-z0-9-]*[ \t]*>|<[A-Za-z][A-Za-z0-9-]*(?:{_TAG_ATTRIBUTE})*[ \t]*/?>"
-_AUTOLINK = (r"<[A-Za-z][A-Za-z0-9+.-]{1,31}:[^\s<>]*>"  # a URI, then an email address
-             r"|<[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?"
-             r"(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*>")
+_AUTOLINK = r"<[A-Za-z][A-Za-z0-9+.-]{1,31}:[^\s<>]*>|<[^\s<>@]+@[^\s<>]+>"  # a URI, an email address
 INLINE_TAG_OR_AUTOLINK = re.compile(f"{_AUTOLINK}|{_INLINE_TAG}")
 TAG_ALONE_LINE = re.compile(rf" {{0,3}}(?:{_INLINE_TAG})[ \t]*")
 BACKTICK_RUN = re.compile(r"`+")
@@ -753,13 +753,31 @@ LINE_COMMENT = "line"  # a comment opened by a line comment; any other open comm
 OTHER_COMMENT = "other"
 
 
-def starts_html_block(text, after_blank_line):
-    """Whether the line starts an HTML block (research R8, as GitHub renders it): it starts with a
-    block-level tag name, or it holds one complete tag and nothing else and comes right after a
-    blank line (a line like that cannot interrupt a paragraph, and after a fence or a comment line
-    it is read as not starting one). Any other line, such as `<span>text`, is a paragraph line."""
-    return bool(BLOCK_TAG_LINE.match(text)
-                or after_blank_line and TAG_ALONE_LINE.fullmatch(text))
+BLANK_LINE = re.compile(r"^[ \t]*$")
+SPECIAL_HTML_BLOCKS = (  # (start, end) of CommonMark HTML block types 1, 3, 4 and 5: a blank line
+    # does not end them, a line holding `end` does
+    (re.compile(r" {0,3}<(?:pre|script|style|textarea)(?:[ \t>]|$)", re.IGNORECASE),
+     re.compile(r"</(?:pre|script|style|textarea)>", re.IGNORECASE)),
+    (re.compile(r" {0,3}<\?"), re.compile(r"\?>")),
+    (re.compile(r" {0,3}<![A-Za-z]"), re.compile(">")),
+    (re.compile(r" {0,3}<!\[CDATA\["), re.compile(r"\]\]>")),
+)
+
+
+def html_block_end(text):
+    """For a line that starts an HTML block still open after it (research R8, as GitHub renders
+    it), the pattern of the line that ends the block: a blank line for a block tag name or one
+    complete tag alone on a line, the terminator for the special blocks of `SPECIAL_HTML_BLOCKS`.
+    None for any other line, such as `<span>text`. A lone complete tag counts even right after a
+    paragraph line, where GitHub reads a paragraph line: reading more text as hidden is safe,
+    while a fence read as a fence would hide a real `<!--` from the scan."""
+    for start, end in SPECIAL_HTML_BLOCKS:
+        opening = start.match(text)
+        if opening:
+            return None if end.search(text, opening.end()) else end
+    if BLOCK_TAG_LINE.match(text) or TAG_ALONE_LINE.fullmatch(text):
+        return BLANK_LINE
+    return None
 
 
 def continues_paragraph(text):
@@ -847,16 +865,16 @@ def scan(lines):
     the last line (None when closed), and whether a comment is still open there. The rule is
     research R8: one comment state, no nesting, each line read left to right. Outside code fences
     and code spans, a `<!--` not followed by `-->` later on its line opens a comment. Code spans
-    are paired as `read_text` describes. A line comment
-    (a `<!--` in column 0 when no line since the last blank line is an HTML-block line, see
-    `starts_html_block`, not counting lines in a fence or starting inside an open line
+    are paired as `read_text` describes. A line comment (a `<!--` in column 0 when no HTML block
+    is open, see `html_block_end`, not counting lines in a fence or starting inside an open line
     comment) closes at the first `-->`, and while it is open a `<!--`, fence lines and backticks do
-    not count. From an HTML-block line up to the next blank line, fence lines do not count either
-    (GitHub reads them as part of the HTML block), so a `<!--` there opens the other kind. Any
+    not count. Within an HTML block, from its first line to the line that ends it (a blank line
+    for most blocks), fence lines do not count either (GitHub reads them as part of the HTML
+    block), so a `<!--` there opens the other kind. When unsure, text is read as hidden. Any
     other open comment stays open through later `-->` lines, fences and code spans still count,
     and only a line comment that closes closes it."""
     flags, hidden, marker, comment = [], [], None, None
-    html_block, after_blank_line, span_run = False, True, 0
+    html_block, span_run = None, 0  # `html_block`: the pattern of the line that ends the open block
     # A lone carriage return is a line break too (CommonMark), so each part is a line.
     parts = [line.rstrip("\r").split("\r") for line in lines]
     texts = [text for line_parts in parts for text in line_parts]
@@ -873,20 +891,21 @@ def scan(lines):
                     marker = None
             else:
                 # fence lines do not count in an HTML block, nor in a line comment
-                skip = comment == LINE_COMMENT or html_block or span_run
+                skip = comment == LINE_COMMENT or html_block
                 opened = None if skip else FENCE_OPEN.fullmatch(text)
                 if opened and not (opened.group(1)[0] == "`" and "`" in opened.group(2)):
                     marker = opened.group(1)
                     fenced = in_fence = True
                 else:
-                    following = () if html_block else paragraph_lines_after(texts, index)
+                    # a code span runs into later lines only from a paragraph line
+                    paragraph_line = not html_block and continues_paragraph(text)
+                    following = paragraph_lines_after(texts, index) if paragraph_line else ()
                     comment, span_run = read_text(text, comment, html_block, following, span_run)
-            if not text.strip(" \t"):  # only spaces and tabs make a line blank (CommonMark)
-                html_block, after_blank_line = False, True
-                continue
-            if not (in_fence or in_line_comment) and starts_html_block(text, after_blank_line):
-                html_block = True
-            after_blank_line = False
+            if html_block:  # a blank line ends most blocks, see `html_block_end`
+                if html_block.search(text):
+                    html_block = None
+            elif not (in_fence or in_line_comment):
+                html_block = html_block_end(text)
         flags.append(fenced)
     return flags, hidden, marker, comment is not None
 
