@@ -646,8 +646,12 @@ a finding when it names a Claude Code tool as a tool (`Edit`, `Write`, `Read`, `
 `Bash`, `MultiEdit`, `NotebookEdit`, `WebFetch`, `WebSearch`, `TodoWrite`, `AskUserQuestion` or
 `ExitPlanMode` followed by "tool" or "tools", also "Edit and Write tools"), or names `TodoWrite`,
 `AskUserQuestion`, `ExitPlanMode`, `MultiEdit` or `NotebookEdit` at all, and does not also name
-Codex or `apply_patch`. YAML frontmatter is skipped, because the sub-agent `tools:` lists use Claude
-Code names on purpose. The "Repository tools" job runs it through `repository_checks.py`.
+Codex (as a whole word) or `apply_patch`. In YAML frontmatter only the `tools:` key is skipped,
+because the sub-agent `tools:` lists use Claude Code names on purpose; a `description:` is checked.
+Manifest globs are matched with `path_globs.py`, as the export does. In a project created from the
+template (no manifest) the check reads every `docs/*.md`, the project's own `README.md` and
+`AGENTS.md`, so the project's own text must follow the rule too. The "Repository tools" job runs it
+through `repository_checks.py`.
 
 ```bash
 python3 scripts/check_tool_neutral_text.py [ROOT]
@@ -656,7 +660,7 @@ python3 -m unittest scripts.test_check_tool_neutral_text
 
 Exit `1` prints one `path:line: Claude Code tool name without a Codex alternative: ...` per
 finding, with the fix: name each tool's own tool on the same line, for example "Edit and Write in
-Claude Code and Copilot, `apply_patch` in Codex".
+Claude Code, `apply_patch` in Codex".
 
 ## task_line.py
 

@@ -11,43 +11,63 @@ Everything the template exports must work the same in GitHub Copilot, Codex and 
 A line is a finding when it names a Claude Code tool as a tool ("the Edit tool", "the Edit and
 Write tools"), or names a tool only Claude Code has (`TodoWrite`, `AskUserQuestion`,
 `ExitPlanMode`, `MultiEdit`, `NotebookEdit`), and does not also name Codex or `apply_patch`.
-YAML frontmatter is skipped: the sub-agent `tools:` lists use Claude Code names on purpose
-(Copilot accepts them as aliases, Codex ignores the field).
+In YAML frontmatter only the `tools:` key is skipped: the sub-agent `tools:` lists use Claude
+Code names on purpose (Copilot accepts them as aliases, Codex ignores the field); a `description:`
+is checked. Manifest globs are matched with `path_globs`, as the export does.
 
 Exit 1 when there are findings, one `path:line: message` per line; 0 when clean.
 """
 
-import fnmatch
 import re
 import sys
 import tomllib
 from pathlib import Path
 
+import path_globs
+
 FINDING_PREFIX = "Claude Code tool name without a Codex alternative:"
 FINDING_FIX = ("name each tool's own tool on the same line, for example "
-               "'Edit and Write in Claude Code and Copilot, `apply_patch` in Codex'.")
+               "'Edit and Write in Claude Code, `apply_patch` in Codex'.")
 
 TOOL_NAMES = ("Edit|Write|Read|Grep|Glob|Bash|MultiEdit|NotebookEdit|WebFetch|WebSearch"
               "|TodoWrite|AskUserQuestion|ExitPlanMode")
 NAMED_AS_TOOL = re.compile(
     rf"\b(?:{TOOL_NAMES})\b`?(?:(?:,\s*|\s+and\s+|\s+or\s+)`?(?:{TOOL_NAMES})\b`?)*\s+tools?\b")
 CLAUDE_ONLY_NAME = re.compile(r"\b(?:TodoWrite|AskUserQuestion|ExitPlanMode|MultiEdit|NotebookEdit)\b")
-CODEX_ALTERNATIVE = re.compile(r"Codex|apply_patch")
+CODEX_ALTERNATIVE = re.compile(r"\bCodex\b|apply_patch")
 MANIFEST = Path("scripts") / "toolkit-export.toml"
+
+
+def tools_key_lines(lines):
+    """Indexes of the frontmatter lines that belong to the `tools:` key: the key line and any
+    indented or `- ` list lines after it. Empty when the file has no closed frontmatter."""
+    if not lines or lines[0].strip() != "---":
+        return set()
+    closing = next((i for i, line in enumerate(lines[1:], 1) if line.strip() == "---"), None)
+    if closing is None:
+        return set()
+    skipped = set()
+    in_tools = False
+    for index in range(1, closing):
+        line = lines[index]
+        if line.startswith("tools:"):
+            in_tools = True
+        elif not (in_tools and (line.startswith((" ", "\t", "- ")))):
+            in_tools = False
+        if in_tools:
+            skipped.add(index)
+    return skipped
 
 
 def find_claude_only_tool_names(text):
     """[(line number, message)] for each line of a file's text that names a Claude Code tool
-    without a Codex alternative. YAML frontmatter at the top is skipped."""
+    without a Codex alternative. In YAML frontmatter at the top only the `tools:` key (and a
+    list under it) is skipped."""
     lines = text.splitlines()
-    first = 0
-    if lines and lines[0].strip() == "---":
-        closing = next((i for i, line in enumerate(lines[1:], 1) if line.strip() == "---"), None)
-        first = 0 if closing is None else closing + 1
+    skipped = tools_key_lines(lines)
     findings = []
-    for index in range(first, len(lines)):
-        line = lines[index]
-        if CODEX_ALTERNATIVE.search(line):
+    for index, line in enumerate(lines):
+        if index in skipped or CODEX_ALTERNATIVE.search(line):
             continue
         if NAMED_AS_TOOL.search(line) or CLAUDE_ONLY_NAME.search(line):
             findings.append((index + 1, f"{FINDING_PREFIX} {FINDING_FIX}"))
@@ -65,7 +85,7 @@ def exported_doc_files(root):
 
     def listed(path, patterns):
         relative = path.relative_to(root).as_posix()
-        return any(fnmatch.fnmatchcase(relative, pattern) for pattern in patterns)
+        return any(path_globs.matches(pattern, relative) for pattern in patterns)
 
     return [path for path in docs
             if listed(path, data.get("include", [])) and not listed(path, data.get("exclude", []))]

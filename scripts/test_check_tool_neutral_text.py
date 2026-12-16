@@ -1,10 +1,13 @@
 import importlib.util
 import io
 from pathlib import Path
+import sys
 import tempfile
 import unittest
 from unittest.mock import patch
 
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 SCRIPT_PATH = Path(__file__).with_name("check_tool_neutral_text.py")
 SPEC = importlib.util.spec_from_file_location("check_tool_neutral_text", SCRIPT_PATH)
@@ -51,6 +54,28 @@ class FindClaudeOnlyToolNamesTest(unittest.TestCase):
 
         self.assertEqual([], neutral.find_claude_only_tool_names(text))
 
+    def test_flags_a_claude_only_tool_in_a_frontmatter_description(self):
+        text = "---\nname: x\ndescription: Use TodoWrite to track steps\n---\nBody.\n"
+
+        self.assertEqual([3], [number for number, _ in neutral.find_claude_only_tool_names(text)])
+
+    def test_skips_a_bracketed_tools_list_in_frontmatter(self):
+        text = "---\nname: x\ntools: [Read, Edit, TodoWrite]\ndescription: Fine.\n---\n"
+
+        self.assertEqual([], neutral.find_claude_only_tool_names(text))
+
+    def test_skips_a_multi_line_tools_list_but_checks_the_key_after_it(self):
+        text = ("---\ntools:\n  - Read\n  - TodoWrite\n- MultiEdit\n"
+                "description: Call AskUserQuestion\n---\n")
+
+        self.assertEqual([6], [number for number, _ in neutral.find_claude_only_tool_names(text)])
+
+    def test_a_longer_name_containing_codex_is_not_an_alternative(self):
+        self.assertTrue(neutral.find_claude_only_tool_names("Track steps in TodoWrite, see CodexConfig.\n"))
+
+    def test_codex_as_a_whole_word_is_an_alternative(self):
+        self.assertEqual([], neutral.find_claude_only_tool_names("TodoWrite in Claude Code, a plan in Codex.\n"))
+
     def test_checks_the_body_after_frontmatter_with_real_line_numbers(self):
         text = "---\nname: x\n---\nUse the Write tool.\n"
 
@@ -95,6 +120,17 @@ class ExportedProseFilesTest(unittest.TestCase):
              "README.md", "agent-definitions/a.md", "docs/kept.md"],
             self.names(root),
         )
+
+    def test_manifest_patterns_use_the_export_glob_rules(self):
+        root = self.make_repository({"docs/a.md": "x"}, manifest='include = ["docs/[z-a].md"]\n')
+
+        with self.assertRaises(neutral.path_globs.GlobError):
+            neutral.exported_prose_files(root)
+
+    def test_a_star_pattern_in_the_manifest_includes_the_docs_it_names(self):
+        root = self.make_repository({"docs/a.md": "x", "docs/b.txt": "x"}, manifest='include = ["docs/*.md"]\n')
+
+        self.assertEqual(["docs/a.md"], self.names(root))
 
     def test_without_a_manifest_every_doc_is_checked(self):
         root = self.make_repository({"docs/a.md": "x", "docs/b.md": "x"})
