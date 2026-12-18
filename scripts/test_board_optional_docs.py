@@ -32,8 +32,8 @@ BOARD_OPTIONAL_TEXTS = {
         "Choose the owner first (below). Then run `python3 scripts/bootstrap.py init "
         "--create-board`, then `python3 scripts/bootstrap.py github --apply`, and set a "
         "credential (below).",
-        "Commit the changed `project-context.toml` through a pull request: `check` and the syncs "
-        "read the copy on the default branch.",
+        "Commit the changed `project-context.toml` through a pull request: `check` and the sync "
+        "workflows read the copy on the default branch.",
         "the `project` scope, needed only for a Projects board",
         "`missing` blocks the step only when the project has a board",
     ),
