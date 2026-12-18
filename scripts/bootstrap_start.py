@@ -195,6 +195,7 @@ class Env:
     report: Callable = None  # () -> the `check --json` document, read fresh each call
     default_branch: str = None  # from the latest report, set by the driver
     bootstrap_merged: bool = None  # likewise: whether bootstrap is merged on the default branch
+    project_scope: str = None  # likewise: `prerequisites` `details.project_scope`, if reported
     init: Callable = None  # bootstrap.init(args, root, run, is_tty, prompt), injected by `main`
     validate_context: Callable = None  # bootstrap.validate(context); raises ValueError
     toml_string: Callable = None  # bootstrap.toml_string(text): how a string is written
@@ -394,7 +395,6 @@ INIT_PLACEHOLDERS = {
     "--owner": "--owner <owner>",
     "--project-number": "--project-number <number>",
     "--required-approvals": "--required-approvals <number>",
-    "--project-number or --create-board": "(--project-number <number> | --create-board)",
 }
 CHANGED = ("the preview changed since you confirmed it; run `start` again to see the new one")
 
@@ -545,10 +545,13 @@ def _remember(env, report):
     `github_settings`, never as a step of its own)."""
     env.default_branch = report.get("default_branch")
     env.bootstrap_merged = report.get("bootstrap_merged")
+    env.project_scope = None
     env.session.pop(CREDENTIAL_NOTE, None)
     for found in report.get("steps", ()):
         if found["id"] == CREDENTIAL_STEP and found["state"] != "done":
             env.session[CREDENTIAL_NOTE] = found
+        if found["id"] == "prerequisites":
+            env.project_scope = (found.get("details") or {}).get("project_scope")
 
 
 def _current_step(env, step_id):
@@ -1020,6 +1023,19 @@ INIT_FIELDS = ("name", "owner", "project_number", "create_board",
 
 
 OWNER_TYPE = "owner_type"  # `Env.session` key: (owner, kind) of the last owner-kind read
+USE_BOARD_QUESTION = "Use a Projects board? [y/N]: "
+OWNER_IGNORED_NOTICE = "--owner is ignored without --project-number or --create-board"
+SCOPE_COMMAND = "gh auth refresh -s project"
+PROJECT_SCOPE_TITLE = "The gh login lacks the project scope, needed for a Projects board"
+# after the `y` answer, where no command line follows the message
+PROJECT_SCOPE_MESSAGE = (f"{PROJECT_SCOPE_TITLE}: run {SCOPE_COMMAND}, then run start again, "
+                         "or answer no for no board.")
+
+
+def _board_is_on(values):
+    """Whether the init values name a board: an existing one or one to create. Neither means the
+    project has no board (no `[github_project]` section is written)."""
+    return values["project_number"] is not None or bool(values["create_board"])
 
 
 def _owner_type(env, owner):
@@ -1069,13 +1085,20 @@ class ProjectContextAction(StepAction):
             values["owner"] = remote[0]
         return values
 
+    def stop(self, env, step):
+        """A board flag with the `project` scope missing stops before any board call or file."""
+        if _board_is_on(self._values(env)) and env.project_scope == "missing":
+            return {"title": PROJECT_SCOPE_TITLE,
+                    "text": ("Run the command below, then run start again; or run start without "
+                             "a board flag for no board."),
+                    "command": SCOPE_COMMAND}
+        return None
+
     def missing_flags(self, env, step):
         values = self._resolved(env)
         missing = []
-        if values["owner"] is None:
+        if _board_is_on(values) and values["owner"] is None:
             missing.append("--owner")
-        if values["project_number"] is None and not values["create_board"]:
-            missing.append("--project-number or --create-board")
         if values["required_approvals"] is None:
             missing.append("--required-approvals")
         return missing
@@ -1091,10 +1114,11 @@ class ProjectContextAction(StepAction):
 
         context = {
             "project": {"name": values["name"]},
-            "github_project": {"owner": given("owner", "x"),
-                               "number": given("project_number", 1)},
             "review": {"required_approvals": given("required_approvals", 0)},
         }
+        if _board_is_on(values):
+            context["github_project"] = {"owner": given("owner", "x"),
+                                         "number": given("project_number", 1)}
         validate = env.need("validate_context")  # outside the try: a missing one is not invalid
         try:
             validate(context)
@@ -1108,7 +1132,10 @@ class ProjectContextAction(StepAction):
         return None if error is None else str(error)
 
     def invalid_values(self, env, step):
-        return self._error(env, self._resolved(env))
+        values = self._resolved(env)
+        if self._values(env)["owner"] is not None and values["project_number"] is None:
+            values["project_number"] = 1  # a placeholder, so a given owner is checked
+        return self._error(env, values)
 
     def invalid_flags(self, env, step):
         """Every given init flag whose value fails the shared validation on its own, with the
@@ -1118,8 +1145,12 @@ class ProjectContextAction(StepAction):
         base.update(name="x", create_board=False)
         invalid = {}
         for key in ("name", "owner", "project_number", "required_approvals"):
-            error = (None if given[key] is None
-                     else self._failure(env, {**base, key: given[key]}))
+            if given[key] is None:
+                error = None
+            elif key == "owner":  # checked whatever the board answer is
+                error = self._failure(env, {**base, "owner": given[key], "project_number": 1})
+            else:
+                error = self._failure(env, {**base, key: given[key]})
             if error is not None:
                 flag = f"--{key.replace('_', '-')}"
                 invalid[flag] = self._reason(error, flag, given[key])
@@ -1156,16 +1187,33 @@ class ProjectContextAction(StepAction):
                 return value
             env.out(_printable(problem))
 
+    def _ask_use_board(self, env):
+        """Ask `Use a Projects board? [y/N]` until the answer is yes or no; Enter means no."""
+        while True:
+            answer = self._ask(env, USE_BOARD_QUESTION,
+                               "--no-input for no board, or a board flag")
+            if answer.lower() in ("", "n", "no"):
+                return False
+            if answer.lower() in ("y", "yes"):
+                return True
+
     def prepare(self, env, step):
         values = self._resolved(env)
-        if values["owner"] is None:
-            values["owner"] = self._ask_valid(
-                env, values, "owner", "GitHub owner: ", "--owner")
-        if values["project_number"] is None and not values["create_board"]:
-            number = self._ask_valid(
-                env, values, "project_number", "GitHub Project number (empty to create one): ",
-                "--project-number", convert=lambda answer: int(answer) if answer else None)
-            values["project_number"], values["create_board"] = number, number is None
+        board_decided = _board_is_on(values)  # a board flag answers the question
+        use_board = board_decided or self._ask_use_board(env)
+        if not use_board and self._values(env)["owner"] is not None:
+            env.out(OWNER_IGNORED_NOTICE)
+        if use_board and env.project_scope == "missing":  # before the owner and number questions
+            raise StepFailed(PROJECT_SCOPE_MESSAGE, EXIT_STOPPED)
+        if use_board:
+            if values["owner"] is None:
+                values["owner"] = self._ask_valid(
+                    env, {**values, "project_number": 1}, "owner", "GitHub owner: ", "--owner")
+            if not board_decided:
+                number = self._ask_valid(
+                    env, values, "project_number", "GitHub Project number (empty to create one): ",
+                    "--project-number", convert=lambda answer: int(answer) if answer else None)
+                values["project_number"], values["create_board"] = number, number is None
         if values["required_approvals"] is None:
             values["required_approvals"] = self._ask_valid(
                 env, values, "required_approvals",
@@ -1180,13 +1228,15 @@ class ProjectContextAction(StepAction):
         def shown(value):
             return "(missing)" if value is None else quote_text(value)
 
-        board = (f"a new board named {shown(values['name'])} will be created"
-                 if values["create_board"] else f"#{values['project_number']}")
         lines = [f"Will write {bootstrap_steps.CONTEXT_FILE} with:",
-                 f"  name = {shown(values['name'])}",
-                 f"  owner = {shown(values['owner'])}",
-                 f"  project board = {board}",
-                 f"  required_approvals = {values['required_approvals']}"]
+                 f"  name = {shown(values['name'])}"]
+        if _board_is_on(values):
+            board = (f"a new board named {shown(values['name'])} will be created"
+                     if values["create_board"] else f"#{values['project_number']}")
+            lines += [f"  owner = {shown(values['owner'])}", f"  project board = {board}"]
+        else:
+            lines.append("  project board = none")
+        lines.append(f"  required_approvals = {values['required_approvals']}")
         warning = (step.get("details") or {}).get("ruleset_warning")
         if warning:
             lines.append(f"Ruleset warning: {_printable(warning)}")
@@ -1912,15 +1962,21 @@ class FirstSyncAction(StepAction):
     def _dry_run(self, env):
         """(exit code, stdout lines, stderr lines, argv, board note) of the sync's dry run,
         raw (the caller escapes the lines where it prints them); only the note is escaped already. The note says why the board is not covered when its credential is unreadable."""
-        credential = bootstrap_steps.detect_board_credential(
-            env.repo(), env.run, owner_type=_owner_type(env, env.repo().split("/", 1)[0]))
-        skip = credential.state != "done"
+        # the first sync runs after the merge, on the default tip: the local file is the merged one
+        local_context = bootstrap_steps.RepositoryContext(None, False, None)
+        if bootstrap_steps.board_state(env.root, local_context) is False:
+            skip, note = True, None  # no board: no credential or owner read, no board note
+        else:
+            credential = bootstrap_steps.detect_board_credential(
+                env.repo(), env.run, owner_type=_owner_type(env, env.repo().split("/", 1)[0]))
+            skip = credential.state != "done"
+            details = getattr(credential, "details", None) or {}
+            app_on_personal = (details.get("owner_type") == "User"
+                               and set(bootstrap_github.APP_SECRETS)
+                               <= set(details.get("secrets", ())))
+            note = (f"Board changes are not previewed: {_printable(credential.title)}"
+                    if credential.state == "not_checked" or app_on_personal else None)
         argv = SYNC_COMMAND + (["--skip-project"] if skip else [])
-        details = getattr(credential, "details", None) or {}
-        app_on_personal = (details.get("owner_type") == "User"
-                           and set(bootstrap_github.APP_SECRETS) <= set(details.get("secrets", ())))
-        note = (f"Board changes are not previewed: {_printable(credential.title)}"
-                if credential.state == "not_checked" or app_on_personal else None)
         try:
             if env.run_captured is None:
                 try:

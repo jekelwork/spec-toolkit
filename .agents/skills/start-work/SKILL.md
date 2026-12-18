@@ -23,7 +23,7 @@ that enforce part of it are named in `docs/rule-map.md`.
   prerequisites the command lists the blockers and prints the exact option. Ask the person whether
   to start anyway; run it with the option only if they agree, and never to get past the stop
   yourself.
-- **Do not move a typed issue onto the board.** The status sync moves Phase and planning issues to In Progress.
+- **Do not move a typed issue onto the board.** The status sync moves the status label of Phase and Epic issues and, with a board, their board cards and the planning issue's card.
 - **Continuing on the issue-backed branch is not new work.** For the next `T###` task, or
   implementing right after `tasks.md` was generated on the Phase branch, run `git fetch origin` to
   compare dependency data with `origin/main`, but do not stash or switch to `main`.

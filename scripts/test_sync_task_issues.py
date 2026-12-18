@@ -72,6 +72,43 @@ class ProjectArgumentsTest(unittest.TestCase):
                          "route 'a\\nb\\x1b[31m'")
 
 
+class ProjectArgumentsWithoutBoardTest(unittest.TestCase):
+    def test_a_context_without_a_board_skips_the_project_with_one_line(self):
+        args = SimpleNamespace(skip_project=False, project_owner=None, project_number=None)
+        context = {"project": {"name": "Example"}, "review": {"required_approvals": 0}}
+        output = io.StringIO()
+        with patch.object(sync_task_issues.project_context, "load_context",
+                          return_value=context), contextlib.redirect_stdout(output):
+            sync_task_issues.project_arguments(args)
+
+        self.assertTrue(args.skip_project)
+        self.assertEqual("Board is off; board statuses skipped.\n", output.getvalue())
+
+    def test_a_lone_project_flag_is_said_to_be_ignored_when_the_board_is_off(self):
+        context = {"project": {"name": "Example"}, "review": {"required_approvals": 0}}
+        for flags in ({"project_owner": "example-org", "project_number": None},
+                      {"project_owner": None, "project_number": 3}):
+            with self.subTest(flags=flags):
+                args = SimpleNamespace(skip_project=False, **flags)
+                output = io.StringIO()
+                with patch.object(sync_task_issues.project_context, "load_context",
+                                  return_value=context), contextlib.redirect_stdout(output):
+                    sync_task_issues.project_arguments(args)
+
+                self.assertEqual(
+                    ["Board is off; board statuses skipped.",
+                     "--project-owner and --project-number are ignored: the board is off"],
+                    output.getvalue().splitlines())
+
+    def test_explicit_owner_and_number_never_read_the_context(self):
+        args = SimpleNamespace(skip_project=False, project_owner="example-org", project_number=3)
+        with patch.object(sync_task_issues.project_context, "load_context") as load:
+            sync_task_issues.project_arguments(args)
+
+        load.assert_not_called()
+        self.assertFalse(args.skip_project)
+
+
 class SyncTaskIssuesTest(unittest.TestCase):
     def test_parses_feature_phases_and_tasks(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -580,14 +617,22 @@ class PhaseSyncTest(unittest.TestCase):
         load.assert_not_called()
         self.assertEqual([], fake.calls)
 
+    NO_BOARD_CONTEXT = (
+        '[project]\nname = "Example"\n\n[review]\nrequired_approvals = 0\n')
+
     def run_sync(
-        self, fake, *argv, feature=FEATURE_900, skip_project=True
+        self, fake, *argv, feature=FEATURE_900, skip_project=True, context_text=None
     ):
         output = io.StringIO()
         args = ["--feature", feature, *argv]
         if skip_project:
             args.append("--skip-project")
+        context = self.root / "project-context.toml"
+        if context_text is not None:
+            context.write_text(context_text, encoding="utf-8")
         with patch.object(sync_task_issues, "ROOT", self.root), patch.object(
+            sync_task_issues.project_context, "DEFAULT_CONFIG", context
+        ), patch.object(
             sync_task_issues, "gh", fake
         ), patch.object(project_board.sync, "gh", fake), patch.object(
             sync_task_issues, "origin_repo", return_value=(OWNER, REPO)
@@ -732,6 +777,20 @@ class PhaseSyncTest(unittest.TestCase):
 
         self.run_sync(fake, "--apply", skip_project=True)
 
+        for number in (*self.phases(fake), 1):
+            self.assertEqual(["status: done"], self.status_labels_of(fake.issues[number]))
+        self.assertEqual([], [c for c in fake.calls if "graphql" in c])
+
+    def test_without_a_board_section_and_without_skip_project_the_board_is_skipped(self):
+        self.write_tasks("x", "x", "x")
+        fake = self.initialized()
+
+        result, output = self.run_sync(
+            fake, "--apply", skip_project=False, context_text=self.NO_BOARD_CONTEXT)
+
+        self.assertIn(result, (0, None))
+        self.assertIn("Board is off; board statuses skipped.", output.splitlines())
+        self.assertNotIn("Project:", output)
         for number in (*self.phases(fake), 1):
             self.assertEqual(["status: done"], self.status_labels_of(fake.issues[number]))
         self.assertEqual([], [c for c in fake.calls if "graphql" in c])

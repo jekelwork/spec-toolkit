@@ -215,7 +215,7 @@ class InitDefaultsTest(BootstrapTestCase):
             self.init("--project-number", "1",
                       "--required-approvals", value, "--force")
             self.assertNotIn("Notice: required_approvals", self.out)
-        self.init("--force", tty=True, answers=["", "", "4", ""])
+        self.init("--force", tty=True, answers=["", ""])
         self.assertIn(notice, self.out)
 
     def test_flag_value_is_written_explicitly(self):
@@ -257,7 +257,7 @@ class InitDefaultsTest(BootstrapTestCase):
 
 class InitPromptTest(BootstrapTestCase):
     def test_tty_prompts_for_missing_values_and_shows_defaults(self):
-        code = self.init(tty=True, answers=["", "", "4", ""])
+        code = self.init("--project-number", "4", tty=True, answers=["", "", ""])
         self.assertEqual(code, 0, self.err)
         self.assertEqual(
             self.written(),
@@ -272,15 +272,15 @@ class InitPromptTest(BootstrapTestCase):
         self.assertIn("acme", joined)
 
     def test_a_typed_zero_is_explicit_and_prints_no_notice(self):
-        self.init(tty=True, answers=["", "", "4", "0"])
+        self.init(tty=True, answers=["", "0"])
         self.assertNotIn("Notice: required_approvals", self.out)
 
     def test_tty_prompt_proposes_zero(self):
-        self.init(tty=True, answers=["", "", "4", ""])
+        self.init(tty=True, answers=["", ""])
         self.assertIn("Required approvals (0 for a solo project) [0]: ", self.prompts)
 
     def test_tty_answers_replace_defaults(self):
-        code = self.init(tty=True, answers=["Typed", "typed-org", "2", "0"])
+        code = self.init("--project-number", "2", tty=True, answers=["Typed", "typed-org", "0"])
         self.assertEqual(code, 0, self.err)
         data = self.written()
         self.assertEqual(data["project"]["name"], "Typed")
@@ -297,24 +297,190 @@ class InitPromptTest(BootstrapTestCase):
 
     def test_yes_never_prompts(self):
         code = self.init("--yes", tty=True, answers=[])
-        self.assertEqual(code, 1)
+        self.assertEqual(code, 0, self.err)
         self.assertEqual(self.prompts, [])
-        self.assertIn("--project-number", self.err)
 
     def test_empty_required_answer_fails_with_the_flag_name(self):
-        code = self.init(tty=True, answers=["", "", "", ""], run=FakeRun(remote=None))
+        code = self.init("--create-board", tty=True, answers=["", ""], run=FakeRun(remote=None))
         self.assertEqual(code, 1)
         self.assertIn("--owner", self.err)
         self.assertFalse(self.target.exists())
 
 
-class InitNonInteractiveFailureTest(BootstrapTestCase):
-    def test_missing_project_number_names_both_ways_to_get_one(self):
-        code = self.init()
+class InitWithoutBoardTest(BootstrapTestCase):
+    def test_no_board_flag_writes_no_github_project_section_and_makes_no_board_call(self):
+        code = self.init("--yes")
+        self.assertEqual(code, 0, self.err)
+        self.assertEqual(
+            self.written(),
+            {"project": {"name": "widgets"}, "review": {"required_approvals": 0}},
+        )
+        self.assertNotIn("github_project", self.target.read_text(encoding="utf-8"))
+        self.assertEqual([c for c in self.run.calls if c[0] == "gh"], [])
+
+    def test_no_board_flag_needs_no_owner(self):
+        code = self.init("--name", "Solo", run=FakeRun(remote=None))
+        self.assertEqual(code, 0, self.err)
+        self.assertEqual(self.written()["project"], {"name": "Solo"})
+
+    def test_an_interactive_init_without_a_board_flag_asks_no_board_or_owner_question(self):
+        code = self.init(tty=True, answers=["", ""])
+        self.assertEqual(code, 0, self.err)
+        self.assertEqual(
+            self.prompts,
+            ["Project name [widgets]: ", "Required approvals (0 for a solo project) [0]: "],
+        )
+        self.assertNotIn("github_project", self.written())
+
+    def test_the_board_flags_still_write_the_section(self):
+        self.init("--project-number", "5", "--yes")
+        self.assertEqual(self.written()["github_project"], {"owner": "acme", "number": 5})
+        self.init("--create-board", "--force", run=FakeRun(
+            remote="https://github.com/acme/widgets.git", board_number=8))
+        self.assertEqual(self.written()["github_project"], {"owner": "acme", "number": 8})
+
+
+EXISTING_WITHOUT_BOARD = """\
+# Written by hand; keep this comment.
+[project]
+name = "widgets"
+description = "kept byte for byte"
+
+[review]
+required_approvals = 1
+
+[blast_radius]
+routes = { docs = "writer" }
+"""
+BOARD_SECTION = '[github_project]\nowner = "acme"\nnumber = 8\n\n'
+
+
+class InitAddsTheBoardTest(BootstrapTestCase):
+    def init_existing(self, text, *args, **kwargs):
+        self.target.write_text(text, encoding="utf-8", newline="\n")
+        return self.init(*args, **kwargs)
+
+    def test_create_board_adds_only_the_section_after_project_and_keeps_every_other_byte(self):
+        run = FakeRun(remote="https://github.com/acme/widgets.git", board_number=8)
+        code = self.init_existing(EXISTING_WITHOUT_BOARD, "--create-board", run=run)
+        self.assertEqual(code, 0, self.err)
+        expected = EXISTING_WITHOUT_BOARD.replace("[review]", BOARD_SECTION + "[review]")
+        self.assertEqual(self.target.read_bytes(), expected.encode("utf-8"))
+        self.assertIn("Added the board to project-context.toml.", self.out)
+
+    def test_project_number_adds_the_section_without_a_board_call(self):
+        code = self.init_existing(EXISTING_WITHOUT_BOARD, "--project-number", "8")
+        self.assertEqual(code, 0, self.err)
+        expected = EXISTING_WITHOUT_BOARD.replace("[review]", BOARD_SECTION + "[review]")
+        self.assertEqual(self.target.read_text(encoding="utf-8"), expected)
+        self.assertEqual([c for c in self.run.calls if c[0] == "gh"], [])
+
+    def test_an_existing_board_is_not_changed_without_force(self):
+        text = EXISTING_WITHOUT_BOARD.replace("[review]", BOARD_SECTION + "[review]")
+        code = self.init_existing(text, "--project-number", "9")
         self.assertEqual(code, 1)
-        self.assertIn("--project-number", self.err)
-        self.assertIn("--create-board", self.err)
+        self.assertIn("--force", self.err)
+        self.assertEqual(self.target.read_text(encoding="utf-8"), text)
+
+    def test_any_other_change_to_an_existing_file_still_needs_force(self):
+        for flags in (("--name", "Other"), ("--required-approvals", "2"), ()):
+            with self.subTest(flags=flags):
+                run = FakeRun(remote="https://github.com/acme/widgets.git")
+                code = self.init_existing(
+                    EXISTING_WITHOUT_BOARD, *flags, *(() if not flags else ("--project-number", "8")),
+                    run=run)
+                self.assertEqual(code, 1)
+                self.assertIn("--force", self.err)
+                self.assertEqual(self.target.read_text(encoding="utf-8"), EXISTING_WITHOUT_BOARD)
+                self.assertEqual([c for c in run.calls if c[0] == "gh"], [])
+
+    def test_an_invalid_existing_file_is_left_alone_and_creates_no_board(self):
+        run = FakeRun(remote="https://github.com/acme/widgets.git")
+        code = self.init_existing('[project]\nname = "x"\n', "--create-board", run=run)
+        self.assertEqual(code, 1)
+        self.assertIn("--force", self.err)
+        self.assertEqual([c for c in run.calls if c[0] == "gh"], [])
+        self.assertEqual(self.target.read_text(encoding="utf-8"), '[project]\nname = "x"\n')
+
+    CANNOT_ADD_MESSAGE = (
+        "cannot add the board automatically: add a [github_project] section with owner and "
+        "number by hand, or use --force (it rewrites the file and drops comments and "
+        "[blast_radius])")
+
+    def assert_left_alone_without_a_board_call(self, text):
+        run = FakeRun(remote="https://github.com/acme/widgets.git")
+        code = self.init_existing(text, "--create-board", run=run)
+        self.assertEqual(code, 1, self.out)
+        self.assertIn(self.CANNOT_ADD_MESSAGE, self.err)
+        self.assertEqual(self.target.read_bytes(), text.encode("utf-8"))
+        self.assertEqual([c for c in run.calls if c[:3] == ["gh", "project", "create"]], [])
+
+    def test_a_valid_file_without_a_plain_project_header_is_left_alone_and_creates_no_board(self):
+        self.assert_left_alone_without_a_board_call(
+            '[ project ]\nname = "widgets"\n\n[review]\nrequired_approvals = 1\n')
+
+    def test_a_project_string_holding_a_header_like_line_is_left_alone_and_creates_no_board(self):
+        self.assert_left_alone_without_a_board_call(
+            '[project]\nname = "widgets"\ndescription = """\n[odd]\n"""\n\n'
+            "[review]\nrequired_approvals = 1\n")
+
+    def test_a_file_with_crlf_line_endings_gets_a_section_with_crlf(self):
+        original = EXISTING_WITHOUT_BOARD.replace("\n", "\r\n")
+        self.target.write_bytes(original.encode("utf-8"))
+
+        code = self.init("--project-number", "8")
+
+        self.assertEqual(code, 0, self.err)
+        expected = EXISTING_WITHOUT_BOARD.replace("[review]", BOARD_SECTION + "[review]")
+        self.assertEqual(self.target.read_bytes(), expected.replace("\n", "\r\n").encode("utf-8"))
+
+    def test_project_as_the_last_section_gets_the_board_after_it_with_no_extra_blank_line(self):
+        original = '[review]\nrequired_approvals = 1\n\n[project]\nname = "widgets"\n'
+
+        code = self.init_existing(original, "--project-number", "8")
+
+        self.assertEqual(code, 0, self.err)
+        self.assertEqual(
+            self.target.read_text(encoding="utf-8"),
+            original + '\n[github_project]\nowner = "acme"\nnumber = 8\n')
+
+    def test_a_comment_directly_above_the_next_header_stays_with_that_header(self):
+        original = EXISTING_WITHOUT_BOARD.replace("[review]", "# Approvals needed\n[review]")
+
+        code = self.init_existing(original, "--project-number", "8")
+
+        self.assertEqual(code, 0, self.err)
+        self.assertEqual(
+            self.target.read_text(encoding="utf-8"),
+            original.replace("# Approvals needed", BOARD_SECTION + "# Approvals needed"))
+
+
+class InitOwnerWithoutBoardTest(BootstrapTestCase):
+    def test_an_invalid_owner_is_rejected_even_without_a_board_flag(self):
+        code = self.init("--owner", "bad name", "--yes")
+
+        self.assertEqual(code, 1)
+        self.assertIn("--owner", self.err)
         self.assertFalse(self.target.exists())
+
+    def test_a_valid_owner_without_a_board_flag_is_ignored_with_one_line(self):
+        code = self.init("--owner", "acme", "--yes")
+
+        self.assertEqual(code, 0, self.err)
+        self.assertIn("--owner is ignored without --project-number or --create-board", self.out)
+        self.assertNotIn("github_project", self.written())
+
+    def test_an_owner_with_a_board_flag_prints_no_ignored_line(self):
+        self.init("--owner", "acme", "--project-number", "2", "--yes")
+
+        self.assertNotIn("is ignored", self.out)
+
+
+class InitNonInteractiveFailureTest(BootstrapTestCase):
+    def test_without_a_terminal_and_without_a_board_flag_the_file_is_written_with_no_board(self):
+        code = self.init()
+        self.assertEqual(code, 0, self.err)
+        self.assertNotIn("github_project", self.written())
 
 
 class InitWithoutDescriptionTest(BootstrapTestCase):
@@ -371,13 +537,13 @@ class InitWithoutDescriptionTest(BootstrapTestCase):
         self.assertIn("labels, board, views, ruleset, fork PR approval", bootstrap.__doc__)
 
     def test_no_description_prompt_is_asked(self):
-        code = self.init(tty=True, answers=["", "", "4", ""])
+        code = self.init(tty=True, answers=["", ""])
         self.assertEqual(code, 0, self.err)
-        self.assertEqual(4, len(self.prompts))
+        self.assertEqual(2, len(self.prompts))
         self.assertFalse(any("escription" in text for text in self.prompts))
 
     def test_a_yes_run_names_no_description_when_something_else_is_missing(self):
-        code = self.init("--yes")
+        code = self.init("--yes", "--create-board", run=FakeRun(remote=None))
         self.assertEqual(1, code)
         self.assertNotIn("description", self.err)
 
@@ -676,12 +842,12 @@ class PromptEdgeTest(BootstrapTestCase):
         self.assertNotIn("Traceback", self.err)
         self.assertFalse(self.target.exists())
 
-    def test_empty_board_answer_creates_a_board(self):
+    def test_create_board_in_a_terminal_asks_no_board_number_question(self):
         run = FakeRun(remote="git@github.com:acme/widgets.git", board_number=11)
-        code = self.init(tty=True, answers=["", "Desc", "", "", ""], run=run)
+        code = self.init("--create-board", tty=True, answers=["", "", ""], run=run)
         self.assertEqual(code, 0, self.err)
         self.assertEqual(self.written()["github_project"]["number"], 11)
-        self.assertIn("GitHub Project number (empty to create one)", "\n".join(self.prompts))
+        self.assertNotIn("GitHub Project number", "\n".join(self.prompts))
 
 
 class WriteTest(BootstrapTestCase):
@@ -1277,7 +1443,8 @@ class HumanCommandsUnchangedTest(test_bootstrap_check.CheckTestCase):
     def test_init_failure_exits_1_with_the_flag_named_on_stderr(self):
         out, err = io.StringIO(), io.StringIO()
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
-            code = bootstrap.main(["init"], root=self.root, run=FakeRun(), is_tty=False)
+            code = bootstrap.main(
+                ["init", "--create-board"], root=self.root, run=FakeRun(), is_tty=False)
         self.assertEqual(code, 1)
         self.assertEqual(out.getvalue(), "")
         self.assertIn("bootstrap init failed: GitHub owner is required: pass --owner",
