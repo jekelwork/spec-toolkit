@@ -7,7 +7,9 @@ Each test runs the command in a clone of a bare "origin" repository, with the fa
 import contextlib
 import io
 import json
+import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -18,6 +20,7 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import blast_radius  # noqa: E402
+import fake_markdown  # noqa: E402
 from fake_github import FakeGitHub  # noqa: E402
 import pr_conventions  # noqa: E402
 import roadmap_issues  # noqa: E402
@@ -69,6 +72,33 @@ APPROVE = "**Critical review:** approve\n\nNo findings."
 REQUEST_CHANGES = "**Critical review:** request changes\n\nOne finding."
 
 
+BLOCK_MARKERS = re.compile(r"mark(?:one|two)[0-9a-f]{16}")
+PLAN_MARKERS = re.compile(r"markplan[0-9a-f]{16}n[0-9]+z")
+
+
+def shows_block(text):
+    """Stub renderer: shows the Blast radius block and no `## Plan` section."""
+    markers = BLOCK_MARKERS.findall(text)
+    if not markers:
+        return ""
+    return f"<h2>Blast radius {markers[0]}</h2>\n<ul><li>{markers[1]} Compared</li></ul>"
+
+
+def shows_block_and_plan(text):
+    """Stub renderer: shows the block, and a `## Plan` section with text."""
+    markers = PLAN_MARKERS.findall(text)
+    if not markers:
+        return shows_block(text)
+    return f"<h2>Plan {markers[0]}</h2>\n<p>The approach.</p>"
+
+
+def shows_block_then_fails(text):
+    """Stub renderer: shows the block, then cannot render a body that has no block markers."""
+    if not BLOCK_MARKERS.search(text):
+        raise blast_radius.RenderError("Could not render the body: down")
+    return shows_block(text)
+
+
 def git(root, *args):
     result = subprocess.run(
         ["git", "-C", str(root), "-c", "user.name=t", "-c", "user.email=t@example.com",
@@ -108,6 +138,8 @@ class StartWorkTest(unittest.TestCase):
         self.origin_repo = ("o", "r")  # what `origin` names, as bootstrap reads it
         self.origin_url = "https://github.com/o/r.git"
         self.install = patch.object(start_work, "install_dependencies").start()
+        self.render = patch.object(blast_radius, "render_markdown",
+                                   side_effect=fake_markdown.render_markdown_offline).start()
         for patcher in (
             patch.object(blast_radius, "gh", self.fake),
             patch.object(roadmap_status.sync, "origin_repo", return_value=("o", "r")),
@@ -303,6 +335,41 @@ class StartWorkTest(unittest.TestCase):
                 number = self.typed(30 + len(name), body=body)
                 self.fake.add_comment(number, APPROVE)
                 self.assertRefused(number, says=("blast_radius.py issue-block",))
+
+    def test_a_block_the_renderer_does_not_show_is_refused(self):
+        number = self.typed(body=PLAIN_BLOCK)
+        self.render.side_effect = fake_markdown.render_nothing
+        self.assertRefused(number, says=("blast_radius.py issue-block", "GitHub does not show it"))
+
+    def test_a_block_the_renderer_shows_is_accepted_whatever_the_comment_reading_says(self):
+        number = self.typed(body=f"<!--\n{PLAIN_BLOCK}\n-->")
+        self.render.side_effect = shows_block
+        self.assertStarted(number)
+
+    def test_a_renderer_failure_refuses_and_says_so(self):
+        number = self.typed(body=PLAIN_BLOCK)
+        self.render.side_effect = blast_radius.RenderError(
+            "Could not render the body with GitHub's renderer: HTTP 401")
+        self.assertRefused(number, says=("Could not render the body with GitHub's renderer: "
+                                         "HTTP 401",))
+
+    def test_a_plan_the_renderer_does_not_show_is_refused(self):
+        number = self.typed(body=ESCALATED_BLOCK + PLAN)
+        self.fake.add_comment(number, APPROVE)
+        self.render.side_effect = shows_block
+        self.assertRefused(number, says=("## Plan",))
+
+    def test_a_plan_the_renderer_shows_is_accepted(self):
+        number = self.typed(body=ESCALATED_BLOCK + PLAN)
+        self.fake.add_comment(number, APPROVE)
+        self.render.side_effect = shows_block_and_plan
+        self.assertStarted(number)
+
+    def test_a_renderer_failure_on_the_plan_refuses_and_says_so(self):
+        number = self.typed(body=ESCALATED_BLOCK + PLAN)
+        self.fake.add_comment(number, APPROVE)
+        self.render.side_effect = shows_block_then_fails
+        self.assertRefused(number, says=("Could not render the body: down",))
 
     def test_a_plan_that_is_hidden_or_empty_is_not_a_plan(self):
         bodies = {
@@ -1083,8 +1150,52 @@ def review(verdict, association):
     return {"author_association": association, "body": f"**Critical review:** {verdict}\n\nText."}
 
 
+@unittest.skipUnless(os.environ.get("BLAST_RADIUS_LIVE_RENDER") == "1",
+                     "set BLAST_RADIUS_LIVE_RENDER=1 to call GitHub's renderer")
+class LivePlanRenderTest(unittest.TestCase):
+    """The plan check against `gh api -X POST /markdown`, with no stub."""
+
+    def test_a_plan_with_text_is_a_plan(self):
+        self.assertTrue(start_work.has_plan("## Plan\n\nThe approach.\n"))
+
+    def test_a_plan_inside_an_html_comment_is_not_a_plan(self):
+        self.assertFalse(start_work.has_plan("Intro\n<!--\n## Plan\n\nThe approach.\n-->\n"))
+
+    def test_a_plan_with_no_text_before_the_next_heading_is_not_a_plan(self):
+        self.assertFalse(start_work.has_plan("## Plan\n\n<!-- later -->\n\n## Other\n\nText.\n"))
+
+
 class RulesTest(unittest.TestCase):
     """The pure rules of start_work.py, without a repository."""
+
+    def setUp(self):
+        renderer = patch.object(blast_radius, "render_markdown",
+                                side_effect=fake_markdown.render_markdown_offline)
+        self.render = renderer.start()
+        self.addCleanup(renderer.stop)
+
+    def test_a_plan_heading_the_renderer_shows_with_text_is_a_plan(self):
+        self.render.side_effect = shows_block_and_plan
+        self.assertTrue(start_work.has_plan("## Plan\n\nThe approach.\n"))
+
+    def test_a_plan_heading_the_renderer_does_not_show_is_not_a_plan(self):
+        self.render.side_effect = fake_markdown.render_nothing
+        self.assertFalse(start_work.has_plan("## Plan\n\nThe approach.\n"))
+
+    def test_a_plan_heading_with_no_text_before_the_next_heading_is_not_a_plan(self):
+        self.render.side_effect = lambda text: (
+            f"<h2>Plan {PLAN_MARKERS.findall(text)[0]}</h2>\n<h2>Other</h2>\n<p>Text.</p>")
+        self.assertFalse(start_work.has_plan("## Plan\n\n## Other\n\nText.\n"))
+
+    def test_a_body_without_a_plan_heading_is_not_sent_to_the_renderer(self):
+        self.assertFalse(start_work.has_plan("Intro.\n\n## Goal\n\nMake it faster.\n"))
+        self.render.assert_not_called()
+
+    def test_a_renderer_failure_is_not_turned_into_an_answer_about_the_plan(self):
+        self.render.side_effect = blast_radius.RenderError("Could not render the body: down")
+        with self.assertRaises(start_work.Refused) as caught:
+            start_work.has_plan("## Plan\n\nThe approach.\n")
+        self.assertEqual(str(caught.exception), "Could not render the body: down")
 
     def test_text_before_the_first_heading_is_not_a_plan(self):
         self.assertFalse(start_work.has_plan("Intro.\n\n## Goal\n\nMake it faster.\n"))
