@@ -2206,6 +2206,16 @@ def shows_both_markers(text):
     return f"<h2>Blast radius {heading}</h2>\n<ul><li>{last_line} Compared</li></ul>"
 
 
+def hides_text_below_php_line(text):
+    """A stub renderer that drops everything from the first `<?php` line on."""
+    kept = []
+    for line in text.split("\n"):
+        if line.startswith("<?php"):
+            break
+        kept.append(line)
+    return fake_markdown.render_markdown_offline("\n".join(kept))
+
+
 def fails_to_render(text):
     raise blast_radius.RenderError("Could not render the body: stub failure")
 
@@ -2242,8 +2252,11 @@ class RenderMarkdownTest(unittest.TestCase):
             "Could not render the body with GitHub's renderer: "))
         self.assertIn("Install gh", str(caught.exception))
 
-    def test_a_render_error_is_a_read_error_so_the_command_exits_2(self):
-        self.assertTrue(issubclass(blast_radius.RenderError, blast_radius.ReadError))
+    def test_a_failed_gh_call_with_no_message_says_there_was_no_answer(self):
+        with patch.object(blast_radius, "run", return_value=self.finished(1)):
+            with self.assertRaises(blast_radius.RenderError) as caught:
+                blast_radius.render_markdown("body")
+        self.assertIn("renderer: no answer from gh.", str(caught.exception))
 
 
 class RenderedVisibleTest(unittest.TestCase):
@@ -2325,6 +2338,9 @@ class LiveRenderTest(unittest.TestCase):
 
     def test_a_block_whose_comment_opens_above_it_and_closes_in_it_is_not_visible(self):
         self.assertFalse(self.visible(f"Plan\n<!-- note\n\n{BLOCK}\n"))
+
+    def test_a_block_after_a_processing_instruction_line_is_not_visible(self):
+        self.assertFalse(self.visible(f"Goal\n\n<?php echo 1;\n\n{BLOCK}\n"))
 
 
 class IssueBlockTest(unittest.TestCase):
@@ -2467,8 +2483,8 @@ class IssueBlockTest(unittest.TestCase):
         self.issue(5, body)
         code, _, err = self.run_block("--apply")
         self.assertEqual(code, 0)
-        self.assertEqual(err, "The existing Blast radius block in #5 may be hidden under an HTML comment "
-                              "left open above it, so it was left in place and a new block was added.\n")
+        self.assertEqual(err, "GitHub does not show the existing Blast radius block in #5, so it was "
+                              "left in place and a new block was added.\n")
         written = self.fake.issues[5]["body"]
         self.assertTrue(written.startswith(body))
         self.assertEqual(written.count("<!-- blast-radius:"), 2)
@@ -2477,22 +2493,46 @@ class IssueBlockTest(unittest.TestCase):
         self.issue(5, self.hidden_body())
         code, _, err = self.run_block()
         self.assertEqual(code, 0)
-        self.assertEqual(err, "The existing Blast radius block in #5 may be hidden under an HTML comment "
-                              "left open above it, so it was left in place and a new block "
-                              "would be added.\n")
+        self.assertEqual(err, "GitHub does not show the existing Blast radius block in #5, so it was "
+                              "left in place and a new block would be added.\n")
         self.assertEqual(self.fake.mutations(), [])
 
     def test_a_block_the_renderer_does_not_show_gets_the_hidden_note_and_a_new_block(self):
         body = f"Plan\n\n{OLD_BLOCK}\n"  # nothing in the text itself opens a comment
         self.issue(5, body)
-        self.render.side_effect = fake_markdown.render_nothing
+        answers = iter([fake_markdown.render_nothing, fake_markdown.render_markdown_offline])
+        self.render.side_effect = lambda text: next(answers)(text)  # old block hidden, new shown
         code, _, err = self.run_block("--apply")
         self.assertEqual(code, 0)
-        self.assertEqual(err, "The existing Blast radius block in #5 may be hidden under an HTML comment "
-                              "left open above it, so it was left in place and a new block was added.\n")
+        self.assertEqual(err, "GitHub does not show the existing Blast radius block in #5, so it was "
+                              "left in place and a new block was added.\n")
         written = self.fake.issues[5]["body"]
         self.assertTrue(written.startswith(body))
         self.assertEqual(written.count("<!-- blast-radius:"), 2)
+
+    def test_a_new_block_that_the_renderer_would_hide_is_not_written(self):
+        message = ("Error: The text above the Blast radius block in #5 hides it from readers, so "
+                   "the body was not changed. Fix the body by hand, then run the command again.\n")
+        for name, body in (("old block hidden", f"Goal\n\n<?php echo 1;\n\n{OLD_BLOCK}\n"),
+                           ("no block", "Goal\n\n<?php echo 1;\n")):
+            with self.subTest(name):
+                self.issue(5, body)
+                self.render.side_effect = hides_text_below_php_line
+                code, out, err = self.run_block("--apply")
+                self.assertEqual((code, out, err), (1, "", message))
+                self.assertEqual(self.fake.mutations(), [])
+                self.assertEqual(self.fake.issues[5]["body"], body)
+
+    def test_apply_renders_the_old_body_once_and_the_new_body_once(self):
+        self.issue(5, f"Plan\n\n{OLD_BLOCK}\n")
+        self.run_block("--apply")
+        self.assertEqual(self.render.call_count, 2)
+
+    def test_a_dry_run_on_an_outsiders_issue_does_not_render(self):
+        self.issue(5, f"Plan\n\n{OLD_BLOCK}\n", author="stranger", author_association="NONE")
+        code, _, _ = self.run_block()
+        self.assertEqual(code, 0)
+        self.render.assert_not_called()
 
     def test_a_block_the_renderer_shows_is_replaced_whatever_the_comment_reading_says(self):
         self.issue(5, self.hidden_body())  # the text reading calls this block hidden
@@ -2502,10 +2542,15 @@ class IssueBlockTest(unittest.TestCase):
         self.assertEqual(self.fake.issues[5]["body"].count("<!-- blast-radius:"), 1)
         self.assertNotIn("scripts/old.py", self.fake.issues[5]["body"])
 
-    def test_a_body_without_a_block_is_not_sent_to_the_renderer(self):
+    def test_a_dry_run_on_a_body_without_a_block_is_not_sent_to_the_renderer(self):
+        self.issue(5, "Plan")
+        self.run_block()
+        self.render.assert_not_called()
+
+    def test_apply_on_a_body_without_a_block_renders_only_the_new_body(self):
         self.issue(5, "Plan")
         self.run_block("--apply")
-        self.render.assert_not_called()
+        self.assertEqual(self.render.call_count, 1)
 
     def test_a_renderer_failure_stops_with_exit_2_and_writes_nothing(self):
         self.issue(5, f"Plan\n\n{OLD_BLOCK}\n")

@@ -960,7 +960,7 @@ def render_markdown(text):
                           "Try again.") from None
     if result.returncode != 0:
         raise RenderError(f"Could not render the body with GitHub's renderer: "
-                          f"{result.stderr.strip()}. If you are not signed in, run "
+                          f"{result.stderr.strip() or 'no answer from gh'}. If you are not signed in, run "
                           "`gh auth login`; otherwise check the network and try again.")
     return result.stdout
 
@@ -982,6 +982,7 @@ def rendered_visible(lines, first, last):
         marked[content[-1]] = re.sub(r"^[ \t]*(?:[-*+][ \t]+)?",
                                      lambda opening: f"{opening.group()}{line_marker} ",
                                      lines[content[-1]], count=1)
+    # defensive: the API already removes comments from the HTML
     html = re.sub(r"<!--.*?-->", "", render_markdown("\n".join(marked)), flags=re.DOTALL)
     return (re.search(rf"<h2[^>]*>[^<]*{heading_marker}\s*</h2>", html) is not None
             and (not content or line_marker in html))
@@ -1287,11 +1288,16 @@ def write_issue_body(api, number, body):
                          f"{result.stderr.strip()}")
 
 
-def left_in_place_note(noun, where, reason, outcome):
-    """Tell on stderr why an existing block or section was left in place (`classify_block`)."""
+def left_in_place_note(noun, where, reason, outcome, rendered=False):
+    """Tell on stderr why an existing block or section was left in place (`classify_block`).
+    `rendered` is True for an issue body, whose `HIDDEN` answer comes from GitHub's renderer, so
+    the note does not name a cause; a `plan.md` is read locally and names the open comment."""
     if reason == NOT_WELL_FORMED:
         print(f"The existing Blast radius {noun} in {where} has lines the command did not "
               f"write, so it was left in place and a new {noun} {outcome}.", file=sys.stderr)
+    elif reason == HIDDEN and rendered:
+        print(f"GitHub does not show the existing Blast radius {noun} in {where}, so it was "
+              f"left in place and a new {noun} {outcome}.", file=sys.stderr)
     elif reason == HIDDEN:
         print(f"The existing Blast radius {noun} in {where} may be hidden under an HTML comment "
               f"left open above it, so it was left in place and a new {noun} {outcome}.",
@@ -1318,10 +1324,12 @@ def issue_block(args, root, api):
     report = build_report(item_id, files, items, counts.skipped_untrusted, config, args.route,
                           args.in_reach, args.contract_change)
     block = render_block(report)
-    reason = classify_block(body.split("\n"), hides_block=rendered_hides_block)[1]
+    # one render of the old body per run; an outsider's dry run never uses the answer
+    reason = (classify_block(body.split("\n"), hides_block=rendered_hides_block)[1]
+              if issue.insider else None)
 
     def notes(outcome):
-        left_in_place_note("block", item_id, reason, outcome)
+        left_in_place_note("block", item_id, reason, outcome, rendered=True)
 
     if args.apply:
         # Read again just before writing, so an edit made since the first read is not lost; only
@@ -1329,8 +1337,13 @@ def issue_block(args, root, api):
         if read_open_issue(api, item_id[1:]).body != body:
             raise WriteError(f"{item_id} changed after it was read, so nothing was written. "
                              "Run the command again.")
-        write_issue_body(api, item_id[1:],
-                         replace_block(body, block, hides_block=rendered_hides_block))
+        new_body = replace_block(body, block, hides_block=lambda lines, bounds: reason == HIDDEN)
+        new_lines = new_body.split("\n")
+        if rendered_hides_block(new_lines, block_bounds(new_lines)):
+            raise UsageError(f"The text above the Blast radius block in {item_id} hides it from "
+                             "readers, so the body was not changed. Fix the body by hand, then "
+                             "run the command again.")
+        write_issue_body(api, item_id[1:], new_body)
         print(block)  # only after the write succeeded
         notes("was added")
         print(f"Wrote the Blast radius block to {item_id}.")

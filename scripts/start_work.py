@@ -197,8 +197,8 @@ def find_block(issue):
     """The lines of the one Blast radius block, which must be well formed and shown by GitHub.
     The text reading (`blast_radius.scan`) only finds the heading and provenance line; whether
     the block is shown is GitHub's answer (`blast_radius.rendered_visible`), so this needs `gh`
-    signed in and a network. When the renderer cannot be reached the issue is refused, never
-    guessed."""
+    signed in and a network. When the renderer cannot be reached this raises `Failed` (exit 2),
+    never a guess."""
     lines = issue.body.split("\n")
     fenced = blast_radius.scan(lines)[0]
     plain = [i for i, line in enumerate(lines) if not fenced[i]]
@@ -216,7 +216,7 @@ def find_block(issue):
         bounds, problem = blast_radius.classify_block(
             lines, hides_block=blast_radius.rendered_hides_block)
     except blast_radius.RenderError as error:
-        raise Refused(str(error)) from None
+        raise Failed(str(error)) from None
     if not bounds or problem:
         raise Refused(f"The Blast radius block of #{issue.number} is not well formed, or GitHub "
                       f"does not show it. {fix}")
@@ -228,7 +228,7 @@ def has_plan(body):
     must come back from the renderer as an `<h2>`, with text before the next `<h2>`. Each
     `## Plan` line carries a random marker of letters and digits in the copy that is rendered.
     Needs `gh` signed in and a network (`blast_radius.render_markdown`); when the renderer cannot
-    be reached this raises `Refused`, never guesses."""
+    be reached this raises `Failed` (exit 2), never a guess."""
     lines = body.split("\n")
     headings = [i for i, line in enumerate(lines) if PLAN_HEADING.fullmatch(line.rstrip("\r"))]
     if not headings:
@@ -239,7 +239,8 @@ def has_plan(body):
     try:
         rendered = blast_radius.render_markdown("\n".join(marked))
     except blast_radius.RenderError as error:
-        raise Refused(str(error)) from None
+        raise Failed(str(error)) from None
+    # defensive: the API already removes comments from the HTML
     html = re.sub(r"<!--.*?-->", "", rendered, flags=re.DOTALL)
     for marker in markers.values():
         section = re.search(rf"<h2[^>]*>[^<]*{marker}\s*</h2>(.*?)(?=<h2|\Z)", html, re.DOTALL)

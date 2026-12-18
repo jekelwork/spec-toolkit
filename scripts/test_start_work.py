@@ -346,12 +346,20 @@ class StartWorkTest(unittest.TestCase):
         self.render.side_effect = shows_block
         self.assertStarted(number)
 
-    def test_a_renderer_failure_refuses_and_says_so(self):
+    def assertFailedWithoutChange(self, number, says):
+        before = self.state()
+        code, out, err = self.run_command(number)
+        self.assertEqual(2, code, out + err)
+        self.assertIn(says, err)
+        self.assertIn("Nothing was changed.", err)
+        self.assertEqual(before, self.state())
+
+    def test_a_renderer_failure_stops_with_exit_2_and_says_so(self):
         number = self.typed(body=PLAIN_BLOCK)
         self.render.side_effect = blast_radius.RenderError(
             "Could not render the body with GitHub's renderer: HTTP 401")
-        self.assertRefused(number, says=("Could not render the body with GitHub's renderer: "
-                                         "HTTP 401",))
+        self.assertFailedWithoutChange(
+            number, "Could not render the body with GitHub's renderer: HTTP 401")
 
     def test_a_plan_the_renderer_does_not_show_is_refused(self):
         number = self.typed(body=ESCALATED_BLOCK + PLAN)
@@ -365,11 +373,11 @@ class StartWorkTest(unittest.TestCase):
         self.render.side_effect = shows_block_and_plan
         self.assertStarted(number)
 
-    def test_a_renderer_failure_on_the_plan_refuses_and_says_so(self):
+    def test_a_renderer_failure_on_the_plan_stops_with_exit_2_and_says_so(self):
         number = self.typed(body=ESCALATED_BLOCK + PLAN)
         self.fake.add_comment(number, APPROVE)
         self.render.side_effect = shows_block_then_fails
-        self.assertRefused(number, says=("Could not render the body: down",))
+        self.assertFailedWithoutChange(number, "Could not render the body: down")
 
     def test_a_plan_that_is_hidden_or_empty_is_not_a_plan(self):
         bodies = {
@@ -1193,7 +1201,7 @@ class RulesTest(unittest.TestCase):
 
     def test_a_renderer_failure_is_not_turned_into_an_answer_about_the_plan(self):
         self.render.side_effect = blast_radius.RenderError("Could not render the body: down")
-        with self.assertRaises(start_work.Refused) as caught:
+        with self.assertRaises(start_work.Failed) as caught:
             start_work.has_plan("## Plan\n\nThe approach.\n")
         self.assertEqual(str(caught.exception), "Could not render the body: down")
 
