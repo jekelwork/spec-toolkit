@@ -1340,9 +1340,9 @@ def issue_block(args, root, api):
         new_body = replace_block(body, block, hides_block=lambda lines, bounds: reason == HIDDEN)
         new_lines = new_body.split("\n")
         if rendered_hides_block(new_lines, block_bounds(new_lines)):
-            raise UsageError(f"The text above the Blast radius block in {item_id} hides it from "
-                             "readers, so the body was not changed. Fix the body by hand, then "
-                             "run the command again.")
+            raise UsageError(f"GitHub would not show the new Blast radius block in {item_id}, so "
+                             "the body was not changed. Fix the body by hand, then run the "
+                             "command again.")
         write_issue_body(api, item_id[1:], new_body)
         print(block)  # only after the write succeeded
         notes("was added")

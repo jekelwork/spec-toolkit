@@ -2511,8 +2511,8 @@ class IssueBlockTest(unittest.TestCase):
         self.assertEqual(written.count("<!-- blast-radius:"), 2)
 
     def test_a_new_block_that_the_renderer_would_hide_is_not_written(self):
-        message = ("Error: The text above the Blast radius block in #5 hides it from readers, so "
-                   "the body was not changed. Fix the body by hand, then run the command again.\n")
+        message = ("Error: GitHub would not show the new Blast radius block in #5, so the body "
+                   "was not changed. Fix the body by hand, then run the command again.\n")
         for name, body in (("old block hidden", f"Goal\n\n<?php echo 1;\n\n{OLD_BLOCK}\n"),
                            ("no block", "Goal\n\n<?php echo 1;\n")):
             with self.subTest(name):

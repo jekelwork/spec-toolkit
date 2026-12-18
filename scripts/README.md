@@ -346,8 +346,8 @@ python3 scripts/blast_radius.py issue-block NUMBER [--route ROUTE] --files PATH[
   second; when both hold, the first is the one shown. Without `--apply` the note says a new block
   "would be added". Before writing, the new body is rendered too: when GitHub would still not show
   the new block (for example because of text above it), `--apply` writes nothing and exits `1`
-  with `The text above the Blast radius block in #N hides it from readers, so the body was not
-  changed. Fix the body by hand, then run the command again.`
+  with `GitHub would not show the new Blast radius block in #N, so the body was not changed. Fix
+  the body by hand, then run the command again.` A dry run does not make this check.
   - Whether GitHub shows an issue's block is decided by GitHub's own renderer
     (`gh api -X POST /markdown`, GFM mode), not by a local reading: a copy of the body is rendered
     with a random marker of letters and digits on the heading and on the block's last line, and
