@@ -195,6 +195,7 @@ class Env:
     report: Callable = None  # () -> the `check --json` document, read fresh each call
     default_branch: str = None  # from the latest report, set by the driver
     bootstrap_merged: bool = None  # likewise: whether bootstrap is merged on the default branch
+    project_scope: str = None  # likewise: `prerequisites` `details.project_scope`, if reported
     init: Callable = None  # bootstrap.init(args, root, run, is_tty, prompt), injected by `main`
     validate_context: Callable = None  # bootstrap.validate(context); raises ValueError
     toml_string: Callable = None  # bootstrap.toml_string(text): how a string is written
@@ -544,10 +545,13 @@ def _remember(env, report):
     `github_settings`, never as a step of its own)."""
     env.default_branch = report.get("default_branch")
     env.bootstrap_merged = report.get("bootstrap_merged")
+    env.project_scope = None
     env.session.pop(CREDENTIAL_NOTE, None)
     for found in report.get("steps", ()):
         if found["id"] == CREDENTIAL_STEP and found["state"] != "done":
             env.session[CREDENTIAL_NOTE] = found
+        if found["id"] == "prerequisites":
+            env.project_scope = (found.get("details") or {}).get("project_scope")
 
 
 def _current_step(env, step_id):
@@ -1021,6 +1025,11 @@ INIT_FIELDS = ("name", "owner", "project_number", "create_board",
 OWNER_TYPE = "owner_type"  # `Env.session` key: (owner, kind) of the last owner-kind read
 USE_BOARD_QUESTION = "Use a Projects board? [y/N]: "
 OWNER_IGNORED_NOTICE = "--owner is ignored without --project-number or --create-board"
+SCOPE_COMMAND = "gh auth refresh -s project"
+PROJECT_SCOPE_TITLE = "The gh login lacks the project scope, needed for a Projects board"
+# after the `y` answer, where no command line follows the message
+PROJECT_SCOPE_MESSAGE = (f"{PROJECT_SCOPE_TITLE}: run {SCOPE_COMMAND}, then run start again, "
+                         "or answer no for no board.")
 
 
 def _board_is_on(values):
@@ -1075,6 +1084,15 @@ class ProjectContextAction(StepAction):
         if values["owner"] is None and remote:
             values["owner"] = remote[0]
         return values
+
+    def stop(self, env, step):
+        """A board flag with the `project` scope missing stops before any board call or file."""
+        if _board_is_on(self._values(env)) and env.project_scope == "missing":
+            return {"title": PROJECT_SCOPE_TITLE,
+                    "text": ("Run the command below, then run start again; or run start without "
+                             "a board flag for no board."),
+                    "command": SCOPE_COMMAND}
+        return None
 
     def missing_flags(self, env, step):
         values = self._resolved(env)
@@ -1185,6 +1203,8 @@ class ProjectContextAction(StepAction):
         use_board = board_decided or self._ask_use_board(env)
         if not use_board and self._values(env)["owner"] is not None:
             env.out(OWNER_IGNORED_NOTICE)
+        if use_board and env.project_scope == "missing":  # before the owner and number questions
+            raise StepFailed(PROJECT_SCOPE_MESSAGE, EXIT_STOPPED)
         if use_board:
             if values["owner"] is None:
                 values["owner"] = self._ask_valid(

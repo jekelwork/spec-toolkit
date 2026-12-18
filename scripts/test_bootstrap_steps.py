@@ -1,9 +1,11 @@
+import atexit
 import contextlib
 import dataclasses
 import io
 import json
 import os
 import re
+import shutil
 import subprocess
 import tempfile
 import urllib.parse
@@ -384,6 +386,12 @@ def auth_output(scopes="'gist', 'project', 'repo'"):
             f"  - Active account: true\n{line}")
 
 
+# A directory whose project-context.toml has a board: a missing `project` scope blocks there, and
+# does not depend on which repository the tests run in.
+BOARD_ON_ROOT = Path(tempfile.mkdtemp(prefix="board-on-"))
+atexit.register(shutil.rmtree, BOARD_ON_ROOT, True)
+(BOARD_ON_ROOT / "project-context.toml").write_text(CHECK_CONTEXT.format(approvals=1))
+
 AUTH = ["gh", "auth", "status"]
 AUTH_CALL = AUTH + ["--active", "--hostname", "github.com"]
 
@@ -398,7 +406,7 @@ class PrerequisitesTest(unittest.TestCase):
             fixable_by_sync=not agents_ok)
         with mock.patch.object(bootstrap_check, "check_agents", return_value=step), \
                 mock.patch.object(agent_setup, "configured_names", return_value=[]):
-            return bootstrap_steps.detect_prerequisites(Path("."), run)
+            return bootstrap_steps.detect_prerequisites(BOARD_ON_ROOT, run)
 
     def detect_agents(self, fixable_by_sync, next_action):
         step = bootstrap_check.Step(
@@ -495,6 +503,51 @@ class PrerequisitesTest(unittest.TestCase):
         step = self.detect(Scripted((AUTH, auth_output("'repo'"))), agents_ok=False)
 
         self.assertEqual("gh auth refresh -s project", step.action["command"])
+
+    def detect_with_context(self, context_text, run, agents_ok=True):
+        """`detect_prerequisites` in a directory holding `context_text` as project-context.toml
+        (no file when it is None)."""
+        with tempfile.TemporaryDirectory() as tmp:
+            if context_text is not None:
+                (Path(tmp) / "project-context.toml").write_text(context_text)
+            agents = bootstrap_check.Step(
+                bootstrap_check.OK if agents_ok else bootstrap_check.FAIL, "Agent files",
+                None if agents_ok else "run `python3 scripts/agent_setup.py sync`",
+                fixable_by_sync=not agents_ok)
+            with mock.patch.object(bootstrap_check, "check_agents", return_value=agents), \
+                    mock.patch.object(agent_setup, "configured_names", return_value=[]):
+                return bootstrap_steps.detect_prerequisites(Path(tmp), run)
+
+    def test_a_missing_project_scope_blocks_only_with_a_board(self):
+        step = self.detect_with_context(
+            CHECK_CONTEXT.format(approvals=1), Scripted((AUTH, auth_output("'repo'"))))
+
+        self.assertEqual("todo", step.state)
+        self.assertEqual("gh auth refresh -s project", step.action["command"])
+
+    def test_a_missing_project_scope_does_not_block_without_a_board(self):
+        step = self.detect_with_context(
+            NO_BOARD_CONTEXT, Scripted((AUTH, auth_output("'repo'"))))
+
+        self.assertEqual("done", step.state)
+        self.assertEqual(
+            "gh is logged in and agent files are up to date; the project scope is missing, "
+            "needed only for a Projects board", step.title)
+        self.assertEqual("missing", step.details["project_scope"])
+        self.assertIsNone(step.action)
+
+    def test_a_missing_project_scope_does_not_block_before_the_context_exists(self):
+        step = self.detect_with_context(None, Scripted((AUTH, auth_output("'repo'"))))
+
+        self.assertEqual("done", step.state)
+        self.assertIn("needed only for a Projects board", step.title)
+
+    def test_without_a_board_out_of_date_agent_files_still_come_first(self):
+        step = self.detect_with_context(
+            NO_BOARD_CONTEXT, Scripted((AUTH, auth_output("'repo'"))), agents_ok=False)
+
+        self.assertEqual("todo", step.state)
+        self.assertEqual("python3 scripts/agent_setup.py sync", step.action["command"])
 
     def test_it_only_reads(self):
         run = Scripted((AUTH, auth_output()))
@@ -4053,7 +4106,7 @@ class ReportTest(unittest.TestCase):
                                           fixable_by_sync=fixable)
             with mock.patch.object(bootstrap_check, "check_agents", return_value=agents), \
                     mock.patch.object(agent_setup, "configured_names", return_value=[]):
-                return bootstrap_steps.detect_prerequisites(Path("."), run).action["command"]
+                return bootstrap_steps.detect_prerequisites(BOARD_ON_ROOT, run).action["command"]
 
         produced = {
             "user": [credential.action["command"], behind(False), behind(True),

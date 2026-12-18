@@ -226,7 +226,8 @@ def saved_agent_tools(root):
 
 
 def detect_prerequisites(root, run):
-    """`gh` is logged in, has the `project` scope when readable, and agent files are current (D10)."""
+    """`gh` is logged in, has the `project` scope when readable and a board is on (a missing scope
+    is only a note without one), and agent files are current (D10)."""
     doc = "docs/bootstrap.md#prerequisites"
     tools = saved_agent_tools(root)
     try:
@@ -245,11 +246,15 @@ def detect_prerequisites(root, run):
             details={"agent_tools": tools})
     scope = project_scope(output)
     details = {"project_scope": scope, "agent_tools": tools}
+    scope_note = ""
     if scope == "missing":
-        return make_step(
-            "prerequisites", "todo", "The gh login lacks the project scope",
-            action=action("Add the project scope to the gh login.",
-                          "gh auth refresh -s project", doc), details=details)
+        # the scope is for the board only: it blocks when the board is on, and is a note otherwise
+        if board_state(root, RepositoryContext(None, False, None)):
+            return make_step(
+                "prerequisites", "todo", "The gh login lacks the project scope",
+                action=action("Add the project scope to the gh login.",
+                              "gh auth refresh -s project", doc), details=details)
+        scope_note = "; the project scope is missing, needed only for a Projects board"
     try:
         agents = bootstrap_check.check_agents(root)
     except (bootstrap_github.CommandError, ValueError, OSError) as error:
@@ -264,7 +269,8 @@ def detect_prerequisites(root, run):
             "prerequisites", "todo", agents.title,
             action=action(f"{agents.next_action[:1].upper()}{agents.next_action[1:]}.",
                           command, doc), details=details)
-    return make_step("prerequisites", "done", "gh is logged in and agent files are up to date",
+    return make_step("prerequisites", "done",
+                     f"gh is logged in and agent files are up to date{scope_note}",
                      details=details)
 
 

@@ -833,8 +833,11 @@ DOC_RULES = {
         # entry 005: the key command, the key file, the switch from the token
         "`action.key_command`", "Only select repositories", "delete the downloaded key file",
         "revoke the token on GitHub", "then delete the PROJECT_BOARD_TOKEN secret",
-        "can use it for all of them", "use a separate App"),
-    ("Board credentials", "Revoke and replace a leaked token"): (
+        "can use it for all of them", "use a separate App",
+        # spec 020: a secret kept while the board is off gets a plain warning, no reason given
+        "When the board is off and a board secret is still set, the board workflows print a "
+        "warning to delete the unused secrets"),
+    ("Credentials and leaks", "Revoke and replace a leaked token"): (
         "outside the chat", "For a personal access token (`ghp_` or `github_pat_`):",
         "Revoke it:", "Fine-grained tokens",
         "create a new one of the same kind with the same access", "`project`", "an expiry",
@@ -896,7 +899,7 @@ def check_doc_rules(doc_text):
 def check_revoke_doc_forbidden(doc_text):
     """The revoke steps must not overclaim: rotating an App's private key does not revoke tokens
     already issued, and `gh auth logout` only removes the local credential."""
-    flat = squash(doc_scope(doc_text, ("Board credentials", "Revoke and replace a leaked token")))
+    flat = squash(doc_scope(doc_text, ("Credentials and leaks", "Revoke and replace a leaked token")))
     flat = flat.lower()
     errors = []
     # a "not" between "rotating" and "revoke" ("does not revoke") is fine
@@ -1174,7 +1177,7 @@ class SafetyGuardTest(unittest.TestCase):
                 self.assertIn(f"doc section {key!r} lacks {needle!r}", check_doc_rules(broken))
         renamed = self.doc.replace("### Revoke and replace a leaked token", "### Other")
         self.assertIn("docs/bootstrap.md has no section "
-                      "('Board credentials', 'Revoke and replace a leaked token')",
+                      "('Credentials and leaks', 'Revoke and replace a leaked token')",
                       check_doc_rules(renamed))
 
     def test_dropped_rules_do_not_come_back(self):

@@ -79,18 +79,29 @@ NON_JSON_NAMES = {"public_repo"}
 
 
 def doc_section(text, title):
-    """The text of the `## title` section, up to the next `## ` heading."""
-    match = re.search(rf"^## {re.escape(title)}\n(.*?)(?=^## |\Z)", text, re.S | re.M)
-    if not match:
-        raise AssertionError(f"docs/bootstrap.md has no section {title!r}")
-    return match.group(1)
+    """The text of the `## title` or `### title` section, up to the next heading of the same or a
+    higher level (`Board credentials` is a `###` under `## Optional: a Projects board`)."""
+    return heading_body(text, title, ("##", "###"), f"has no section {title!r}")
 
 
 def subsection(section, heading):
-    match = re.search(rf"^### {re.escape(heading)}\n(.*?)(?=^### |\Z)", section, re.S | re.M)
+    """The text of the `### heading` or `#### heading` subsection of `section`."""
+    return heading_body(section, heading, ("###", "####"), f"has no subsection {heading!r}")
+
+
+def heading_body(text, title, markers, missing):
+    match = re.search(rf"^({'|'.join(markers)}) {re.escape(title)}\n", text, re.M)
     if not match:
-        raise AssertionError(f"docs/bootstrap.md has no subsection {heading!r}")
-    return match.group(1)
+        raise AssertionError(f"docs/bootstrap.md {missing}")
+    level = len(match.group(1))
+    body, in_fence = [], False
+    for line in text[match.end():].splitlines(keepends=True):
+        if line.startswith("```"):
+            in_fence = not in_fence
+        if not in_fence and re.match(rf"#{{1,{level}}} ", line):
+            break
+        body.append(line)
+    return "".join(body)
 
 
 def table_first_column(section, heading):
@@ -621,6 +632,11 @@ BOARD_NAMES = ("`details.owner_type`", "`details.recommended`", "`details.app_re
                "docs/bootstrap.md#board-credentials")
 DOC_DETAILS = {"owner_type", "recommended", "app_registration_url"}
 KEY_STEPS = ("generate a new key", "delete the leaked key", "set the secret again")
+# spec 020: these subsections serve projects without a board too, so they are not under it;
+# `Local fallback` runs the board scripts, so it stays under Board credentials
+LEAK_HEADINGS = ("The ruleset check token, and what a leak exposes",
+                 "Revoke and replace a leaked token",
+                 "Optional hardening: a GitHub Environment")
 
 
 def check_credential_guide(board_text, doc_text):
@@ -636,9 +652,34 @@ def check_credential_docs(doc_text):
     """`docs/bootstrap.md`: the owner section, the field names, the key leak order, no mention of
     this repository's roadmap (constitution VI)."""
     errors = []
-    create = doc_section(doc_text, "Create the repository from the template")
-    if "### Choose the owner\n" not in create:
-        errors.append("no ### Choose the owner under Create the repository from the template")
+    try:
+        board = doc_section(doc_text, "Optional: a Projects board")
+    except AssertionError:
+        board = ""
+        errors.append("no ## Optional: a Projects board section")
+    for heading in ("Choose the owner", "Board credentials"):
+        if f"### {heading}\n" not in board:
+            errors.append(f"no ### {heading} under Optional: a Projects board")
+    try:
+        leaks = doc_section(doc_text, "Credentials and leaks")
+    except AssertionError:
+        leaks = ""
+        errors.append("no ## Credentials and leaks section")
+    for heading in LEAK_HEADINGS:
+        if f"### {heading}\n" not in leaks:
+            errors.append(f"no ### {heading} under Credentials and leaks")
+        if f"### {heading}\n" in board:
+            errors.append(f"### {heading} is still under Optional: a Projects board")
+    if "#### Local fallback\n" not in board:
+        errors.append("no #### Local fallback under Optional: a Projects board")
+    if "### Local fallback\n" in leaks:
+        errors.append("### Local fallback is under Credentials and leaks, which has no board")
+    if "init --create-board" not in board:
+        errors.append("Optional: a Projects board does not name init --create-board")
+    quick = doc_section(doc_text, "Quick start")
+    for stale in ("Choose the owner", "--create-board", "gh secret set"):
+        if stale in quick:
+            errors.append(f"the quick start still holds {stale!r}, which belongs to the board")
     names = known_names(doc_text)
     errors += [f"details key {k} is not documented" for k in sorted(DOC_DETAILS - names["details"])]
     action = next((line for line in doc_section(doc_text, DOC_SECTION).splitlines()
@@ -649,8 +690,11 @@ def check_credential_docs(doc_text):
         errors.append("commands.user_only does not name key_command")
     if re.search(r"(?i)roadmap entry\s+0*5\b", doc_text):
         errors.append("docs/bootstrap.md mentions roadmap entry 005")
-    leak = subsection(doc_section(doc_text, "Board credentials"),
-                      "Revoke and replace a leaked token")
+    try:
+        leak = subsection(doc_section(doc_text, "Credentials and leaks"),
+                          "Revoke and replace a leaked token")
+    except AssertionError:
+        leak = ""
     bullet = next((b for b in leak.split("\n- ") if "PROJECT_BOARD_APP_PRIVATE_KEY" in b), "")
     flat = " ".join(bullet.split())
     positions = [flat.find(step) for step in KEY_STEPS]
@@ -681,8 +725,32 @@ class CredentialReferenceTest(unittest.TestCase):
 
     def test_each_doc_rule_is_guarded(self):
         doc = self.doc
-        self.assertIn("no ### Choose the owner under Create the repository from the template",
+        self.assertIn("no ### Choose the owner under Optional: a Projects board",
                       check_credential_docs(doc.replace("### Choose the owner\n", "### Other\n")))
+        self.assertIn("no ### Board credentials under Optional: a Projects board",
+                      check_credential_docs(doc.replace("### Board credentials\n", "### Other\n")))
+        self.assertIn("no ## Optional: a Projects board section",
+                      check_credential_docs(doc.replace("## Optional: a Projects board\n",
+                                                        "## Other\n")))
+        self.assertIn("no ## Credentials and leaks section",
+                      check_credential_docs(doc.replace("## Credentials and leaks\n",
+                                                        "## Other\n")))
+        self.assertIn("no #### Local fallback under Optional: a Projects board",
+                      check_credential_docs(doc.replace("#### Local fallback\n", "#### Other\n")))
+        self.assertIn("### Local fallback is under Credentials and leaks, which has no board",
+                      check_credential_docs(doc.replace(
+                          "## Credentials and leaks\n", "## Credentials and leaks\n\n"
+                          "### Local fallback\n")))
+        self.assertIn("### Revoke and replace a leaked token is still under Optional: a "
+                      "Projects board",
+                      check_credential_docs(doc.replace("## Credentials and leaks\n",
+                                                        "### Other\n")))
+        self.assertIn("Optional: a Projects board does not name init --create-board",
+                      check_credential_docs(doc.replace("init --create-board", "init")))
+        self.assertIn("the quick start still holds '--create-board', which belongs to the board",
+                      check_credential_docs(doc.replace(
+                          "## Quick start\n", "## Quick start\n\npython3 scripts/bootstrap.py "
+                          "init --create-board\n")))
         self.assertIn("details key app_registration_url is not documented",
                       check_credential_docs(doc.replace("`app_registration_url`:", "`other`:")))
         self.assertIn("the action field does not name key_command",

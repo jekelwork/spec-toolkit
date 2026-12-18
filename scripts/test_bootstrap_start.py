@@ -1806,12 +1806,16 @@ class ProjectContextActionTest(unittest.TestCase):
         answers.update(extra or {})
         return FakeRun(answers)
 
-    def env(self, run=None, state="todo", performable=True, warning=WARNING, **kwargs):
+    def env(self, run=None, state="todo", performable=True, warning=WARNING, scope=None,
+            **kwargs):
+        """`scope` is the report's `prerequisites` `details.project_scope` (none: no such step)."""
         target = step(PROJECT_CONTEXT, state, performable, details={"ruleset_warning": warning},
                       action={"text": "Fix the file.", "command": None, "doc": "docs/x"})
+        before = ([step("prerequisites", "done", details={"project_scope": scope})]
+                  if scope else [])
         # a terminal run reads the report once more, after the yes
-        reports = ([report(target), report(target), ALL_DONE] if kwargs.get("is_tty")
-                   else [report(target), ALL_DONE])
+        reports = ([report(*before, target), report(*before, target), ALL_DONE]
+                   if kwargs.get("is_tty") else [report(*before, target), ALL_DONE])
         return make_env(
             root=self.root, run=run or self.run_for(), reports=reports,
             actions={PROJECT_CONTEXT: bootstrap_start.ACTIONS[PROJECT_CONTEXT]}, **kwargs)
@@ -2058,6 +2062,60 @@ class ProjectContextActionTest(unittest.TestCase):
 
     BOARD_QUESTION = "Use a Projects board? [y/N]: "
     NUMBER_QUESTION = "GitHub Project number (empty to create one): "
+    SCOPE_STOP = "The gh login lacks the project scope, needed for a Projects board"
+    # with a board flag: the way out without a board
+    SCOPE_STOP_FLAG_HINT = ("Run the command below, then run start again; or run start without a "
+                            "board flag for no board.")
+    # after the `y` answer: the command and the way out without a board
+    SCOPE_STOP_ANSWER = ("The gh login lacks the project scope, needed for a Projects board: run "
+                         "gh auth refresh -s project, then run start again, or answer no for no "
+                         "board.")
+
+    def test_a_missing_project_scope_stops_a_new_board_before_any_board_call(self):
+        run = self.run_for()
+
+        code, env = self.start(arguments(no_input=True, required_approvals=0, create_board=True),
+                               run=run, scope="missing")
+
+        self.assertEqual(1, code)
+        self.assertIn(self.SCOPE_STOP, output(env))
+        self.assertIn(self.SCOPE_STOP_FLAG_HINT, output(env))
+        self.assertIn("gh auth refresh -s project", output(env))
+        self.assertNotIn(("gh", "project", "create"), [call[:3] for call in run.calls])
+        self.assertFalse(self.target.exists())
+
+    def test_a_missing_project_scope_stops_an_existing_board_and_writes_no_file(self):
+        code, env = self.start(arguments(no_input=True, required_approvals=0, project_number=3),
+                               scope="missing")
+
+        self.assertEqual(1, code)
+        self.assertIn(self.SCOPE_STOP, output(env))
+        self.assertIn(self.SCOPE_STOP_FLAG_HINT, output(env))
+        self.assertFalse(self.target.exists())
+
+    def test_a_missing_project_scope_stops_the_yes_answer_before_the_owner_and_number(self):
+        prompt = prompter("y")
+
+        code, env = self.start(arguments(), is_tty=True, prompt=prompt, scope="missing",
+                               remote_default=lambda: None)
+
+        self.assertEqual(1, code)
+        self.assertEqual([self.BOARD_QUESTION], prompt.asked)
+        self.assertIn(self.SCOPE_STOP_ANSWER, problems(env))
+        self.assertFalse(self.target.exists())
+
+    def test_a_missing_project_scope_does_not_stop_a_project_without_a_board(self):
+        code, env = self.start(arguments(no_input=True, required_approvals=0), scope="missing")
+
+        self.assertEqual(3, code)
+        self.assertNotIn("project scope", output(env))
+
+    def test_a_listed_project_scope_does_not_stop_a_board(self):
+        code, env = self.start(arguments(no_input=True, required_approvals=0, project_number=3),
+                               scope="listed")
+
+        self.assertEqual(3, code)
+        self.assertNotIn("project scope", output(env))
 
     def test_a_terminal_without_a_board_flag_asks_the_board_question_first_and_nothing_about_a_board_after_no(
             self):
