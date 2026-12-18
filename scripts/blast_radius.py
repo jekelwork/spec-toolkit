@@ -762,10 +762,12 @@ def starts_html_block(text):
 
 
 def continues_paragraph(text):
-    """Whether a code span may run into this line: it is not blank and does not start with a
-    character that can start another block (so when unsure, a span stops at it)."""
-    return bool(text.strip(" \t")) and not re.match(r" *[<#>+*_=~|\-0-9]", text) \
-        and not FENCE_OPEN.fullmatch(text)
+    """Whether a code span may run into this line, or start on it: it is not blank, is indented by
+    fewer than four columns (else it is code) and does not start with a character that can start
+    another block (so when unsure, a span stops at it)."""
+    expanded = text.expandtabs(4)  # a tab goes to the next multiple of 4 columns
+    return bool(text.strip(" \t")) and len(expanded) - len(expanded.lstrip(" ")) < 4 \
+        and not re.match(r" *[<#>+*_=~|\-0-9]", text) and not FENCE_OPEN.fullmatch(text)
 
 
 def closes_span(run_length, text):
@@ -791,7 +793,7 @@ def read_text(text, comment, html_block, following=(), span_run=0):
     A code span starts at a backtick run that is not escaped (`\\``) and not inside a tag or an
     autolink, and ends at the next run of the same length, in this line or a later one of its
     paragraph. A backtick run with no such run opens no span."""
-    i = 0
+    i, plain_less_than = 0, -1  # `plain_less_than`: the index of a `<` after a backslash
     if span_run:
         end = closes_span(span_run, text)
         if end is None:
@@ -806,6 +808,10 @@ def read_text(text, comment, html_block, following=(), span_run=0):
             continue
         if text[i] == "\\" and text[i + 1:i + 2] in ("`", "\\"):  # an escaped backtick or backslash
             i += 2
+            continue
+        if text[i] == "\\" and text[i + 1:i + 2] == "<":  # GitHub reads this `<` as plain text
+            plain_less_than = i + 1
+            i += 1
             continue
         if text[i] == "`":
             run = BACKTICK_RUN.match(text, i).group()
@@ -827,7 +833,7 @@ def read_text(text, comment, html_block, following=(), span_run=0):
             else:
                 return (LINE_COMMENT if is_line_comment else OTHER_COMMENT), 0
             continue
-        tag = text[i] == "<" and INLINE_TAG_OR_AUTOLINK.match(text, i)
+        tag = text[i] == "<" and i != plain_less_than and INLINE_TAG_OR_AUTOLINK.match(text, i)
         i = tag.end() if tag else i + 1  # a backtick inside a tag or an autolink is not a span
     return comment, 0
 

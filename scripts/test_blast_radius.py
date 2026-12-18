@@ -2077,7 +2077,7 @@ class RenderedReadingTest(unittest.TestCase):
                 self.assertTrue(self.is_open(f"{first}\n```\n<!-- x\n```"))
                 self.assertTrue(self.is_open(f"text\n\n{first}\n```\n<!-- x\n```"))
 
-    def test_a_line_holding_one_complete_tag_starts_an_html_block_after_a_block_line(self):
+    def test_the_fence_lines_after_a_lone_tag_stay_literal_after_a_block_line(self):
         # rendered: after each of these the tag line starts a block and the fence stays literal
         for before in ("# h", "---", "```\nx\n```", "<!-- c -->", "Title\n==="):
             with self.subTest(before=before):
@@ -2090,7 +2090,7 @@ class RenderedReadingTest(unittest.TestCase):
     def heading_is_hidden(self, text):
         return self.hidden(text)[text.split("\n").index("## Blast radius")]
 
-    def test_a_line_holding_one_complete_tag_starts_an_html_block_after_a_heading_list_quote_or_code_line(self):
+    def test_the_heading_shows_after_a_lone_tag_that_follows_a_heading_list_quote_or_code_line(self):
         # rendered: the fence lines stay literal in the block, a blank line ends it, the later
         # fence holds the comment line, so the heading shows
         for before in ("# h", "---", "Title\n===", "- item", "> q", "<?x ?>", "text\n\n    code",
@@ -2169,6 +2169,24 @@ class RenderedReadingTest(unittest.TestCase):
     def test_a_backtick_without_a_matching_one_in_its_paragraph_opens_no_code_span(self):
         self.assertTrue(self.is_open("`a\nb <!-- x"))
         self.assertTrue(self.is_open("`a\nb <!-- x ``"))
+
+    def zzz_is_hidden(self, text):
+        return self.hidden(text)[text.split("\n").index("ZZZ")]
+
+    def test_a_code_span_does_not_start_on_a_line_indented_four_columns_or_more(self):
+        # rendered: the line is an indented code block, so its backtick is no span opener and the
+        # `<!--` on the next line opens a comment that hides ZZZ
+        for first in ("\t`a", "    `a", " \t`a", "  \t`a"):
+            with self.subTest(first=first):
+                self.assertTrue(self.zzz_is_hidden(f"{first}\nx <!-- y ` z\nZZZ\n-->"))
+
+    def test_a_less_than_sign_after_a_backslash_starts_no_tag_so_a_comment_after_it_opens(self):
+        # rendered: `\<` is a plain `<`, so there is no tag; the `<!--` after it opens a comment
+        self.assertTrue(self.zzz_is_hidden('\\<a title="<!--">\nZZZ\n-->'))
+
+    def test_a_less_than_sign_after_an_escaped_backslash_still_starts_a_tag(self):
+        # rendered: `\\` is a backslash, so the tag is real and holds the `<!--`
+        self.assertFalse(self.zzz_is_hidden('\\\\<a title="<!--">\nZZZ\n-->'))
 
     def test_a_backtick_inside_a_tag_or_an_autolink_does_not_open_a_code_span(self):
         # rendered: the tag and the autolink are read first, so the `<!--` opens a comment

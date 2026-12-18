@@ -355,8 +355,8 @@ python3 scripts/blast_radius.py issue-block NUMBER [--route ROUTE] --files PATH[
     tag always starts an HTML block); a line such as `<span>text` is plain text. A code span
     starts at a backtick that is not escaped (`\``) and not inside a tag or an autolink, and ends
     at the next backtick run of the same length, on the same line or a later line of the paragraph
-    (only from a paragraph line, not a heading or HTML-block line); a backtick with no such
-    partner opens no span. A `<!--`
+    (only from a paragraph line, not a heading, HTML-block or indented code line); a backtick
+    with no such partner opens no span. A `<` after a backslash starts no tag or autolink. A `<!--`
     in column 0 (when no line since the last blank line is an HTML-block line such as `<div>`; a
     tag inside a fence or inside an open line comment does not count) closes at the first `-->`,
     and while it is open it ignores fences, backticks and other `<!--`. Any other (indented, after
