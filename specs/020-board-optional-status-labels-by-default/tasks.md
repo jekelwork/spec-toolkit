@@ -140,8 +140,8 @@ the Phase pull request.
 ### Phase 2 wrap-up
 
 - [x] T043 Run the full `scripts/` suite, the offline evaluation tests, `python3 scripts/repository_checks.py` and `python3 scripts/bootstrap.py check --json` in this repository (board on: `board` `true`, steps as before); confirm every new test was seen failing first; record the results for the Phase pull request (depends on T036, T038, T040, T041, T042).
-- [ ] T044 Run quickstart P1–P6 and P8 on two scratch pilot repositories (a personal account and an organization) and record each scenario's starting state, input and result in the Phase pull request; ask the maintainer before deleting or archiving the pilots (depends on T043).
-- [ ] T045 Check neutrality of the published files in the Phase 2 diff as in T022 and record the result (depends on T044).
+- [x] T044 Run quickstart P1–P6 and P8 on two scratch pilot repositories (a personal account and an organization) and record each scenario's starting state, input and result in the Phase pull request; ask the maintainer before deleting or archiving the pilots (depends on T043).
+- [x] T045 Check neutrality of the published files in the Phase 2 diff as in T022 and record the result (depends on T044).
 
 ---
 

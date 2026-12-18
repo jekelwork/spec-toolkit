@@ -352,7 +352,8 @@ title. To opt in, answer yes to the board question of `start`, or pass `--create
 `--project-number N` to `init`. To add a board later, in a project that has none: Choose the owner
 first (below). Then run `python3 scripts/bootstrap.py init --create-board`, then
 `python3 scripts/bootstrap.py github --apply`, and set a credential (below). `init` adds the
-section and keeps the rest of the file.
+section and keeps the rest of the file. Commit the changed `project-context.toml` through a pull
+request: `check` and the syncs read the copy on the default branch.
 
 ### Choose the owner
 
