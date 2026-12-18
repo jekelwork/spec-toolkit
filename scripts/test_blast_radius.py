@@ -2124,14 +2124,6 @@ class RenderedReadingTest(unittest.TestCase):
                 text = f"{before}\n<br>\n{self.COMMENT_IN_BLOCK}"
                 self.assertTrue(self.heading_is_hidden(text))
 
-    def test_a_lowercase_declaration_opener_is_no_block_so_a_fence_below_counts(self):
-        # rendered: `<!x` and `<!doctype x` are paragraph text; the fence is a code block
-        # (the `>` inside the fence must not end a block, or the fence pairing goes out of step)
-        for opener in ("<!x", "<!doctype x"):
-            with self.subTest(opener=opener):
-                text = f"Goal.\n\n{opener}\n```\n>\n```\n<!--\n```\n## Blast radius\n\n- Files: a\n-->"
-                self.assertTrue(self.heading_is_hidden(text))
-
     def test_the_search_tag_is_no_block_tag(self):
         # rendered: `<search>text` is a paragraph, the fence below is a code block
         self.assertTrue(self.heading_is_hidden(f"<search>text\n{self.FENCE_THEN_COMMENT}"))
@@ -2139,105 +2131,6 @@ class RenderedReadingTest(unittest.TestCase):
     def test_the_source_tag_starts_an_html_block(self):
         # rendered: `<source>text` is an HTML block, the fence lines stay literal
         self.assertTrue(self.is_open("<source>text\n```\n<!-- x\n```"))
-
-    # -- raw HTML inside a block ---------------------------------------------------------------
-
-    HEADING_AFTER = "\n\n## Blast radius\n\n- Files: a"
-
-    def test_a_bogus_comment_opener_inside_an_html_block_hides_the_text_after_it(self):
-        # rendered: inside a block the text is raw HTML, where `<?`, `<!` and `</` open a bogus
-        # comment (or an unfinished closing tag) that runs to the next `>`: the heading is not shown
-        for body in ("Goal.\n\n<pre>\n\n<?x\n```", "Goal.\n\n<textarea>\n\n```\n<?x",
-                     "Goal.\n\n<pre>\n\n<!DOCTYPE x\n~~~", "<div>\n<?x", "<div>\n<!x", "<div>\n</ x",
-                     "<div>\n<![CDATA[ x", "<div> <?x", "<pre>\n\n</", "<div>\n</div"):
-            with self.subTest(body=body):
-                self.assertTrue(self.heading_is_hidden(body + self.HEADING_AFTER))
-
-    def test_a_bogus_comment_opener_inside_an_html_block_closes_at_a_greater_than_sign(self):
-        # rendered: `<?x> vis` ends at the `>`, so the heading after the block is shown
-        for line in ("<?x> vis", "<!x> vis", "</ x> vis", "<?x ?> vis"):
-            with self.subTest(line=line):
-                self.assertFalse(self.heading_is_hidden(f"<div>\n{line}{self.HEADING_AFTER}"))
-
-    def test_a_closing_tag_or_a_closed_comment_inside_an_html_block_hides_nothing(self):
-        for line in ("</div> x", "<!-- c --> x"):
-            with self.subTest(line=line):
-                self.assertFalse(self.heading_is_hidden(f"<div>\n{line}{self.HEADING_AFTER}"))
-
-    def test_a_bogus_comment_opener_outside_an_html_block_is_plain_text(self):
-        # rendered: in a paragraph `<?x` is text, so the heading is shown
-        for opener in ("<?x", "<!x", "</ x"):
-            with self.subTest(opener=opener):
-                self.assertFalse(self.heading_is_hidden(f"Goal. {opener}{self.HEADING_AFTER}"))
-
-    # -- where an HTML block ends ----------------------------------------------------------------
-
-    def test_a_pre_script_style_or_textarea_block_runs_to_its_closing_tag_past_blank_lines(self):
-        # rendered: the blank line does not end the block, so the fence lines stay literal
-        for tag in ("pre", "PRE", "script", "style", "textarea"):
-            with self.subTest(tag=tag):
-                self.assertTrue(self.is_open(f"<{tag}>\n\n```\n<!-- x\n```\n</{tag}>\n\nb"))
-
-    def test_a_pre_block_ends_at_its_closing_tag_and_fences_count_again(self):
-        # rendered: the fence after `</pre>` is a code block
-        self.assertFalse(self.is_open("<pre>\n\n</pre>\n\n```\n<!-- x\n```"))
-        self.assertFalse(self.is_open("<pre>\nx</pre>\n```\n<!-- x\n```"))
-        self.assertFalse(self.is_open("<pre>x</pre>\n```\n<!-- x\n```"))
-
-    HIDDEN_KINDS = (("<?x", "?>"), ("<!X", ">"), ("<![CDATA[ x", "]]>"))
-
-    def test_a_processing_instruction_declaration_or_cdata_block_hides_its_content_to_its_terminator(self):
-        # rendered: GitHub shows nothing of these blocks, from the opener to the terminator; a
-        # blank line does not end them. Their fence lines are not fences either
-        for start, end in self.HIDDEN_KINDS:
-            for inside in ("", "```\n", "```\n\n"):
-                with self.subTest(start=start, inside=inside):
-                    text = f"Goal.\n\n{start}\n{inside}## Blast radius\n{end}\n\n## Blast radius"
-                    lines = text.split("\n")
-                    hidden = self.hidden(text)
-                    self.assertTrue(hidden[lines.index("## Blast radius")])
-                    self.assertTrue(hidden[lines.index(end)])  # the terminator line
-                    self.assertFalse(hidden[-1])  # visible after the block
-                    self.assertFalse(self.fenced(text)[lines.index("## Blast radius")])
-
-    def test_a_block_inside_a_hidden_html_block_is_left_in_place(self):
-        for start, _ in self.HIDDEN_KINDS:
-            with self.subTest(start=start):
-                body = f"Goal.\n\n{start}\n```\n\n{OLD_BLOCK}\n"
-                self.assertEqual(blast_radius.classify_block(body.split("\n"))[1],
-                                 blast_radius.HIDDEN)
-                self.assertTrue(blast_radius.replace_block(body, BLOCK).startswith(body))
-
-    def test_a_processing_instruction_declaration_or_cdata_that_ends_on_its_line_hides_nothing_after(self):
-        for start, end in self.HIDDEN_KINDS:
-            with self.subTest(start=start):
-                text = f"{start} {end}\n## Blast radius\n```\n<!-- x\n```"
-                self.assertEqual(self.hidden(text), [False] * 5)
-                self.assertFalse(self.is_open(text))
-                self.assertFalse(self.is_open(f"{start}\n{end}\n```\n<!-- x\n```"))
-
-    def test_a_processing_instruction_declaration_or_cdata_block_open_at_the_end_is_open(self):
-        for start, end in self.HIDDEN_KINDS:
-            with self.subTest(start=start):
-                self.assertTrue(self.is_open(f"intro\n\n{start}"))
-                self.assertTrue(self.is_open(f"intro\n\n{start}\n\n```\n"))
-                self.assertFalse(self.is_open(f"intro\n\n{start}\n{end}"))
-
-    def test_a_block_added_after_an_open_processing_instruction_declaration_or_cdata_is_visible(self):
-        # rendered: the added terminator closes the block, then the new block shows
-        for start, end in self.HIDDEN_KINDS:
-            for inside in ("", "\n```\n"):
-                with self.subTest(start=start, inside=inside):
-                    body = f"intro\n\n{start}{inside}"
-                    result = blast_radius.replace_block(body, BLOCK)
-                    lines = result.split("\n")
-                    self.assertTrue(result.startswith(body))
-                    self.assertTrue(result.endswith(BLOCK))
-                    self.assertIn(end, lines)
-                    self.assertFalse(blast_radius.comment_is_open(lines))
-                    self.assertFalse(blast_radius.scan(lines)[1][lines.index("## Blast radius")])
-                    self.assertIsNone(blast_radius.classify_block(lines)[1])
-                    self.assertEqual(blast_radius.replace_block(result, BLOCK), result)
 
     def test_a_tag_that_is_not_complete_on_its_line_does_not_start_an_html_block(self):
         for first in ("<span", "<span >text", '<a href="x>', "<span> text"):
