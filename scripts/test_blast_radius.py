@@ -2037,6 +2037,164 @@ class OpenCommentRuleTest(unittest.TestCase):
                 self.assertFalse(self.is_open(text))
 
 
+class RenderedReadingTest(unittest.TestCase):
+    """How `scan` reads HTML-block starts and code spans (#339). Each expectation was checked
+    against GitHub's renderer (`gh api -X POST /markdown -f mode=gfm`). Where the reading is not
+    certain, a `<!--` opens a comment. Only an exact match with GitHub is safe: a line read as an
+    HTML block that is none for GitHub, or a fence line GitHub does not open, puts the fence
+    pairing out of step, and a real `<!--` is then read as fenced code."""
+
+    def is_open(self, text):
+        return blast_radius.comment_is_open(text.split("\n"))
+
+    def hidden(self, text):
+        return blast_radius.scan(text.split("\n"))[1]
+
+    def fenced(self, text):
+        return blast_radius.scan(text.split("\n"))[0]
+
+    # -- which lines start an HTML block ---------------------------------------------------------
+
+    def test_a_line_with_an_inline_tag_and_text_is_not_an_html_block_so_a_fence_below_counts(self):
+        # rendered: `<span>text` is a paragraph and the next lines are a code block
+        self.assertEqual(self.fenced("<span>text\n```\ncode\n```"), [False, True, True, True])
+        self.assertFalse(self.is_open("<span>text\n```\n<!-- x\n```"))
+
+    def test_a_line_starting_with_a_block_tag_name_is_an_html_block_whatever_follows_the_tag(self):
+        # rendered: the fence lines stay literal text inside the block
+        for first in ("<div>", '<div class="a">x', "<DIV>", "</div>", "<h2>title", "<details>"):
+            with self.subTest(first=first):
+                self.assertTrue(self.is_open(f"{first}\n```\n<!-- x\n```"))
+
+    def test_a_block_tag_name_must_end_at_a_boundary_to_start_an_html_block(self):
+        # rendered: `<divx>text` is a paragraph, so the fence below is a code block
+        self.assertFalse(self.is_open("<divx>text\n```\n<!-- x\n```"))
+
+    def test_a_line_holding_one_complete_tag_starts_an_html_block_after_a_blank_line(self):
+        # rendered: the fence lines stay literal text inside the block
+        for first in ("<span>", '<a href="x">', "</span>", "<divx>", "<br/>"):
+            with self.subTest(first=first):
+                self.assertTrue(self.is_open(f"{first}\n```\n<!-- x\n```"))
+                self.assertTrue(self.is_open(f"text\n\n{first}\n```\n<!-- x\n```"))
+
+    def test_the_fence_lines_after_a_lone_tag_stay_literal_after_a_block_line(self):
+        # rendered: after each of these the tag line starts a block and the fence stays literal
+        for before in ("# h", "---", "```\nx\n```", "<!-- c -->", "Title\n==="):
+            with self.subTest(before=before):
+                self.assertTrue(self.is_open(f"{before}\n<span>\n```\n<!-- x\n```"))
+
+    # a fence that holds a blank line, then a comment line GitHub reads as a real comment when
+    # the fence pairing is right, hiding the heading after it
+    FENCE_THEN_COMMENT = "```\n\n```\n<!--\n```\n## Blast radius\n\n- Files: a\n-->"
+
+    def heading_is_hidden(self, text):
+        return self.hidden(text)[text.split("\n").index("## Blast radius")]
+
+    def test_the_heading_shows_after_a_lone_tag_that_follows_a_heading_list_quote_or_code_line(self):
+        # rendered: the fence lines stay literal in the block, a blank line ends it, the later
+        # fence holds the comment line, so the heading shows
+        for before in ("# h", "---", "Title\n===", "- item", "> q", "<?x ?>", "text\n\n    code",
+                       "a | b\n--|--\nc | d", "<!-- c -->", "```\nx\n```"):
+            with self.subTest(before=before):
+                text = f"{before}\n<span>\n{self.FENCE_THEN_COMMENT}"
+                self.assertFalse(self.heading_is_hidden(text))
+
+    # the fence lines stay literal inside an HTML block, so the `<!--` opens a real comment there
+    COMMENT_IN_BLOCK = "```\n<!--\n```\n## Blast radius\n\n- Files: a\n-->"
+
+    def test_a_tab_indented_line_before_a_lone_tag_is_code_so_the_tag_starts_a_block(self):
+        # rendered: the indent counts in columns, a tab up to the next multiple of four, so each
+        # of these is an indented code line, and the tag after it starts a block
+        for before in (" \tcode", "  \tcode", "   \tcode", "  \t- a", " \t# h"):
+            with self.subTest(before=before):
+                text = f"Goal.\n\n{before}\n<br>\n{self.COMMENT_IN_BLOCK}"
+                self.assertTrue(self.heading_is_hidden(text))
+
+    def test_a_footnote_definition_before_a_lone_tag_leaves_the_tag_a_block_start(self):
+        # rendered: the tag after the definition starts a block
+        for before in ("[^1]: note", "   [^a]: n", "[^1]:"):
+            with self.subTest(before=before):
+                text = f"{before}\n<br>\n{self.COMMENT_IN_BLOCK}"
+                self.assertTrue(self.heading_is_hidden(text))
+
+    def test_a_line_holding_one_complete_tag_starts_an_html_block_after_a_list_item_or_quote(self):
+        # rendered: the tag after the item or the quote starts a block, so the `<!--` is real
+        for before in ("Goal.\n\n- step one\n  details", "> quote\nmore"):
+            with self.subTest(before=before):
+                text = f"{before}\n<br>\n{self.COMMENT_IN_BLOCK}"
+                self.assertTrue(self.heading_is_hidden(text))
+
+    def test_the_search_tag_is_no_block_tag(self):
+        # rendered: `<search>text` is a paragraph, the fence below is a code block
+        self.assertTrue(self.heading_is_hidden(f"<search>text\n{self.FENCE_THEN_COMMENT}"))
+
+    def test_the_source_tag_starts_an_html_block(self):
+        # rendered: `<source>text` is an HTML block, the fence lines stay literal
+        self.assertTrue(self.is_open("<source>text\n```\n<!-- x\n```"))
+
+    def test_a_tag_that_is_not_complete_on_its_line_does_not_start_an_html_block(self):
+        for first in ("<span", "<span >text", '<a href="x>', "<span> text"):
+            with self.subTest(first=first):
+                self.assertFalse(self.is_open(f"{first}\n```\n<!-- x\n```"))
+
+    # -- how backticks pair into code spans ------------------------------------------------------
+
+    def test_an_escaped_backtick_does_not_open_a_code_span(self):
+        # rendered: the `<!--` opens a comment, the later backtick is a lone backtick
+        self.assertTrue(self.is_open("\\`a <!-- x ` b\n-->"))
+        self.assertFalse(self.is_open("\\``a <!-- x ` b"))  # the second backtick opens a span
+
+    def test_a_backtick_after_an_escaped_backslash_opens_a_code_span(self):
+        # rendered: `\\` is a backslash, then a code span holding the `<!--`
+        self.assertFalse(self.is_open("\\\\`a <!-- x ` b\n-->"))
+
+    def test_a_code_span_runs_across_two_lines_of_a_paragraph(self):
+        # rendered: the span holds `a b <!-- x`, so the `<!--` opens nothing
+        self.assertFalse(self.is_open("`a\nb <!-- x ` c"))
+        self.assertFalse(self.is_open("`a\nb\nc <!-- x ` d"))
+
+    def test_a_code_span_does_not_run_past_a_blank_line_or_a_line_that_starts_another_block(self):
+        # rendered: each of these ends the paragraph, so the opening backtick is plain text
+        for between in ("", "- b", "# b", "> b", "```\nb\n```"):
+            with self.subTest(between=between):
+                self.assertTrue(self.is_open(f"`a\n{between}\nc <!-- x ` d"))
+
+    def test_a_code_span_does_not_start_on_an_html_block_line_or_a_heading_line(self):
+        # rendered: the backtick is plain text there, so the `<!--` below it opens a comment
+        for first in ("<div>`a", "# `a"):
+            with self.subTest(first=first):
+                hidden = self.hidden(f"{first}\nb <!-- x ` c\nhidden line\n-->")
+                self.assertEqual(hidden, [False, False, True, True])
+
+    def test_a_backtick_without_a_matching_one_in_its_paragraph_opens_no_code_span(self):
+        self.assertTrue(self.is_open("`a\nb <!-- x"))
+        self.assertTrue(self.is_open("`a\nb <!-- x ``"))
+
+    def zzz_is_hidden(self, text):
+        return self.hidden(text)[text.split("\n").index("ZZZ")]
+
+    def test_a_code_span_does_not_start_on_a_line_indented_four_columns_or_more(self):
+        # rendered: the line is an indented code block, so its backtick is no span opener and the
+        # `<!--` on the next line opens a comment that hides ZZZ
+        for first in ("\t`a", "    `a", " \t`a", "  \t`a"):
+            with self.subTest(first=first):
+                self.assertTrue(self.zzz_is_hidden(f"{first}\nx <!-- y ` z\nZZZ\n-->"))
+
+    def test_a_less_than_sign_after_a_backslash_starts_no_tag_so_a_comment_after_it_opens(self):
+        # rendered: `\<` is a plain `<`, so there is no tag; the `<!--` after it opens a comment
+        self.assertTrue(self.zzz_is_hidden('\\<a title="<!--">\nZZZ\n-->'))
+
+    def test_a_less_than_sign_after_an_escaped_backslash_still_starts_a_tag(self):
+        # rendered: `\\` is a backslash, so the tag is real and holds the `<!--`
+        self.assertFalse(self.zzz_is_hidden('\\\\<a title="<!--">\nZZZ\n-->'))
+
+    def test_a_backtick_inside_a_tag_or_an_autolink_does_not_open_a_code_span(self):
+        # rendered: the tag and the autolink are read first, so the `<!--` opens a comment
+        for start in ('<a title="`">t</a>', "<https://example.com/a`b>", "<a`b@c.de>"):
+            with self.subTest(start=start):
+                self.assertTrue(self.is_open(f"{start} <!-- x ` b\n-->"))
+
+
 class IssueBlockTest(unittest.TestCase):
     def setUp(self):
         self.root, directory = make_repo({
