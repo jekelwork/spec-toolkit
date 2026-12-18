@@ -19,6 +19,7 @@ import json
 import os
 from pathlib import Path
 import re
+import secrets
 import shutil
 import subprocess
 import sys
@@ -53,10 +54,12 @@ def error_text(message):
     return display_text.error_text(message, single_line=True)
 
 
-def run(*command, cwd=ROOT, errors="strict"):
-    """Run a command and return the result without raising. The one place git is called."""
+def run(*command, cwd=ROOT, errors="strict", stdin_text=None):
+    """Run a command and return the result without raising. The one place git is called. The
+    command reads `stdin_text` on its standard input, or nothing when it is None."""
+    stdin = {"stdin": subprocess.DEVNULL} if stdin_text is None else {"input": stdin_text}
     return subprocess.run(command, cwd=cwd, capture_output=True, encoding="utf-8", errors=errors,
-                          stdin=subprocess.DEVNULL, check=False)
+                          check=False, **stdin)
 
 
 def gh(*args, check=True):
@@ -934,12 +937,75 @@ NOT_WELL_FORMED = "not well formed"
 HIDDEN = "hidden"
 
 
-def classify_block(lines, openings=ISSUE_BLOCK_OPENINGS, whole=()):
+class RenderError(ReadError):
+    """GitHub's renderer could not be reached, so whether a body shows a section is not known.
+    A caller must refuse or exit 2, never guess."""
+
+
+RENDER_COMMAND = ("gh", "api", "-X", "POST", "/markdown", "-F", "mode=gfm", "-F", "text=@-")
+
+
+def render_markdown(text):
+    """The HTML that GitHub renders for `text` in GFM mode (`gh api -X POST /markdown`). Needs
+    `gh` signed in and a network; the text goes on standard input, never on the command line.
+    Raises `RenderError` naming the cause and the fix. Tests replace this with
+    `fake_markdown.render_markdown_offline`."""
+    try:
+        result = run(*RENDER_COMMAND, stdin_text=text)
+    except FileNotFoundError:
+        raise RenderError("Could not render the body with GitHub's renderer: `gh` was not found. "
+                          "Install gh, run `gh auth login`, then try again.") from None
+    except (OSError, ValueError) as error:
+        raise RenderError(f"Could not render the body with GitHub's renderer: {error}. "
+                          "Try again.") from None
+    if result.returncode != 0:
+        raise RenderError(f"Could not render the body with GitHub's renderer: "
+                          f"{result.stderr.strip() or 'no answer from gh'}. If you are not signed in, run "
+                          "`gh auth login`; otherwise check the network and try again.")
+    return result.stdout
+
+
+def rendered_visible(lines, first, last):
+    """Whether GitHub shows the section that runs from the heading at index `first` to the line at
+    index `last`: the heading must come back as an `<h2>`, and the last non-blank line between
+    them as visible text (a comment is dropped from the HTML). A copy of the body is rendered in
+    which the heading and that line each carry a random marker of letters and digits, so the
+    answer is GitHub's, not a local reading. A section with no line between is judged by its
+    heading. Needs `render_markdown`; its `RenderError` is not caught."""
+    token = secrets.token_hex(8)
+    heading_marker, line_marker = f"markone{token}", f"marktwo{token}"
+    marked = list(lines)
+    marked[first] = f"{lines[first].rstrip()} {heading_marker}"
+    content = [i for i in range(first + 1, last) if lines[i].strip()]
+    if content:
+        # after a list bullet, so the marker does not change how the line is read
+        marked[content[-1]] = re.sub(r"^[ \t]*(?:[-*+][ \t]+)?",
+                                     lambda opening: f"{opening.group()}{line_marker} ",
+                                     lines[content[-1]], count=1)
+    # defensive: the API already removes comments from the HTML
+    html = re.sub(r"<!--.*?-->", "", render_markdown("\n".join(marked)), flags=re.DOTALL)
+    return (re.search(rf"<h2[^>]*>[^<]*{heading_marker}\s*</h2>", html) is not None
+            and (not content or line_marker in html))
+
+
+def comment_hides_heading(lines, bounds):
+    """Whether the local reading (`scan`) has an HTML comment open at the heading of `bounds`."""
+    return scan(lines)[1][bounds[0]]
+
+
+def rendered_hides_block(lines, bounds):
+    """Whether GitHub's renderer does not show the block of `bounds` (`rendered_visible`)."""
+    return not rendered_visible(lines, *bounds)
+
+
+def classify_block(lines, openings=ISSUE_BLOCK_OPENINGS, whole=(), hides_block=comment_hides_heading):
     """`(bounds, reason)`: the heading and provenance line that bound the block (None when there
     is no such pair) and why the region between them is left in place: `None` when the script may
     replace it, `NOT_WELL_FORMED` when it has lines the script did not write, or `HIDDEN` when it
-    is well formed but an HTML comment is still open at its heading, so GitHub hides it (a visible
-    new block is added, and the next run replaces that one). A block that is both is
+    is well formed but `hides_block(lines, bounds)` says GitHub does not show it (a visible new
+    block is added, and the next run replaces that one). By default `hides_block` is the local
+    reading, an HTML comment still open at the heading (`plan.md` files, which CI reads without a
+    token); an issue body passes `rendered_hides_block`. A block that is both is
     `NOT_WELL_FORMED`. Both `replace_block` and the note of `issue_block` read this, so they
     cannot disagree."""
     bounds = block_bounds(lines)
@@ -947,7 +1013,7 @@ def classify_block(lines, openings=ISSUE_BLOCK_OPENINGS, whole=()):
         return None, None
     if not well_formed(lines, bounds, openings, whole):
         return bounds, NOT_WELL_FORMED
-    return bounds, HIDDEN if scan(lines)[1][bounds[0]] else None
+    return bounds, HIDDEN if hides_block(lines, bounds) else None
 
 
 def comment_is_open(lines):
@@ -955,8 +1021,10 @@ def comment_is_open(lines):
     return scan(lines)[3]
 
 
-def replace_block(body, block, openings=ISSUE_BLOCK_OPENINGS, whole=(), before=None):
-    """`body` with its Blast radius block replaced by `block`, or `block` added.
+def replace_block(body, block, openings=ISSUE_BLOCK_OPENINGS, whole=(), before=None,
+                  hides_block=comment_hides_heading):
+    """`body` with its Blast radius block replaced by `block`, or `block` added. `hides_block` is
+    read as in `classify_block`.
 
     A new block goes at the end, or, when `before` (a pattern) is given, before its first match
     that is outside code fences and HTML comments and after any block left in place.
@@ -968,7 +1036,7 @@ def replace_block(body, block, openings=ISSUE_BLOCK_OPENINGS, whole=(), before=N
     not well formed (`fence_state`, `well_formed`) and so is never replaced.
     """
     lines = body.split("\n")
-    bounds, reason = classify_block(lines, openings, whole)
+    bounds, reason = classify_block(lines, openings, whole, hides_block)
     if bounds and reason is None:
         first, last = bounds
         carriage_return = "\r" if lines[last].endswith("\r") else ""  # the line end is not the block's
@@ -1220,11 +1288,16 @@ def write_issue_body(api, number, body):
                          f"{result.stderr.strip()}")
 
 
-def left_in_place_note(noun, where, reason, outcome):
-    """Tell on stderr why an existing block or section was left in place (`classify_block`)."""
+def left_in_place_note(noun, where, reason, outcome, rendered=False):
+    """Tell on stderr why an existing block or section was left in place (`classify_block`).
+    `rendered` is True for an issue body, whose `HIDDEN` answer comes from GitHub's renderer, so
+    the note does not name a cause; a `plan.md` is read locally and names the open comment."""
     if reason == NOT_WELL_FORMED:
         print(f"The existing Blast radius {noun} in {where} has lines the command did not "
               f"write, so it was left in place and a new {noun} {outcome}.", file=sys.stderr)
+    elif reason == HIDDEN and rendered:
+        print(f"GitHub does not show the existing Blast radius {noun} in {where}, so it was "
+              f"left in place and a new {noun} {outcome}.", file=sys.stderr)
     elif reason == HIDDEN:
         print(f"The existing Blast radius {noun} in {where} may be hidden under an HTML comment "
               f"left open above it, so it was left in place and a new {noun} {outcome}.",
@@ -1251,10 +1324,12 @@ def issue_block(args, root, api):
     report = build_report(item_id, files, items, counts.skipped_untrusted, config, args.route,
                           args.in_reach, args.contract_change)
     block = render_block(report)
-    reason = classify_block(body.split("\n"))[1]
+    # one render of the old body per run; an outsider's dry run never uses the answer
+    reason = (classify_block(body.split("\n"), hides_block=rendered_hides_block)[1]
+              if issue.insider else None)
 
     def notes(outcome):
-        left_in_place_note("block", item_id, reason, outcome)
+        left_in_place_note("block", item_id, reason, outcome, rendered=True)
 
     if args.apply:
         # Read again just before writing, so an edit made since the first read is not lost; only
@@ -1262,7 +1337,13 @@ def issue_block(args, root, api):
         if read_open_issue(api, item_id[1:]).body != body:
             raise WriteError(f"{item_id} changed after it was read, so nothing was written. "
                              "Run the command again.")
-        write_issue_body(api, item_id[1:], replace_block(body, block))
+        new_body = replace_block(body, block, hides_block=lambda lines, bounds: reason == HIDDEN)
+        new_lines = new_body.split("\n")
+        if rendered_hides_block(new_lines, block_bounds(new_lines)):
+            raise UsageError(f"GitHub would not show the new Blast radius block in {item_id}, so "
+                             "the body was not changed. Fix the body by hand, then run the "
+                             "command again.")
+        write_issue_body(api, item_id[1:], new_body)
         print(block)  # only after the write succeeded
         notes("was added")
         print(f"Wrote the Blast radius block to {item_id}.")
