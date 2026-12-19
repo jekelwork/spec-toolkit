@@ -50,8 +50,8 @@ python3 scripts/check_roadmap.py
 
 A `needs-info` entry pauses its work without losing it: the sync keeps the Epic open and labels it
 `needs-info`, closes the planning issue and every Phase issue as not planned (each Phase gets a pause
-marker, so it is not treated as retired), and its Phase cards stay on the board and move to Backlog on
-the next status sync (daily), because the roadmap sync closes Phases with `GITHUB_TOKEN`, which does
+marker, so it is not treated as retired), and its Phases keep their status label (and, with a board,
+their cards), which moves to Backlog on the next status sync (daily), because the roadmap sync closes Phases with `GITHUB_TOKEN`, which does
 not trigger the status sync. When the entry returns to `planned`, the sync reopens those same issues
 and removes the label. The pause is refused while a Phase is In progress, In review or Done.
 

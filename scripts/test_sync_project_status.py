@@ -1111,8 +1111,13 @@ class StatusSyncModesTest(unittest.TestCase):
 class StatusSyncFlagsTest(unittest.TestCase):
     """The command-line flags choose which parts of the sync run."""
 
-    def run_main(self, argv):
+    BOARD_ON = {"github_project": {"owner": "example-org", "number": 42}}
+    BOARD_OFF = {"project": {"name": "Example"}, "review": {"required_approvals": 0}}
+
+    def run_main(self, argv, context=None):
         calls = {}
+        context = self.BOARD_ON if context is None else context
+        stdout = io.StringIO()
 
         def fake_reconcile(owner, repo, **keywords):
             calls["reconcile"] = keywords
@@ -1128,13 +1133,46 @@ class StatusSyncFlagsTest(unittest.TestCase):
             ),
             patch.object(
                 sync_project_status.project_context, "load_context",
-                side_effect=lambda path: calls.setdefault("context_read", True) and
-                {"github_project": {"owner": "example-org", "number": 42}},
+                side_effect=lambda path: calls.setdefault("context_read", True) and context,
             ),
-            contextlib.redirect_stdout(io.StringIO()),
+            contextlib.redirect_stdout(stdout),
         ):
             sync_project_status.main()
+        calls["stdout"] = stdout.getvalue()
         return calls
+
+    def test_without_a_board_section_the_board_is_skipped_and_the_labels_are_still_written(self):
+        calls = self.run_main(["--all", "--apply"], context=self.BOARD_OFF)
+
+        self.assertIn("Board is off; board statuses skipped.", calls["stdout"].splitlines())
+        self.assertEqual(("o/r", True), calls["ensured"])
+        self.assertTrue(calls["reconcile"]["write_labels"])
+        self.assertFalse(calls["reconcile"]["update_board"])
+        self.assertIsNone(calls["reconcile"]["project_owner"])
+
+    def test_a_lone_project_flag_is_said_to_be_ignored_when_the_board_is_off(self):
+        for argv in (["--project-owner", "example-org"], ["--project-number", "3"]):
+            with self.subTest(argv=argv):
+                calls = self.run_main(["--all", *argv], context=self.BOARD_OFF)
+
+                self.assertEqual(
+                    ["Board is off; board statuses skipped.",
+                     "--project-owner and --project-number are ignored: the board is off"],
+                    calls["stdout"].splitlines())
+
+    def test_without_a_board_section_the_board_only_flag_changes_nothing_and_does_not_fail(self):
+        calls = self.run_main(["--all", "--apply", "--board-only"], context=self.BOARD_OFF)
+
+        self.assertIn("Board is off; board statuses skipped.", calls["stdout"].splitlines())
+        self.assertNotIn("ensured", calls)
+        self.assertFalse(calls["reconcile"]["write_labels"])
+        self.assertFalse(calls["reconcile"]["update_board"])
+
+    def test_with_a_board_section_no_skip_line_is_printed(self):
+        calls = self.run_main(["--all", "--apply"])
+
+        self.assertNotIn("Board is off", calls["stdout"])
+        self.assertTrue(calls["reconcile"]["update_board"])
 
     def test_labels_only_ensures_labels_and_never_reads_the_board_configuration(self):
         calls = self.run_main(["--all", "--apply", "--labels-only"])

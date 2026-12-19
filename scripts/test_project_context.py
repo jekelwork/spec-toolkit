@@ -22,6 +22,8 @@ number = 123
 required_approvals = 1
 """
 NO_REVIEW = VALID.split("\n[review]")[0] + "\n"
+NO_BOARD = VALID.replace('[github_project]\nowner = "example-org"\nnumber = 123\n\n', "")
+BOARD_OFF_NOTICE = "::notice::Board sync skipped: the board is off"
 MISSING_REVIEW_MESSAGE = (
     "add `[review] required_approvals = N`, using the number of independent approvals your "
     "constitution's Git workflow principle sets (0 for a solo project)"
@@ -214,6 +216,14 @@ class ProjectContextTest(unittest.TestCase):
         self.assertNotEqual(mismatched.returncode, 0)
         self.assertIn("cross-owner Projects are not supported", mismatched.stderr)
 
+    def test_the_repository_owner_check_passes_without_a_github_project_section(self):
+        result = self.run_with_config(NO_BOARD, "--repository-owner", "another-org")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(
+            json.loads(result.stdout),
+            {"project": {"name": "Example"}, "review": {"required_approvals": 1}},
+        )
+
     def test_the_retired_toolkit_section_is_rejected(self):
         result = self.run_with_config(VALID + "\n[toolkit]\nexport_source = true\n")
         self.assertNotEqual(result.returncode, 0)
@@ -232,12 +242,12 @@ class ProjectContextTest(unittest.TestCase):
         misspelled = self.run_with_config(NO_REVIEW + "\n[reveiw]\nrequired_approvals = 1\n")
         self.assertNotEqual(misspelled.returncode, 0)
         self.assertIn("unknown sections: reveiw", misspelled.stderr)
-        self.assertIn("required sections: project, github_project, review", misspelled.stderr)
+        self.assertIn("required sections: project, review", misspelled.stderr)
 
-        missing = self.run_with_config('[project]\nname = "Example"\n')
+        missing = self.run_with_config("[review]\nrequired_approvals = 1\n")
         self.assertNotEqual(missing.returncode, 0)
-        self.assertIn("missing sections: github_project", missing.stderr)
-        self.assertIn("required sections: project, github_project, review", missing.stderr)
+        self.assertIn("missing sections: project", missing.stderr)
+        self.assertIn("required sections: project, review", missing.stderr)
 
 
 class ReviewSettingTest(unittest.TestCase):
@@ -448,6 +458,35 @@ class BoardOwnerOrSkipTest(unittest.TestCase):
                 self.assertIn("PROJECT_STATUS_APP_ID", result.stderr)
                 self.assertIn("PROJECT_BOARD_TOKEN", result.stderr)
 
+    def test_without_a_credential_and_without_a_board_it_says_the_board_is_off_and_asks_for_nothing(
+            self):
+        result = self.run_mode(config=NO_BOARD, files=("ROADMAP.md",))
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout, "")
+        self.assertIn(BOARD_OFF_NOTICE, result.stderr)
+        self.assertNotIn("PROJECT_STATUS_APP_ID", result.stderr)
+        self.assertNotIn("PROJECT_BOARD_TOKEN", result.stderr)
+
+    def test_without_a_credential_a_missing_or_invalid_file_still_gives_the_credential_notice(self):
+        for label, files, config in (
+                ("missing, initialized", ("ROADMAP.md",), None),
+                ("missing review section", ("ROADMAP.md",), NO_REVIEW),
+                ("not TOML", ("ROADMAP.md",), "[project\n")):
+            with self.subTest(label):
+                result = self.run_mode(files=files, config=config)
+
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(result.stdout, "")
+                self.assertIn("PROJECT_STATUS_APP_ID", result.stderr)
+                self.assertNotIn("::error::", result.stderr)
+
+    def test_the_help_names_the_board_off_case(self):
+        result = subprocess.run([sys.executable, str(SCRIPT), "--help"],
+                                capture_output=True, text=True, check=False)
+
+        self.assertIn("no [github_project] section", " ".join(result.stdout.split()))
+
     def test_before_bootstrap_it_skips_with_a_notice(self):
         result = self.run_mode(app="true")
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -483,6 +522,28 @@ class BoardOwnerOrSkipTest(unittest.TestCase):
                 self.assertEqual(result.stdout, "example-org\n")
                 self.assertIn(f"::notice::Board sync uses {used}", result.stderr)
                 self.assertNotIn(other, result.stderr)
+
+    def test_without_a_github_project_section_it_prints_no_owner_and_says_the_board_is_off(self):
+        for app, pat in (("true", "false"), ("false", "true"), ("true", "true")):
+            with self.subTest(app=app, pat=pat):
+                result = self.run_mode(app=app, pat=pat, config=NO_BOARD, files=("ROADMAP.md",))
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(result.stdout, "")
+                self.assertIn("Board sync skipped: the board is off", result.stderr)
+                self.assertNotIn("Board sync uses", result.stderr)
+
+    def test_a_credential_kept_while_the_board_is_off_is_a_warning_to_delete_it(self):
+        for app, pat, secret in (
+            ("true", "false", "PROJECT_STATUS_APP_ID, PROJECT_BOARD_APP_PRIVATE_KEY"),
+            ("false", "true", "PROJECT_BOARD_TOKEN"),
+        ):
+            with self.subTest(app=app, pat=pat):
+                result = self.run_mode(app=app, pat=pat, config=NO_BOARD, files=("ROADMAP.md",))
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(result.stdout, "")
+                self.assertIn("::warning::Board sync skipped: the board is off", result.stderr)
+                self.assertIn("delete the unused board secrets", result.stderr)
+                self.assertIn(secret, result.stderr)
 
     def test_an_owner_other_than_the_repository_owner_fails(self):
         result = self.run_mode(app="true", config=VALID, owner="another-org")
@@ -549,6 +610,25 @@ class ParseContextTest(unittest.TestCase):
             with self.subTest(expected=expected):
                 with self.assertRaisesRegex(ValueError, expected):
                     self.module.parse_context(invalid)
+
+    def test_a_file_without_a_github_project_section_means_no_board(self):
+        self.assertEqual(
+            self.module.parse_context(NO_BOARD),
+            {"project": {"name": "Example"}, "review": {"required_approvals": 1}},
+        )
+
+    def test_a_github_project_section_missing_owner_or_number_is_still_rejected(self):
+        for text, expected in (
+            (VALID.replace('owner = "example-org"\n', ""), "missing github_project.owner"),
+            (VALID.replace("number = 123\n", ""), "missing github_project.number"),
+        ):
+            with self.subTest(expected=expected):
+                with self.assertRaisesRegex(ValueError, expected):
+                    self.module.parse_context(text)
+
+    def test_the_required_sections_are_named_without_github_project(self):
+        with self.assertRaisesRegex(ValueError, r"required sections: project, review\)"):
+            self.module.parse_context(NO_BOARD + "\n[reveiw]\nrequired_approvals = 1\n")
 
     def test_invalid_toml_raises_decode_error(self):
         import tomllib

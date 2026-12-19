@@ -123,10 +123,15 @@ through the same injectable runner as `check` and `github`, `start` runs no writ
 confirmation, and the tests (`test_bootstrap_start.py`, `test_bootstrap_steps.py`) use a fake that
 never reaches GitHub.
 
-`init` writes `project-context.toml`: owner and name default from the `origin` remote, it prompts
-in a terminal, and with `--yes` or without a terminal it fails naming the missing flag. A board
-number comes from `--project-number` or `--create-board` (`gh project create`). The result is
-validated by `project_context.py` before an atomic write; an existing file needs `--force`.
+`init` writes `project-context.toml`: the name defaults from the `origin` remote, it prompts in a
+terminal, and with `--yes` or without a terminal it fails naming a missing flag. Without a board
+flag there is no board: no `[github_project]` section is written and no owner is needed. A board
+comes from `--project-number` or `--create-board` (`gh project create`), with the owner from
+`--owner` or the `origin` remote. On an existing valid file without a board, either flag adds only
+the `[github_project]` section after `[project]` (every other byte stays) and prints `Added the
+board to project-context.toml.`; any other change to an existing file needs `--force`. The result
+is validated by `project_context.py` before an atomic write. `start` asks `Use a Projects board?
+[y/N]` when no board flag is given; Enter means no board.
 
 `display_text.py` (standard library only) is the one definition of the characters that are unsafe
 on a single output line: control characters, invisible and bidirectional formatting characters,
@@ -234,9 +239,14 @@ control characters, separators and format characters such as bidi controls, exce
 joiner and non-joiner and the soft hyphen (an existing multi-line or tab-containing value is
 rejected).
 The project-status workflow validates this file before creating its App token.
-`--board-owner-or-skip` (with `--repository-owner`, reading `HAS_BOARD_APP` and `HAS_BOARD_PAT`) is what the board workflows' shared "Read configured Project owner" step (in the local composite action `.github/actions/board-token`) calls: it prints `github_project.owner` on stdout, or an empty owner and a skip notice on stderr when no board credential is configured or the repository is not initialized yet. Once initialized, a missing or invalid file, or an owner that differs from the repository owner, is an error.
+`--board-owner-or-skip` (with `--repository-owner`, reading `HAS_BOARD_APP` and `HAS_BOARD_PAT`) is what the board workflows' shared "Read configured Project owner" step (in the local composite action `.github/actions/board-token`) calls: it prints `github_project.owner` on stdout, or an empty owner and a skip notice on stderr when no board credential is configured, the repository is not initialized yet, or the file has no `[github_project]` section. Once initialized, a missing or invalid file, or an owner that differs from the repository owner, is an error.
 `sync-project-status.py` uses `github_project.owner` and `github_project.number`
-for any board options not explicitly supplied on the command line.
+for any board options not explicitly supplied on the command line. A project without a
+`[github_project]` section has no board: the syncs (`sync-roadmap-issues.py`,
+`sync-task-issues.py`, `sync-project-status.py`) print `Board is off; board statuses skipped.` and
+write only the status labels, without `--skip-project`. `bootstrap.py github` with no board prints
+`Board: off`, makes no board call and checks or creates the labels, the ruleset and fork approval.
+`check --json` reports `board: false` and shows the two board steps as `done` "No board" steps.
 
 The `[review]` section sets `required_approvals`, the independent approvals a
 pull request needs: a non-negative integer, `0` for a solo project. It is required and has no
