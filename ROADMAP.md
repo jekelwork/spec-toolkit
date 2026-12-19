@@ -1027,25 +1027,25 @@ progress; see [docs/roadmap-format.md](docs/roadmap-format.md) for the format.
   another non-test module imports have at least two words and, for functions and classes, a one-line
   docstring; every error message starts with literal text; no file has a bare-role name such as
   `utils`, `helpers` or `config`; and the largest modules are split so that each file answers one
-  question. A repository-only check fails a pull request that brings back a copy, a one-word or
-  undocumented imported name, an error message without a literal opening, a bare-role file name or a
-  module over 800 lines that the baseline does not list. What commands do and the meaning of
-  messages do not change; script names and the wording of a message may. The checks are not exported
-  to the template.
+  question. A repository-only check fails a pull request that brings back a copy, an imported name
+  with one word or, for a function or class, no docstring, an error message without a literal
+  opening, a bare-role file name or a module over 800 lines that the baseline does not list. What
+  commands do and the meaning of messages do not change; script names and the wording of a message
+  may. The checks are not exported to the template.
 - **Scope (in):** Phase 1, the checks: a script, with its tests, that finds bare-role file names,
   function bodies duplicated across non-test modules, error messages that do not start with literal
-  text, names imported by another non-test module that have one word or no docstring, and modules
-  over 800 lines. It starts from a committed baseline of today's violations, so it fails only on new
-  ones and on baseline entries that are already fixed, and it fails on a baseline entry that the
-  base branch's baseline does not have, except the same entry under a file Git reports as renamed,
-  so the baseline only shrinks. The script, its tests, its baseline and the workflow that runs it
-  are excluded in `scripts/toolkit-export.toml`. Phase 2, one home for copied helpers: the real
-  copies of the `Refused` and `Failed` exceptions of `open_decisions.py` and `start_work.py`,
-  whatever else the Phase 1 check reports, and `toml_string` of `agent_setup.py` and `bootstrap.py`,
-  two different implementations to merge into one. Phase 3, names and messages: renaming generic
-  names that other non-test modules import (for example `blast_radius.Parser`, `scan` and `recheck`,
-  `display_text.printable`, `quoted`, `cut` and `inline`, `path_globs.matches` and
-  `check_roadmap_spec_ids.check`), their docstrings, literal openings for error messages, and
+  text, names imported by another non-test module that have one word or, for a function or class, no
+  docstring, and modules over 800 lines. It starts from a committed baseline of today's violations,
+  so it fails only on new ones and on baseline entries that are already fixed, and it fails on a
+  baseline entry that the base branch's baseline does not have, except the same entry under a file
+  Git reports as renamed, so the baseline only shrinks. The script, its tests, its baseline and the
+  workflow that runs it are excluded in `scripts/toolkit-export.toml`. Phase 2, one home for copied
+  helpers: the real copies of the `Refused` and `Failed` exceptions of `open_decisions.py` and
+  `start_work.py`, whatever else the Phase 1 check reports, and `toml_string` of `agent_setup.py`
+  and `bootstrap.py`, two different implementations to merge into one. Phase 3, names and messages:
+  renaming generic names that other non-test modules import (for example `blast_radius.Parser`,
+  `scan` and `recheck`, `display_text.printable`, `quoted`, `cut` and `inline`, `path_globs.matches`
+  and `check_roadmap_spec_ids.check`), their docstrings, literal openings for error messages, and
   snake_case names for the hyphenated `sync-*.py` scripts. Phase 4, splitting the largest modules:
   `bootstrap_start.py`, `bootstrap_steps.py` and `blast_radius.py`. Each Phase updates the
   references its renames break (docs, skills, workflows, `docs/rule-map.md`, `project-context.toml`
