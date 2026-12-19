@@ -7,8 +7,8 @@ order:
    time, before the `Next:` line, with the skill calls indented under it (a slash before the skill
    name in Claude Code and Copilot, a dollar sign in Codex): `/project-brief <change>`,
    `/speckit-constitution <change>` and `/roadmap-write <change>`.
-2. Then name the board workflow check only if you have not named it yet (see
-   [Board settings](board.md#board-settings)).
+2. Then name the board workflow check only if you have not named it yet, and only when `board` is
+   `true` (see [Board settings](board.md#board-settings)).
 3. The `Next:` line. It must ask only to run `/speckit-specify` ($speckit-specify in Codex) for
    entry 001 on its SPEC issue branch. The agent derives the feature directory from the roadmap
    entry (`specs/<id>-<slug>`), so do not ask the user to set `SPECIFY_FEATURE_DIRECTORY` or to run

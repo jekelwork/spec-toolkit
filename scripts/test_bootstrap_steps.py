@@ -1,9 +1,11 @@
+import atexit
 import contextlib
 import dataclasses
 import io
 import json
 import os
 import re
+import shutil
 import subprocess
 import tempfile
 import urllib.parse
@@ -384,6 +386,12 @@ def auth_output(scopes="'gist', 'project', 'repo'"):
             f"  - Active account: true\n{line}")
 
 
+# A directory whose project-context.toml has a board: a missing `project` scope blocks there, and
+# does not depend on which repository the tests run in.
+BOARD_ON_ROOT = Path(tempfile.mkdtemp(prefix="board-on-"))
+atexit.register(shutil.rmtree, BOARD_ON_ROOT, True)
+(BOARD_ON_ROOT / "project-context.toml").write_text(CHECK_CONTEXT.format(approvals=1))
+
 AUTH = ["gh", "auth", "status"]
 AUTH_CALL = AUTH + ["--active", "--hostname", "github.com"]
 
@@ -398,7 +406,7 @@ class PrerequisitesTest(unittest.TestCase):
             fixable_by_sync=not agents_ok)
         with mock.patch.object(bootstrap_check, "check_agents", return_value=step), \
                 mock.patch.object(agent_setup, "configured_names", return_value=[]):
-            return bootstrap_steps.detect_prerequisites(Path("."), run)
+            return bootstrap_steps.detect_prerequisites(BOARD_ON_ROOT, run)
 
     def detect_agents(self, fixable_by_sync, next_action):
         step = bootstrap_check.Step(
@@ -495,6 +503,51 @@ class PrerequisitesTest(unittest.TestCase):
         step = self.detect(Scripted((AUTH, auth_output("'repo'"))), agents_ok=False)
 
         self.assertEqual("gh auth refresh -s project", step.action["command"])
+
+    def detect_with_context(self, context_text, run, agents_ok=True):
+        """`detect_prerequisites` in a directory holding `context_text` as project-context.toml
+        (no file when it is None)."""
+        with tempfile.TemporaryDirectory() as tmp:
+            if context_text is not None:
+                (Path(tmp) / "project-context.toml").write_text(context_text)
+            agents = bootstrap_check.Step(
+                bootstrap_check.OK if agents_ok else bootstrap_check.FAIL, "Agent files",
+                None if agents_ok else "run `python3 scripts/agent_setup.py sync`",
+                fixable_by_sync=not agents_ok)
+            with mock.patch.object(bootstrap_check, "check_agents", return_value=agents), \
+                    mock.patch.object(agent_setup, "configured_names", return_value=[]):
+                return bootstrap_steps.detect_prerequisites(Path(tmp), run)
+
+    def test_a_missing_project_scope_blocks_only_with_a_board(self):
+        step = self.detect_with_context(
+            CHECK_CONTEXT.format(approvals=1), Scripted((AUTH, auth_output("'repo'"))))
+
+        self.assertEqual("todo", step.state)
+        self.assertEqual("gh auth refresh -s project", step.action["command"])
+
+    def test_a_missing_project_scope_does_not_block_without_a_board(self):
+        step = self.detect_with_context(
+            NO_BOARD_CONTEXT, Scripted((AUTH, auth_output("'repo'"))))
+
+        self.assertEqual("done", step.state)
+        self.assertEqual(
+            "gh is logged in and agent files are up to date; the project scope is missing, "
+            "needed only for a Projects board", step.title)
+        self.assertEqual("missing", step.details["project_scope"])
+        self.assertIsNone(step.action)
+
+    def test_a_missing_project_scope_does_not_block_before_the_context_exists(self):
+        step = self.detect_with_context(None, Scripted((AUTH, auth_output("'repo'"))))
+
+        self.assertEqual("done", step.state)
+        self.assertIn("needed only for a Projects board", step.title)
+
+    def test_without_a_board_out_of_date_agent_files_still_come_first(self):
+        step = self.detect_with_context(
+            NO_BOARD_CONTEXT, Scripted((AUTH, auth_output("'repo'"))), agents_ok=False)
+
+        self.assertEqual("todo", step.state)
+        self.assertEqual("python3 scripts/agent_setup.py sync", step.action["command"])
 
     def test_it_only_reads(self):
         run = Scripted((AUTH, auth_output()))
@@ -1303,7 +1356,7 @@ class GitHubSettingsTest(LocalFilesTestCase):
         step = self.detect(SettingsGitHub())
 
         self.assertEqual(("not_checked", False), (step.state, step.performable))
-        self.assertIn("missing sections", step.title)
+        self.assertIn("missing review.required_approvals", step.title)
         self.assertIsNotNone(step.action)
         self.assertNotIn("\n", step.title)
 
@@ -3018,6 +3071,125 @@ class RealDetectorsTest(unittest.TestCase):
             self.assertNotIn("positional argument", step["title"])
 
 
+BOARD_SECTION = '[github_project]\nowner = "acme"\nnumber = 3\n\n'
+NO_BOARD_CONTEXT = CHECK_CONTEXT.format(approvals=1).replace(BOARD_SECTION, "")
+
+
+class ContextRun(SetUpRepositoryRun):
+    """A set-up repository whose default branch holds the given project-context.toml."""
+
+    def __init__(self, context_text):
+        super().__init__()
+        self.context_text = context_text
+
+    def __call__(self, argv, cwd=None):
+        if argv[:2] == ["gh", "api"] and argv[-1].split("?")[0].endswith("/contents/project-context.toml"):
+            self.calls.append(list(argv))
+            return self.context_text
+        return super().__call__(argv, cwd)
+
+
+class BoardOffReportTest(unittest.TestCase):
+    """check --json with no [github_project] section (contracts/check-json-changes.md)."""
+
+    def report(self, context_text=NO_BOARD_CONTEXT):
+        root = RealDetectorsTest.set_up_root(self)
+        (root / "project-context.toml").write_text(context_text)
+        self.run_used = ContextRun(context_text)
+        return bootstrap_steps.build_report(root, self.run_used, lambda: None)
+
+    def step(self, report, step_id):
+        return next(step for step in report["steps"] if step["id"] == step_id)
+
+    def test_the_board_field_is_false_and_the_report_is_still_format_two_with_all_steps(self):
+        report = self.report()
+
+        self.assertIs(False, report["board"])
+        self.assertEqual(2, report["format_version"])
+        self.assertEqual(list(IDS), [step["id"] for step in report["steps"]])
+
+    def test_the_board_steps_are_done_no_board_steps_with_no_action(self):
+        report = self.report()
+
+        credential = self.step(report, "board_credential")
+        workflows = self.step(report, "board_workflows")
+        self.assertEqual(
+            ("done", "No board: no board credential needed", "user", None, {"board": False}),
+            (credential["state"], credential["title"], credential["actor"],
+             credential["action"], credential["details"]))
+        self.assertEqual(
+            ("done", "No board: no board workflows to set", "user_web", None),
+            (workflows["state"], workflows["title"], workflows["actor"], workflows["action"]))
+        self.assertEqual(
+            {"board": False,
+             "workflows": {"Pull request linked to issue": None,
+                           "Auto-add sub-issues to project": None,
+                           "Auto-add to project": None},
+             "not_listed": []},
+            workflows["details"])
+        for step in (credential, workflows):
+            self.assertEqual((False, False, False, False),
+                             (step["blocking"], step["needs_decision"],
+                              step["needs_confirmation"], step["performable"]))
+
+    def test_no_board_call_is_made_for_the_board_steps(self):
+        self.report()
+
+        board_calls = [call for call in self.run_used.calls
+                       if call[:3] in (["gh", "secret", "list"], ["gh", "api", "graphql"])
+                       or any("users/acme" in part for part in call)]
+        self.assertEqual([], board_calls)
+
+    def test_the_github_settings_title_names_only_what_is_checked(self):
+        with mock.patch.object(bootstrap_steps.bootstrap_github, "plan_settings",
+                               return_value=(bootstrap_steps.bootstrap_github.Plan(), None)):
+            report = self.report()
+
+        self.assertEqual("GitHub settings match (labels, ruleset, fork approval)",
+                         self.step(report, "github_settings")["title"])
+
+    def test_the_first_sync_preview_skips_the_board(self):
+        self.report()
+
+        sync_calls = [call for call in self.run_used.calls if call[0] == "python3"]
+        self.assertTrue(sync_calls)
+        for call in sync_calls:
+            self.assertIn("--skip-project", call)
+
+    def test_the_result_is_complete_once_the_blocking_steps_are_done(self):
+        with mock.patch.object(bootstrap_steps.bootstrap_github, "plan_settings",
+                               return_value=(bootstrap_steps.bootstrap_github.Plan(), None)), \
+                mock.patch.object(bootstrap_steps, "detect_first_sync", return_value=(
+                    bootstrap_steps.make_step("first_sync", "done", "Nothing to sync"))):
+            report = self.report()
+
+        self.assertEqual("complete", report["result"], [
+            (s["id"], s["state"]) for s in report["steps"]])
+
+    def test_with_the_board_on_the_board_fields_are_true_and_the_steps_are_as_before(self):
+        report = self.report(CHECK_CONTEXT.format(approvals=1))
+
+        self.assertIs(True, report["board"])
+        for step_id in ("board_credential", "board_workflows"):
+            self.assertIs(True, self.step(report, step_id)["details"]["board"])
+        self.assertNotIn("No board", self.step(report, "board_credential")["title"])
+
+    def test_the_board_field_is_null_when_the_context_is_invalid(self):
+        report = self.report("garbage = [")
+
+        self.assertIsNone(report["board"])
+
+    def test_the_board_workflows_detector_handles_a_context_without_a_board(self):
+        root = RealDetectorsTest.set_up_root(self)
+        (root / "project-context.toml").write_text(NO_BOARD_CONTEXT)
+        ctx = bootstrap_steps.RepositoryContext("main", False, "abc")
+
+        step = bootstrap_steps.detect_board_workflows(root, SetUpRepositoryRun(), ctx)
+
+        self.assertEqual(("done", "No board: no board workflows to set"),
+                         (step.state, step.title))
+
+
 BOOTSTRAP_DOC = Path(__file__).resolve().parent.parent / "docs" / "bootstrap.md"
 SECTION_HEADING = "## Machine-readable status"
 
@@ -3372,8 +3544,8 @@ class ReportTest(unittest.TestCase):
         report = self.build()
 
         self.assertEqual(
-            ["format_version", "result", "next_step", "bootstrap_merged", "default_branch",
-             "steps", "commands"], list(report))
+            ["format_version", "board", "result", "next_step", "bootstrap_merged",
+             "default_branch", "steps", "commands"], list(report))
         self.assertEqual(2, report["format_version"])
         self.assertEqual((False, "trunk"), (report["bootstrap_merged"], report["default_branch"]))
         self.assertEqual(list(IDS), [step["id"] for step in report["steps"]])
@@ -3934,7 +4106,7 @@ class ReportTest(unittest.TestCase):
                                           fixable_by_sync=fixable)
             with mock.patch.object(bootstrap_check, "check_agents", return_value=agents), \
                     mock.patch.object(agent_setup, "configured_names", return_value=[]):
-                return bootstrap_steps.detect_prerequisites(Path("."), run).action["command"]
+                return bootstrap_steps.detect_prerequisites(BOARD_ON_ROOT, run).action["command"]
 
         produced = {
             "user": [credential.action["command"], behind(False), behind(True),

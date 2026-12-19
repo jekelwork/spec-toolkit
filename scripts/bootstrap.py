@@ -240,10 +240,62 @@ def push_remote_defaults(root, run):
     return [parse_remote(url) for url in urls] or [None]
 
 
+CANNOT_ADD_BOARD_MESSAGE = (
+    "cannot add the board automatically: add a [github_project] section with owner and number "
+    "by hand, or use --force (it rewrites the file and drops comments and [blast_radius])"
+)
+
+
+def insert_board_section(text, owner, number):
+    """`text` with a `[github_project]` section inserted as text right after `[project]`, so
+    every other byte (comments, `[blast_radius]`) stays. Raises ValueError when the result is not
+    the same context plus the board, so a file this text insertion cannot handle is never
+    written."""
+    newline = "\r\n" if "\r\n" in text else "\n"
+    section = newline.join(
+        ["[github_project]", f"owner = {toml_string(owner)}", f"number = {number}", ""])
+    lines = text.splitlines(keepends=True)
+    project_index = next(
+        (index for index, line in enumerate(lines)
+         if re.fullmatch(r"\[project\]\s*(#.*)?", line.strip())), None)
+    next_header = None if project_index is None else next(
+        (index for index in range(project_index + 1, len(lines))
+         if lines[index].lstrip().startswith("[")), None)
+    if next_header is None:
+        separator = "" if text.endswith("\n") else newline
+        updated = f"{text}{separator}{newline}{section}"
+    else:
+        # a comment directly above the next header belongs to it: insert above the comment
+        while next_header - 1 > project_index and lines[next_header - 1].lstrip().startswith("#"):
+            next_header -= 1
+        updated = "".join(lines[:next_header]) + section + newline + "".join(lines[next_header:])
+    expected = {**project_context.parse_context(text),
+                "github_project": {"owner": owner, "number": number}}
+    if project_index is None or project_context.parse_context(updated) != expected:
+        raise ValueError(CANNOT_ADD_BOARD_MESSAGE)
+    return updated
+
+
+def existing_context_without_board(args, target):
+    """The parsed `project-context.toml` when `init` may add the board to it: it is valid, has no
+    `[github_project]` section and no other value is being changed. None otherwise."""
+    if args.name is not None or args.required_approvals is not None:
+        return None
+    try:
+        context = project_context.load_context(target)
+    except (OSError, ValueError):
+        return None
+    return None if "github_project" in context else context
+
+
 def init(args, root, run, is_tty, prompt):
     target = root / CONFIG_NAME
+    wants_board = args.project_number is not None or args.create_board
+    existing = None
     if target.exists() and not args.force:
-        raise ValueError(f"{target} already exists; use --force to overwrite it")
+        existing = existing_context_without_board(args, target) if wants_board else None
+        if existing is None:
+            raise ValueError(f"{target} already exists; use --force to overwrite it")
     interactive = is_tty and not args.yes
 
     def ask(text, flag):
@@ -269,56 +321,61 @@ def init(args, root, run, is_tty, prompt):
             return default
         raise ValueError(f"{label} is required: pass {flag}")
 
-    name = resolve(args.name, "Project name", "--name", remote[1] if remote else root.name)
-    owner = resolve(args.owner, "GitHub owner", "--owner", remote[0] if remote else None)
+    adding_board = existing is not None
+    if adding_board:
+        name = existing["project"]["name"]
+        approvals = existing["review"]["required_approvals"]
+    else:
+        name = resolve(args.name, "Project name", "--name", remote[1] if remote else root.name)
+    owner = None
+    if args.owner is not None:  # checked whatever the board answer is
+        validate({"project": {"name": "x"}, "review": {"required_approvals": 0},
+                  "github_project": {"owner": args.owner, "number": 1}})
+    if wants_board:
+        owner = resolve(args.owner, "GitHub owner", "--owner", remote[0] if remote else None)
     number = args.project_number
     create = args.create_board
-    if number is None and not create:
-        if interactive:
-            answer = ask(
-                "GitHub Project number (empty to create one): ", "--project-number"
-            ).strip()
-            if answer:
-                try:
-                    number = int(answer)
-                except ValueError:
-                    raise ValueError(f"Project number must be a whole number, not '{answer}'") from None
-            else:
-                create = True
-        else:
+    if not adding_board:
+        approvals = resolve(
+            args.required_approvals, "Required approvals (0 for a solo project)",
+            "--required-approvals", 0,
+        )
+        try:
+            approvals = int(approvals)
+        except ValueError:
             raise ValueError(
-                "A GitHub Project number is required: pass --project-number N "
-                "or --create-board to create a board"
-            )
-    approvals = resolve(
-        args.required_approvals, "Required approvals (0 for a solo project)",
-        "--required-approvals", 0,
-    )
-    try:
-        approvals = int(approvals)
-    except ValueError:
-        raise ValueError(f"Required approvals must be a whole number, not '{approvals}'") from None
-    context = {
-        "project": {"name": name},
-        "github_project": {"owner": owner, "number": number if number is not None else 1},
-        "review": {"required_approvals": approvals},
-    }
+                f"Required approvals must be a whole number, not '{approvals}'") from None
+    context = {"project": {"name": name}, "review": {"required_approvals": approvals}}
+    if wants_board:
+        context["github_project"] = {"owner": owner, "number": number if number is not None else 1}
     validate(context)  # before any board is created
     check_writable(root)
+    if adding_board:
+        current_text = target.read_bytes().decode("utf-8")
+        insert_board_section(current_text, owner, context["github_project"]["number"])
     if create:
         number = create_board(owner, name, run)
         context["github_project"]["number"] = number
     try:
         if create:
             validate(context)
-        write_atomically(target, emit_toml(context), overwrite=args.force)
+        if adding_board:
+            write_atomically(target, insert_board_section(current_text, owner, number),
+                             overwrite=True)
+        else:
+            write_atomically(target, emit_toml(context), overwrite=args.force)
     except (OSError, ValueError) as error:
         if create:
             raise ValueError(
                 f"{error} (board #{number} was created; rerun with --project-number {number})"
             ) from error
         raise
+    if adding_board:
+        print(f"Added the board to {CONFIG_NAME}.")
+        return
     print(f"Wrote {display_text.printable(str(target))}")  # the path comes from the checkout
+    if args.owner is not None and not wants_board:
+        print(bootstrap_start.OWNER_IGNORED_NOTICE)
     if "--required-approvals" in defaulted and approvals == 0:
         print(
             "Notice: required_approvals = 0 (solo project). "
@@ -375,9 +432,11 @@ def build_parser():
                              help=argparse.SUPPRESS)
     init_parser.add_argument("--owner", help="GitHub owner (default: owner of the origin remote)")
     board = init_parser.add_mutually_exclusive_group()
-    board.add_argument("--project-number", type=display_text.int_argument, help="number of the GitHub Project board")
+    board.add_argument("--project-number", type=display_text.int_argument,
+                       help="use this GitHub Project board (without a board flag, no board is used)")
     board.add_argument(
-        "--create-board", action="store_true", help="create the board with `gh project create`"
+        "--create-board", action="store_true",
+        help="create the board with `gh project create` and use it",
     )
     init_parser.add_argument(
         "--required-approvals",

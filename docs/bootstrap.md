@@ -7,12 +7,13 @@ A repository created from the template starts "not initialized": it has no
 Bootstrap sets up your project's own governance and the GitHub settings the automation needs. The end
 state is a repository where:
 
-- `project-context.toml` names your project, its GitHub Project board and its required approvals;
+- `project-context.toml` names your project, its required approvals and, if you chose one, its
+  Projects board;
 - your project brief, `project-brief.md`, says what you build and why, written through the
   `project-brief` skill from a few questions;
 - your constitution and `ROADMAP.md` exist, created through the `speckit-constitution` and
   `roadmap-write` skills, from the brief;
-- labels, board fields and the `main` ruleset match what the workflows expect;
+- labels, the `main` ruleset and, with a board, board fields match what the workflows expect;
 - you can start your first feature with `speckit-specify`.
 
 `python3 scripts/bootstrap.py` (the same as `bootstrap.py check`) reports where you are and the next
@@ -21,7 +22,7 @@ action. It changes nothing, so run it whenever you are unsure.
 ## Prerequisites
 
 - `gh` 2.40 or newer, installed and logged in: `gh auth login`, then `gh auth refresh -s project`
-  (the board needs the `project` scope).
+  (the `project` scope, needed only for a Projects board).
 - Python 3.11 or newer.
 - Node as pinned in `.nvmrc`, then `npm ci` in the repository root.
 - Repository admin rights on GitHub, for the ruleset.
@@ -34,9 +35,8 @@ action. It changes nothing, so run it whenever you are unsure.
 
 ## Quick start
 
-First decide who owns the repository, an organization or your personal account: the board credential
-depends on it, see [Choose the owner](#choose-the-owner). Then create your repository from the
-template and clone it:
+Create your repository from the template and clone it. A Projects board is optional and off by
+default; the status labels need none. To add one, see [Optional: a Projects board](#optional-a-projects-board).
 
 ```bash
 # --public makes your code, specs and roadmap visible to everyone. Rulesets need a public
@@ -51,13 +51,10 @@ Work on an issue-backed branch, then run the steps:
 ```bash
 gh issue create --title "CHORE: bootstrap the project" --body "Set up governance and GitHub settings."
 gh issue develop <issue> --base main --name <issue>-chore-bootstrap --checkout
-python3 scripts/bootstrap.py init --create-board
+python3 scripts/bootstrap.py init
 # in your coding agent: run the speckit-constitution skill, then the roadmap-write skill
 # (have each roadmap entry's details ready, see "Roadmap")
 python3 scripts/bootstrap.py github --apply
-# optional: enables board sync (a classic token, for a personal account; on an organization
-# use the GitHub App, see "Board credentials")
-gh secret set PROJECT_BOARD_TOKEN
 python3 scripts/bootstrap.py            # everything should be ✓ (or – for optional parts)
 git add -A && git commit -m "CHORE: bootstrap the project" && git push -u origin HEAD
 gh pr create --fill
@@ -72,8 +69,8 @@ and the guided path does the same things.
 
 `gh repo create --template` (or the **Use this template** button on GitHub, followed by `git clone`)
 creates your repository with the template's files as a single initial commit on `main`, with a fresh
-history. GitHub copies files only: labels, the ruleset, secrets and the board are set up by the
-bootstrap steps below. If the clone comes out empty because GitHub was still generating the
+history. GitHub copies files only: labels, the ruleset, secrets and the board, if you choose one,
+are set up by the bootstrap steps below. If the clone comes out empty because GitHub was still generating the
 repository, run `git fetch origin && git checkout main` in it. `npm ci` runs the `prepare` script,
 which installs the Git hooks and runs `python3 scripts/agent_setup.py sync` to generate the
 sub-agent files for Copilot, Claude Code and Codex (`npm run setup-agents` is the interactive way
@@ -88,38 +85,6 @@ and commits on untrusted branches. Older clones may still have the removed `post
 `post-merge` and `post-rewrite` hooks, which run the checked-out branch's `lefthook.yml`: remove them
 with `rm -f .git/hooks/post-checkout .git/hooks/post-merge .git/hooks/post-rewrite`
 (`python3 scripts/agent_setup.py check` fails locally and prints this command while they exist).
-
-### Choose the owner
-
-Decide this before you create the repository: the board belongs to the repository's owner, and a
-board owned by a personal account does not move when the repository does. The toolkit's preferred
-board credential is a GitHub App, which uses short-lived tokens and is not tied to your personal
-account. A GitHub App cannot reach a board owned by a personal account, so the App needs an
-organization to own the repository and the board. You have two choices:
-
-- **An organization (recommended).** Create the repository there and use the GitHub App.
-- **Your personal account.** Create the repository there and use a classic token, the supported
-  fallback (see [Board credentials](#board-credentials)). Nothing pushes you back to the App.
-
-A free organization is enough. A private person can create one in a few minutes, with no company and
-no registration: on GitHub, open your profile picture, choose Your organizations, then New
-organization, pick the Free plan, name it and finish. The organization owns the repository and the
-board, and you stay its owner with full rights. Then use it as `<owner>` in the quick start.
-
-If the repository already exists under your personal account, transfer it: repository Settings,
-Danger Zone, Transfer ownership. Local clones keep working through GitHub's redirect, but point them
-at the new address with `git remote set-url origin <new url>`. A board that already exists under
-your personal account does not move; see [Move to an organization later](#move-to-an-organization-later).
-When `start` reaches the `project_context` step, which creates the board, and a personal account
-owns the repository, it asks once whether to stay or to move first; it is a choice, not a
-blocker.
-
-GitHub Free has two limits. Organization secrets may not reach private repositories, so set the
-secrets per repository there. Rulesets and required reviews need a public repository on GitHub
-Free (see [Prerequisites](#prerequisites)).
-
-The App's key secret is set with a command that needs a macOS, Linux, WSL or Git Bash terminal; in
-PowerShell, set it on GitHub's secrets page.
 
 ## Bootstrap issue
 
@@ -137,28 +102,28 @@ branch is checked out, or once the bootstrap is merged.
 ## `project-context.toml`
 
 ```bash
-python3 scripts/bootstrap.py init --create-board
+python3 scripts/bootstrap.py init
 ```
 
-`init` takes the owner and project name from the `origin` remote and prompts for the rest in a
-terminal; without one, or with `--yes`, it names the flag for any missing value. The board is
-`--project-number N` for an existing one or `--create-board` for a new empty one. Other flags:
-`--name`, `--owner`, `--required-approvals` (default 0), `--force` (overwrite). `--description` is
-no longer used: the project questions (the `project-brief` skill) replace it, and an old
-`description` line in the file is accepted and ignored. The result is validated before it is
-written:
+`init` takes the project name from the `origin` remote and prompts for the rest in a terminal;
+without one, or with `--yes`, it names the flag for any missing value. It writes no board: the
+`[github_project]` section is optional, and a project without it has no board. The board is
+`--project-number N` for an existing one or `--create-board` for a new empty one; either adds the
+section (see [Optional: a Projects board](#optional-a-projects-board)). Other flags:
+`--name`, `--owner` (used only with a board), `--required-approvals` (default 0), `--force`
+(overwrite). `--description` is no longer used: the project questions (the `project-brief` skill)
+replace it, and an old `description` line in the file is accepted and ignored. The result is
+validated before it is written:
 
 ```toml
 [project]
 name = "widgets"
 
-[github_project]
-owner = "acme"
-number = 3
-
 [review]
 required_approvals = 0
 ```
+
+With a board, the file also holds `[github_project]` with the board's `owner` and `number`.
 
 `required_approvals` is the number of independent approvals a pull request needs. It is required and
 has no implicit default: a missing `[review]` section or key makes validation fail. `init` always
@@ -268,12 +233,13 @@ python3 scripts/bootstrap.py github --check --no-board  # same, without the boar
 ```
 
 It reads `project-context.toml` (run `init` first). Exit codes: 0 done or nothing to do, 1 drift under
-`--check`, 2 error. It manages:
+`--check`, 2 error. Without a board the command prints `Board: off` and checks only the labels
+(including the five status labels), the ruleset and fork approval. It manages:
 
 - **Labels:** the toolkit's issue and override labels, created or updated.
-- **Board:** the `Status` options (`Backlog`, `Planned`, `In progress`, `In review`, `Done`), the
+- **Board (with a board):** the `Status` options (`Backlog`, `Planned`, `In progress`, `In review`, `Done`), the
   `Roadmap order` field and the repository link. A fresh board's `Todo` and `In Progress` are renamed.
-- **Board views:** two views, created last so a refused view call cannot stop the other settings.
+- **Board views (with a board):** two views, created last so a refused view call cannot stop the other settings.
   They keep Epics and Phases from being mixed in one Done column: `Epics`, a board with columns by
   `Status`, cards sorted by `Roadmap order`, filtered by `label:Epic`, showing Title, Assignees and
   Sub-issues progress; and `Phases`, a table filtered by `label:Story` and grouped by Parent issue,
@@ -375,7 +341,53 @@ choosing the filter are manual steps. `bootstrap.py github` and `check` report w
 when it could not be read; they never check its repository or filter. Existing issues are not
 added all at once: each is added only when it is next updated.
 
-## Board credentials
+## Optional: a Projects board
+
+A project works without a Projects board. Issues, Phases and Epics carry status labels
+(`status:`), and the `labels` job of `sync-project-status` moves them with `GITHUB_TOKEN`. A board
+adds cards that follow the same status. It is off by default: `project-context.toml` has no
+`[github_project]` section, `check --json` reports `board` as `false` (and `details.board` on the
+`board_credential` and `board_workflows` steps), and those two steps are done with a "No board"
+title. To opt in, answer yes to the board question of `start`, or pass `--create-board` or
+`--project-number N` to `init`. To add a board later, in a project that has none: Choose the owner
+first (below). Then run `python3 scripts/bootstrap.py init --create-board`, then
+`python3 scripts/bootstrap.py github --apply`, and set a credential (below). `init` adds the
+section and keeps the rest of the file. Commit the changed `project-context.toml` through a pull
+request: `check` and the sync workflows read the copy on the default branch.
+
+### Choose the owner
+
+Decide this before you create the board: it belongs to the repository's owner, and a board owned
+by a personal account does not move when the repository does. The toolkit's preferred board
+credential is a GitHub App, which uses short-lived tokens and is not tied to your personal
+account. A GitHub App cannot reach a board owned by a personal account, so the App needs an
+organization to own the repository and the board. You have two choices:
+
+- **An organization (recommended).** Create the repository there and use the GitHub App.
+- **Your personal account.** Create the repository there and use a classic token, the supported
+  fallback (see [Board credentials](#board-credentials)). Nothing pushes you back to the App.
+
+A free organization is enough. A private person can create one in a few minutes, with no company and
+no registration: on GitHub, open your profile picture, choose Your organizations, then New
+organization, pick the Free plan, name it and finish. The organization owns the repository and the
+board, and you stay its owner with full rights.
+
+If the repository already exists under your personal account, transfer it: repository Settings,
+Danger Zone, Transfer ownership. Local clones keep working through GitHub's redirect, but point them
+at the new address with `git remote set-url origin <new url>`. A board that already exists under
+your personal account does not move; see [Move to an organization later](#move-to-an-organization-later).
+When `start` reaches the `project_context` step and you chose a board, and a personal account
+owns the repository, it asks once whether to stay or to move first; it is a choice, not a
+blocker.
+
+GitHub Free has two limits. Organization secrets may not reach private repositories, so set the
+secrets per repository there. Rulesets and required reviews need a public repository on GitHub
+Free (see [Prerequisites](#prerequisites)).
+
+The App's key secret is set with a command that needs a macOS, Linux, WSL or Git Bash terminal; in
+PowerShell, set it on GitHub's secrets page.
+
+### Board credentials
 
 No token is required. The workflows that update the GitHub Project board (`sync-roadmap-issues`,
 `sync-phase-issues`, `sync-project-status`) work without a board credential: board sync is skipped with
@@ -386,7 +398,8 @@ the fallback and the only option for a personal account (see [Choose the owner](
 Issue writes, including the status labels, always use the workflow's own `GITHUB_TOKEN`; the board
 credential is used only for the board, and only the `board` job of `sync-project-status` holds it.
 The board owner (`github_project.owner`) must match the repository owner for both credentials (case-insensitive). On GitHub Free, organization secrets may not be available to
-private repositories; repository secrets always work.
+private repositories; repository secrets always work. When the board is off and a board secret is
+still set, the board workflows print a warning to delete the unused secrets.
 
 The `*_APP_ID` secrets may hold the App's Client ID or its numeric App ID; the workflows pass the
 value to `actions/create-github-app-token` as `client-id` (through the shared `.github/actions/board-token` action).
@@ -418,7 +431,7 @@ All credentials the toolkit can use:
 | `PROJECT_BOARD_TOKEN` (optional)                                    | The three board sync workflows | Classic PAT: `project`, plus `repo` (`public_repo` for a public repository) |
 | `RULESET_CHECK_TOKEN` (optional)                                    | The `Ruleset check` workflow   | Fine-grained PAT, see below                                                 |
 
-### GitHub App or classic token
+#### GitHub App or classic token
 
 | | GitHub App (organization board) | Classic token |
 | --- | --- | --- |
@@ -431,7 +444,7 @@ All credentials the toolkit can use:
 If both credentials are set, the GitHub App is used. The App is the safer choice and the one the
 toolkit recommends where it works; the token stays supported.
 
-### Organization board (GitHub App)
+#### Organization board (GitHub App)
 
 Use this when an organization owns the repository and the board. The `check` report gives you the
 registration link in `details.app_registration_url`, with the App's name and its permissions
@@ -471,7 +484,7 @@ sync (`bootstrap.py github` warns). Tokens are scoped to this repository by name
 `GITHUB_REPOSITORY` (a scheduled run has no event repository), so a scheduled run does not get a
 token for every repository of the installation.
 
-### Personal-account board (classic token)
+#### Personal-account board (classic token)
 
 ```bash
 gh secret set PROJECT_BOARD_TOKEN   # paste the token when prompted
@@ -497,7 +510,7 @@ board, but the App is preferred. If a personal-account repository has the App se
 take precedence over the token and cannot reach the board, so board sync fails; `check` warns, and
 deleting the App secrets restores board sync with the token.
 
-### Switch from the token to the App
+#### Switch from the token to the App
 
 On an organization, set the App up as above, then revoke the token on GitHub (Settings, Developer
 settings, Personal access tokens), then delete the PROJECT_BOARD_TOKEN secret:
@@ -505,7 +518,7 @@ settings, Personal access tokens), then delete the PROJECT_BOARD_TOKEN secret:
 the token, which stays valid until it expires. With both set, the App is used and `check` says the
 token is unused.
 
-### Move to an organization later
+#### Move to an organization later
 
 A board owned by your personal account does not move with the repository, so after a transfer
 (see [Choose the owner](#choose-the-owner)) create a new board under the organization and point the
@@ -519,6 +532,19 @@ project at it:
 
 Then set up the App as above and, once it works, revoke the classic token on GitHub (Settings, Developer
 settings, Personal access tokens), then delete the PROJECT_BOARD_TOKEN secret.
+
+#### Local fallback
+
+Without any secret, run the board scripts with your own `gh` login:
+
+```bash
+python3 scripts/sync-project-status.py --all --apply
+python3 scripts/sync-roadmap-issues.py --apply
+```
+
+## Credentials and leaks
+
+These sections apply with or without a board.
 
 ### The ruleset check token, and what a leak exposes
 
@@ -646,15 +672,6 @@ the credentials as secrets of a GitHub Environment that is restricted to the def
 that environment in the jobs that use them. Note that `sync-project-status` also has a trigger for
 pushes to Phase and spec-plan branches, so its `board` job would need to run from the default branch only
 (or skip board updates on those branches) before it can use such an environment.
-
-### Local fallback
-
-Without any secret, run the board scripts with your own `gh` login:
-
-```bash
-python3 scripts/sync-project-status.py --all --apply
-python3 scripts/sync-roadmap-issues.py --apply
-```
 
 ## One bootstrap pull request
 
@@ -1309,6 +1326,7 @@ A shortened report: a real one always lists all 12 steps.
 ```json
 {
   "format_version": 2,
+  "board": true,
   "result": "incomplete",
   "next_step": "project_brief",
   "bootstrap_merged": false,
@@ -1416,6 +1434,7 @@ A shortened report: a real one always lists all 12 steps.
 | Field              | Meaning                                                                                  |
 | ------------------ | ---------------------------------------------------------------------------------------- |
 | `format_version`   | The format version, see above.                                                           |
+| `board`            | `true` when `project-context.toml` has a `[github_project]` section, `false` when it has none, `null` when the file is missing or invalid. |
 | `result`           | `complete`, `complete_with_manual_settings` or `incomplete`.                             |
 | `next_step`        | The `id` of the first blocking step that is not `done`, or `null` when there is none.    |
 | `bootstrap_merged` | Whether the bootstrap files are on the default branch, or `null` when it cannot be read. |
@@ -1464,15 +1483,15 @@ The steps are in report order. A `details` key is present only when it applies: 
 
 | Step id            | `details` keys                                                                                       |
 | ------------------ | ---------------------------------------------------------------------------------------------------- |
-| `prerequisites`    | `project_scope`: a string, one of `listed`, `missing` or `not_readable` (for example `not_readable` with `GH_TOKEN`); it does not block. `agent_tools`: the saved coding-agent choice, the known names `claude`, `copilot` and `codex` in that order, then any saved names the toolkit does not know, in saved order, without duplicates; or `null` when none is saved; it never changes the step's state. |
+| `prerequisites`    | `project_scope`: a string, one of `listed`, `missing` or `not_readable` (for example `not_readable` with `GH_TOKEN`); `not_readable` never blocks; `missing` blocks the step only when the project has a board (otherwise a note in the title says the scope is needed only for a Projects board). `agent_tools`: the saved coding-agent choice, the known names `claude`, `copilot` and `codex` in that order, then any saved names the toolkit does not know, in saved order, without duplicates; or `null` when none is saved; it never changes the step's state. |
 | `bootstrap_issue`  | `candidates`: a list of `{number, title, branch}`; `branch` is `null` when the issue has no branch.  |
 | `project_context`  | `ruleset_warning`: a note when the ruleset could not be read as expected.                            |
 | `project_brief`    | none                                                                                                 |
 | `constitution`     | `required_approvals`: the approval count to give the constitution skill, or `null` when `project-context.toml` cannot be read. |
 | `roadmap`          | none                                                                                                 |
 | `github_settings`  | `ruleset_warning`: a note when the ruleset could not be read as expected.                            |
-| `board_credential` | `secrets`: the names of the board secrets that exist, never their values. `owner_type`: `Organization` or `User`, absent when it could not be read. `recommended`: `app` or `token`, absent when unknown. `app_registration_url`: GitHub's pre-filled App registration link, present when the App is recommended and not configured. |
-| `board_workflows`  | `workflows`: the three workflow names ("Pull request linked to issue", "Auto-add sub-issues to project", "Auto-add to project") to `true`, `false` or `null` (not readable); `not_listed`: the workflows the board's list does not contain (only "Auto-add to project" can appear; `[]` otherwise), and such a workflow is `null` in `workflows`. |
+| `board_credential` | `board`: `true` when the project has a board, `false` when it has none (the step is then `done` with the title "No board: no board credential needed"). `secrets`: the names of the board secrets that exist, never their values. `owner_type`: `Organization` or `User`, absent when it could not be read. `recommended`: `app` or `token`, absent when unknown. `app_registration_url`: GitHub's pre-filled App registration link, present when the App is recommended and not configured. |
+| `board_workflows`  | `board`: `true` when the project has a board, `false` when it has none (the step is then `done` with the title "No board: no board workflows to set", `workflows` all `null`). `workflows`: the three workflow names ("Pull request linked to issue", "Auto-add sub-issues to project", "Auto-add to project") to `true`, `false` or `null` (not readable); `not_listed`: the workflows the board's list does not contain (only "Auto-add to project" can appear; `[]` otherwise), and such a workflow is `null` in `workflows`. |
 | `pull_request`     | `pull_request`: `{number, branch}` of the open one; `earlier_pull_request`: `{number, state}` of an earlier one, `state` being `merged` or `closed`. |
 | `merge`            | `pull_request`: `{number, branch}` of the open one; `failing_checks`: the names of failing checks.   |
 | `first_sync`       | `pending_changes`: an integer, or `null` when the dry run did not run or failed; information only, it never changes a `state` or `result`. |

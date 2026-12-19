@@ -19,6 +19,7 @@ import json
 import os
 from pathlib import Path
 import re
+import secrets
 import shutil
 import subprocess
 import sys
@@ -53,10 +54,12 @@ def error_text(message):
     return display_text.error_text(message, single_line=True)
 
 
-def run(*command, cwd=ROOT, errors="strict"):
-    """Run a command and return the result without raising. The one place git is called."""
+def run(*command, cwd=ROOT, errors="strict", stdin_text=None):
+    """Run a command and return the result without raising. The one place git is called. The
+    command reads `stdin_text` on its standard input, or nothing when it is None."""
+    stdin = {"stdin": subprocess.DEVNULL} if stdin_text is None else {"input": stdin_text}
     return subprocess.run(command, cwd=cwd, capture_output=True, encoding="utf-8", errors=errors,
-                          stdin=subprocess.DEVNULL, check=False)
+                          check=False, **stdin)
 
 
 def gh(*args, check=True):
@@ -733,30 +736,94 @@ def fence_state(lines):
     return flags, marker
 
 
-HTML_BLOCK_LINE = re.compile(r" {0,3}</?[A-Za-z]")
+BLOCK_TAG_NAMES = (  # the list GitHub uses (cmark-gfm, CommonMark 0.29); only an exact match with
+    # GitHub is safe, so a name GitHub does not know, such as `search`, stays out
+    "address|article|aside|base|basefont|blockquote|body|caption|center|col|colgroup|dd|details|"
+    "dialog|dir|div|dl|dt|fieldset|figcaption|figure|footer|form|frame|frameset|h[1-6]|head|"
+    "header|hr|html|iframe|legend|li|link|main|menu|menuitem|nav|noframes|ol|optgroup|option|p|"
+    "param|pre|script|section|source|style|summary|table|tbody|td|textarea|tfoot|th|thead|"
+    "title|tr|track|ul"
+)
+BLOCK_TAG_LINE = re.compile(rf" {{0,3}}</?(?:{BLOCK_TAG_NAMES})(?:[ \t>]|/>|$)", re.IGNORECASE)
+_TAG_ATTRIBUTE = r"""[ \t]+[A-Za-z_:][A-Za-z0-9_.:-]*(?:[ \t]*=[ \t]*(?:[^\s"'=<>`]+|'[^']*'|"[^"]*"))?"""
+_INLINE_TAG = rf"</[A-Za-z][A-Za-z0-9-]*[ \t]*>|<[A-Za-z][A-Za-z0-9-]*(?:{_TAG_ATTRIBUTE})*[ \t]*/?>"
+_AUTOLINK = r"<[A-Za-z][A-Za-z0-9+.-]{1,31}:[^\s<>]*>|<[^\s<>@]+@[^\s<>]+>"  # a URI, an email address
+INLINE_TAG_OR_AUTOLINK = re.compile(f"{_AUTOLINK}|{_INLINE_TAG}")
+TAG_ALONE_LINE = re.compile(rf" {{0,3}}(?:{_INLINE_TAG})[ \t]*")
 BACKTICK_RUN = re.compile(r"`+")
 LINE_COMMENT = "line"  # a comment opened by a line comment; any other open comment is OTHER_COMMENT
 OTHER_COMMENT = "other"
 
 
+def starts_html_block(text):
+    """Whether the line starts an HTML block that runs to the next blank line (research R8, as
+    GitHub renders it): it starts with a block tag name, or it is one complete tag and nothing
+    else, which always starts a block. Any other line, such as `<span>text`, is a paragraph line.
+    Only an exact match with GitHub is safe: a line read as a block that is none for GitHub puts
+    the fence pairing out of step."""
+    return bool(BLOCK_TAG_LINE.match(text) or TAG_ALONE_LINE.fullmatch(text))
+
+
+def continues_paragraph(text):
+    """Whether a code span may run into this line, or start on it: it is not blank, is indented by
+    fewer than four columns (else it is code) and does not start with a character that can start
+    another block (so when unsure, a span stops at it)."""
+    expanded = text.expandtabs(4)  # a tab goes to the next multiple of 4 columns
+    return bool(text.strip(" \t")) and len(expanded) - len(expanded.lstrip(" ")) < 4 \
+        and not re.match(r" *[<#>+*_=~|\-0-9]", text) and not FENCE_OPEN.fullmatch(text)
+
+
+def closes_span(run_length, text):
+    """The end index of the first backtick run of `run_length` in `text`, or None."""
+    for run in BACKTICK_RUN.finditer(text):
+        if len(run.group()) == run_length:
+            return run.end()
+    return None
+
+
 def scan_text(text, comment, html_block):
     """Read one line from left to right with the comment state `comment` (None, `LINE_COMMENT` or
     `OTHER_COMMENT`) and return the state at its end (research R8). Fences are not handled here."""
-    i = 0
+    return read_text(text, comment, html_block)[0]
+
+
+def read_text(text, comment, html_block, following=(), span_run=0):
+    """`(comment, span_run)` after one line (research R8). `span_run` is the length of a backtick
+    run whose code span is still open: it started on an earlier line, which `following` showed
+    has a closing run of that length in the same paragraph. `following` holds the next lines of
+    the text while they continue the paragraph (see `continues_paragraph`).
+
+    A code span starts at a backtick run that is not escaped (`\\``) and not inside a tag or an
+    autolink, and ends at the next run of the same length, in this line or a later one of its
+    paragraph. A backtick run with no such run opens no span."""
+    i, plain_less_than = 0, -1  # `plain_less_than`: the index of a `<` after a backslash
+    if span_run:
+        end = closes_span(span_run, text)
+        if end is None:
+            return comment, span_run
+        i, span_run = end, 0
     while i < len(text):
         if comment == LINE_COMMENT:
             end = text.find("-->", i)
             if end < 0:
-                return comment
+                return comment, 0
             comment, i = None, end + 3
+            continue
+        if text[i] == "\\" and text[i + 1:i + 2] in ("`", "\\"):  # an escaped backtick or backslash
+            i += 2
+            continue
+        if text[i] == "\\" and text[i + 1:i + 2] == "<":  # GitHub reads this `<` as plain text
+            plain_less_than = i + 1
+            i += 1
             continue
         if text[i] == "`":
             run = BACKTICK_RUN.match(text, i).group()
             i += len(run)
-            for later in BACKTICK_RUN.finditer(text, i):
-                if len(later.group()) == len(run):  # a code span: its text opens nothing
-                    i = later.end()
-                    break
+            end = closes_span(len(run), text[i:])
+            if end is not None:  # a code span: its text opens nothing
+                i += end
+            elif any(closes_span(len(run), line) is not None for line in following):
+                return comment, len(run)
             continue
         if text.startswith("<!--", i):
             is_line_comment = i == 0 and not html_block
@@ -767,10 +834,19 @@ def scan_text(text, comment, html_block):
             if end >= 0:  # closed on its own line: it opens nothing, and a line comment closes
                 comment, i = None, end + 3
             else:
-                return LINE_COMMENT if is_line_comment else OTHER_COMMENT
+                return (LINE_COMMENT if is_line_comment else OTHER_COMMENT), 0
             continue
-        i += 1
-    return comment
+        tag = text[i] == "<" and i != plain_less_than and INLINE_TAG_OR_AUTOLINK.match(text, i)
+        i = tag.end() if tag else i + 1  # a backtick inside a tag or an autolink is not a span
+    return comment, 0
+
+
+def paragraph_lines_after(texts, index):
+    """The lines of `texts` after `index`, up to the first that cannot continue a paragraph."""
+    for text in texts[index + 1:]:
+        if not continues_paragraph(text):
+            return
+        yield text
 
 
 def scan(lines):
@@ -778,21 +854,27 @@ def scan(lines):
     block, whether an HTML comment was open when each line began, the fence marker still open after
     the last line (None when closed), and whether a comment is still open there. The rule is
     research R8: one comment state, no nesting, each line read left to right. Outside code fences
-    and code spans, a `<!--` not followed by `-->` later on its line opens a comment. A line comment
-    (a `<!--` in column 0 when no line since the last blank line starts, after up to three spaces,
-    with `<` and a letter or `/`, not counting lines in a fence or starting inside an open line
-    comment) closes at the first `-->`, and while it is open a `<!--`, fence lines and backticks do
-    not count. From an HTML-block line up to the next blank line, fence lines do not count either
-    (GitHub reads them as part of the HTML block), so a `<!--` there opens the other kind. Any
-    other open comment stays open through later `-->` lines, fences and code spans still count,
-    and only a line comment that closes closes it."""
+    and code spans, a `<!--` not followed by `-->` later on its line opens a comment. Code spans
+    are paired as `read_text` describes. A line comment (a `<!--` in column 0 when no line since
+    the last blank line starts an HTML block, see `starts_html_block`, not counting lines in a
+    fence or starting inside an open line comment) closes at the first `-->`, and while it is open
+    a `<!--`, fence lines and backticks do not count. From an HTML-block line up to the next blank
+    line, fence lines do not count either (GitHub reads them as part of the HTML block), so a
+    `<!--` there opens the other kind. Only an exact match with GitHub is safe: a line read as an
+    HTML block, or a fence, that GitHub does not see puts the fence pairing out of step, and a
+    real `<!--` is then read as fenced code. Any other open comment stays open through later `-->`
+    lines, fences and code spans still count, and only a line comment that closes closes it."""
     flags, hidden, marker, comment = [], [], None, None
-    html_block = False
-    for line in lines:
+    html_block, span_run = False, 0
+    # A lone carriage return is a line break too (CommonMark), so each part is a line.
+    parts = [line.rstrip("\r").split("\r") for line in lines]
+    texts = [text for line_parts in parts for text in line_parts]
+    index = -1
+    for line_parts in parts:
         fenced = False
         hidden.append(comment is not None)
-        # A lone carriage return is a line break too (CommonMark), so each part is a line.
-        for text in line.rstrip("\r").split("\r"):
+        for text in line_parts:
+            index += 1
             in_line_comment, in_fence = comment == LINE_COMMENT, False
             if comment != LINE_COMMENT and marker is not None:
                 fenced = in_fence = True
@@ -806,10 +888,13 @@ def scan(lines):
                     marker = opened.group(1)
                     fenced = in_fence = True
                 else:
-                    comment = scan_text(text, comment, html_block)
+                    # a code span runs into later lines only from a paragraph line
+                    paragraph_line = not html_block and continues_paragraph(text)
+                    following = paragraph_lines_after(texts, index) if paragraph_line else ()
+                    comment, span_run = read_text(text, comment, html_block, following, span_run)
             if not text.strip(" \t"):  # only spaces and tabs make a line blank (CommonMark)
                 html_block = False
-            elif not (in_fence or in_line_comment) and HTML_BLOCK_LINE.match(text):
+            elif not (in_fence or in_line_comment) and starts_html_block(text):
                 html_block = True
         flags.append(fenced)
     return flags, hidden, marker, comment is not None
@@ -852,12 +937,75 @@ NOT_WELL_FORMED = "not well formed"
 HIDDEN = "hidden"
 
 
-def classify_block(lines, openings=ISSUE_BLOCK_OPENINGS, whole=()):
+class RenderError(ReadError):
+    """GitHub's renderer could not be reached, so whether a body shows a section is not known.
+    A caller must refuse or exit 2, never guess."""
+
+
+RENDER_COMMAND = ("gh", "api", "-X", "POST", "/markdown", "-F", "mode=gfm", "-F", "text=@-")
+
+
+def render_markdown(text):
+    """The HTML that GitHub renders for `text` in GFM mode (`gh api -X POST /markdown`). Needs
+    `gh` signed in and a network; the text goes on standard input, never on the command line.
+    Raises `RenderError` naming the cause and the fix. Tests replace this with
+    `fake_markdown.render_markdown_offline`."""
+    try:
+        result = run(*RENDER_COMMAND, stdin_text=text)
+    except FileNotFoundError:
+        raise RenderError("Could not render the body with GitHub's renderer: `gh` was not found. "
+                          "Install gh, run `gh auth login`, then try again.") from None
+    except (OSError, ValueError) as error:
+        raise RenderError(f"Could not render the body with GitHub's renderer: {error}. "
+                          "Try again.") from None
+    if result.returncode != 0:
+        raise RenderError(f"Could not render the body with GitHub's renderer: "
+                          f"{result.stderr.strip() or 'no answer from gh'}. If you are not signed in, run "
+                          "`gh auth login`; otherwise check the network and try again.")
+    return result.stdout
+
+
+def rendered_visible(lines, first, last):
+    """Whether GitHub shows the section that runs from the heading at index `first` to the line at
+    index `last`: the heading must come back as an `<h2>`, and the last non-blank line between
+    them as visible text (a comment is dropped from the HTML). A copy of the body is rendered in
+    which the heading and that line each carry a random marker of letters and digits, so the
+    answer is GitHub's, not a local reading. A section with no line between is judged by its
+    heading. Needs `render_markdown`; its `RenderError` is not caught."""
+    token = secrets.token_hex(8)
+    heading_marker, line_marker = f"markone{token}", f"marktwo{token}"
+    marked = list(lines)
+    marked[first] = f"{lines[first].rstrip()} {heading_marker}"
+    content = [i for i in range(first + 1, last) if lines[i].strip()]
+    if content:
+        # after a list bullet, so the marker does not change how the line is read
+        marked[content[-1]] = re.sub(r"^[ \t]*(?:[-*+][ \t]+)?",
+                                     lambda opening: f"{opening.group()}{line_marker} ",
+                                     lines[content[-1]], count=1)
+    # defensive: the API already removes comments from the HTML
+    html = re.sub(r"<!--.*?-->", "", render_markdown("\n".join(marked)), flags=re.DOTALL)
+    return (re.search(rf"<h2[^>]*>[^<]*{heading_marker}\s*</h2>", html) is not None
+            and (not content or line_marker in html))
+
+
+def comment_hides_heading(lines, bounds):
+    """Whether the local reading (`scan`) has an HTML comment open at the heading of `bounds`."""
+    return scan(lines)[1][bounds[0]]
+
+
+def rendered_hides_block(lines, bounds):
+    """Whether GitHub's renderer does not show the block of `bounds` (`rendered_visible`)."""
+    return not rendered_visible(lines, *bounds)
+
+
+def classify_block(lines, openings=ISSUE_BLOCK_OPENINGS, whole=(), hides_block=comment_hides_heading):
     """`(bounds, reason)`: the heading and provenance line that bound the block (None when there
     is no such pair) and why the region between them is left in place: `None` when the script may
     replace it, `NOT_WELL_FORMED` when it has lines the script did not write, or `HIDDEN` when it
-    is well formed but an HTML comment is still open at its heading, so GitHub hides it (a visible
-    new block is added, and the next run replaces that one). A block that is both is
+    is well formed but `hides_block(lines, bounds)` says GitHub does not show it (a visible new
+    block is added, and the next run replaces that one). By default `hides_block` is the local
+    reading, an HTML comment still open at the heading (`plan.md` files, which CI reads without a
+    token); an issue body passes `rendered_hides_block`. A block that is both is
     `NOT_WELL_FORMED`. Both `replace_block` and the note of `issue_block` read this, so they
     cannot disagree."""
     bounds = block_bounds(lines)
@@ -865,7 +1013,7 @@ def classify_block(lines, openings=ISSUE_BLOCK_OPENINGS, whole=()):
         return None, None
     if not well_formed(lines, bounds, openings, whole):
         return bounds, NOT_WELL_FORMED
-    return bounds, HIDDEN if scan(lines)[1][bounds[0]] else None
+    return bounds, HIDDEN if hides_block(lines, bounds) else None
 
 
 def comment_is_open(lines):
@@ -873,8 +1021,10 @@ def comment_is_open(lines):
     return scan(lines)[3]
 
 
-def replace_block(body, block, openings=ISSUE_BLOCK_OPENINGS, whole=(), before=None):
-    """`body` with its Blast radius block replaced by `block`, or `block` added.
+def replace_block(body, block, openings=ISSUE_BLOCK_OPENINGS, whole=(), before=None,
+                  hides_block=comment_hides_heading):
+    """`body` with its Blast radius block replaced by `block`, or `block` added. `hides_block` is
+    read as in `classify_block`.
 
     A new block goes at the end, or, when `before` (a pattern) is given, before its first match
     that is outside code fences and HTML comments and after any block left in place.
@@ -886,7 +1036,7 @@ def replace_block(body, block, openings=ISSUE_BLOCK_OPENINGS, whole=(), before=N
     not well formed (`fence_state`, `well_formed`) and so is never replaced.
     """
     lines = body.split("\n")
-    bounds, reason = classify_block(lines, openings, whole)
+    bounds, reason = classify_block(lines, openings, whole, hides_block)
     if bounds and reason is None:
         first, last = bounds
         carriage_return = "\r" if lines[last].endswith("\r") else ""  # the line end is not the block's
@@ -1138,11 +1288,16 @@ def write_issue_body(api, number, body):
                          f"{result.stderr.strip()}")
 
 
-def left_in_place_note(noun, where, reason, outcome):
-    """Tell on stderr why an existing block or section was left in place (`classify_block`)."""
+def left_in_place_note(noun, where, reason, outcome, rendered=False):
+    """Tell on stderr why an existing block or section was left in place (`classify_block`).
+    `rendered` is True for an issue body, whose `HIDDEN` answer comes from GitHub's renderer, so
+    the note does not name a cause; a `plan.md` is read locally and names the open comment."""
     if reason == NOT_WELL_FORMED:
         print(f"The existing Blast radius {noun} in {where} has lines the command did not "
               f"write, so it was left in place and a new {noun} {outcome}.", file=sys.stderr)
+    elif reason == HIDDEN and rendered:
+        print(f"GitHub does not show the existing Blast radius {noun} in {where}, so it was "
+              f"left in place and a new {noun} {outcome}.", file=sys.stderr)
     elif reason == HIDDEN:
         print(f"The existing Blast radius {noun} in {where} may be hidden under an HTML comment "
               f"left open above it, so it was left in place and a new {noun} {outcome}.",
@@ -1169,10 +1324,12 @@ def issue_block(args, root, api):
     report = build_report(item_id, files, items, counts.skipped_untrusted, config, args.route,
                           args.in_reach, args.contract_change)
     block = render_block(report)
-    reason = classify_block(body.split("\n"))[1]
+    # one render of the old body per run; an outsider's dry run never uses the answer
+    reason = (classify_block(body.split("\n"), hides_block=rendered_hides_block)[1]
+              if issue.insider else None)
 
     def notes(outcome):
-        left_in_place_note("block", item_id, reason, outcome)
+        left_in_place_note("block", item_id, reason, outcome, rendered=True)
 
     if args.apply:
         # Read again just before writing, so an edit made since the first read is not lost; only
@@ -1180,7 +1337,13 @@ def issue_block(args, root, api):
         if read_open_issue(api, item_id[1:]).body != body:
             raise WriteError(f"{item_id} changed after it was read, so nothing was written. "
                              "Run the command again.")
-        write_issue_body(api, item_id[1:], replace_block(body, block))
+        new_body = replace_block(body, block, hides_block=lambda lines, bounds: reason == HIDDEN)
+        new_lines = new_body.split("\n")
+        if rendered_hides_block(new_lines, block_bounds(new_lines)):
+            raise UsageError(f"GitHub would not show the new Blast radius block in {item_id}, so "
+                             "the body was not changed. Fix the body by hand, then run the "
+                             "command again.")
+        write_issue_body(api, item_id[1:], new_body)
         print(block)  # only after the write succeeded
         notes("was added")
         print(f"Wrote the Blast radius block to {item_id}.")

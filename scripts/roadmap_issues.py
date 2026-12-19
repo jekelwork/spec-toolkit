@@ -415,7 +415,9 @@ def roadmap_epic_body(entry, planning_numbers, feature_path=None, artifacts=()):
         + "The Phase sync closes this epic only when the spec-and-plan issue is closed as completed "
         + "and every Phase currently defined in `tasks.md` is complete (all its tasks checked). "
         + "GitHub holds current progress; `ROADMAP.md` holds only the plan. "
-        + "Read progress and dependency completion with `scripts/roadmap_status.py` or on the board.\n"
+        + "Read progress from the status label on this issue or with `scripts/roadmap_status.py`. "
+        + "A dependency on this epic is met only when it is closed as completed, "
+        + "not by its status label.\n"
     )
 
 

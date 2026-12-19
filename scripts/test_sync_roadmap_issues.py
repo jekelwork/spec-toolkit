@@ -517,6 +517,26 @@ class RoadmapIssueSyncTest(unittest.TestCase):
 
         self.assertEqual({5: ("open", None)}, sync_roadmap_issues.STATUS_LABEL_CHANGES)
 
+    def test_the_epic_completion_text_names_the_status_label_and_not_the_board(self):
+        self.run_sync("--apply", "--id", "900")
+
+        epic = self.find(roadmap_issues.roadmap_marker("900"))
+
+        completion = epic["body"].split("## Completion")[1]
+        self.assertIn("status label", completion)
+        self.assertIn(
+            "A dependency on this epic is met only when it is closed as completed, "
+            "not by its status label.", completion)
+        self.assertNotIn("on the board", completion)
+
+    def test_without_a_board_section_and_without_skip_project_the_board_is_skipped(self):
+        _, output = self.run_sync("--apply", "--id", "900", skip_project=False, board=False)
+
+        self.assertIn("Board is off; board statuses skipped.", output.splitlines())
+        epic = self.find(roadmap_issues.roadmap_marker("900"))
+        self.assertEqual(["status: planned"], self.status_labels_of(epic))
+        self.assertEqual([], [call for call in self.fake.calls if "graphql" in call])
+
     def test_a_failing_board_call_still_leaves_the_labels_written(self):
         self.run_sync("--apply", "--id", "900")
         self.set_900("deferred")
@@ -540,16 +560,17 @@ class RoadmapIssueSyncTest(unittest.TestCase):
         self.assertIn(f"[dry-run] #{epic_number}: remove status: planned", output)
         self.assertEqual(mutations, self.fake.mutations())
 
-    def run_sync(self, *argv, skip_project=True):
+    def run_sync(self, *argv, skip_project=True, board=True):
         output = io.StringIO()
         command = list(argv)
         if skip_project:
             command.insert(0, "--skip-project")
         context = self.root / "project-context.toml"
+        board_section = (
+            '[github_project]\nowner = "example-org"\nnumber = 123\n\n' if board else "")
         context.write_text(
             '[project]\nname = "Example"\ndescription = "An example project"\n\n'
-            '[github_project]\nowner = "example-org"\nnumber = 123\n\n'
-            '[review]\nrequired_approvals = 0\n',
+            f'{board_section}[review]\nrequired_approvals = 0\n',
             encoding="utf-8",
         )
         with (

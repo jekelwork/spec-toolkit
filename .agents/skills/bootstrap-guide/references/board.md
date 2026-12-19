@@ -1,5 +1,7 @@
 # Board
 
+Only when `board` is `true`.
+
 ## Board settings
 
 When `board_workflows` is `manual`, give the user the step's `action.text` once, after the
@@ -33,10 +35,10 @@ them.
 
 ## The owner question
 
-When the `project_context` preview of `start` shows the note that the owner is a personal account,
-the user decides before the board exists. Show the preview as usual, then ask this in place of the
-usual approval question: one choice with two options, in your agent's structured-question tool when
-it has one.
+Ask it only when the user chose to create a board. When the `project_context` preview of `start`
+shows the note that the owner is a personal account, the user decides before the board exists. Show
+the preview as usual, then ask this in place of the usual approval question: one choice with two
+options, in your agent's structured-question tool when it has one.
 
 - "Stay on my personal account and create the board": a GitHub App cannot reach such a board, so
   the user will use a classic token later.
