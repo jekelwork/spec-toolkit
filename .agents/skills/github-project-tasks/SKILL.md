@@ -16,7 +16,7 @@ Find items on a GitHub Projects (v2) board assigned to a specific user.
 
 **Steps:**
 
-1. Confirm the project number, org/owner, and GitHub username. When a board is not specified and the repository has `project-context.toml`, run `python3 scripts/project_context.py` from the repository root and offer its `github_project.owner` and `github_project.number` as defaults for confirmation. Explicit values from the user take precedence. Ask for the username if it was not given. If the context command fails, report the error rather than silently using a different board.
+1. Confirm the project number, org/owner, and GitHub username. When a board is not specified and the repository has `project-context.toml`, run `python3 scripts/project_context.py` from the repository root and offer its `github_project.owner` and `github_project.number` as defaults for confirmation. If the output has no `github_project`, the project has no board: say so and stop. Explicit values from the user take precedence. Ask for the username if it was not given. If the context command fails, report the error rather than silently using a different board.
 2. List project items as JSON and filter by assignee login in Python:
 
 ```bash

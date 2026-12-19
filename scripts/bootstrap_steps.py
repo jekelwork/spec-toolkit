@@ -10,7 +10,7 @@ import re
 import shlex
 import sys
 from collections import namedtuple
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 from types import SimpleNamespace
 from urllib.parse import quote
@@ -226,7 +226,8 @@ def saved_agent_tools(root):
 
 
 def detect_prerequisites(root, run):
-    """`gh` is logged in, has the `project` scope when readable, and agent files are current (D10)."""
+    """`gh` is logged in, has the `project` scope when readable and a board is on (a missing scope
+    is only a note without one), and agent files are current (D10)."""
     doc = "docs/bootstrap.md#prerequisites"
     tools = saved_agent_tools(root)
     try:
@@ -245,11 +246,15 @@ def detect_prerequisites(root, run):
             details={"agent_tools": tools})
     scope = project_scope(output)
     details = {"project_scope": scope, "agent_tools": tools}
+    scope_note = ""
     if scope == "missing":
-        return make_step(
-            "prerequisites", "todo", "The gh login lacks the project scope",
-            action=action("Add the project scope to the gh login.",
-                          "gh auth refresh -s project", doc), details=details)
+        # the scope is for the board only: it blocks when the board is on, and is a note otherwise
+        if board_state(root, RepositoryContext(None, False, None)):
+            return make_step(
+                "prerequisites", "todo", "The gh login lacks the project scope",
+                action=action("Add the project scope to the gh login.",
+                              "gh auth refresh -s project", doc), details=details)
+        scope_note = "; the project scope is missing, needed only for a Projects board"
     try:
         agents = bootstrap_check.check_agents(root)
     except (bootstrap_github.CommandError, ValueError, OSError) as error:
@@ -264,7 +269,8 @@ def detect_prerequisites(root, run):
             "prerequisites", "todo", agents.title,
             action=action(f"{agents.next_action[:1].upper()}{agents.next_action[1:]}.",
                           command, doc), details=details)
-    return make_step("prerequisites", "done", "gh is logged in and agent files are up to date",
+    return make_step("prerequisites", "done",
+                     f"gh is logged in and agent files are up to date{scope_note}",
                      details=details)
 
 
@@ -678,8 +684,9 @@ def detect_github_settings(root, run, repo, ctx, warning):
                           "required_approvals.",
                           "python3 scripts/bootstrap.py github --allow-weaken",
                           SETTINGS_DOC))
-    return make_step("github_settings", "done",
-                     "GitHub settings match (labels, board, views, ruleset, fork approval)",
+    checked = ("labels, board, views, ruleset, fork approval" if "github_project" in context
+               else "labels, ruleset, fork approval")
+    return make_step("github_settings", "done", f"GitHub settings match ({checked})",
                      details=details)
 
 
@@ -816,6 +823,33 @@ def _board_context(root, ctx):
     return project_context.load_context(path)
 
 
+def board_state(root, ctx):
+    """True when the project context has a `[github_project]` section (the board is on), False
+    when it has none (no board), None when the context cannot be read."""
+    try:
+        return "github_project" in _board_context(root, ctx)
+    except (ValueError, OSError, KeyError):
+        return None
+
+
+def no_board_step(step_id):
+    """The `done` "No board" step that replaces a board step when the project has no board."""
+    if step_id == "board_credential":
+        return make_step(step_id, "done", "No board: no board credential needed",
+                         details={"board": False})
+    return make_step(
+        step_id, "done", "No board: no board workflows to set",
+        details={"board": False,
+                 **board_workflows_details(dict.fromkeys(bootstrap_github.BOARD_WORKFLOWS))})
+
+
+def with_board_flag(step, board):
+    """`step` with `details.board` set to `board`; unchanged when the board state is unknown."""
+    if board is None:
+        return step
+    return replace(step, details={**step.details, "board": board})
+
+
 def _project_name(root, ctx):
     """`[project] name` for the App's suggested name; empty when the context cannot be read."""
     try:
@@ -912,7 +946,10 @@ def detect_board_workflows(root, run, ctx):
                 workflows or dict.fromkeys(bootstrap_github.BOARD_WORKFLOWS)))
 
     try:
-        board = _board_context(root, ctx)["github_project"]
+        context = _board_context(root, ctx)
+        if "github_project" not in context:
+            return no_board_step("board_workflows")
+        board = context["github_project"]
         owner, number = board["owner"], board["number"]
     except (ValueError, OSError, KeyError, TypeError) as error:
         return not_checked(bootstrap_check.first_line(error))
@@ -1595,11 +1632,24 @@ def build_report(root, run, remote_default, push_remote_default=None):
         return _guarded(step_id, detect, doc)
 
     # the owner kind is read once per report (research D4); an unreadable one is None
-    owner_type = bootstrap_github.read_owner_type(repo.split("/", 1)[0], run) if repo else None
-    credential = needing_repo(
-        "board_credential", CREDENTIALS_DOC,
-        lambda: detect_board_credential(repo, run, owner_type=owner_type,
-                                        project_name=_project_name(root, ctx)))
+    board = board_state(root, ctx)
+    if board is False:  # no board: no board read of any kind
+        owner_type = None
+        credential = no_board_step("board_credential")
+        workflows = no_board_step("board_workflows")
+    else:
+        owner_type = (bootstrap_github.read_owner_type(repo.split("/", 1)[0], run)
+                      if repo else None)
+        credential = with_board_flag(needing_repo(
+            "board_credential", CREDENTIALS_DOC,
+            lambda: detect_board_credential(repo, run, owner_type=owner_type,
+                                            project_name=_project_name(root, ctx))), board)
+        # needs only the owner and number from the context, not the repository
+        workflows = with_board_flag(
+            _guarded("board_workflows", lambda: detect_board_workflows(root, run, ctx),
+                     SETTINGS_DOC) if gh_usable
+            else _not_checked("board_workflows", reason, SETTINGS_DOC, fix,
+                              _unchecked_details("board_workflows")), board)
     found = {
         "prerequisites": prerequisites,
         "bootstrap_issue": needing_repo(
@@ -1616,20 +1666,15 @@ def build_report(root, run, remote_default, push_remote_default=None):
             "github_settings", SETTINGS_DOC,
             lambda: detect_github_settings(root, run, repo, ctx, warning)),
         "board_credential": credential,
-        # needs only the owner and number from the context, not the repository
-        "board_workflows": (
-            _guarded("board_workflows", lambda: detect_board_workflows(root, run, ctx),
-                     SETTINGS_DOC) if gh_usable
-            else _not_checked("board_workflows", reason, SETTINGS_DOC, fix,
-                              _unchecked_details("board_workflows"))),
+        "board_workflows": workflows,
         "pull_request": needing_repo(
             "pull_request", PR_DOC,
             lambda: detect_pull_request(root, run, repo, ctx, prs, origin=origin)),
         "merge": needing_repo("merge", PR_DOC, lambda: detect_merge(ctx, prs)),
-        # without a configured board credential the sync runs with --skip-project
+        # without a board or a configured board credential the sync runs with --skip-project
         "first_sync": needing_repo(
             "first_sync", SYNC_DOC, lambda: detect_first_sync(
-                root, run, repo, ctx, skip_project=credential.state != "done",
+                root, run, repo, ctx, skip_project=board is False or credential.state != "done",
                 check_origin=True)),
     }
     steps = [found[entry.id] for entry in CATALOGUE]
@@ -1637,6 +1682,7 @@ def build_report(root, run, remote_default, push_remote_default=None):
     calls = skill_calls(root, ctx)
     return {
         "format_version": FORMAT_VERSION,
+        "board": board,
         "result": _result(steps),
         "next_step": next_step,
         "bootstrap_merged": ctx.bootstrap_merged,

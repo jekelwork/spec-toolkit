@@ -198,10 +198,14 @@ In Claude Code:
        run it only after the user says the pull request is merged, never before.
 4. Non-blocking steps (`steps[].blocking` is `false`) never hold up the flow: mention a step that
    is `manual`, `optional` or `not_checked` once, with its `action`, and go on. Read
-   [Board settings](references/board.md#board-settings) when `board_workflows` is `manual` or
-   `done`. Read [Board token](references/board.md#board-token) before you first mention
-   `board_credential` or answer about board credentials, and when the engine first reports
-   `board_credential`. The user cannot choose to set up something nobody mentioned.
+   [Board settings](references/board.md#board-settings) when `board` is `true` and
+   `board_workflows` is `manual` or `done`. Read [Board token](references/board.md#board-token)
+   before you first mention `board_credential` or answer about board credentials, and
+   when the engine first reports `board_credential`, and only when `board` is `true`. The user
+   cannot choose to set up something nobody mentioned. The report's `board` (and `details.board`
+   of both board steps) says whether the project has a board. When `board` is `false`, never
+   mention `board_workflows`, `board_credential`, the board credential or the owner question: both
+   board steps are already done.
 5. Never predict the next step. After each command that can change state (a confirming run,
    `--agents`, a command the user ran), read `check --json` again and name the next step only from
    a `check --json` you have just read.

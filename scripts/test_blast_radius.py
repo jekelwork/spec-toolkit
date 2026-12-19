@@ -4,6 +4,7 @@ import io
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 import tempfile
@@ -18,6 +19,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import blast_radius  # noqa: E402
 from blast_radius import Citation  # noqa: E402
 import fake_github  # noqa: E402,F401
+import fake_markdown  # noqa: E402
 from fake_github import API, FakeGitHub  # noqa: E402
 import roadmap_issues  # noqa: E402
 
@@ -2037,6 +2039,310 @@ class OpenCommentRuleTest(unittest.TestCase):
                 self.assertFalse(self.is_open(text))
 
 
+class RenderedReadingTest(unittest.TestCase):
+    """How `scan` reads HTML-block starts and code spans (#339). Each expectation was checked
+    against GitHub's renderer (`gh api -X POST /markdown -f mode=gfm`). Where the reading is not
+    certain, a `<!--` opens a comment. Only an exact match with GitHub is safe: a line read as an
+    HTML block that is none for GitHub, or a fence line GitHub does not open, puts the fence
+    pairing out of step, and a real `<!--` is then read as fenced code."""
+
+    def is_open(self, text):
+        return blast_radius.comment_is_open(text.split("\n"))
+
+    def hidden(self, text):
+        return blast_radius.scan(text.split("\n"))[1]
+
+    def fenced(self, text):
+        return blast_radius.scan(text.split("\n"))[0]
+
+    # -- which lines start an HTML block ---------------------------------------------------------
+
+    def test_a_line_with_an_inline_tag_and_text_is_not_an_html_block_so_a_fence_below_counts(self):
+        # rendered: `<span>text` is a paragraph and the next lines are a code block
+        self.assertEqual(self.fenced("<span>text\n```\ncode\n```"), [False, True, True, True])
+        self.assertFalse(self.is_open("<span>text\n```\n<!-- x\n```"))
+
+    def test_a_line_starting_with_a_block_tag_name_is_an_html_block_whatever_follows_the_tag(self):
+        # rendered: the fence lines stay literal text inside the block
+        for first in ("<div>", '<div class="a">x', "<DIV>", "</div>", "<h2>title", "<details>"):
+            with self.subTest(first=first):
+                self.assertTrue(self.is_open(f"{first}\n```\n<!-- x\n```"))
+
+    def test_a_block_tag_name_must_end_at_a_boundary_to_start_an_html_block(self):
+        # rendered: `<divx>text` is a paragraph, so the fence below is a code block
+        self.assertFalse(self.is_open("<divx>text\n```\n<!-- x\n```"))
+
+    def test_a_line_holding_one_complete_tag_starts_an_html_block_after_a_blank_line(self):
+        # rendered: the fence lines stay literal text inside the block
+        for first in ("<span>", '<a href="x">', "</span>", "<divx>", "<br/>"):
+            with self.subTest(first=first):
+                self.assertTrue(self.is_open(f"{first}\n```\n<!-- x\n```"))
+                self.assertTrue(self.is_open(f"text\n\n{first}\n```\n<!-- x\n```"))
+
+    def test_the_fence_lines_after_a_lone_tag_stay_literal_after_a_block_line(self):
+        # rendered: after each of these the tag line starts a block and the fence stays literal
+        for before in ("# h", "---", "```\nx\n```", "<!-- c -->", "Title\n==="):
+            with self.subTest(before=before):
+                self.assertTrue(self.is_open(f"{before}\n<span>\n```\n<!-- x\n```"))
+
+    # a fence that holds a blank line, then a comment line GitHub reads as a real comment when
+    # the fence pairing is right, hiding the heading after it
+    FENCE_THEN_COMMENT = "```\n\n```\n<!--\n```\n## Blast radius\n\n- Files: a\n-->"
+
+    def heading_is_hidden(self, text):
+        return self.hidden(text)[text.split("\n").index("## Blast radius")]
+
+    def test_the_heading_shows_after_a_lone_tag_that_follows_a_heading_list_quote_or_code_line(self):
+        # rendered: the fence lines stay literal in the block, a blank line ends it, the later
+        # fence holds the comment line, so the heading shows
+        for before in ("# h", "---", "Title\n===", "- item", "> q", "<?x ?>", "text\n\n    code",
+                       "a | b\n--|--\nc | d", "<!-- c -->", "```\nx\n```"):
+            with self.subTest(before=before):
+                text = f"{before}\n<span>\n{self.FENCE_THEN_COMMENT}"
+                self.assertFalse(self.heading_is_hidden(text))
+
+    # the fence lines stay literal inside an HTML block, so the `<!--` opens a real comment there
+    COMMENT_IN_BLOCK = "```\n<!--\n```\n## Blast radius\n\n- Files: a\n-->"
+
+    def test_a_tab_indented_line_before_a_lone_tag_is_code_so_the_tag_starts_a_block(self):
+        # rendered: the indent counts in columns, a tab up to the next multiple of four, so each
+        # of these is an indented code line, and the tag after it starts a block
+        for before in (" \tcode", "  \tcode", "   \tcode", "  \t- a", " \t# h"):
+            with self.subTest(before=before):
+                text = f"Goal.\n\n{before}\n<br>\n{self.COMMENT_IN_BLOCK}"
+                self.assertTrue(self.heading_is_hidden(text))
+
+    def test_a_footnote_definition_before_a_lone_tag_leaves_the_tag_a_block_start(self):
+        # rendered: the tag after the definition starts a block
+        for before in ("[^1]: note", "   [^a]: n", "[^1]:"):
+            with self.subTest(before=before):
+                text = f"{before}\n<br>\n{self.COMMENT_IN_BLOCK}"
+                self.assertTrue(self.heading_is_hidden(text))
+
+    def test_a_line_holding_one_complete_tag_starts_an_html_block_after_a_list_item_or_quote(self):
+        # rendered: the tag after the item or the quote starts a block, so the `<!--` is real
+        for before in ("Goal.\n\n- step one\n  details", "> quote\nmore"):
+            with self.subTest(before=before):
+                text = f"{before}\n<br>\n{self.COMMENT_IN_BLOCK}"
+                self.assertTrue(self.heading_is_hidden(text))
+
+    def test_the_search_tag_is_no_block_tag(self):
+        # rendered: `<search>text` is a paragraph, the fence below is a code block
+        self.assertTrue(self.heading_is_hidden(f"<search>text\n{self.FENCE_THEN_COMMENT}"))
+
+    def test_the_source_tag_starts_an_html_block(self):
+        # rendered: `<source>text` is an HTML block, the fence lines stay literal
+        self.assertTrue(self.is_open("<source>text\n```\n<!-- x\n```"))
+
+    def test_a_tag_that_is_not_complete_on_its_line_does_not_start_an_html_block(self):
+        for first in ("<span", "<span >text", '<a href="x>', "<span> text"):
+            with self.subTest(first=first):
+                self.assertFalse(self.is_open(f"{first}\n```\n<!-- x\n```"))
+
+    # -- how backticks pair into code spans ------------------------------------------------------
+
+    def test_an_escaped_backtick_does_not_open_a_code_span(self):
+        # rendered: the `<!--` opens a comment, the later backtick is a lone backtick
+        self.assertTrue(self.is_open("\\`a <!-- x ` b\n-->"))
+        self.assertFalse(self.is_open("\\``a <!-- x ` b"))  # the second backtick opens a span
+
+    def test_a_backtick_after_an_escaped_backslash_opens_a_code_span(self):
+        # rendered: `\\` is a backslash, then a code span holding the `<!--`
+        self.assertFalse(self.is_open("\\\\`a <!-- x ` b\n-->"))
+
+    def test_a_code_span_runs_across_two_lines_of_a_paragraph(self):
+        # rendered: the span holds `a b <!-- x`, so the `<!--` opens nothing
+        self.assertFalse(self.is_open("`a\nb <!-- x ` c"))
+        self.assertFalse(self.is_open("`a\nb\nc <!-- x ` d"))
+
+    def test_a_code_span_does_not_run_past_a_blank_line_or_a_line_that_starts_another_block(self):
+        # rendered: each of these ends the paragraph, so the opening backtick is plain text
+        for between in ("", "- b", "# b", "> b", "```\nb\n```"):
+            with self.subTest(between=between):
+                self.assertTrue(self.is_open(f"`a\n{between}\nc <!-- x ` d"))
+
+    def test_a_code_span_does_not_start_on_an_html_block_line_or_a_heading_line(self):
+        # rendered: the backtick is plain text there, so the `<!--` below it opens a comment
+        for first in ("<div>`a", "# `a"):
+            with self.subTest(first=first):
+                hidden = self.hidden(f"{first}\nb <!-- x ` c\nhidden line\n-->")
+                self.assertEqual(hidden, [False, False, True, True])
+
+    def test_a_backtick_without_a_matching_one_in_its_paragraph_opens_no_code_span(self):
+        self.assertTrue(self.is_open("`a\nb <!-- x"))
+        self.assertTrue(self.is_open("`a\nb <!-- x ``"))
+
+    def zzz_is_hidden(self, text):
+        return self.hidden(text)[text.split("\n").index("ZZZ")]
+
+    def test_a_code_span_does_not_start_on_a_line_indented_four_columns_or_more(self):
+        # rendered: the line is an indented code block, so its backtick is no span opener and the
+        # `<!--` on the next line opens a comment that hides ZZZ
+        for first in ("\t`a", "    `a", " \t`a", "  \t`a"):
+            with self.subTest(first=first):
+                self.assertTrue(self.zzz_is_hidden(f"{first}\nx <!-- y ` z\nZZZ\n-->"))
+
+    def test_a_less_than_sign_after_a_backslash_starts_no_tag_so_a_comment_after_it_opens(self):
+        # rendered: `\<` is a plain `<`, so there is no tag; the `<!--` after it opens a comment
+        self.assertTrue(self.zzz_is_hidden('\\<a title="<!--">\nZZZ\n-->'))
+
+    def test_a_less_than_sign_after_an_escaped_backslash_still_starts_a_tag(self):
+        # rendered: `\\` is a backslash, so the tag is real and holds the `<!--`
+        self.assertFalse(self.zzz_is_hidden('\\\\<a title="<!--">\nZZZ\n-->'))
+
+    def test_a_backtick_inside_a_tag_or_an_autolink_does_not_open_a_code_span(self):
+        # rendered: the tag and the autolink are read first, so the `<!--` opens a comment
+        for start in ('<a title="`">t</a>', "<https://example.com/a`b>", "<a`b@c.de>"):
+            with self.subTest(start=start):
+                self.assertTrue(self.is_open(f"{start} <!-- x ` b\n-->"))
+
+
+MARKERS = re.compile(r"mark(?:one|two)[0-9a-f]{16}")
+
+
+def shows_both_markers(text):
+    """A stub renderer that shows the heading and the last line of whatever it is given."""
+    heading, last_line = MARKERS.findall(text)
+    return f"<h2>Blast radius {heading}</h2>\n<ul><li>{last_line} Compared</li></ul>"
+
+
+def hides_text_below_php_line(text):
+    """A stub renderer that drops everything from the first `<?php` line on."""
+    kept = []
+    for line in text.split("\n"):
+        if line.startswith("<?php"):
+            break
+        kept.append(line)
+    return fake_markdown.render_markdown_offline("\n".join(kept))
+
+
+def fails_to_render(text):
+    raise blast_radius.RenderError("Could not render the body: stub failure")
+
+
+class RenderMarkdownTest(unittest.TestCase):
+    def finished(self, code, stdout="", stderr=""):
+        return subprocess.CompletedProcess([], code, stdout=stdout, stderr=stderr)
+
+    def test_the_body_goes_to_gh_on_stdin_and_the_html_comes_back(self):
+        with patch.object(blast_radius, "run", return_value=self.finished(0, "<p>x</p>")) as run:
+            html = blast_radius.render_markdown("body text")
+        self.assertEqual(html, "<p>x</p>")
+        command, options = run.call_args
+        self.assertEqual(command[:4], ("gh", "api", "-X", "POST"))
+        self.assertIn("/markdown", command)
+        self.assertNotIn("body text", command)
+        self.assertEqual(options["stdin_text"], "body text")
+
+    def test_a_failed_gh_call_is_a_render_error_that_names_the_cause_and_the_fix(self):
+        failed = self.finished(1, stderr="HTTP 401: Bad credentials\n")
+        with patch.object(blast_radius, "run", return_value=failed):
+            with self.assertRaises(blast_radius.RenderError) as caught:
+                blast_radius.render_markdown("body")
+        message = str(caught.exception)
+        self.assertTrue(message.startswith("Could not render the body with GitHub's renderer: "))
+        self.assertIn("HTTP 401: Bad credentials", message)
+        self.assertIn("run `gh auth login`", message)
+
+    def test_a_missing_gh_is_a_render_error_that_names_the_fix(self):
+        with patch.object(blast_radius, "run", side_effect=FileNotFoundError("gh")):
+            with self.assertRaises(blast_radius.RenderError) as caught:
+                blast_radius.render_markdown("body")
+        self.assertTrue(str(caught.exception).startswith(
+            "Could not render the body with GitHub's renderer: "))
+        self.assertIn("Install gh", str(caught.exception))
+
+    def test_a_failed_gh_call_with_no_message_says_there_was_no_answer(self):
+        with patch.object(blast_radius, "run", return_value=self.finished(1)):
+            with self.assertRaises(blast_radius.RenderError) as caught:
+                blast_radius.render_markdown("body")
+        self.assertIn("renderer: no answer from gh.", str(caught.exception))
+
+
+class RenderedVisibleTest(unittest.TestCase):
+    """`rendered_visible`: whether GitHub shows a block, judged from the rendered HTML."""
+
+    def setUp(self):
+        patcher = patch.object(blast_radius, "render_markdown",
+                               side_effect=fake_markdown.render_markdown_offline)
+        self.render = patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def visible(self, body):
+        lines = body.split("\n")
+        return blast_radius.rendered_visible(lines, *blast_radius.block_bounds(lines))
+
+    def test_a_block_that_the_renderer_shows_is_visible(self):
+        self.assertTrue(self.visible(f"Intro\n\n{BLOCK}\n"))
+
+    def test_a_block_under_an_open_comment_is_not_visible(self):
+        self.assertFalse(self.visible(f"Plan\n<!-- note\n\n{BLOCK}\n"))
+
+    def test_the_markers_are_letters_and_digits_and_the_body_is_otherwise_unchanged(self):
+        self.visible(f"Intro\n\n{BLOCK}\n")
+        sent = self.render.call_args.args[0].split("\n")
+        original = f"Intro\n\n{BLOCK}\n".split("\n")
+        changed = [(a, b) for a, b in zip(original, sent) if a != b]
+        self.assertEqual(len(sent), len(original))
+        self.assertEqual(len(changed), 2)
+        self.assertRegex(changed[0][1], r"^## Blast radius markone[0-9a-f]{16}$")
+        self.assertRegex(changed[1][1], r"^- marktwo[0-9a-f]{16} Compared: 0 issues")
+
+    def test_a_heading_that_is_not_an_h2_in_the_html_is_not_visible(self):
+        self.render.side_effect = lambda text: f"<p>{text}</p>"
+        self.assertFalse(self.visible(BLOCK))
+
+    def test_a_heading_without_its_marker_in_the_html_is_not_visible(self):
+        self.render.side_effect = fake_markdown.render_nothing
+        self.assertFalse(self.visible(BLOCK))
+
+    def test_a_last_line_whose_marker_is_missing_or_only_in_a_comment_is_not_visible(self):
+        def last_line_in_comment(text):
+            heading, last_line = MARKERS.findall(text)
+            return f"<h2>{heading}</h2><!-- <li>{last_line}</li> -->"
+
+        def last_line_dropped(text):
+            return f"<h2>{MARKERS.findall(text)[0]}</h2>"
+
+        for name, stub in (("comment", last_line_in_comment), ("dropped", last_line_dropped)):
+            with self.subTest(name):
+                self.render.side_effect = stub
+                self.assertFalse(self.visible(BLOCK))
+
+    def test_a_block_with_no_content_line_is_judged_by_its_heading_alone(self):
+        self.render.side_effect = lambda text: f"<h2>{MARKERS.findall(text)[0]}</h2>"
+        self.assertTrue(self.visible("## Blast radius\n\n"
+                                     "<!-- blast-radius: route=a profile=b compared=0 -->"))
+
+    def test_a_render_error_is_not_turned_into_an_answer(self):
+        self.render.side_effect = fails_to_render
+        with self.assertRaises(blast_radius.RenderError):
+            self.visible(BLOCK)
+
+
+@unittest.skipUnless(os.environ.get("BLAST_RADIUS_LIVE_RENDER") == "1",
+                     "set BLAST_RADIUS_LIVE_RENDER=1 to call GitHub's renderer")
+class LiveRenderTest(unittest.TestCase):
+    """The stub's assumptions, checked against `gh api -X POST /markdown`: a comment is dropped,
+    a heading is an `<h2>` without wrapping, and the markers come back as plain text."""
+
+    def visible(self, body):
+        lines = body.split("\n")
+        return blast_radius.rendered_visible(lines, *blast_radius.block_bounds(lines))
+
+    def test_a_plain_block_is_visible(self):
+        self.assertTrue(self.visible(f"Intro\n\n{BLOCK}\n"))
+
+    def test_a_block_inside_an_html_comment_is_not_visible(self):
+        self.assertFalse(self.visible(f"Intro\n<!--\n{BLOCK}\n-->\n"))
+
+    def test_a_block_whose_comment_opens_above_it_and_closes_in_it_is_not_visible(self):
+        self.assertFalse(self.visible(f"Plan\n<!-- note\n\n{BLOCK}\n"))
+
+    def test_a_block_after_a_processing_instruction_line_is_not_visible(self):
+        self.assertFalse(self.visible(f"Goal\n\n<?php echo 1;\n\n{BLOCK}\n"))
+
+
 class IssueBlockTest(unittest.TestCase):
     def setUp(self):
         self.root, directory = make_repo({
@@ -2050,6 +2356,10 @@ class IssueBlockTest(unittest.TestCase):
         patcher = patch.object(blast_radius, "gh", self.fake)
         patcher.start()
         self.addCleanup(patcher.stop)
+        renderer = patch.object(blast_radius, "render_markdown",
+                                side_effect=fake_markdown.render_markdown_offline)
+        self.render = renderer.start()
+        self.addCleanup(renderer.stop)
 
     def issue(self, number, body, title="CHORE: thing", **kwargs):
         self.fake.add_issue(number, body, title=title, **kwargs)
@@ -2173,8 +2483,8 @@ class IssueBlockTest(unittest.TestCase):
         self.issue(5, body)
         code, _, err = self.run_block("--apply")
         self.assertEqual(code, 0)
-        self.assertEqual(err, "The existing Blast radius block in #5 may be hidden under an HTML comment "
-                              "left open above it, so it was left in place and a new block was added.\n")
+        self.assertEqual(err, "GitHub does not show the existing Blast radius block in #5, so it was "
+                              "left in place and a new block was added.\n")
         written = self.fake.issues[5]["body"]
         self.assertTrue(written.startswith(body))
         self.assertEqual(written.count("<!-- blast-radius:"), 2)
@@ -2183,10 +2493,75 @@ class IssueBlockTest(unittest.TestCase):
         self.issue(5, self.hidden_body())
         code, _, err = self.run_block()
         self.assertEqual(code, 0)
-        self.assertEqual(err, "The existing Blast radius block in #5 may be hidden under an HTML comment "
-                              "left open above it, so it was left in place and a new block "
-                              "would be added.\n")
+        self.assertEqual(err, "GitHub does not show the existing Blast radius block in #5, so it was "
+                              "left in place and a new block would be added.\n")
         self.assertEqual(self.fake.mutations(), [])
+
+    def test_a_block_the_renderer_does_not_show_gets_the_hidden_note_and_a_new_block(self):
+        body = f"Plan\n\n{OLD_BLOCK}\n"  # nothing in the text itself opens a comment
+        self.issue(5, body)
+        answers = iter([fake_markdown.render_nothing, fake_markdown.render_markdown_offline])
+        self.render.side_effect = lambda text: next(answers)(text)  # old block hidden, new shown
+        code, _, err = self.run_block("--apply")
+        self.assertEqual(code, 0)
+        self.assertEqual(err, "GitHub does not show the existing Blast radius block in #5, so it was "
+                              "left in place and a new block was added.\n")
+        written = self.fake.issues[5]["body"]
+        self.assertTrue(written.startswith(body))
+        self.assertEqual(written.count("<!-- blast-radius:"), 2)
+
+    def test_a_new_block_that_the_renderer_would_hide_is_not_written(self):
+        message = ("Error: GitHub would not show the new Blast radius block in #5, so the body "
+                   "was not changed. Fix the body by hand, then run the command again.\n")
+        for name, body in (("old block hidden", f"Goal\n\n<?php echo 1;\n\n{OLD_BLOCK}\n"),
+                           ("no block", "Goal\n\n<?php echo 1;\n")):
+            with self.subTest(name):
+                self.issue(5, body)
+                self.render.side_effect = hides_text_below_php_line
+                code, out, err = self.run_block("--apply")
+                self.assertEqual((code, out, err), (1, "", message))
+                self.assertEqual(self.fake.mutations(), [])
+                self.assertEqual(self.fake.issues[5]["body"], body)
+
+    def test_apply_renders_the_old_body_once_and_the_new_body_once(self):
+        self.issue(5, f"Plan\n\n{OLD_BLOCK}\n")
+        self.run_block("--apply")
+        self.assertEqual(self.render.call_count, 2)
+
+    def test_a_dry_run_on_an_outsiders_issue_does_not_render(self):
+        self.issue(5, f"Plan\n\n{OLD_BLOCK}\n", author="stranger", author_association="NONE")
+        code, _, _ = self.run_block()
+        self.assertEqual(code, 0)
+        self.render.assert_not_called()
+
+    def test_a_block_the_renderer_shows_is_replaced_whatever_the_comment_reading_says(self):
+        self.issue(5, self.hidden_body())  # the text reading calls this block hidden
+        self.render.side_effect = shows_both_markers
+        code, _, err = self.run_block("--apply")
+        self.assertEqual((code, err), (0, ""))
+        self.assertEqual(self.fake.issues[5]["body"].count("<!-- blast-radius:"), 1)
+        self.assertNotIn("scripts/old.py", self.fake.issues[5]["body"])
+
+    def test_a_dry_run_on_a_body_without_a_block_is_not_sent_to_the_renderer(self):
+        self.issue(5, "Plan")
+        self.run_block()
+        self.render.assert_not_called()
+
+    def test_apply_on_a_body_without_a_block_renders_only_the_new_body(self):
+        self.issue(5, "Plan")
+        self.run_block("--apply")
+        self.assertEqual(self.render.call_count, 1)
+
+    def test_a_renderer_failure_stops_with_exit_2_and_writes_nothing(self):
+        self.issue(5, f"Plan\n\n{OLD_BLOCK}\n")
+        self.render.side_effect = fails_to_render
+        for args in ((), ("--apply",)):
+            with self.subTest(args=args):
+                code, out, err = self.run_block(*args)
+                self.assertEqual(code, 2)
+                self.assertEqual(out, "")
+                self.assertEqual(err, "Error: Could not render the body: stub failure\n")
+                self.assertEqual(self.fake.mutations(), [])
 
     def test_a_block_that_is_both_hand_edited_and_hidden_gets_the_not_well_formed_note(self):
         self.issue(5, "Plan\n<!-- note\n\n" + OLD_BLOCK.replace("- Overlaps: none", "hand") + "\n")

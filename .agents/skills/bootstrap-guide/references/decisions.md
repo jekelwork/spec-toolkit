@@ -57,9 +57,13 @@ yourself.
 
 ## The `project_context` step
 
-Collect `--required-approvals` and either `--project-number` or `--create-board`
-from the user (and `--owner` or `--name` when asked), as described in
+Ask the board question once, as one choice (with your structured-question tool, if you have
+one): "No board" first and recommended, then "Create a board" (`--create-board`) and "Use a board I
+already have" (`--project-number N`). "No board" passes no board flag and nothing more is asked
+about the board. Collect `--required-approvals` too (and `--owner` or `--name` when asked), as
+described in
 [The `project_context` step and the init flags](../../../../docs/bootstrap.md#the-project_context-step-and-the-init-flags).
+To add a board later, run `python3 scripts/bootstrap.py init --create-board`.
 Pass the same flags to the preview run and to the confirming run; a changed flag gives exit 4. Quote
 each value for the shell: wrap each value in single quotes and replace each `'` inside it with
 `'\''` (the same result as Python's shlex.quote). Show the full command before running it.

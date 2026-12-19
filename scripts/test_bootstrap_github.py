@@ -602,6 +602,80 @@ class NoBoardCheckTest(GitHubTestCase):
         self.assertIn("Board: https://github.com/orgs/acme/projects/3", out[0])
 
 
+class BoardOffTest(GitHubTestCase):
+    """A project-context.toml without [github_project]: no board call, `Board: off`."""
+
+    STATUS_LABELS = ("status: backlog", "status: planned", "status: in progress",
+                     "status: in review", "status: done")
+
+    def setUp(self):
+        super().setUp()
+        text = CONTEXT.format(approvals=1).replace(
+            '[github_project]\nowner = "acme"\nnumber = 3\n\n', "")
+        (self.root / "project-context.toml").write_text(text)
+
+    def board_calls(self, run):
+        return [call for call in run.calls
+                if call[:3] == ["gh", "api", "graphql"] or call[:2] == ["gh", "project"]
+                or call[:3] == ["gh", "secret", "list"] or call[:3] == ["gh", "variable", "list"]]
+
+    def test_the_preview_prints_board_off_and_makes_no_board_call(self):
+        run = FakeGitHub()
+
+        code, out, err = self.github(run)
+
+        self.assertEqual(0, code, err)
+        self.assertEqual("Repository: acme/widgets · Board: off", out.splitlines()[0])
+        for name in self.STATUS_LABELS:
+            self.assertIn(f"Labels: create {name}", out)
+        for text in ("Manual step", "Board workflow", "credential", "Views"):
+            self.assertNotIn(text, out)
+        self.assertEqual([], self.board_calls(run))
+
+    def test_apply_creates_the_five_status_labels_and_the_check_then_passes(self):
+        run = FakeGitHub()
+
+        code, _, err = self.github(run, "--apply")
+        self.assertEqual(0, code, err)
+        checked, out, _ = self.github(run, "--check")
+
+        for name in self.STATUS_LABELS:
+            self.assertIn(name, run.labels)
+        self.assertEqual(0, checked)
+        self.assertIn("Nothing to change: labels, ruleset and fork PR approval match.", out)
+        self.assertEqual([], self.board_calls(run))
+
+    def test_a_missing_status_label_is_drift_under_check(self):
+        run = FakeGitHub()
+        self.github(run, "--apply")
+        del run.labels["status: done"]
+
+        code, out, _ = self.github(run, "--check")
+
+        self.assertEqual(1, code)
+        self.assertIn("Labels: create status: done", out)
+
+    def test_check_with_no_board_flag_passes_on_a_context_without_a_board(self):
+        run = FakeGitHub()
+        self.github(run, "--apply")
+
+        code, out, err = self.github(run, "--check", "--no-board")
+
+        self.assertEqual(0, code, err)
+        self.assertEqual("Repository: acme/widgets · Board: off", out.splitlines()[0])
+
+    def test_plan_settings_does_not_read_the_board_owner_when_the_section_is_missing(self):
+        context = bootstrap_github.project_context.load_context(
+            self.root / "project-context.toml")
+        run = FakeGitHub()
+
+        plan, url = bootstrap_github.plan_settings(REPO, context, run)
+
+        self.assertIsNone(url)
+        self.assertEqual({"Labels", "Ruleset"}, {area for area, _ in plan.lines})
+        self.assertEqual([], self.board_calls(run))
+
+
 class PlanSettingsTest(GitHubTestCase):
     def context(self):
         return bootstrap_github.project_context.load_context(self.root / "project-context.toml")

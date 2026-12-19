@@ -1,7 +1,8 @@
 name: Set up the board credential
 description: >-
   Reads the configured Project owner and creates the optional GitHub App token for the Project board.
-  Run it after checking out trusted code (it executes scripts/project_context.py). It derives which
+  The board is off when project-context.toml has no [github_project] section; then the owner is empty
+  and no token is created. Run it after checking out trusted code (it executes scripts/project_context.py). It derives which
   board credential is configured from its inputs; the caller passes the secrets and no job env.
 
 inputs:
@@ -20,7 +21,7 @@ inputs:
 
 outputs:
   owner:
-    description: The configured Project owner, or empty when the board sync is skipped.
+    description: The configured Project owner, or empty when the board sync is skipped (the board is off, no credential, or not initialized yet).
     value: ${{ steps.project-config.outputs.owner }}
   token:
     description: The App installation token, or empty when no App is configured or the owner is empty.
@@ -37,7 +38,8 @@ runs:
         HAS_BOARD_APP: ${{ inputs.client-id != '' && inputs.private-key != '' }}
         HAS_BOARD_PAT: ${{ inputs.has-board-pat }}
       run: |
-        # Prints the owner, or a skip notice (no credential, or not initialized yet) and no owner;
+        # Prints the owner, or a skip notice (the board is off, no credential, or not initialized yet)
+        # and no owner;
         # fails once the repository is initialized and project-context.toml is missing or invalid.
         owner=$(python3 scripts/project_context.py --repository-owner "${GITHUB_REPOSITORY%%/*}" --board-owner-or-skip)
         echo "owner=$owner" >> "$GITHUB_OUTPUT"

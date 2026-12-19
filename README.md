@@ -49,7 +49,7 @@ An example of the pull request comment, shortened and with made-up names:
 
 ## Before you start
 
-You need `gh` 2.40+ (logged in, with the `project` scope: `gh auth refresh -s project`), Python 3.11+,
+You need `gh` 2.40+ (logged in, with the `project` scope, needed only for a Projects board: `gh auth refresh -s project`), Python 3.11+,
 Node as pinned in `.nvmrc`, and admin rights on the repository. The agent checks your `gh` login and scope
 first; see [prerequisites](docs/bootstrap.md#prerequisites) for details.
 
@@ -78,14 +78,14 @@ asks whether you want to run the commands yourself (**guide me**) or have it run
 | The agent handles | You decide |
 | --- | --- |
 | Creating the bootstrap issue and branch | What the project is: it asks a few short questions and writes `project-brief.md` after your yes |
-| Writing `project-context.toml`, and creating the Project board if you want a new one | Which Project board to use, and how many approvals a pull request needs |
-| Labels, board fields and the `main` branch ruleset | The content of your constitution and roadmap (it can draft a first version for you) |
+| Writing `project-context.toml`, and creating a Project board only if you ask for one | Whether you want a Projects board (no board is the default), and how many approvals a pull request needs |
+| Labels and the `main` branch ruleset (board fields only with a board) | The content of your constitution and roadmap (it can draft a first version for you) |
 | Committing, pushing and opening the bootstrap pull request | Approving each preview, and merging the pull request |
 | Running the first roadmap sync | |
 
 Every change the agent makes on GitHub is shown as a preview first and applied only after your
-approval. A few things are yours to do: set the optional board credential, turn on the board's "Pull
-request linked to issue" workflow and set its Status to In review, and review and merge the
+approval. A few things are yours to do: if you chose a board, set its credential, turn on the board's
+"Pull request linked to issue" workflow and set its Status to In review; and review and merge the
 bootstrap pull request. With one or more required approvals, that pull request needs a second person
 to approve it; a solo project should choose 0. Stop at any point and come back later: progress is read from the repository and
 GitHub, so asking to "continue the bootstrap" picks up where you left off.
@@ -119,9 +119,11 @@ When bootstrap is complete, your repository has:
   its work. Under it sit one planning issue for the spec and plan, and one issue per **Phase**: a group
   of related tasks that is built and reviewed in one or more pull requests. Roadmap issues (including
   Phase 1) are created when you approve a sync run, and the other Phase issues when a pull request that
-  changes `tasks.md` merges (see [how the syncs behave](docs/bootstrap.md#how-the-syncs-behave)). With an
-  optional [board credential](docs/bootstrap.md#board-credentials), they also appear on your Project
-  board and the cards move on their own as branches and pull requests open and merge.
+  changes `tasks.md` merges (see [how the syncs behave](docs/bootstrap.md#how-the-syncs-behave)). Each
+  carries a status label that moves on its own as branches and pull requests open and merge. With an
+  optional [Projects board](docs/bootstrap.md#optional-a-projects-board) and its
+  [board credential](docs/bootstrap.md#board-credentials), they also appear on the board and the
+  cards move too.
 - **Guardrails:** a protected `main`, required checks, required approvals (as many as you choose), and a
   code review that agents run before every pull request.
 - **The same rules for every agent:** one copy of the skills and sub-agents, shared by Copilot, Codex
