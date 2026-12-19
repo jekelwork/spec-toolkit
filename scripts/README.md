@@ -350,13 +350,26 @@ python3 scripts/blast_radius.py issue-block NUMBER [--route ROUTE] --files PATH[
   the body unchanged. Where the new block goes, a code fence left open at the end is closed first,
   then an HTML comment left open, with a blank line and a `<!-- -->` line, so the block is visible.
   Without `--apply` the block is only printed (a dry run). A block that has lines the command did
-  not write, or that may sit under an HTML comment left open above it, is left in place, a new
-  block is added at the end, and a note on stderr says so (the exit code stays `0`). The note is
-  "has lines the command did not write" for the first case and "may be hidden under an HTML comment
-  left open above it" for the second; when both hold, the first is the one shown. Without `--apply`
-  the note says a new block "would be added".
-  - The comment rule (research R8): the text is read line by line, left to right, with one comment
-    state. Outside code fences and code spans, a `<!--` with no `-->` later on its line opens a
+  not write, or that GitHub does not show, is left in place, a new block is added at the end, and
+  a note on stderr says so (the exit code stays `0`). The note is "has lines the command did not
+  write" for the first case and "GitHub does not show the existing Blast radius block" for the
+  second; when both hold, the first is the one shown. Without `--apply` the note says a new block
+  "would be added". Before writing, the new body is rendered too: when GitHub would still not show
+  the new block (for example because of text above it), `--apply` writes nothing and exits `1`
+  with `GitHub would not show the new Blast radius block in #N, so the body was not changed. Fix
+  the body by hand, then run the command again.` A dry run does not make this check.
+  - Whether GitHub shows an issue's block is decided by GitHub's own renderer
+    (`gh api -X POST /markdown`, GFM mode), not by a local reading: a copy of the body is rendered
+    with a random marker of letters and digits on the heading and on the block's last line, and
+    the block counts as shown when the heading comes back as an `<h2>` and the last line as text.
+    So `issue-block` needs `gh` signed in and a network (an outsider's dry run needs neither
+    render); when the renderer cannot be reached it exits `2` with `Error: Could not render the
+    body with GitHub's renderer: <cause>` and changes nothing.
+  - The comment rule (research R8) is the local reading used for `plan.md` files (which CI reads
+    without a token) and for where a new block goes in an issue body (closing an open fence or
+    comment first). For an issue body it only finds the heading and provenance line; whether
+    they are shown comes from the renderer above. The text is read line by line, left to right,
+    with one comment state. Outside code fences and code spans, a `<!--` with no `-->` later on its line opens a
     comment, so the block's own provenance line and a mid-line `<!-- a -->` open nothing. Only an
     exact match with GitHub is safe: a line read as an HTML block (or a fence) that GitHub does
     not see puts the fence pairing out of step, and a real `<!--` is then read as fenced code. An
@@ -397,8 +410,14 @@ on exit `1` and `2`.
 Exit codes: `0` block printed (and written with `--apply`), `1` bad option, a file that is not one
 tracked file, a bad `[blast_radius]` section, a missing or broken `agent-definitions/agents.toml`
 (when routes are set), an issue that is closed or missing (or a pull request number), or `--apply`
-on an issue opened by someone outside the project, `2` the issue or the open items could not be
-read (or `origin/main` is not fetched), the body changed after it was read, or the body could not be written.
+on an issue opened by someone outside the project, or a new block that GitHub would still hide,
+`2` the issue or the open items could not be
+read (or `origin/main` is not fetched), GitHub's renderer could not be reached (is `gh` signed in?),
+the body changed after it was read, or the body could not be written.
+
+Tests: `python3 -m unittest scripts.test_blast_radius` runs offline with a stub renderer
+(`scripts/fake_markdown.py`). Set `BLAST_RADIUS_LIVE_RENDER=1` to also run the few checks that call
+GitHub's renderer (`LiveRenderTest` here, `LivePlanRenderTest` in `scripts.test_start_work`).
 
 ### plan-section
 
@@ -511,7 +530,9 @@ roadmap from `origin/main`). Exit `1`, nothing changed, the message names the ru
   no `## Plan` section, or no review comment: its first line is `**Critical review:** approve` or
   `**Critical review:** request changes`, written by an owner, member or collaborator with write
   access; the latest one decides, only `approve` passes, and it must be newer than the last edit of
-  the issue. The block must be the one visible, well formed block, and the plan must have text. This
+  the issue. The block must be the one well formed block, and GitHub must show it; the plan must be
+  shown with text. Both are judged by GitHub's renderer (`gh api -X POST /markdown`), so this needs
+  `gh` signed in and a network; if it cannot render, the command exits `2` and says so. This
   gate catches mistakes, not someone deliberately getting past it;
 - a Phase issue whose roadmap entry has blockers, unless `--acknowledge` names exactly that set
   (the option applies only to Phase issues), or whose entry is not in the roadmap;

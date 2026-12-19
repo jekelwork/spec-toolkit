@@ -20,6 +20,7 @@ import json
 from datetime import datetime
 from pathlib import Path
 import re
+import secrets
 import subprocess
 import sys
 import tempfile
@@ -193,9 +194,13 @@ def branch_name(issue, kind):
 
 
 def find_block(issue):
-    """The lines of the one Blast radius block, which must be visible and well formed."""
+    """The lines of the one Blast radius block, which must be well formed and shown by GitHub.
+    The text reading (`blast_radius.scan`) only finds the heading and provenance line; whether
+    the block is shown is GitHub's answer (`blast_radius.rendered_visible`), so this needs `gh`
+    signed in and a network. When the renderer cannot be reached this raises `Failed` (exit 2),
+    never a guess."""
     lines = issue.body.split("\n")
-    fenced, hidden, _, _ = blast_radius.scan(lines)
+    fenced = blast_radius.scan(lines)[0]
     plain = [i for i, line in enumerate(lines) if not fenced[i]]
     starts = [i for i in plain if blast_radius.HEADING.fullmatch(lines[i].rstrip("\r"))]
     ends = [i for i in plain if blast_radius.PROVENANCE.fullmatch(lines[i].rstrip("\r"))]
@@ -207,26 +212,41 @@ def find_block(issue):
     if len(starts) > 1 or len(ends) > 1:
         raise Refused(f"#{issue.number} has more than one Blast radius block, visible or hidden. "
                       f"Leave one. {fix}")
-    bounds, problem = blast_radius.classify_block(lines)
-    if not bounds or problem or hidden[bounds[0]] or hidden[bounds[1]]:
-        raise Refused(f"The Blast radius block of #{issue.number} is not well formed or is hidden "
-                      f"by an HTML comment. {fix}")
+    try:
+        bounds, problem = blast_radius.classify_block(
+            lines, hides_block=blast_radius.rendered_hides_block)
+    except blast_radius.RenderError as error:
+        raise Failed(str(error)) from None
+    if not bounds or problem:
+        raise Refused(f"The Blast radius block of #{issue.number} is not well formed, or GitHub "
+                      f"does not show it. {fix}")
     return [line.rstrip("\r") for line in lines[bounds[0]:bounds[1] + 1]]
 
 
 def has_plan(body):
-    """Whether a visible `## Plan` section has visible text (not fenced away or in a comment)."""
+    """Whether the body has a `## Plan` section that GitHub shows with text in it: the heading
+    must come back from the renderer as an `<h2>`, with text before the next `<h2>`. Each
+    `## Plan` line carries a random marker of letters and digits in the copy that is rendered.
+    Needs `gh` signed in and a network (`blast_radius.render_markdown`); when the renderer cannot
+    be reached this raises `Failed` (exit 2), never a guess."""
     lines = body.split("\n")
-    fenced, hidden, _, _ = blast_radius.scan(lines)
-    text, inside = [], False
-    for i, line in enumerate(lines):
-        if hidden[i] or (fenced[i] and not inside):
-            continue
-        if not fenced[i] and re.match(r" {0,3}## ", line):
-            inside = PLAN_HEADING.fullmatch(line.rstrip("\r")) is not None
-        elif inside:
-            text.append(re.sub(r"<!--.*?-->", "", line).strip())
-    return any(text)
+    headings = [i for i, line in enumerate(lines) if PLAN_HEADING.fullmatch(line.rstrip("\r"))]
+    if not headings:
+        return False
+    token = secrets.token_hex(8)
+    markers = {i: f"markplan{token}n{i}z" for i in headings}
+    marked = [f"{line.rstrip()} {markers[i]}" if i in markers else line for i, line in enumerate(lines)]
+    try:
+        rendered = blast_radius.render_markdown("\n".join(marked))
+    except blast_radius.RenderError as error:
+        raise Failed(str(error)) from None
+    # defensive: the API already removes comments from the HTML
+    html = re.sub(r"<!--.*?-->", "", rendered, flags=re.DOTALL)
+    for marker in markers.values():
+        section = re.search(rf"<h2[^>]*>[^<]*{marker}\s*</h2>(.*?)(?=<h2|\Z)", html, re.DOTALL)
+        if section and re.sub(r"<[^>]*>", "", section.group(1)).strip():
+            return True
+    return False
 
 
 def check_blast_radius(issue, comments, repo):
