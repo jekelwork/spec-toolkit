@@ -6,6 +6,9 @@ the seams `home_dir`, `caller_environment` and `system_config_file`; production 
 them.
 """
 
+import contextlib
+import io
+import json
 import os
 from pathlib import Path
 import subprocess
@@ -935,6 +938,15 @@ class WorkOutActiveModeTest(TemporaryGitTestCase):
         self.assertEqual((active.mode, active.decided), ("guarded", False))
         self.assertIn(message, active.reasons)
 
+    def test_cap_reason_is_set_only_when_the_ceiling_lowers_the_mode(self):
+        capped = self.work_out("yolo", autonomy.Ceiling("auto", CEILING_SOURCE, ("note",), True))
+        uncapped = self.work_out("auto", autonomy.Ceiling("yolo", CEILING_SOURCE, ("note",), True))
+
+        self.assertEqual(
+            capped.cap_reason, f"Your mode yolo is capped by max_mode auto ({CEILING_SOURCE})."
+        )
+        self.assertIsNone(uncapped.cap_reason)
+
     def test_active_mode_is_never_above_max_mode_for_every_combination(self):
         ceilings = {}
         for ceiling_name, (context_text, max_mode) in CEILING_CASES.items():
@@ -965,6 +977,381 @@ class WorkOutActiveModeTest(TemporaryGitTestCase):
         active = autonomy.work_out_active_mode(local_mode, self.read_ceiling(clone))
 
         self.assertEqual(active.mode, "auto")
+
+
+class CommandLineTestCase(TemporaryGitTestCase):
+    """Runs autonomy.main in-process with the same seams as the other tests."""
+
+    def run_command(self, repository, *arguments):
+        """Returns (exit code, standard output) of `autonomy.py <arguments>` run in `repository`."""
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output):
+            exit_code = autonomy.main(
+                list(arguments),
+                repository=repository,
+                home_dir=self.home,
+                caller_environment={"PATH": os.environ["PATH"], "HOME": str(self.home)},
+                system_config_file=self.system_config,
+            )
+        return exit_code, output.getvalue()
+
+    def make_clone_with_modes(self, max_mode, local_mode=None):
+        clone = self.make_clone_of_origin(context_with_max_mode(max_mode))
+        if local_mode is not None:
+            self.git(clone, "config", "autonomy.mode", local_mode)
+        return clone
+
+    def make_trusted_path_without_git(self):
+        empty_folder = self.root / "no-git-here"
+        empty_folder.mkdir()
+        return mock.patch.dict(os.environ, {"PATH": str(empty_folder)})
+
+
+class RunGitWithoutGitTest(TemporaryGitTestCase):
+    def test_run_git_returns_a_failed_result_when_no_git_is_on_the_trusted_path(self):
+        empty_folder = self.root / "no-git-here"
+        empty_folder.mkdir()
+
+        result = autonomy.run_git(self.root, ["--version"], {"PATH": str(empty_folder)})
+
+        self.assertEqual(result.returncode, 127)
+        self.assertTrue(result.stderr.startswith("No git was found on the trusted PATH"))
+
+
+class StatusCommandTest(CommandLineTestCase):
+    def test_status_with_no_setting_prints_guarded_and_says_it_is_the_default(self):
+        clone = self.make_clone_with_modes("yolo")
+
+        exit_code, output = self.run_command(clone, "status")
+
+        self.assertEqual(exit_code, 0)
+        self.assertIn("Active mode: guarded\n", output)
+        self.assertIn("Your mode: guarded (no accepted setting; counts as guarded)", output)
+        self.assertIn("autonomy.mode is not set; the default is guarded.", output)
+
+    def test_status_prints_both_modes_with_their_sources(self):
+        clone = self.make_clone_with_modes("yolo", "auto")
+
+        exit_code, output = self.run_command(clone, "status")
+
+        self.assertEqual(exit_code, 0)
+        self.assertEqual(
+            output,
+            "Active mode: auto\n"
+            "  Your mode: auto (git config, local: .git/config)\n"
+            "  Repository ceiling: yolo (project-context.toml on refs/remotes/origin/main)\n",
+        )
+
+    def test_status_says_the_ceiling_capped_the_local_mode(self):
+        clone = self.make_clone_with_modes("auto", "yolo")
+
+        exit_code, output = self.run_command(clone, "status")
+
+        self.assertEqual(exit_code, 0)
+        self.assertIn("Active mode: auto\n", output)
+        self.assertIn(
+            "Your mode yolo is capped by max_mode auto "
+            "(project-context.toml on refs/remotes/origin/main).",
+            output,
+        )
+
+    def test_status_says_a_global_yolo_counts_as_auto(self):
+        clone = self.make_clone_with_modes("yolo")
+        (self.home / ".gitconfig").write_text("[autonomy]\n\tmode = yolo\n", encoding="utf-8")
+
+        exit_code, output = self.run_command(clone, "status")
+
+        self.assertEqual(exit_code, 0)
+        self.assertIn("Active mode: auto\n", output)
+        self.assertIn(
+            "Your mode yolo comes from global config; a global or system yolo counts as auto.", output
+        )
+
+    def test_status_json_prints_the_answer_fields(self):
+        clone = self.make_clone_with_modes("auto", "yolo")
+
+        exit_code, output = self.run_command(clone, "status", "--json")
+
+        self.assertEqual(exit_code, 0)
+        self.assertEqual(
+            json.loads(output),
+            {
+                "answer": None,
+                "action": None,
+                "mode": {
+                    "active": "auto",
+                    "local": {"mode": "yolo", "scope": "local", "origin": ".git/config"},
+                    "ceiling": {
+                        "mode": "auto",
+                        "source": "project-context.toml on refs/remotes/origin/main",
+                    },
+                },
+                "reasons": [
+                    "Your mode yolo is capped by max_mode auto "
+                    "(project-context.toml on refs/remotes/origin/main)."
+                ],
+            },
+        )
+
+    def test_status_without_a_fetched_default_branch_could_not_decide(self):
+        repository = self.make_repository("no-remote")
+
+        exit_code, output = self.run_command(repository, "status")
+
+        self.assertEqual(exit_code, 2)
+        self.assertIn("Active mode: guarded (could not decide)\n", output)
+        self.assertIn("Could not decide: refs/remotes/origin/main does not exist", output)
+
+    def test_status_without_git_on_the_trusted_path_could_not_decide_and_has_no_traceback(self):
+        clone = self.make_clone_with_modes("auto", "auto")
+
+        with self.make_trusted_path_without_git():
+            exit_code, output = self.run_command(clone, "status")
+
+        self.assertEqual(exit_code, 2)
+        self.assertIn("Active mode: guarded (could not decide)\n", output)
+        self.assertIn("No git was found on the trusted PATH", output)
+
+
+AUTO_ALLOWED_ACTIONS = ("issue", "branch", "commit", "push", "pull-request", "review-fix")
+
+
+class CheckCommandTest(CommandLineTestCase):
+    def test_guarded_asks_for_all_seven_actions(self):
+        clone = self.make_clone_with_modes("yolo")
+
+        for action in (*AUTO_ALLOWED_ACTIONS, "merge"):
+            with self.subTest(action=action):
+                exit_code, output = self.run_command(clone, "check", action)
+
+                self.assertEqual(exit_code, 1)
+                self.assertTrue(output.startswith(f"ask: {action} (mode guarded"), output)
+
+    def test_auto_allows_the_six_actions_and_names_the_mode_and_its_source(self):
+        clone = self.make_clone_with_modes("auto", "auto")
+
+        for action in AUTO_ALLOWED_ACTIONS:
+            with self.subTest(action=action):
+                exit_code, output = self.run_command(clone, "check", action)
+
+                self.assertEqual(exit_code, 0)
+                self.assertEqual(
+                    output,
+                    f"allowed: {action} (mode auto)\n"
+                    "  Your mode: auto (git config, local: .git/config)\n"
+                    "  Repository ceiling: auto (project-context.toml on refs/remotes/origin/main)\n",
+                )
+
+    def test_auto_asks_for_merge_because_only_yolo_merges(self):
+        clone = self.make_clone_with_modes("auto", "auto")
+
+        exit_code, output = self.run_command(clone, "check", "merge")
+
+        self.assertEqual(exit_code, 1)
+        self.assertTrue(
+            output.startswith("ask: merge (mode auto: only yolo merges, and only when can-merge passes)\n"),
+            output,
+        )
+
+    def test_yolo_allows_the_six_actions(self):
+        clone = self.make_clone_with_modes("yolo", "yolo")
+
+        for action in AUTO_ALLOWED_ACTIONS:
+            with self.subTest(action=action):
+                exit_code, output = self.run_command(clone, "check", action)
+
+                self.assertEqual(exit_code, 0)
+                self.assertTrue(output.startswith(f"allowed: {action} (mode yolo)\n"), output)
+
+    def test_yolo_asks_for_merge_and_points_to_can_merge(self):
+        clone = self.make_clone_with_modes("yolo", "yolo")
+
+        exit_code, output = self.run_command(clone, "check", "merge")
+
+        self.assertEqual(exit_code, 1)
+        self.assertTrue(
+            output.startswith("ask: merge (mode yolo: only `can-merge` decides a merge)\n"), output
+        )
+
+    def test_removing_the_local_mode_takes_every_answer_back_to_ask(self):
+        clone = self.make_clone_with_modes("auto", "auto")
+        self.git(clone, "config", "--unset", "autonomy.mode")
+
+        exit_code, output = self.run_command(clone, "check", "commit")
+
+        self.assertEqual(exit_code, 1)
+        self.assertTrue(output.startswith("ask: commit (mode guarded"), output)
+
+    def test_ask_prints_every_reason_including_the_cap(self):
+        clone = self.make_clone_with_modes("guarded", "yolo")
+
+        exit_code, output = self.run_command(clone, "check", "push")
+
+        self.assertEqual(exit_code, 1)
+        self.assertIn(
+            "  Your mode yolo is capped by max_mode guarded "
+            "(project-context.toml on refs/remotes/origin/main).\n",
+            output,
+        )
+
+    def test_check_json_prints_the_answer_fields(self):
+        clone = self.make_clone_with_modes("auto", "auto")
+
+        exit_code, output = self.run_command(clone, "check", "merge", "--json")
+
+        self.assertEqual(exit_code, 1)
+        self.assertEqual(
+            json.loads(output),
+            {
+                "answer": "ask",
+                "action": "merge",
+                "mode": {
+                    "active": "auto",
+                    "local": {"mode": "auto", "scope": "local", "origin": ".git/config"},
+                    "ceiling": {
+                        "mode": "auto",
+                        "source": "project-context.toml on refs/remotes/origin/main",
+                    },
+                },
+                "reasons": ["Only yolo merges, and only when can-merge passes."],
+            },
+        )
+
+    def test_check_json_for_yolo_merge_asks_and_points_to_can_merge(self):
+        clone = self.make_clone_with_modes("yolo", "yolo")
+
+        exit_code, output = self.run_command(clone, "check", "merge", "--json")
+
+        document = json.loads(output)
+        self.assertEqual(exit_code, 1)
+        self.assertEqual((document["answer"], document["action"]), ("ask", "merge"))
+        self.assertEqual(document["reasons"], ["Only `can-merge` decides a merge."])
+
+    def test_check_json_when_the_ceiling_could_not_be_decided_answers_ask_and_exits_2(self):
+        repository = self.make_repository("no-remote")
+
+        exit_code, output = self.run_command(repository, "check", "commit", "--json")
+
+        document = json.loads(output)
+        self.assertEqual(exit_code, 2)
+        self.assertEqual((document["answer"], document["action"]), ("ask", "commit"))
+        self.assertEqual(document["mode"]["active"], "guarded")
+        self.assertIn(
+            "Could not decide: refs/remotes/origin/main does not exist; "
+            "run `git fetch origin` and `git remote set-head origin --auto`.",
+            document["reasons"],
+        )
+
+    def test_unknown_action_with_json_prints_an_ask_answer_and_exits_2(self):
+        clone = self.make_clone_with_modes("auto", "auto")
+
+        exit_code, output = self.run_command(clone, "check", "deploy", "--json")
+
+        self.assertEqual(exit_code, 2)
+        self.assertEqual(
+            json.loads(output),
+            {
+                "answer": "ask",
+                "action": "deploy",
+                "mode": None,
+                "reasons": [
+                    "Could not decide: unknown action 'deploy'; use one of "
+                    "issue, branch, commit, push, pull-request, review-fix, merge."
+                ],
+            },
+        )
+
+    def test_help_flags_exit_2_never_0_because_0_means_allowed(self):
+        clone = self.make_clone_with_modes("auto", "auto")
+
+        for arguments in (
+            ("check", "merge", "--help"),
+            ("check", "commit", "-h"),
+            ("status", "-h"),
+            ("--help",),
+        ):
+            with self.subTest(arguments=arguments):
+                with contextlib.redirect_stderr(io.StringIO()):
+                    exit_code, _output = self.run_command(clone, *arguments)
+
+                self.assertEqual(exit_code, 2)
+
+    def test_an_unexpected_error_could_not_decide_exits_2_and_prints_the_error(self):
+        clone = self.make_clone_with_modes("auto", "auto")
+
+        with mock.patch.object(autonomy, "read_ceiling", side_effect=RuntimeError("boom")):
+            exit_code, output = self.run_command(clone, "check", "commit")
+
+        self.assertEqual(exit_code, 2)
+        self.assertEqual(output, "Could not decide: boom\n")
+
+    def test_an_undecided_active_mode_of_auto_still_answers_ask(self):
+        ceiling = autonomy.Ceiling("auto", CEILING_SOURCE, (), False)
+        undecided_auto = autonomy.ActiveMode(
+            "auto", local_mode_set_in_repository("auto"), ceiling, (), False
+        )
+
+        answer = autonomy.decide_answer(undecided_auto, "commit")
+
+        self.assertEqual(answer.answer, "ask")
+
+    def test_unknown_action_could_not_decide_and_exits_2(self):
+        clone = self.make_clone_with_modes("auto", "auto")
+
+        exit_code, output = self.run_command(clone, "check", "deploy")
+
+        self.assertEqual(exit_code, 2)
+        self.assertTrue(output.startswith("Could not decide: unknown action 'deploy'; use one of "), output)
+
+    def test_undecided_ceiling_exits_2_and_answers_ask(self):
+        repository = self.make_repository("no-remote")
+        self.git(repository, "config", "autonomy.mode", "yolo")
+
+        exit_code, output = self.run_command(repository, "check", "commit")
+
+        self.assertEqual(exit_code, 2)
+        self.assertTrue(output.startswith("ask: commit (mode guarded, could not decide)\n"), output)
+        self.assertIn("Could not decide: refs/remotes/origin/main does not exist", output)
+
+    def test_check_without_git_on_the_trusted_path_exits_2_with_a_message(self):
+        clone = self.make_clone_with_modes("auto", "auto")
+
+        with self.make_trusted_path_without_git():
+            exit_code, output = self.run_command(clone, "check", "commit")
+
+        self.assertEqual(exit_code, 2)
+        self.assertTrue(output.startswith("ask: commit (mode guarded, could not decide)\n"), output)
+        self.assertIn("No git was found on the trusted PATH", output)
+
+
+class CommandLineEntryPointTest(unittest.TestCase):
+    def test_running_the_script_with_optimized_docstrings_still_works(self):
+        with tempfile.TemporaryDirectory() as folder:
+            result = subprocess.run(
+                [sys.executable, "-OO", str(Path(autonomy.__file__)), "check", "commit"],
+                cwd=folder,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+
+        self.assertEqual(result.returncode, 2, result.stderr)
+        self.assertNotIn("Traceback", result.stderr)
+        self.assertTrue(result.stdout.startswith("ask: commit (mode guarded, could not decide)"))
+
+    def test_running_the_script_outside_a_repository_exits_2_without_a_traceback(self):
+        with tempfile.TemporaryDirectory() as folder:
+            result = subprocess.run(
+                [sys.executable, str(Path(autonomy.__file__)), "status"],
+                cwd=folder,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+
+        self.assertEqual(result.returncode, 2, result.stderr)
+        self.assertNotIn("Traceback", result.stderr)
+        self.assertIn("Active mode: guarded (could not decide)", result.stdout)
 
 
 if __name__ == "__main__":

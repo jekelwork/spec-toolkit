@@ -62,10 +62,10 @@ setting, `check` exits 1 for all seven actions; `security-auditor` reviewed the 
 
 ### `status`, `check` and the action table (US1, US2)
 
-- [ ] T010 [US1] Write failing tests in `scripts/test_autonomy.py` for `status` (contracts/cli.md `status`): it prints the active mode, the local mode and the ceiling with their sources and lowering reasons; `--json` prints the `data-model.md` Answer fields (Answer.answer, Answer.action, Answer.mode, Answer.reasons); with no setting it prints `guarded` and says it is the default (US1 scenario 1); when no `git` is left on the trusted `PATH`, `run_git` returns a failed result instead of raising, so `status` and `check` answer "could not decide" with a message, never a traceback (depends on T009).
-- [ ] T011 [US1] Implement T010 in `scripts/autonomy.py` (depends on T010).
-- [ ] T012 [US2] Write failing tests in `scripts/test_autonomy.py` for `check <action>` against the FR-007 table (contracts/cli.md `check`; `data-model.md` Action): `guarded` asks for all seven actions; `auto` allows issue, branch, commit, push, pull-request and review-fix and asks for merge; `yolo` allows the same six and answers ask for merge, pointing to `can-merge`; exit codes 0 allowed, 1 ask, 2 could not decide, and an unknown action exits 2; US2 scenarios 1–4 (depends on T011).
-- [ ] T013 [US2] Implement T012 in `scripts/autonomy.py` (depends on T012).
+- [X] T010 [US1] Write failing tests in `scripts/test_autonomy.py` for `status` (contracts/cli.md `status`): it prints the active mode, the local mode and the ceiling with their sources and lowering reasons; `--json` prints the `data-model.md` Answer fields (Answer.answer, Answer.action, Answer.mode, Answer.reasons); with no setting it prints `guarded` and says it is the default (US1 scenario 1); when no `git` is left on the trusted `PATH`, `run_git` returns a failed result instead of raising, so `status` and `check` answer "could not decide" with a message, never a traceback (depends on T009).
+- [X] T011 [US1] Implement T010 in `scripts/autonomy.py` (depends on T010).
+- [X] T012 [US2] Write failing tests in `scripts/test_autonomy.py` for `check <action>` against the FR-007 table (contracts/cli.md `check`; `data-model.md` Action): `guarded` asks for all seven actions; `auto` allows issue, branch, commit, push, pull-request and review-fix and asks for merge; `yolo` allows the same six and answers ask for merge, pointing to `can-merge`; exit codes 0 allowed, 1 ask, 2 could not decide, and an unknown action exits 2; US2 scenarios 1–4 (depends on T011).
+- [X] T013 [US2] Implement T012 in `scripts/autonomy.py` (depends on T012).
 
 ### Bootstrap unchanged and the example (US1)
 

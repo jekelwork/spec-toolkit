@@ -5,9 +5,14 @@ of this file (research R2), so it imports nothing from this repository.
 """
 
 from dataclasses import dataclass
+import argparse
+import contextlib
+import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
+import sys
 import tomllib
 
 MODES = ("guarded", "auto", "yolo")
@@ -17,6 +22,10 @@ ACCEPTED_SCOPES = ("local", "global", "system")
 CONTEXT_FILE = "project-context.toml"
 REMOTE_REFS_PREFIX = "refs/remotes/origin/"
 FALLBACK_DEFAULT_REF = "refs/remotes/origin/main"
+ACTIONS = ("issue", "branch", "commit", "push", "pull-request", "review-fix", "merge")
+MERGE_ACTION = "merge"
+COMMAND_LINE_DESCRIPTION = "Autonomy modes: print the active mode or answer allowed or ask for an action."
+NO_GIT_MESSAGE = "No git was found on the trusted PATH"
 
 
 @dataclass(frozen=True)
@@ -164,10 +173,13 @@ def build_git_environment(repository, home_dir, system_config_file=None):
     find_repository_folders_without_git) are dropped before any git runs, so the git that locates
     the top folder and the common git folder is not a planted one. Both are then checked against
     what the files say: a difference sets `problem` (text starting "git reports"), and the caller
-    must not trust the repository. `common_dir` is None when git cannot find it.
+    must not trust the repository. With no git on the trusted PATH `problem` is NO_GIT_MESSAGE and
+    the top folder and common dir are None. `common_dir` is None when git cannot find it.
     """
     expected_top, expected_common, protected_folders = find_repository_folders_without_git(repository)
     environment = clean_git_environment(home_dir, system_config_file, protected_folders)
+    if shutil.which("git", path=environment["PATH"]) is None:
+        return environment, None, None, NO_GIT_MESSAGE
     top_folder = find_top_folder(repository, environment)
     common_dir = find_common_dir(repository, environment)
     problem = None
@@ -356,6 +368,7 @@ class ActiveMode:
     ceiling: Ceiling
     reasons: tuple
     decided: bool
+    cap_reason: str = None
 
 
 def work_out_active_mode(local, ceiling):
@@ -367,23 +380,25 @@ def work_out_active_mode(local, ceiling):
     max_mode = ceiling.mode if ceiling.decided else GUARDED_MODE
     active_mode = min(local.mode, max_mode, key=MODES.index)
     reasons = [*local.reasons, *ceiling.messages]
+    cap_reason = None
     if active_mode != local.mode:
         written = local.mode if local.value == local.mode else f"{local.value} (counted as {local.mode})"
-        reasons.append(f"Your mode {written} is capped by max_mode {max_mode} ({ceiling.source}).")
-    return ActiveMode(active_mode, local, ceiling, tuple(reasons), ceiling.decided)
+        cap_reason = f"Your mode {written} is capped by max_mode {max_mode} ({ceiling.source})."
+        reasons.append(cap_reason)
+    return ActiveMode(active_mode, local, ceiling, tuple(reasons), ceiling.decided, cap_reason)
 
 
 def run_git(repository, arguments, environment):
     """Runs git in `repository` with replace objects off; never raises on a failed command.
 
-    Output that is not UTF-8 counts as a failed command (return code 128).
+    Output that is not UTF-8 counts as a failed command (return code 128). With no git on the
+    PATH of `environment` it is a failed command too (return code 127, NO_GIT_MESSAGE).
     """
-    result = subprocess.run(
-        ["git", "--no-replace-objects", "-C", str(repository), *arguments],
-        capture_output=True,
-        env=environment,
-        check=False,
-    )
+    command = ["git", "--no-replace-objects", "-C", str(repository), *arguments]
+    try:
+        result = subprocess.run(command, capture_output=True, env=environment, check=False)
+    except OSError:
+        return subprocess.CompletedProcess(command, 127, "", NO_GIT_MESSAGE)
     try:
         return subprocess.CompletedProcess(
             result.args, result.returncode, result.stdout.decode(), result.stderr.decode()
@@ -483,3 +498,185 @@ def read_ceiling(repository, home_dir=None, system_config_file=None):
         message = f"Unknown max_mode {value!r} in {source}; it counts as guarded."
         return Ceiling(GUARDED_MODE, source, (message,), True)
     return Ceiling(value, source, (), True)
+
+
+def describe_local_mode_source(local):
+    """Words for where the person's mode was read, for status and check output."""
+    if local.scope is None:
+        return f"no accepted setting; counts as {GUARDED_MODE}"
+    return f"git config, {local.scope}: {local.origin.removeprefix('file:')}"
+
+
+def describe_ceiling_source(ceiling):
+    """Words for the repository ceiling and where it was read, or that it could not be read."""
+    if not ceiling.decided:
+        return f"could not be read ({ceiling.source}); it counts as {GUARDED_MODE}"
+    return f"{ceiling.mode} ({ceiling.source})"
+
+
+def format_status_text(active):
+    """Returns the lines `status` prints, with each reason under the line it affects."""
+    active_line = f"Active mode: {active.mode}"
+    if not active.decided:
+        active_line += " (could not decide)"
+    lines = [active_line]
+    if active.cap_reason:
+        lines.append(f"  {active.cap_reason}")
+    lines.append(f"  Your mode: {active.local.mode} ({describe_local_mode_source(active.local)})")
+    lines += [f"    {reason}" for reason in active.local.reasons]
+    lines.append(f"  Repository ceiling: {describe_ceiling_source(active.ceiling)}")
+    lines += [f"    {message}" for message in active.ceiling.messages]
+    return lines
+
+
+def describe_active_mode_as_json(active):
+    """Returns the `mode` field of the Answer: the active mode and the sources of both settings."""
+    local = active.local
+    return {
+        "active": active.mode,
+        "local": {
+            "mode": local.mode,
+            "scope": local.scope,
+            "origin": local.origin.removeprefix("file:") if local.origin else None,
+        },
+        "ceiling": {"mode": active.ceiling.mode, "source": active.ceiling.source},
+    }
+
+
+def read_active_mode(repository, home_dir, caller_environment, system_config_file):
+    """Reads the local mode and the ceiling afresh and returns the active mode."""
+    local = read_local_mode(repository, home_dir, caller_environment, system_config_file)
+    ceiling = read_ceiling(repository, home_dir, system_config_file)
+    return work_out_active_mode(local, ceiling)
+
+
+def run_status_command(active, as_json):
+    """Prints the active mode (exit 0), or exit 2 when the ceiling could not be decided."""
+    if as_json:
+        answer = {
+            "answer": None,
+            "action": None,
+            "mode": describe_active_mode_as_json(active),
+            "reasons": list(active.reasons),
+        }
+        print(json.dumps(answer, indent=2))
+    else:
+        print("\n".join(format_status_text(active)))
+    return 0 if active.decided else 2
+
+
+@dataclass(frozen=True)
+class Answer:
+    """What `check` answers: `answer` is allowed or ask; `note` explains an ask in the header line."""
+
+    answer: str
+    action: str
+    note: str
+    active: ActiveMode
+
+
+def decide_answer(active, action):
+    """Applies the FR-007 table: allowed only for a decided auto or yolo and never for a merge."""
+    if active.decided and active.mode in ("auto", "yolo") and action != MERGE_ACTION:
+        return Answer("allowed", action, "", active)
+    if active.mode == GUARDED_MODE:
+        return Answer("ask", action, "asks before every action", active)
+    if action != MERGE_ACTION:
+        return Answer("ask", action, "could not decide", active)
+    if active.mode == "yolo":
+        return Answer("ask", action, "only `can-merge` decides a merge", active)
+    return Answer("ask", action, "only yolo merges, and only when can-merge passes", active)
+
+
+def format_check_text(answer):
+    """Returns the lines `check` prints: the verdict, then both sources and every reason."""
+    active = answer.active
+    if not active.decided:
+        detail = f"mode {active.mode}, could not decide"
+    elif answer.note:
+        detail = f"mode {active.mode}: {answer.note}"
+    else:
+        detail = f"mode {active.mode}"
+    lines = [f"{answer.answer}: {answer.action} ({detail})"]
+    lines.append(f"  Your mode: {active.local.mode} ({describe_local_mode_source(active.local)})")
+    lines.append(f"  Repository ceiling: {describe_ceiling_source(active.ceiling)}")
+    lines += [f"  {reason}" for reason in active.reasons]
+    return lines
+
+
+def run_check_command(answer, as_json):
+    """Prints the answer; exit 0 allowed, 1 ask, 2 could not decide (the answer is then ask)."""
+    active = answer.active
+    if as_json:
+        reasons = [answer.note[0].upper() + answer.note[1:] + "."] if answer.note else []
+        document = {
+            "answer": answer.answer,
+            "action": answer.action,
+            "mode": describe_active_mode_as_json(active),
+            "reasons": [*reasons, *active.reasons],
+        }
+        print(json.dumps(document, indent=2))
+    else:
+        print("\n".join(format_check_text(answer)))
+    if not active.decided:
+        return 2
+    return 0 if answer.answer == "allowed" else 1
+
+
+def build_argument_parser():
+    """Builds the command line: `status [--json]` and `check <action> [--json]`."""
+    parser = argparse.ArgumentParser(prog="autonomy.py", description=COMMAND_LINE_DESCRIPTION)
+    commands = parser.add_subparsers(dest="command", required=True)
+    status_parser = commands.add_parser("status", help="print the active mode, your mode and the ceiling")
+    status_parser.add_argument("--json", action="store_true", help="print the Answer object as JSON")
+    check_parser = commands.add_parser("check", help="answer allowed or ask for one action")
+    check_parser.add_argument("action", help=f"one of {', '.join(ACTIONS)}")
+    check_parser.add_argument("--json", action="store_true", help="print the Answer object as JSON")
+    return parser
+
+
+def main(argv=None, repository=None, home_dir=None, caller_environment=None, system_config_file=None):
+    """Runs one command and returns its exit code: 0 success, 1 ask, 2 could not decide.
+
+    Test seams (the command line passes none): `repository`, `home_dir`, `caller_environment`
+    and `system_config_file`. The repository defaults to the current folder.
+    """
+    try:
+        # argparse prints help to stdout and exits 0; here 0 means allowed, so every exit is 2.
+        with contextlib.redirect_stdout(sys.stderr):
+            arguments = build_argument_parser().parse_args(argv)
+    except SystemExit:
+        return 2
+    try:
+        return run_parsed_command(
+            arguments, repository, home_dir, caller_environment, system_config_file
+        )
+    except Exception as error:
+        print(f"Could not decide: {error}")
+        return 2
+
+
+def run_parsed_command(arguments, repository, home_dir, caller_environment, system_config_file):
+    """Runs `status` or `check` for parsed arguments and returns the exit code."""
+    if arguments.command == "check" and arguments.action not in ACTIONS:
+        return run_unknown_action_command(arguments.action, arguments.json)
+    repository = Path.cwd() if repository is None else repository
+    active = read_active_mode(repository, home_dir, caller_environment, system_config_file)
+    if arguments.command == "status":
+        return run_status_command(active, arguments.json)
+    return run_check_command(decide_answer(active, arguments.action), arguments.json)
+
+
+def run_unknown_action_command(action, as_json):
+    """Prints that the action is unknown (an ask answer with --json) and returns exit code 2."""
+    message = f"Could not decide: unknown action {action!r}; use one of {', '.join(ACTIONS)}."
+    if as_json:
+        document = {"answer": "ask", "action": action, "mode": None, "reasons": [message]}
+        print(json.dumps(document, indent=2))
+    else:
+        print(message)
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())
