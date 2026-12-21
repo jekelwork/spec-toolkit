@@ -340,8 +340,8 @@ class GitCallTests(unittest.TestCase):
             runner.git("status", cwd="/example/repo", isolated=True)
 
         env = spawn.calls[0]["env"]
-        self.assertNotIn("GIT_DIR", env)
-        self.assertNotIn("GIT_INDEX_FILE", env)
+        self.assertFalse("GIT_DIR" in env)
+        self.assertFalse("GIT_INDEX_FILE" in env)
         self.assertEqual(env["GIT_TERMINAL_PROMPT"], "0")
 
     def test_git_binary_returns_stdout_as_bytes(self):
@@ -513,7 +513,7 @@ class EnvironmentTests(unittest.TestCase):
             runner.gh("issue", "list")
 
         env = spawn.calls[0]["env"]
-        self.assertNotIn("BOARD_GH_TOKEN", env)
+        self.assertFalse("BOARD_GH_TOKEN" in env)
         self.assertEqual(env["GH_PAGER"], "cat")
         self.assertEqual(env["GH_PROMPT_DISABLED"], "1")
         self.assertEqual(env["EXAMPLE_VAR"], "kept")
@@ -536,7 +536,7 @@ class EnvironmentTests(unittest.TestCase):
 
         env = spawn.calls[0]["env"]
         self.assertEqual(env["GH_TOKEN"], BOARD_TOKEN)
-        self.assertNotIn("BOARD_GH_TOKEN", env)
+        self.assertFalse("BOARD_GH_TOKEN" in env)
 
     def test_gh_board_call_with_empty_board_token_keeps_the_inherited_gh_token(self):
         runner, spawn, _ = make_runner()
@@ -570,7 +570,7 @@ class EnvironmentTests(unittest.TestCase):
         with patch.dict(os.environ, {"BOARD_GH_TOKEN": BOARD_TOKEN}):
             runner.git("status", cwd="/example/repo")
 
-        self.assertNotIn("BOARD_GH_TOKEN", spawn.calls[0]["env"])
+        self.assertFalse("BOARD_GH_TOKEN" in spawn.calls[0]["env"])
 
 
 TOKEN_VARIABLES = {
@@ -1036,6 +1036,156 @@ class ModuleFunctionTests(unittest.TestCase):
 
             self.assertEqual(result.returncode, 0)
             self.assertTrue((Path(directory) / ".git").is_dir())
+
+
+class InputRefusalTests(unittest.TestCase):
+    """A token value on standard input is refused like one in the arguments."""
+
+    def test_gh_call_with_a_token_value_in_input_is_refused_before_it_starts(self):
+        runner, spawn, _ = make_runner()
+
+        with patch.dict(os.environ, {"GH_TOKEN": TOKEN_VARIABLES["GH_TOKEN"]}):
+            with self.assertRaises(ValueError) as caught:
+                runner.gh("api", "-X", "POST", "x", "-F", "body=@-",
+                          input=f"text {TOKEN_VARIABLES['GH_TOKEN']}")
+
+        self.assertEqual(spawn.calls, [])
+        self.assertNotIn(TOKEN_VARIABLES["GH_TOKEN"], str(caught.exception))
+
+    def test_git_call_with_a_token_value_in_input_is_refused_before_it_starts(self):
+        runner, spawn, _ = make_runner()
+
+        with patch.dict(os.environ, {"GITHUB_TOKEN": TOKEN_VARIABLES["GITHUB_TOKEN"]}):
+            with self.assertRaises(ValueError):
+                runner.git("hash-object", "--stdin", cwd="/example/repo",
+                           input=TOKEN_VARIABLES["GITHUB_TOKEN"])
+
+        self.assertEqual(spawn.calls, [])
+
+    def test_fake_refuses_a_token_value_in_input(self):
+        fake = fake_github.FakeGitHub()
+
+        with patch.dict(os.environ, {"GH_TOKEN": TOKEN_VARIABLES["GH_TOKEN"]}):
+            with gh_git.using(gh=fake):
+                with self.assertRaises(ValueError):
+                    gh_git.gh("api", "-X", "POST", "x", input=TOKEN_VARIABLES["GH_TOKEN"])
+
+        self.assertEqual(fake.calls, [])
+
+    def test_a_call_without_input_is_not_refused(self):
+        runner, spawn, _ = make_runner()
+
+        with patch.dict(os.environ, {"GH_TOKEN": TOKEN_VARIABLES["GH_TOKEN"]}):
+            runner.gh("issue", "list")
+
+        self.assertEqual(len(spawn.calls), 1)
+
+
+class RateLimitFormTests(unittest.TestCase):
+    def retried_calls(self, stderr):
+        runner, spawn, _ = make_runner(completed(1, b"", stderr), completed(0, b"ok"))
+        with contextlib.redirect_stderr(io.StringIO()):
+            try:
+                runner.gh("issue", "list")
+            except gh_git.CommandError:
+                pass
+        return len(spawn.calls)
+
+    def test_gh_does_not_retry_when_the_error_only_echoes_the_limit_text(self):
+        echoed = b"could not add label: 'API rate limit exceeded' not found"
+
+        self.assertEqual(self.retried_calls(echoed), 1)
+
+    def test_gh_retries_on_the_graphql_form(self):
+        stderr = b"GraphQL: API rate limit exceeded for user ID 1."
+
+        self.assertEqual(self.retried_calls(stderr), 2)
+
+    def test_gh_retries_on_the_api_layout_with_the_status_at_the_end_of_the_line(self):
+        stderr = b"gh: Too Many Requests (HTTP 429)"
+
+        self.assertEqual(self.retried_calls(stderr), 2)
+
+    def test_gh_does_not_retry_when_a_status_in_brackets_is_not_at_the_end_of_the_line(self):
+        stderr = b"could not read the page (HTTP 429) of the list"
+
+        self.assertEqual(self.retried_calls(stderr), 1)
+
+    def test_gh_retries_on_the_forms_gh_prints_at_the_start_of_a_line(self):
+        forms = (
+            b"HTTP 403: API rate limit exceeded for user ID 1.",
+            b"HTTP 403: You have exceeded a secondary rate limit.",
+            b"gh: API rate limit exceeded for user ID 1. (HTTP 403)",
+            b"warning\nHTTP 429: Too Many Requests",
+        )
+        for stderr in forms:
+            with self.subTest(stderr=stderr):
+                self.assertEqual(self.retried_calls(stderr), 2)
+
+
+class NeverRetriedCommandTests(unittest.TestCase):
+    def test_gh_never_retries_the_project_flags_that_add_or_remove_a_card(self):
+        commands = {
+            "add project": ("issue", "edit", "7", "--add-project", "Board"),
+            "remove project": ("issue", "edit", "7", "--remove-project", "Board"),
+            "joined add project": ("issue", "edit", "7", "--add-project=Board"),
+            "joined remove project": ("pr", "edit", "7", "--remove-project=Board"),
+        }
+        for name, args in commands.items():
+            with self.subTest(name):
+                runner, spawn, _ = make_runner(rate_limited())
+                with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(
+                        gh_git.CommandError):
+                    runner.gh(*args)
+
+                self.assertEqual(len(spawn.calls), 1)
+
+
+class CommandNameTests(unittest.TestCase):
+    def test_a_header_value_before_the_subcommand_is_not_part_of_the_name(self):
+        name = gh_git.command_name("gh", ["-H", "Authorization: token abc", "api", "x"])
+
+        self.assertEqual(name, "gh api")
+
+    def test_an_unknown_option_value_that_is_not_a_plain_word_is_not_part_of_the_name(self):
+        name = gh_git.command_name("gh", ["--unknown", "a b: c", "issue", "list"])
+
+        self.assertEqual(name, "gh issue list")
+
+    def test_a_token_value_in_the_name_is_masked(self):
+        with patch.dict(os.environ, {"GH_TOKEN": TOKEN_VARIABLES["GH_TOKEN"]}):
+            name = gh_git.command_name("git", [TOKEN_VARIABLES["GH_TOKEN"], "status"])
+
+        self.assertNotIn(TOKEN_VARIABLES["GH_TOKEN"], name)
+        self.assertIn("***", name)
+
+    def test_the_known_options_still_skip_their_values(self):
+        self.assertEqual(gh_git.command_name("git", ["-C", "/example/repo", "status"]),
+                         "git status")
+        self.assertEqual(gh_git.command_name("gh", ["-R", "o/r", "issue", "list"]),
+                         "gh issue list")
+        self.assertEqual(gh_git.command_name("git", ["-c", "user.name=t", "commit"]),
+                         "git commit")
+
+
+class UrlCredentialMaskingTests(unittest.TestCase):
+    def test_json_holding_an_at_sign_after_a_url_is_left_unchanged(self):
+        text = '{"url":"https://example.com","by":"me@x"}'
+
+        self.assertEqual(gh_git.mask_tokens(text), text)
+
+    def test_url_credentials_before_a_quote_or_comma_stop_there(self):
+        self.assertEqual(gh_git.mask_tokens('{"u":"https://user:pw@example.com/r"}'),
+                         '{"u":"https://***@example.com/r"}')
+
+
+class FakeGitHubTestModeTests(unittest.TestCase):
+    def test_importing_the_fake_puts_the_module_in_test_mode(self):
+        child = run_python_child(
+            "import os, sys; sys.path.insert(0, sys.argv[1]); import fake_github; "
+            "print(os.environ.get('GH_GIT_TEST'))", without=("GH_GIT_TEST",))
+
+        self.assertEqual(child.stdout.strip(), "1", child.stderr)
 
 
 if __name__ == "__main__":

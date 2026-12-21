@@ -2294,6 +2294,14 @@ class RenderMarkdownTest(unittest.TestCase):
             "Could not render the body with GitHub's renderer: "))
         self.assertIn("Install gh", str(caught.exception))
 
+    def test_a_gh_call_that_timed_out_says_to_try_again_without_the_install_advice(self):
+        timed_out = gh_git.CommandError("gh api failed: timed out after 60s", "gh api")
+        with gh_git.using(gh=self.gh_answering(timed_out)):
+            with self.assertRaises(blast_radius.RenderError) as caught:
+                blast_radius.render_markdown("body")
+        self.assertEqual("Could not render the body with GitHub's renderer: "
+                         "gh api failed: timed out after 60s. Try again.", str(caught.exception))
+
     def test_a_failed_gh_call_with_no_message_says_there_was_no_answer(self):
         with gh_git.using(gh=self.gh_answering(self.finished(1))):
             with self.assertRaises(blast_radius.RenderError) as caught:
@@ -2448,6 +2456,25 @@ class IssueBlockTest(unittest.TestCase):
         self.assertTrue(self.fake.issues[5]["body"].startswith("Plan\n\n## Blast radius\n"))
         self.assertTrue(self.fake.issues[5]["body"].rstrip().endswith(
             "<!-- blast-radius: route=docs profile=default compared=0 -->"))
+
+    def test_the_body_goes_on_standard_input_and_not_into_a_file(self):
+        self.issue(5, "Plan\n")
+        real = self.fake
+        writes = []
+
+        def spy(*args, **options):
+            if "-X" in args:
+                writes.append((args, options.get("input")))
+            return real(*args, **options)
+
+        with gh_git.using(gh=spy), patch.object(
+                tempfile, "NamedTemporaryFile", side_effect=AssertionError("no temporary file")):
+            code, _, err = self.run_block("--apply")
+
+        self.assertEqual(code, 0, err)
+        (args, text), = writes
+        self.assertIn("body=@-", args)
+        self.assertEqual(text, self.fake.issues[5]["body"])
 
     def test_the_write_targets_the_same_repository_path_as_the_reads(self):
         self.issue(5, "Plan\n")

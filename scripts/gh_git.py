@@ -1,6 +1,6 @@
 """The one place that starts `gh` and `git` (spec 022, contracts/gh-git-module.md).
 
-    gh_git.gh("issue", "list", json=True, what="the issue list")
+    gh_git.gh("issue", "list", "--json", "number,title", json=True, what="the issue list")
     gh_git.git("rev-parse", "HEAD", cwd=root)
 
 Both return a `Result` or raise one `CommandError`. Tests install a fake `gh` with `using()`.
@@ -23,17 +23,24 @@ ROOT = Path(__file__).resolve().parent.parent
 
 RATE_LIMIT_RETRIES = 5
 RATE_LIMIT_WAIT_SECONDS = 60
-RATE_LIMIT_STDERR = re.compile(r"HTTP 429|API rate limit exceeded|secondary rate limit",
-                               re.IGNORECASE)
+# The forms `gh` prints itself, at the start of a line (or, for `gh api`, the status in brackets at
+# the end of it): text it only echoes back from a value does not count.
+RATE_LIMIT_STDERR = re.compile(
+    r"^(?:gh: |GraphQL: )?(?:HTTP 429\b|API rate limit exceeded"
+    r"|You have exceeded a secondary rate limit"
+    r"|HTTP 403: (?:API rate limit exceeded|.*secondary rate limit))"
+    r"|^gh: .*\(HTTP 429\)$",
+    re.IGNORECASE | re.MULTILINE)
 GRAPHQL_RATE_LIMITED = re.compile(r'"type":\s*"RATE_LIMITED"')
 
 TOKEN_VARIABLES = ("GH_TOKEN", "GITHUB_TOKEN", "BOARD_GH_TOKEN", "GH_ENTERPRISE_TOKEN",
                    "GITHUB_ENTERPRISE_TOKEN")
 MIN_MASKED_TOKEN_LENGTH = 8
 TOKEN_SHAPES = re.compile(r"gh[pousr]_[A-Za-z0-9]{36,}|github_pat_[A-Za-z0-9_]{20,}")
-URL_CREDENTIALS = re.compile(r"(?<=://)[^/\s]+@")
+URL_CREDENTIALS = re.compile(r"(?<=://)[^/\s\"'<>,]+@")
 OPTIONS_WITH_VALUE = {"git": ("-c", "-C", "--git-dir", "--work-tree", "--namespace"),
-                      "gh": ("-R", "--repo")}
+                      "gh": ("-R", "--repo", "-H", "--header", "--hostname", "--cache")}
+SUBCOMMAND_WORD = re.compile(r"[A-Za-z][\w-]*\Z")
 
 
 class Result(NamedTuple):
@@ -89,10 +96,10 @@ def command_name(program, args):
             skip_next = False
         elif argument in OPTIONS_WITH_VALUE[program]:
             skip_next = True
-        elif not argument.startswith("-"):
+        elif not argument.startswith("-") and SUBCOMMAND_WORD.match(argument):
             words.append(argument)
     words_kept = 2 if program == "gh" and words[:1] != ["api"] else 1
-    return " ".join([program, *words[:words_kept]])
+    return mask_tokens(" ".join([program, *words[:words_kept]]))
 
 
 def base_environment():
@@ -114,12 +121,13 @@ def mask_tokens(text):
     return URL_CREDENTIALS.sub("***@", TOKEN_SHAPES.sub("***", text))
 
 
-def refuse_unsafe_call(args, what, board):
-    """Raise ValueError before a call starts when it holds a token value or marks a command
-    other than `api graphql` or `project` as a board call. The fake in `fake_github.py` calls
-    this too."""
+def refuse_unsafe_call(args, what, board, input=None):
+    """Raise ValueError before a call starts when its arguments, `what` or `input` hold a token
+    value, or it marks a command other than `api graphql` or `project` as a board call. The fake
+    in `fake_github.py` calls this too."""
     args = tuple(args)
-    if any(value in text for text in (*args, what or "") for value in known_token_values()):
+    texts = (*args, what or "", input or "")
+    if any(value in text for text in texts for value in known_token_values()):
         raise ValueError("Refused call: its arguments hold a token value")
     if board and args[:2] != ("api", "graphql") and args[:1] != ("project",):
         raise ValueError("Refused call: board=True is only for `api graphql` and `project`")
@@ -129,8 +137,9 @@ def is_safe_to_repeat(args):
     """False for commands that make several requests, where a later one can fail after the first
     landed: `issue create`, `pr create` and any command with `--project`."""
     creates = tuple(args[:2]) in (("issue", "create"), ("pr", "create"))
-    names_project = any(argument == "--project" or argument.startswith("--project=")
-                        for argument in args)
+    project_flags = ("--project", "--add-project", "--remove-project")
+    names_project = any(argument in project_flags or argument.startswith(
+        tuple(f"{flag}=" for flag in project_flags)) for argument in args)
     return not (creates or names_project)
 
 
@@ -196,7 +205,7 @@ class Runner:
         """Run `gh`; the contract lists the options."""
         if json and not check:
             raise ValueError("gh(json=True) needs check=True")
-        refuse_unsafe_call(args, what, board)
+        refuse_unsafe_call(args, what, board, input)
         env = {**base_environment(), "GH_PAGER": "cat", "GH_PROMPT_DISABLED": "1"}
         if board and os.environ.get("BOARD_GH_TOKEN"):
             env["GH_TOKEN"] = os.environ["BOARD_GH_TOKEN"]
@@ -209,7 +218,7 @@ class Runner:
             errors="strict"):
         """Run `git` in `cwd`; the contract lists the options. With the default
         `errors="strict"`, output that is not UTF-8 raises UnicodeDecodeError."""
-        refuse_unsafe_call(args, None, board=False)
+        refuse_unsafe_call(args, None, False, input)
         env = {name: value for name, value in base_environment().items()
                if not (isolated and name.startswith("GIT_"))}
         env.update(GIT_TERMINAL_PROMPT="0", LC_ALL="C")

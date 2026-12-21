@@ -17,7 +17,6 @@ import os
 from pathlib import Path
 import re
 import sys
-import tempfile
 from typing import NamedTuple
 from urllib.parse import quote
 
@@ -770,18 +769,14 @@ def find_reports(api, number, comment_count):
 
 
 def send_comment(method, path, body):
-    """Create (POST) or change (PATCH) a comment; `-F body=@file` sends the text as a string."""
-    handle = tempfile.NamedTemporaryFile("wb", suffix=".md", delete=False)
+    """Create (POST) or change (PATCH) a comment; `-F body=@-` sends the text on standard input as
+    a string."""
     try:
-        with handle:
-            handle.write(body.encode("utf-8"))
-        result = gh_git.gh("api", "-X", method, path, "-F", f"body=@{handle.name}", check=False)
+        result = gh_git.gh("api", "-X", method, path, "-F", "body=@-", input=body, check=False)
     except gh_git.CommandError as error:
         raise blast_radius.WriteError(
             f"could not write the report comment: {blast_radius.command_failure_text(error)}"
         ) from error
-    finally:
-        Path(handle.name).unlink(missing_ok=True)
     if result.returncode != 0:
         raise blast_radius.WriteError(f"could not write the report comment: {result.stderr.strip()}")
 

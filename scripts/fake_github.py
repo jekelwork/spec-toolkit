@@ -11,6 +11,7 @@ repository data.
 
 import base64
 import json
+import os
 from pathlib import Path
 import re
 import shutil
@@ -21,6 +22,10 @@ from typing import NamedTuple
 from urllib.parse import unquote
 
 import gh_git
+
+# This module is only for tests: whoever imports it puts `gh_git` in test mode, so the real `gh`
+# is refused even when `unittest` is not loaded.
+os.environ["GH_GIT_TEST"] = "1"
 
 OWNER, REPO = "o", "r"
 API = f"repos/{OWNER}/{REPO}"
@@ -83,6 +88,7 @@ class Call(NamedTuple):
 class FakeGitHub:
     def __init__(self, issues=(), project_owner="example-org", project_number=123, login="tester",
                  project_owner_kind="organization"):
+        self._input = None
         self.issues = {}
         self.comments = {}
         self.parents = {}
@@ -246,10 +252,11 @@ class FakeGitHub:
         """Answer a `gh` call with the keyword arguments of `gh_git.gh`. Installed with
         `gh_git.using(gh=fake)` it behaves like the module's runner: the module's refusals, its
         rate-limit retry (`answer_rate_limit`), `CommandError` on a failure, parsed JSON for
-        `json=True`. Called any other way (patched in as `blast_radius.gh` or `sync.gh`, until
-        those scripts move to the module) it exits with `gh <args> failed: <stderr>` as the sync
-        helper does. `cwd`, `input` and `timeout` are accepted and ignored."""
-        gh_git.refuse_unsafe_call(args, what, board)
+        `json=True`. Called any other way (patched in as `sync.gh`, the one positional caller
+        left until Phase 2) it exits with `gh <args> failed: <stderr>` as the sync helper does.
+        `cwd` and `timeout` are accepted and ignored; `input` is the text of a `-F key=@-` field."""
+        gh_git.refuse_unsafe_call(args, what, board, input)
+        self._input = input
         if json and not check:
             raise ValueError("gh(json=True) needs check=True")
         self.calls.append(tuple(args))
@@ -257,8 +264,7 @@ class FakeGitHub:
         if self.before_call:
             self.before_call(args)
         # Temporary: this switch between the legacy positional form and the module's form goes
-        # when T013-T022 move the last scripts that patch the fake in as `sync.gh` or
-        # `blast_radius.gh`.
+        # in Phase 2, when the last script that patches the fake in as `sync.gh` moves.
         if gh_git.RUNNER.gh is not self:
             return self._answer(args, check)
         result = gh_git.retry_rate_limited(lambda: self._attempt(args), args, retry, self._wait)
@@ -379,7 +385,9 @@ class FakeGitHub:
         for index, arg in enumerate(args):
             if arg in ("-f", "-F"):
                 key, _, value = args[index + 1].partition("=")
-                if arg == "-F" and value.startswith("@"):  # gh reads the file as a string
+                if arg == "-F" and value == "@-":  # gh reads standard input as a string
+                    fields[key] = self._input
+                elif arg == "-F" and value.startswith("@"):  # gh reads the file as a string
                     fields[key] = Path(value[1:]).read_bytes().decode("utf-8")
                 else:
                     fields[key] = typed(value) if arg == "-F" else value

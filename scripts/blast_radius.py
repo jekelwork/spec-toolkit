@@ -950,8 +950,10 @@ def render_markdown(text):
     try:
         result = gh_git.gh(*RENDER_COMMAND, input=text, check=False)
     except gh_git.CommandError as error:
+        advice = ("Install gh, run `gh auth login`, then try again."
+                  if str(error).startswith("cannot run gh") else "Try again.")
         raise RenderError(f"Could not render the body with GitHub's renderer: {error}. "
-                          "Install gh, run `gh auth login`, then try again.") from None
+                          f"{advice}") from None
     if result.returncode != 0:
         raise RenderError(f"Could not render the body with GitHub's renderer: "
                           f"{result.stderr.strip() or 'no answer from gh'}. If you are not signed in, run "
@@ -1268,19 +1270,14 @@ def read_open_issue(api, number):
 
 def write_issue_body(api, number, body):
     """Write `body` through the API path the reads use (`gh issue edit` follows `GH_REPO`, while
-    the repository name comes from `gh repo view`); the temporary file is always removed.
-    `-F body=@file` sends the file's text as a string, never as a number, `true` or `null`."""
-    handle = tempfile.NamedTemporaryFile("wb", suffix=".md", delete=False)
+    the repository name comes from `gh repo view`). `-F body=@-` sends the text on standard input
+    as a string, never as a number, `true` or `null`."""
     try:
-        with handle:
-            handle.write(body.encode("utf-8"))
-        result = gh_git.gh("api", "-X", "PATCH", f"{api}/issues/{number}", "-F",
-                           f"body=@{handle.name}", check=False)
+        result = gh_git.gh("api", "-X", "PATCH", f"{api}/issues/{number}", "-F", "body=@-",
+                           input=body, check=False)
     except gh_git.CommandError as error:
         raise WriteError(f"Could not write the Blast radius block to #{number}: "
                          f"{command_failure_text(error)}") from error
-    finally:
-        Path(handle.name).unlink(missing_ok=True)
     if result.returncode != 0:
         raise WriteError(f"Could not write the Blast radius block to #{number}: "
                          f"{result.stderr.strip()}")

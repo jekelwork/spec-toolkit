@@ -888,6 +888,26 @@ class ReadOrderTest(RunTestCase):
         self.assertIn(f"head={head} -->", out.rstrip("\n").split("\n")[-1])
         self.assertIn(f"rules={self.rules} ", out)
 
+    def test_the_comment_text_goes_on_standard_input_and_not_into_a_file(self):
+        self.add_pr([entry("docs/a.md")])
+        real = self.fake
+        writes = []
+
+        def spy(*args, **options):
+            if "-X" in args:
+                writes.append((args, options.get("input")))
+            return real(*args, **options)
+
+        with gh_git.using(gh=spy), patch.object(
+                tempfile, "NamedTemporaryFile", side_effect=AssertionError("no temporary file")):
+            code, _, err = self.run_main("7", "--apply")
+
+        self.assertEqual(0, code, err)
+        (args, text), = writes
+        self.assertIn("body=@-", args)
+        self.assertTrue(text.startswith("## Blast radius: low"), text)
+        self.assertEqual(text, self.fake.comments[self.PR][0]["body"])
+
     def test_a_pull_request_that_moved_while_it_was_rated_writes_nothing(self):
         self.add_pr([entry("docs/a.md")])
         reads = []
