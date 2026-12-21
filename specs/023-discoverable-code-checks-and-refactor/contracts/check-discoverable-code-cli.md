@@ -6,10 +6,10 @@ Repository-only. Excluded from the template export with its tests and baseline. 
 ## Invocation
 
 ```bash
-python3 scripts/check_discoverable_code.py                       # check against origin/main
-python3 scripts/check_discoverable_code.py --base-ref <ref>      # check against another base (CI)
-python3 scripts/check_discoverable_code.py --init-baseline       # write the first baseline
-python3 scripts/check_discoverable_code.py --prune-baseline      # drop stale entries, follow renames
+python3 scripts/check_discoverable_code.py                    # check against origin/main
+python3 scripts/check_discoverable_code.py --base-ref <ref>   # check against another base
+python3 scripts/check_discoverable_code.py --init-baseline    # write the first baseline
+python3 scripts/check_discoverable_code.py --prune-baseline   # drop stale, follow renames
 ```
 
 Run from the repository root. `--init-baseline` and `--prune-baseline` are mutually exclusive and
@@ -39,8 +39,9 @@ base against the working tree, so a staged rename is followed before it is commi
 - Exit 0: nothing new, stale or added. Exit 1: something new, stale or added. Exit 2: usage error,
   a missing baseline (with a hint to run `--init-baseline`), an unreadable base ref, or a file that
   cannot be parsed (naming the file).
-- When the base has no baseline file, the comparison is skipped and the summary ends with
-  `; no baseline on <base>, comparison skipped` inside its parentheses or after its counts. An entry
+- When the base has no baseline file, the comparison is skipped and the summary adds
+  `; no baseline on <base>, comparison skipped` after its counts, or inside the parentheses of the
+  ok line. An entry
   added for a file Git reports as renamed passes only when the base has the same rule and name for
   the old file.
 
@@ -57,8 +58,10 @@ base against the working tree, so a staged rename is followed before it is commi
   against `origin/main`. Never adds an entry.
 - Prints one line per change (`Removed stale baseline entry: <rule> <file> <name>` or
   `Renamed baseline entry: <rule> <old file> <name> -> <new file>`), or
-  `Baseline unchanged: nothing to prune`, then exits 0. Exit 2 when `origin/main` cannot be read. New violations are not added; a later check still
-  fails on them.
+  `Baseline unchanged: nothing to prune`, then exits 0. New violations are not added; a later
+  check still fails on them.
+- Exit 2 on a missing baseline, an unreadable `origin/main` or its renames, or a file that cannot
+  be parsed.
 
 ## Baseline file
 

@@ -68,8 +68,8 @@ Decisions for the plan. Each names what was chosen, why, and what else was consi
   - For `raise E(...)`, the message is the first positional argument that is plainly text, else
     the first positional argument (or the `message=` keyword). So
     `argparse.ArgumentError(action, f"invalid choice ...")` is judged by its text, while
-    `StepFailed(CHANGED, EXIT_CHANGED)` is judged by `CHANGED`. A raise of a call whose name,
-    leading underscores ignored, starts with a lower-case letter (a factory such as
+    `StepFailed(CHANGED, EXIT_CHANGED)` is judged by `CHANGED`. A raise of a call whose last
+    name part, leading underscores ignored, does not start with a capital letter (a factory such as
     `raise unknown_field_diagnostic(...)`) is skipped: its message is not visible there.
   - For `sys.exit` and `SystemExit`, only an argument that is plainly text is a message. Numbers,
     names and other calls (`sys.exit(main())`, `sys.exit(code)`, `sys.exit(code + 1)`) are exit
@@ -82,8 +82,10 @@ Decisions for the plan. Each names what was chosen, why, and what else was consi
   included), subscript, or an f-string or template that starts with an interpolated value.
   Raises without arguments and re-raises (`raise`, `raise error`) are not messages. Key: the
   enclosing function's qualified name and the message source from `ast.unparse`, cut to 80
-  characters and stripped of trailing spaces, so the key survives moved lines and editors.
-- **Rationale:** FR-001, FR-010 and the spec's edge cases: the message is the text the user sees.
+  characters and stripped of trailing spaces, so the key survives moved lines, and an editor that
+  trims trailing spaces in the baseline does not break the entry.
+- **Rationale:** FR-001 (messages in `raise` and `sys.exit`), FR-010 and the spec's edge cases:
+  the message is the text the user sees.
   The scripts have 76 `sys.exit` calls with a non-number argument, and some print the error a user
   sees (`sys.exit(str(error))`), so leaving them out would miss the main error path. Treating
   names and other calls as exit codes avoids about 20 false positives such as `sys.exit(main())`.
