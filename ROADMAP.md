@@ -1012,11 +1012,12 @@ progress; see [docs/roadmap-format.md](docs/roadmap-format.md) for the format.
   also named in the review, is already done. The move changes `bootstrap_github.py`,
   `project_board.py` and `project_context.py` (`protection-weakened`) and `export_toolkit.py`
   (`leak-to-template`), so those pull requests need a `critical-review` plan and review. The module
-  decides which token each call carries (the board credential is passed as `GH_TOKEN`), so run
-  `security-auditor` on the spec. Clarify (2026-12-21) settled the open questions: one new module
-  with a `gh` and a `git` entry; a call marked as a board call gets the board credential; the fake
-  covers `gh` only; three Phases (the module, the fake, the guard test and the scripts on the shared
-  helpers; the bootstrap scripts; the remaining `git` callers).
+  decides which token each call carries (the board credential is passed as `GH_TOKEN`), so
+  `security-auditor` reviewed the spec and reviews the Phase 1 pull request. Clarify (2026-12-21)
+  settled the open questions: one new module with a `gh` and a `git` entry; a call marked as a
+  board call gets the board credential; the fake covers `gh` only; three Phases (the module, the
+  fake, the guard test, and the sync, board and roadmap scripts and the users of `blast_radius.py`'s
+  `gh`; the bootstrap scripts; the remaining `git` callers).
 
 ### 023 — Discoverable code checks and refactor [status: planned]
 
