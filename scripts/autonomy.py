@@ -368,14 +368,15 @@ class ActiveMode:
     ceiling: Ceiling
     reasons: tuple
     decided: bool
-    cap_reason: str = None
+    cap_reason: str | None = None
 
 
 def work_out_active_mode(local, ceiling):
     """Returns the lower of the local mode and the ceiling, so it is never above max_mode.
 
     `reasons` holds the local mode's reasons, the ceiling's messages and, when the ceiling lowers
-    the mode, the cap. A ceiling that could not be decided counts as guarded.
+    the mode, the cap. `cap_reason` is that cap message, or None when the ceiling does not lower
+    the mode. A ceiling that could not be decided counts as guarded.
     """
     max_mode = ceiling.mode if ceiling.decided else GUARDED_MODE
     active_mode = min(local.mode, max_mode, key=MODES.index)
@@ -608,12 +609,15 @@ def run_check_command(answer, as_json):
     """Prints the answer; exit 0 allowed, 1 ask, 2 could not decide (the answer is then ask)."""
     active = answer.active
     if as_json:
-        reasons = [answer.note[0].upper() + answer.note[1:] + "."] if answer.note else []
+        note = [answer.note[0].upper() + answer.note[1:] + "."] if answer.note else []
+        # An undecided mode lists why it could not decide before anything else.
+        causes = [] if active.decided else list(active.ceiling.messages)
+        other_reasons = [reason for reason in active.reasons if reason not in causes]
         document = {
             "answer": answer.answer,
             "action": answer.action,
             "mode": describe_active_mode_as_json(active),
-            "reasons": [*reasons, *active.reasons],
+            "reasons": [*causes, *note, *other_reasons],
         }
         print(json.dumps(document, indent=2))
     else:
@@ -652,8 +656,7 @@ def main(argv=None, repository=None, home_dir=None, caller_environment=None, sys
             arguments, repository, home_dir, caller_environment, system_config_file
         )
     except Exception as error:
-        print(f"Could not decide: {error}")
-        return 2
+        return report_unexpected_error(error, arguments)
 
 
 def run_parsed_command(arguments, repository, home_dir, caller_environment, system_config_file):
@@ -667,12 +670,28 @@ def run_parsed_command(arguments, repository, home_dir, caller_environment, syst
     return run_check_command(decide_answer(active, arguments.action), arguments.json)
 
 
+def report_unexpected_error(error, arguments):
+    """Prints the error as could-not-decide (an ask answer with --json) and returns exit code 2."""
+    message = f"Could not decide: {error}"
+    if arguments.json:
+        action = arguments.action if arguments.command == "check" else None
+        print_ask_answer_as_json(action, message)
+    else:
+        print(message)
+    return 2
+
+
+def print_ask_answer_as_json(action, message):
+    """Prints an ask Answer with no mode and `message` as its only reason."""
+    document = {"answer": "ask", "action": action, "mode": None, "reasons": [message]}
+    print(json.dumps(document, indent=2))
+
+
 def run_unknown_action_command(action, as_json):
     """Prints that the action is unknown (an ask answer with --json) and returns exit code 2."""
     message = f"Could not decide: unknown action {action!r}; use one of {', '.join(ACTIONS)}."
     if as_json:
-        document = {"answer": "ask", "action": action, "mode": None, "reasons": [message]}
-        print(json.dumps(document, indent=2))
+        print_ask_answer_as_json(action, message)
     else:
         print(message)
     return 2

@@ -283,6 +283,21 @@ Project-specific scope, technology and quality requirements live in the
 applying those requirements; changing the context file does not weaken the
 constitution or existing review and workflow gates.
 
+## autonomy.py
+
+Answers how much an agent may do without asking, from the person's `autonomy.mode` Git config key
+and the `[autonomy] max_mode` ceiling on the default branch as last fetched (see
+[docs/autonomy-modes.md](../docs/autonomy-modes.md)). Standard library only, one file.
+
+```bash
+python3 scripts/autonomy.py status [--json]
+python3 scripts/autonomy.py check <issue|branch|commit|push|pull-request|review-fix|merge> [--json]
+python3 -m unittest scripts.test_autonomy
+```
+
+`check` exits `0` allowed, `1` ask, `2` could not decide (callers treat it as ask); `status` exits
+`0`, or `2` when it could not decide. With no setting every answer is ask.
+
 ## blast_radius.py
 
 Shows which open work touches the same files, so you can decide whether to start in parallel. It

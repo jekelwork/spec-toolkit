@@ -10,10 +10,12 @@ import contextlib
 import io
 import json
 import os
+import re
 from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import tomllib
 import unittest
 from unittest import mock
 
@@ -1242,6 +1244,39 @@ class CheckCommandTest(CommandLineTestCase):
             document["reasons"],
         )
 
+    def test_check_json_lists_the_could_not_decide_cause_before_the_asks_note(self):
+        repository = self.make_repository("no-remote")
+
+        _exit_code, output = self.run_command(repository, "check", "commit", "--json")
+
+        reasons = json.loads(output)["reasons"]
+        self.assertTrue(reasons[0].startswith("Could not decide: refs/remotes/origin/main"), reasons)
+        self.assertEqual(reasons[1], "Asks before every action.")
+
+    def test_an_unexpected_error_with_json_prints_an_ask_answer_and_exits_2(self):
+        clone = self.make_clone_with_modes("auto", "auto")
+
+        with mock.patch.object(autonomy, "read_ceiling", side_effect=RuntimeError("boom")):
+            exit_code, output = self.run_command(clone, "check", "commit", "--json")
+
+        self.assertEqual(exit_code, 2)
+        self.assertEqual(
+            json.loads(output),
+            {"answer": "ask", "action": "commit", "mode": None, "reasons": ["Could not decide: boom"]},
+        )
+
+    def test_an_unexpected_error_in_status_with_json_prints_an_ask_answer_with_no_action(self):
+        clone = self.make_clone_with_modes("auto", "auto")
+
+        with mock.patch.object(autonomy, "read_ceiling", side_effect=RuntimeError("boom")):
+            exit_code, output = self.run_command(clone, "status", "--json")
+
+        self.assertEqual(exit_code, 2)
+        self.assertEqual(
+            json.loads(output),
+            {"answer": "ask", "action": None, "mode": None, "reasons": ["Could not decide: boom"]},
+        )
+
     def test_unknown_action_with_json_prints_an_ask_answer_and_exits_2(self):
         clone = self.make_clone_with_modes("auto", "auto")
 
@@ -1352,6 +1387,62 @@ class CommandLineEntryPointTest(unittest.TestCase):
         self.assertEqual(result.returncode, 2, result.stderr)
         self.assertNotIn("Traceback", result.stderr)
         self.assertIn("Active mode: guarded (could not decide)", result.stdout)
+
+
+REPOSITORY_FOLDER = Path(__file__).resolve().parent.parent
+EXAMPLE_CONTEXT_FILE = REPOSITORY_FOLDER / "project-context.example.toml"
+
+
+def example_sets_autonomy_section(example_text):
+    """Returns True when the example's TOML sets `autonomy` in any form (table, inline or dotted)."""
+    return "autonomy" in tomllib.loads(example_text)
+
+
+# A commented TOML line of the example block: the table header or `key = value`.
+TOML_LINE_IN_COMMENT = re.compile(r"# (\[autonomy\]|[a-z_]+ = .*)$")
+
+
+def uncomment_autonomy_block(example_text):
+    """Returns the example with the commented `# [autonomy]` block turned into live TOML."""
+    lines = example_text.splitlines()
+    start = lines.index("# [autonomy]")
+    block_end = next(
+        (index for index in range(start + 1, len(lines)) if not lines[index].startswith("# ")),
+        len(lines),
+    )
+    lines[start:block_end] = [
+        line.removeprefix("# ") if TOML_LINE_IN_COMMENT.match(line) else line
+        for line in lines[start:block_end]
+    ]
+    return "\n".join(lines) + "\n"
+
+
+class ExampleContextAutonomyGuardTest(unittest.TestCase):
+    """FR-005: the example shows `[autonomy]` only as a comment and bootstrap never writes it."""
+
+    def read_example(self):
+        return EXAMPLE_CONTEXT_FILE.read_text(encoding="utf-8")
+
+    def test_example_holds_the_autonomy_block_commented_out_with_a_pointer_to_the_doc(self):
+        example = self.read_example()
+
+        self.assertIn("# [autonomy]", example)
+        self.assertIn('# max_mode = "auto"', example)
+        self.assertIn('# max_level = "low"', example)
+        self.assertIn("docs/autonomy-modes.md", example)
+
+    def test_example_does_not_set_the_autonomy_section(self):
+        self.assertFalse(example_sets_autonomy_section(self.read_example()))
+
+    def test_guard_notices_an_example_with_the_autonomy_block_uncommented(self):
+        uncommented = uncomment_autonomy_block(self.read_example())
+
+        self.assertTrue(example_sets_autonomy_section(uncommented))
+
+    def test_no_bootstrap_module_names_autonomy(self):
+        for module in sorted((REPOSITORY_FOLDER / "scripts").glob("bootstrap*.py")):
+            with self.subTest(module=module.name):
+                self.assertNotIn("autonomy", module.read_text(encoding="utf-8").lower())
 
 
 if __name__ == "__main__":

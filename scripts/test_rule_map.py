@@ -145,7 +145,7 @@ def map_errors(rows, agents_text, skills, sources, root):
 
 # Hard rules that must stay as bullets of the toolkit part of AGENTS.md; deleting one fails here.
 REQUIRED_LEADS = (
-    "Ask the user before every commit and push.",
+    "Ask `scripts/autonomy.py` before every commit, push and merge.",
     "Run Spec Kit steps only through the `speckit-*` skills, and run their hooks.",
     "Follow the step order: specify, clarify, plan, tasks, analyze, implement.",
     "Spec and plan merge before tasks.",

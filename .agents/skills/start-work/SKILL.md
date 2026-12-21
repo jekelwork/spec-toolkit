@@ -82,9 +82,10 @@ that enforce part of it are named in `docs/rule-map.md`.
   `speckit-analyze` after structural edits (Phases, tasks, dependencies), not after checkbox-only or
   wording changes. Mark only the finished task done, and prefer completing a whole phase at once;
   if not, do the tasks that block other tasks first.
-- **Between tasks, propose a commit and push the Phase branch once the user approves.** Ask for the
-  commit and the push together, showing the files, the commit message and the remote branch; if
-  the user approves only the commit, do not push. Propose several commits when a task grows past
+- **Between tasks, commit and push the Phase branch as `python3 scripts/autonomy.py check` allows.**
+  When `check commit` or `check push` does not exit 0, ask for the commit and the push together,
+  showing the files, the commit message and the remote branch; if the user approves only the
+  commit, do not push. Propose several commits when a task grows past
   about 10 files or hundreds of lines. Sub-agents never push.
 - **When tasks go through `tdd-implementer` without `speckit-implement`, run its hooks yourself.**
   Run the `before_implement` hooks before the first task, and the `after_implement` hooks, in order,
@@ -98,8 +99,9 @@ that enforce part of it are named in `docs/rule-map.md`.
 ## After the first push of a Phase branch
 
 - **Comment on the Phase issue after the first `tasks.md` push.** Once `speckit-tasks` and
-  `speckit-analyze` have finished on the Phase branch, with CRITICAL findings resolved, the user
-  approves committing `tasks.md` and pushing the branch. Then add a short comment on the Phase issue
+  `speckit-analyze` have finished on the Phase branch, with CRITICAL findings resolved, commit
+  `tasks.md` and push the branch once `check commit` and `check push` allow it or the user
+  approves. Then add a short comment on the Phase issue
   with what the assignee and the Development panel do not already show: tasks generated and
   analyzed, the number of tasks, and that implementation starts after approval.
 - **Do not create or assign GitHub issues for individual `T###` tasks.** When working a whole phase

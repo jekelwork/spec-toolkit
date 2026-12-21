@@ -34,7 +34,9 @@ and a human reviewer knows where to look.
 - **Safety nets you did not have to build.** A protected `main`, required checks, the number of
   approvals you choose, and a secret scan in a pre-commit hook and in CI.
 - **Agents pick up where they left off.** Progress lives in GitHub, not in a chat, and agents ask
-  before every commit and push. Copilot, Codex and Claude Code share one copy of the rules.
+  before every commit and push, unless you choose to let them do more
+  ([autonomy modes](docs/autonomy-modes.md)). Copilot, Codex and Claude Code share one copy of the
+  rules.
 
 An example of the pull request comment, shortened and with made-up names:
 
