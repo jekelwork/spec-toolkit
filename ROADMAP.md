@@ -967,24 +967,26 @@ progress; see [docs/roadmap-format.md](docs/roadmap-format.md) for the format.
 
 - **Description:** Put every `gh` and `git` call that the toolkit's Python scripts make behind one
   command module, so building the command, running it, retrying, mapping errors and parsing JSON
-  happen in one place, and give the tests one stand-in for it.
+  happen in one place, and give the tests one stand-in for its `gh` calls.
 - **Outcome:** No Python script in `scripts/` other than the module and the tests builds a `gh` or
-  `git` command line or starts `gh` or `git` itself; each calls the module. A rate-limited `gh` call
-  is retried the same way in every script, and a failed call is reported the same way everywhere.
-  The tests swap the module for `scripts/fake_github.py` instead of passing their own `run`
-  functions or patching each script's helpers, and no script swaps another module's `gh` at
-  runtime. Commands, their effects and the meaning of messages do not change; the wording of a
-  message may.
+  `git` command line or starts `gh` or `git` itself; each calls the module directly. A
+  rate-limited `gh` call is retried the same way in every script, and a failed call is reported
+  the same way everywhere. The tests swap the module's `gh` runner for `scripts/fake_github.py`
+  through its one test seam, instead of passing their own `run` functions or patching each
+  script's helpers, and test `git` in real temporary repositories. No script replaces another
+  module's functions or the module's runner at runtime. Commands, their effects and the meaning of
+  messages do not change; the wording of a message may.
 - **Scope (in):** The module, which owns the command's arguments, working directory and
   environment (such as the token a call uses), the retry on rate limits, the mapping of failures to
   errors, and JSON parsing. Moving onto it the `gh` and `git` calls and command helpers of every
-  Python script other than the tests (the inventory in Notes is where to start). Moving the rate-limit retry into the
-  module. Replacing the runtime swap of `project_board.sync.gh` in `bootstrap_steps.py` by passing
-  the module in. Making `scripts/fake_github.py` the module's second implementation, extended to the
-  commands the moved scripts use, and changing the tests to use it. Adding the module to the
-  `protection-weakened` and `leak-to-template` paths in `project-context.toml`, since every
-  ruleset, board and export command will pass through it. A test that fails when a Python script
-  outside the module and the tests starts `gh` or `git` itself.
+  Python script other than the tests (the inventory in Notes is where to start). Moving the
+  rate-limit retry into the module. Removing the runtime swap of `project_board.sync.gh` in
+  `bootstrap_steps.py`, since both scripts call the module directly. Making
+  `scripts/fake_github.py` the module's test stand-in for `gh`, extended to the commands the moved
+  scripts use, and changing the tests to use it. Adding the module to the `protection-weakened`
+  and `leak-to-template` paths in `project-context.toml`, since every ruleset, board and export
+  command will pass through it. A test that fails when a Python script outside the module and the
+  tests starts `gh` or `git` itself.
 - **Scope (out):** Parsing `ROADMAP.md`; narrowing the bootstrap `Env`, a possible later entry once
   this one lands; shell scripts such as `scripts/specify.sh`; changing what any command does; a
   migration path, since no project uses the template yet; platforms other than GitHub.
@@ -1007,15 +1009,15 @@ progress; see [docs/roadmap-format.md](docs/roadmap-format.md) for the format.
   merged, and it removes the board credential step for every new project, so 022 then moves 020's
   new calls onto the module too. 006 (a mark on agent-written bodies) waits for 022 and lists it
   under Depends on, because the mark is far simpler to add in one module than in each script. 005,
-  also named in the review, is already done. The move changes `bootstrap_github.py`, `project_board.py` and
-  `project_context.py` (`protection-weakened`) and `export_toolkit.py` (`leak-to-template`), so
-  those pull requests need a `critical-review` plan and review. The module decides which token each
-  call carries (the board credential is passed as `GH_TOKEN`), so run `security-auditor` on the
-  spec. Open questions for clarify: whether one of the two shared helpers grows into the module;
-  one module for both `gh` and `git` or one for each; how a caller chooses the token; whether
-  `fake_github.py` should also fake `git` or the tests keep real temporary repositories; how to
-  split the move into Phases (for example the module and its tests first, then the bootstrap
-  scripts, then the sync scripts).
+  also named in the review, is already done. The move changes `bootstrap_github.py`,
+  `project_board.py` and `project_context.py` (`protection-weakened`) and `export_toolkit.py`
+  (`leak-to-template`), so those pull requests need a `critical-review` plan and review. The module
+  decides which token each call carries (the board credential is passed as `GH_TOKEN`), so
+  `security-auditor` reviewed the spec and reviews the Phase 1 pull request. Clarify (2026-12-21)
+  settled the open questions: one new module with a `gh` and a `git` entry; a call marked as a
+  board call gets the board credential; the fake covers `gh` only; three Phases (the module, the
+  fake, the guard test, and the sync, board and roadmap scripts and the users of `blast_radius.py`'s
+  `gh`; the bootstrap scripts; the remaining `git` callers).
 
 ### 023 — Discoverable code checks and refactor [status: planned]
 
