@@ -46,6 +46,15 @@ setting that a script reads, not a grant the user retypes in every session."
 - Q: How does a `yolo` merge know a change needs `security-auditor` outside the critical-review
   routes? → A: `code-reviewer`'s counts line adds `auditor_needed=yes|no`; `yes` fails rule 5.
 
+### Session 2026-12-21
+
+- Q: Should `autonomy.mode = yolo` in the system Git config count as `yolo`? → A: No: like a
+  global `yolo`, a system `yolo` counts as `auto`, so `yolo` is always chosen for one repository.
+- Q: How exactly is the default branch's copy read? → A: Only from the exact remote-tracking ref
+  (never a local ref with a similar name), with Git's replace objects turned off and with only the
+  environment variables research R2 step 5 lists; the hook loader of Phase 2 and the merge check's
+  copy of `scripts/` are read the same way.
+
 ## User Scenarios & Testing *(mandatory)*
 
 ### User Story 1 - Nothing changes without a setting (Priority: P1)
@@ -177,9 +186,9 @@ breaks none; the merge check refuses each of the first set, naming the rule, and
 - `autonomy.mode` has more than one value, or comes from an environment variable, a command-line
   option, a worktree config file or an included file: the script treats it as `guarded` and names
   the source.
-- The local mode is set globally (`git config --global autonomy.mode`): it applies, still capped by
-  each repository's `max_mode`, except that a global `yolo` counts as `auto`; a merge needs a
-  per-repository `yolo`.
+- The local mode is set globally (`git config --global autonomy.mode`) or in the system file: it
+  applies, still capped by each repository's `max_mode`, except that a global or system `yolo`
+  counts as `auto`; a merge needs a per-repository `yolo`.
 - The working copy's `project-context.toml` or autonomy script was edited (committed or not): the
   answers still come from the default branch's copies, so the edit cannot raise the mode.
 - `max_level` is set above `normal`: the setting is rejected (the most it can be is `normal`), and
@@ -209,7 +218,11 @@ breaks none; the merge check refuses each of the first set, naming the rule, and
 - **FR-002**: `project-context.toml` MAY have an `[autonomy]` section with `max_mode`, the most the
   repository allows; when the section or the key is absent, `max_mode` is `guarded`. The script
   MUST read `max_mode` from the default branch as last fetched (`origin/<default>`), never from the
-  working copy, so an uncommitted or branch-only edit cannot raise it.
+  working copy, so an uncommitted or branch-only edit cannot raise it. It MUST read only the exact
+  remote-tracking ref, never a local ref with a similar name; a missing or symbolic ref means it
+  could not decide. It MUST read with Git's replace objects turned off and with only the
+  environment variables [research.md R2](research.md#r2-running-the-default-branchs-copy-of-the-script)
+  step 5 lists.
 - **FR-003**: Each person MAY set their own mode with the Git config key `autonomy.mode`
   (`git config autonomy.mode auto`), which is never committed and is shared by every worktree of
   the clone. The active mode MUST be the lower of the local mode and `max_mode`; with no local mode
@@ -220,7 +233,7 @@ breaks none; the merge check refuses each of the first set, naming the rule, and
   environment overrides cleared. A value from anywhere else (environment variables, command-line
   options, a worktree config file, an included file), more than one value, or an unknown or
   unreadable value in either setting MUST make the active mode `guarded`, with a message naming
-  the value and the place. A global `yolo` MUST count as `auto`.
+  the value and the place. A global or system `yolo` MUST count as `auto`.
 - **FR-005**: Bootstrap MUST NOT ask about or write any autonomy setting; `auto` and `yolo` are
   documented only, in `docs/autonomy-modes.md` and a commented example in
   `project-context.example.toml`.
@@ -251,11 +264,12 @@ breaks none; the merge check refuses each of the first set, naming the rule, and
 **Agent hooks**
 
 - **FR-011**: `agent_setup.py sync` MUST generate Claude Code, Codex and Copilot hooks that run the
-  default branch's copy of the script before `git commit`, `git push` and any pull request merge,
-  and ask the person or block when the answer is ask. In `guarded` mode the Codex hooks and the
-  Copilot cloud-agent hooks MUST drop only the asks (commit, push, FR-013), leaving them to the
-  instructions, because there an ask becomes a refusal; they still block changes to the local
-  controls (FR-014), every merge and any administrator override.
+  default branch's copy of the script, read as FR-002 reads `max_mode`, before `git commit`,
+  `git push` and any pull request merge, and ask the person or block when the answer is ask. In
+  `guarded` mode the Codex hooks and the Copilot cloud-agent hooks MUST drop only the asks
+  (commit, push, FR-013), leaving them to the instructions, because there an ask becomes a
+  refusal; they still block changes to the local controls (FR-014), every merge and any
+  administrator override.
 - **FR-012**: The hooks MUST treat as a merge every way to merge a pull request they can recognise
   (`gh pr merge`, `gh api` calls to the merge endpoint, the GraphQL merge and auto-merge
   mutations, GitHub MCP merge tools). In `yolo` the only merge the hooks let through without asking
@@ -317,7 +331,7 @@ breaks none; the merge check refuses each of the first set, naming the rule, and
 - **FR-020**: The merge check MUST return the commit it checked, and rules 3 to 8 MUST NOT be
   configurable.
 - **FR-021**: The merge check MUST read its settings and its own code from the default branch,
-  never from the pull request.
+  never from the pull request, read as FR-002 reads `max_mode`.
 - **FR-022**: One list in the default branch's code MUST name the control files merge rule 7 uses,
   kept complete by a test: `project-context.toml`, the constitution, the autonomy script and every
   module it imports, `agent_setup.py`, the generated hook and agent settings files, the agent

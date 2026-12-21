@@ -69,32 +69,46 @@ because Claude Code reads it there on exit 2. The loader:
 3. finds the default-branch ref at run time as a full ref: `git symbolic-ref
    refs/remotes/origin/HEAD`, accepted only if it starts with `refs/remotes/origin/` (otherwise
    deny), else `refs/remotes/origin/main`;
-4. runs `git -C <root> show <ref>:scripts/autonomy.py`; if that fails or returns nothing, prints
-   the agent's deny (reason: the fix, for example `git remote set-head origin --auto`) and exits
-   with the agent's deny code (R1);
-5. otherwise compiles the text and calls its `hook(agent, input_text)` with an internal deadline,
+4. resolves that exact ref to a commit with `git -C <root> show-ref --verify --hash <ref>` and
+   refuses it when it is itself a symbolic ref (`git symbolic-ref --quiet <ref>` succeeds); a
+   missing or symbolic ref denies, and Git never falls back to a tag or branch with a similar
+   name. It then runs `git -C <root> --no-replace-objects show <commit>:scripts/autonomy.py`;
+5. runs every Git call in an allow-listed environment: `PATH` with only its absolute entries,
+   `HOME` from the password database (an empty or relative home counts as none) and `LC_ALL=C`,
+   and nothing else;
+6. if any step fails or returns nothing, prints the agent's deny (reason: the fix, for example
+   `git remote set-head origin --auto`) and exits with the agent's deny code (R1);
+7. otherwise compiles the text and calls its `hook(agent, input_text)` with an internal deadline,
    printing a deny if anything raises or the deadline passes.
 
 `scripts/autonomy.py` stays one self-contained, standard-library-only file for everything except
-`can-merge`. `can-merge` first runs `git fetch origin <default>`, then extracts `scripts/` at the
-fetched `origin/<default>` tip (not at the pull request's base) into a temporary directory and
-runs there, so 017's level code, the ceiling and rule 8's check of the base branch all come from
-the current default branch.
+`can-merge`. The script reads the ceiling as steps 3 to 5 read the script. `can-merge` first runs
+`git fetch origin <default>` with the person's environment minus the variables that choose a
+repository or objects (`GIT_DIR`, `GIT_WORK_TREE`, `GIT_COMMON_DIR`, `GIT_INDEX_FILE`,
+`GIT_OBJECT_DIRECTORY`, `GIT_ALTERNATE_OBJECT_DIRECTORIES`, `GIT_NAMESPACE`) or set configuration
+(`GIT_CONFIG_PARAMETERS`, `GIT_CONFIG_COUNT` and its `GIT_CONFIG_KEY_<n>` and
+`GIT_CONFIG_VALUE_<n>`), so SSH keys, proxies and credential helpers keep working.
+`GIT_CONFIG_GLOBAL`, `GIT_CONFIG_SYSTEM` and `GIT_CONFIG_NOSYSTEM` stay, because they name a whole
+file the person chose and the fetch reads no mode from them. It then resolves
+the fetched `origin/<default>` tip (not the pull request's base) as in steps 3 to 5 and extracts
+`scripts/` at that commit, with replace objects off and in the step 5 environment, into a temporary
+directory and runs there, so 017's level code, the ceiling and rule 8's check of the base branch all
+come from the current default branch.
 
 **Rationale**: FR-002, FR-011 and FR-021 need the answer to come from reviewed code and settings,
-not the working copy. Reading standard input before anything else, and printing the deny in the
-loader, closes both failure paths a shell pipe would have (lost input, empty program exiting 0). A
-full ref avoids `origin/main` resolving to a local branch of that name, and `git -C <root>` keeps a
-`cd` elsewhere from changing which repository decides. `docs/autonomy-modes.md` names the
-remaining limits: with `origin/HEAD` missing, the `main` fallback can be stale after a default
-branch rename, and in Codex and Copilot the hook input's `cwd` decides which repository's script
-runs. `check` and the hooks read the default branch as last fetched, so a ceiling lowered on
-`main` applies in them after the next fetch; only `can-merge` fetches. Nothing is resolved at sync
-time, so the
-committed and published hook files are the same in every clone and name no machine path
-(principle VI). Extracting at the default branch's tip
-rather than the base stops a pull request aimed at another branch from choosing the code that
-checks it, and a ceiling lowered on `main` applies at once.
+not the working copy, and only the exact remote-tracking ref, read with replace objects off and
+without Git environment overrides, is the reviewed copy. Reading standard input before anything
+else, and printing the deny in the loader, closes both failure paths a shell pipe would have (lost
+input, empty program exiting 0). A full ref avoids `origin/main` resolving to a local branch of that
+name, and `git -C <root>` keeps a `cd` elsewhere from changing which repository decides.
+`docs/autonomy-modes.md` names the remaining limits: with `origin/HEAD` missing, the `main` fallback
+can be stale after a default branch rename, and in Codex and Copilot the hook input's `cwd` decides
+which repository's script runs. `check` and the hooks read the default branch as last fetched, so a
+ceiling lowered on `main` applies in them after the next fetch; only `can-merge` fetches. Nothing is
+resolved at sync time, so the committed and published hook files are the same in every clone and
+name no machine path (principle VI). Extracting at the default branch's tip rather than the base
+stops a pull request aimed at another branch from choosing the code that checks it, and a ceiling
+lowered on `main` applies at once.
 
 **Alternatives considered**: `git show … | python3 -I -`: the pipe replaces the hook input with
 the program text, and a failed `git show` gives an empty program that exits 0, so it fails open.
@@ -103,19 +117,23 @@ A temporary `git worktree` per call: slow and leaves state behind.
 **Known limit** (documented): a deliberate rewrite of `refs/remotes/origin/<default>` is the kind
 of bypass the guard does not claim to stop; the hooks ask before `git update-ref`,
 `git symbolic-ref`, `git remote` changes and `git fetch` with an explicit refspec into
-`refs/remotes`. A clone without the ref (some CI checkouts) denies every call the hook sees, with
-the fix as the reason; the docs say so.
+`refs/remotes`. Deleting the remote-tracking ref (`git branch -dr`) makes the answer "could not
+decide", never a higher mode, and `git replace` has no effect on the read (step 4). A clone
+without the ref (some CI checkouts) denies every call the hook sees, with the fix as the reason;
+the docs say so.
 
 ## R3. Reading `autonomy.mode` safely
 
-**Decision**: Run `git config --show-scope --show-origin --get-all autonomy.mode` with
-`GIT_CONFIG_*`, `GIT_CONFIG_PARAMETERS`, `GIT_CONFIG_GLOBAL`, `GIT_CONFIG_SYSTEM`,
-`GIT_CONFIG_NOSYSTEM` and `XDG_CONFIG_HOME` removed and `HOME` set from the password database.
+**Decision**: Run `git config --null --show-scope --show-origin --get-all autonomy.mode` from the
+repository's top folder in the allow-listed environment of R2 step 5, which leaves out every
+`GIT_CONFIG_*` variable, `GIT_CONFIG_PARAMETERS`, `GIT_DIR`, `XDG_CONFIG_HOME` and the caller's
+`HOME`. Run it again with the caller's environment and with `--no-includes`; a value either run
+adds or hides gives `guarded`, naming it.
 Accept exactly one value, whose scope is `local`, `global` or `system` and whose origin file is the
 repository's common `config`, `~/.gitconfig` or `~/.config/git/config`, or the system file.
 Anything else (scope `worktree` or `command`, an origin that is an included file, two or more
-values, an unknown word) gives `guarded` with a message naming the source. A global `yolo` counts
-as `auto`.
+values, an unknown word) gives `guarded` with a message naming the source. A global or system
+`yolo` counts as `auto`.
 
 **Rationale**: Security review H1: the mode must come only from files the person sets on purpose.
 `--show-origin` reveals included files, so `include`/`includeIf` tricks are refused rather than

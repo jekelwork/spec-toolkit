@@ -11,6 +11,9 @@ Ordered values `guarded` < `auto` < `yolo`. Unknown text is invalid and counts a
 
 - Source: `[autonomy] max_mode` in `project-context.toml` at `refs/remotes/origin/<default>`;
   `can-merge` fetches it first.
+- Read as in [research.md R2](research.md#r2-running-the-default-branchs-copy-of-the-script): the
+  exact ref, replace objects off, an allow-listed environment. A missing or symbolic ref: could
+  not decide.
 - Absent section or key: `guarded`. Unknown value: `guarded`, with a message.
 
 ## Local mode
@@ -18,12 +21,12 @@ Ordered values `guarded` < `auto` < `yolo`. Unknown text is invalid and counts a
 - Source: Git config key `autonomy.mode`, read as in [research.md R3](research.md#r3-reading-autonomymode-safely).
 - Fields: value, scope (`local`, `global`, `system`), origin file.
 - Valid only with exactly one value from an accepted scope and file; otherwise `guarded`.
-- A `global` `yolo` is lowered to `auto`.
+- A `global` or `system` `yolo` is lowered to `auto`.
 
 ## Active mode
 
 `min(local mode, ceiling)`, with the reason for every lowering (no local mode, capped by the
-ceiling, global `yolo`, invalid source).
+ceiling, global or system `yolo`, invalid source).
 
 ## Action
 
