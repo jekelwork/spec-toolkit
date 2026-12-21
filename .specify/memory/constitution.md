@@ -97,8 +97,8 @@ Rationale: whatever is published is copied into every new project.
 - Every commit, push and pull request MUST be approved by the person working with the agent,
   each time, for a session, or by their autonomy mode: an agent may open issues, create
   branches, commit, push and open pull requests without asking only when the person approved it
-  for the session or `scripts/autonomy.py check <action>` allows it, which takes the person's own `autonomy.mode`,
-  capped by the `[autonomy] max_mode` committed on the default branch
+  for the session or `scripts/autonomy.py check <action>` allows it, which takes the person's
+  own `autonomy.mode`, capped by the `[autonomy] max_mode` committed on the default branch
   (`docs/autonomy-modes.md`). Only the person sets their mode, and only a reviewed merge changes
   `max_mode`; agents never change their own mode or the Git config that sets it, never repoint
   `origin` or `origin/HEAD` and never write its remote-tracking refs by hand (a plain
