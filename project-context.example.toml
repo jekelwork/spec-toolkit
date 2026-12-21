@@ -32,7 +32,7 @@ paths = ["migrations/**"]
 # Optional, and no bootstrap step writes it. The most any person's agent may do here; see
 # docs/autonomy-modes.md. Leave it commented out to keep the default, guarded.
 # [autonomy]
-# The most any person's agent may do here: "guarded" (default), "auto" or "yolo".
+# "guarded" (default), "auto" or "yolo".
 # max_mode = "auto"
-# yolo only: the highest blast radius level an agent may merge, "low" (default) or "normal".
+# Used from a later version, yolo only: the highest blast radius level an agent may merge, "low" (default) or "normal".
 # max_level = "low"

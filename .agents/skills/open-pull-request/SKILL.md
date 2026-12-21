@@ -6,7 +6,7 @@ description: Prepare and open a pull request. Use before creating or opening any
 # Open a pull request
 
 Do these in order. The checks that enforce part of them are named in `docs/rule-map.md`. The user
-approves every commit, push and merge of the branch unless
+approves every commit, push, pull request and merge of the branch unless
 `python3 -I scripts/autonomy.py check <action>` exits 0 for it; this skill never replaces that
 approval.
 

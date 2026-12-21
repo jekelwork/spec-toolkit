@@ -7,8 +7,7 @@ least to most:
   request and review fix, and never merges on its own.
 - **`auto`**: the agent opens issues, creates branches, commits, pushes, opens pull requests and
   fixes review findings without asking. It still asks before a merge.
-- **`yolo`**: like `auto`. Merging on its own when a merge check passes comes in a later version;
-  until then `yolo` works like `auto`.
+- **`yolo`**: works like `auto` for now; a later version lets it merge when a merge check passes.
 
 With nothing set, every agent works in `guarded`, as it always has. Bootstrap never asks about or
 writes a mode.
@@ -94,8 +93,11 @@ A value set anywhere else counts as `guarded`, and `status` names the value and 
 environment variable, a command-line option, a worktree config file or an included file. A value
 set twice, or an unknown word, also counts as `guarded`.
 
-A `yolo` set in your global or system config counts as `auto`: choose `yolo` for one repository
-at a time, in its own config.
+Set it in one place only: a repository value does not override a global one, and both together
+count as `guarded` (`git config --unset autonomy.mode` leaves a global value in place). A `yolo`
+set in your global or system config counts as `auto`, so choose `yolo` in one repository's config.
+
+On native Windows every answer is ask; `auto` needs macOS, Linux or WSL.
 
 ## Limits
 
@@ -105,10 +107,11 @@ at a time, in its own config.
   finding bearing on security needs your agreement in every mode, and so does a force push or a
   push to a branch other than the current one.
 - **The agent never changes its own settings.** It does not set `autonomy.mode` or Git `include`
-  settings, repoint `origin` or write remote-tracking branches by hand, even when asked; it gives
-  you the command. A plain `git fetch origin` is fine.
+  settings, repoint `origin` or `origin/HEAD`, or write remote-tracking branches by hand or with a
+  fetch refspec, even when asked; it gives you the command. A plain `git fetch origin` is fine.
 - **The ceiling trusts `origin`.** It is read from `origin`'s default branch, so `origin` should
-  be the protected repository, not a fork anyone can push to.
+  be the protected repository, not a fork anyone can push to. If `status` names an unexpected
+  branch, run `git remote set-head origin --auto` and check `git remote get-url origin`.
 - **An out-of-date script asks.** While your copy of `scripts/autonomy.py` differs from the
   default branch's (on a branch that changes it, or one not yet updated), every answer is ask.
   This catches a stale or accidentally edited copy, not a deliberate edit.

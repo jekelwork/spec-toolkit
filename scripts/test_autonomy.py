@@ -1289,6 +1289,7 @@ class StatusCommandTest(CommandLineTestCase):
         self.assertIn("No git was found on the trusted PATH", output)
 
 
+MERGE_ASK_NOTE = "merging stays your call; merging in yolo comes in a later version"
 AUTO_ALLOWED_ACTIONS = ("issue", "branch", "commit", "push", "pull-request", "review-fix")
 
 
@@ -1325,7 +1326,7 @@ class CheckCommandTest(CommandLineTestCase):
 
         self.assertEqual(exit_code, 1)
         self.assertTrue(
-            output.startswith("ask: merge (mode auto: only yolo merges, and only when can-merge passes)\n"),
+            output.startswith(f"ask: merge (mode auto: {MERGE_ASK_NOTE})\n"),
             output,
         )
 
@@ -1339,15 +1340,14 @@ class CheckCommandTest(CommandLineTestCase):
                 self.assertEqual(exit_code, 0)
                 self.assertTrue(output.startswith(f"allowed: {action} (mode yolo)\n"), output)
 
-    def test_yolo_asks_for_merge_and_points_to_can_merge(self):
+    def test_yolo_asks_for_merge_because_yolo_merging_comes_later(self):
         clone = self.make_clone_with_modes("yolo", "yolo")
 
         exit_code, output = self.run_command(clone, "check", "merge")
 
         self.assertEqual(exit_code, 1)
-        self.assertTrue(
-            output.startswith("ask: merge (mode yolo: only `can-merge` decides a merge)\n"), output
-        )
+        self.assertTrue(output.startswith(f"ask: merge (mode yolo: {MERGE_ASK_NOTE})\n"), output)
+        self.assertNotIn("can-merge", output)
 
     def test_removing_the_local_mode_takes_every_answer_back_to_ask(self):
         clone = self.make_clone_with_modes("auto", "auto")
@@ -1389,11 +1389,11 @@ class CheckCommandTest(CommandLineTestCase):
                         "source": "project-context.toml on refs/remotes/origin/main",
                     },
                 },
-                "reasons": ["Only yolo merges, and only when can-merge passes."],
+                "reasons": ["Merging stays your call; merging in yolo comes in a later version."],
             },
         )
 
-    def test_check_json_for_yolo_merge_asks_and_points_to_can_merge(self):
+    def test_check_json_for_yolo_merge_asks_because_yolo_merging_comes_later(self):
         clone = self.make_clone_with_modes("yolo", "yolo")
 
         exit_code, output = self.run_command(clone, "check", "merge", "--json")
@@ -1401,7 +1401,9 @@ class CheckCommandTest(CommandLineTestCase):
         document = json.loads(output)
         self.assertEqual(exit_code, 1)
         self.assertEqual((document["answer"], document["action"]), ("ask", "merge"))
-        self.assertEqual(document["reasons"], ["Only `can-merge` decides a merge."])
+        self.assertEqual(
+            document["reasons"], ["Merging stays your call; merging in yolo comes in a later version."]
+        )
 
     def test_check_json_when_the_ceiling_could_not_be_decided_answers_ask_and_exits_2(self):
         repository = self.make_repository("no-remote")
@@ -1425,7 +1427,14 @@ class CheckCommandTest(CommandLineTestCase):
 
         reasons = json.loads(output)["reasons"]
         self.assertTrue(reasons[0].startswith("Could not decide: refs/remotes/origin/main"), reasons)
-        self.assertEqual(reasons[1], "Asks before every action.")
+        self.assertEqual(reasons[1], "Could not decide.")
+
+    def test_check_json_for_a_decided_guarded_mode_gives_the_asks_before_every_action_reason(self):
+        clone = self.make_clone_with_modes("guarded", "guarded")
+
+        _exit_code, output = self.run_command(clone, "check", "commit", "--json")
+
+        self.assertEqual(json.loads(output)["reasons"], ["Asks before every action."])
 
     def test_an_unexpected_error_with_json_prints_an_ask_answer_and_exits_2(self):
         clone = self.make_clone_with_modes("auto", "auto")

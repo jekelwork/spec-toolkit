@@ -641,13 +641,11 @@ def decide_answer(active, action):
     """Applies the FR-007 table: allowed only for a decided auto or yolo and never for a merge."""
     if active.decided and active.mode in ("auto", "yolo") and action != MERGE_ACTION:
         return Answer("allowed", action, "", active)
+    if not active.decided:
+        return Answer("ask", action, "could not decide", active)
     if active.mode == GUARDED_MODE:
         return Answer("ask", action, "asks before every action", active)
-    if action != MERGE_ACTION:
-        return Answer("ask", action, "could not decide", active)
-    if active.mode == "yolo":
-        return Answer("ask", action, "only `can-merge` decides a merge", active)
-    return Answer("ask", action, "only yolo merges, and only when can-merge passes", active)
+    return Answer("ask", action, "merging stays your call; merging in yolo comes in a later version", active)
 
 
 def format_check_text(answer):
