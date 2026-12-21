@@ -27,8 +27,8 @@ callers, then the bootstrap, then the remaining `git` callers. Design: [research
 
 **Testing**: `unittest` in `scripts/`: new `test_gh_git.py` (the module: retry with a stub `sleep`,
 error form, `check=False`, JSON, token routing, the `board=True` refusal, masking and the token
-refusal, the fail-closed test mode, the `git` options `isolated`, `binary` and `timeout`, missing
-program) and
+refusal, the fail-closed test mode, the `git` options `isolated`, `binary` and `errors`, the `gh`
+`timeout`, missing program) and
 `test_gh_git_guard.py` (the AST guard and its shrinking list). Existing tests of every moved script
 switch to `gh_git.using(gh=FakeGitHub(...))`, and those that need Git use a real temporary
 repository (R7). `fake_github.py` gains the keyword interface of the contract and the `gh`
@@ -78,7 +78,8 @@ guard list is per file.
    `sync-project-status.py`, `roadmap_gate.py`, `roadmap_status.py`, `blast_radius.py`,
    `start_work.py`, `work_status.py`, `open_decisions.py`, `pr_blast_radius.py`, and their tests.
    `sync-task-issues.py`'s `gh` stays as a thin caller of the module until Phase 2, because the
-   bootstrap still swaps it (R8). Add `scripts/gh_git.py` and `scripts/test_gh_git_guard.py` to the
+   bootstrap still swaps it (R8); the sync's own functions, such as `load_issues`, keep calling that
+   `gh` by name so the swap still takes effect. Add `scripts/gh_git.py` and `scripts/test_gh_git_guard.py` to the
    `protection-weakened` and `leak-to-template` paths. Touches `project_board.py`
    (`protection-weakened`): `critical-review` plan and review; `security-auditor` on the token
    routing.
