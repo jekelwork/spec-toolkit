@@ -967,24 +967,26 @@ progress; see [docs/roadmap-format.md](docs/roadmap-format.md) for the format.
 
 - **Description:** Put every `gh` and `git` call that the toolkit's Python scripts make behind one
   command module, so building the command, running it, retrying, mapping errors and parsing JSON
-  happen in one place, and give the tests one stand-in for it.
+  happen in one place, and give the tests one stand-in for its `gh` calls.
 - **Outcome:** No Python script in `scripts/` other than the module and the tests builds a `gh` or
-  `git` command line or starts `gh` or `git` itself; each calls the module. A rate-limited `gh` call
-  is retried the same way in every script, and a failed call is reported the same way everywhere.
-  The tests swap the module for `scripts/fake_github.py` instead of passing their own `run`
-  functions or patching each script's helpers, and no script swaps another module's `gh` at
-  runtime. Commands, their effects and the meaning of messages do not change; the wording of a
-  message may.
+  `git` command line or starts `gh` or `git` itself; each calls the module directly. A
+  rate-limited `gh` call is retried the same way in every script, and a failed call is reported
+  the same way everywhere. The tests swap the module's `gh` runner for `scripts/fake_github.py`
+  through its one test seam, instead of passing their own `run` functions or patching each
+  script's helpers, and test `git` in real temporary repositories. No script replaces another
+  module's functions or the module's runner at runtime. Commands, their effects and the meaning of
+  messages do not change; the wording of a message may.
 - **Scope (in):** The module, which owns the command's arguments, working directory and
   environment (such as the token a call uses), the retry on rate limits, the mapping of failures to
   errors, and JSON parsing. Moving onto it the `gh` and `git` calls and command helpers of every
-  Python script other than the tests (the inventory in Notes is where to start). Moving the rate-limit retry into the
-  module. Replacing the runtime swap of `project_board.sync.gh` in `bootstrap_steps.py` by passing
-  the module in. Making `scripts/fake_github.py` the module's second implementation, extended to the
-  commands the moved scripts use, and changing the tests to use it. Adding the module to the
-  `protection-weakened` and `leak-to-template` paths in `project-context.toml`, since every
-  ruleset, board and export command will pass through it. A test that fails when a Python script
-  outside the module and the tests starts `gh` or `git` itself.
+  Python script other than the tests (the inventory in Notes is where to start). Moving the
+  rate-limit retry into the module. Removing the runtime swap of `project_board.sync.gh` in
+  `bootstrap_steps.py`, since both scripts call the module directly. Making
+  `scripts/fake_github.py` the module's test stand-in for `gh`, extended to the commands the moved
+  scripts use, and changing the tests to use it. Adding the module to the `protection-weakened`
+  and `leak-to-template` paths in `project-context.toml`, since every ruleset, board and export
+  command will pass through it. A test that fails when a Python script outside the module and the
+  tests starts `gh` or `git` itself.
 - **Scope (out):** Parsing `ROADMAP.md`; narrowing the bootstrap `Env`, a possible later entry once
   this one lands; shell scripts such as `scripts/specify.sh`; changing what any command does; a
   migration path, since no project uses the template yet; platforms other than GitHub.
@@ -1007,55 +1009,57 @@ progress; see [docs/roadmap-format.md](docs/roadmap-format.md) for the format.
   merged, and it removes the board credential step for every new project, so 022 then moves 020's
   new calls onto the module too. 006 (a mark on agent-written bodies) waits for 022 and lists it
   under Depends on, because the mark is far simpler to add in one module than in each script. 005,
-  also named in the review, is already done. The move changes `bootstrap_github.py`, `project_board.py` and
-  `project_context.py` (`protection-weakened`) and `export_toolkit.py` (`leak-to-template`), so
-  those pull requests need a `critical-review` plan and review. The module decides which token each
-  call carries (the board credential is passed as `GH_TOKEN`), so run `security-auditor` on the
-  spec. Open questions for clarify: whether one of the two shared helpers grows into the module;
-  one module for both `gh` and `git` or one for each; how a caller chooses the token; whether
-  `fake_github.py` should also fake `git` or the tests keep real temporary repositories; how to
-  split the move into Phases (for example the module and its tests first, then the bootstrap
-  scripts, then the sync scripts).
+  also named in the review, is already done. The move changes `bootstrap_github.py`,
+  `project_board.py` and `project_context.py` (`protection-weakened`) and `export_toolkit.py`
+  (`leak-to-template`), so those pull requests need a `critical-review` plan and review. The module
+  decides which token each call carries (the board credential is passed as `GH_TOKEN`), so
+  `security-auditor` reviewed the spec and reviews the Phase 1 pull request. Clarify (2026-12-21)
+  settled the open questions: one new module with a `gh` and a `git` entry; a call marked as a
+  board call gets the board credential; the fake covers `gh` only; three Phases (the module, the
+  fake, the guard test, and the sync, board and roadmap scripts and the users of `blast_radius.py`'s
+  `gh`; the bootstrap scripts; the remaining `git` callers).
 
 ### 023 — Discoverable code checks and refactor [status: planned]
 
-- **Description:** Make the toolkit's Python scripts easy for coding agents to find their way
-  around by plain-text search: repository-only checks catch the problems a script can see, and the
-  existing code is refactored until those checks pass with nothing left in their baseline except
-  entries that 022 removes.
+- **Description:** Make the toolkit's Python scripts easy for coding agents to find their way around
+  by plain-text search: repository-only checks catch the problems a script can see, and the existing
+  code is refactored until the checks' baseline holds only entries that 022 removes and the size
+  entries of modules over 800 lines that Phase 4 does not split.
 - **Outcome:** In `scripts/`, every function has one home and no copy in another module; names that
-  another non-test module imports have at least two words and a one-line docstring; every error
-  message starts with literal text; no file has a bare-role name such as `utils`, `helpers` or
-  `config`; and the largest modules are split so that each file answers one question. A
-  repository-only check fails a pull request that brings back a copy, a one-word or undocumented
-  imported name, an error message without a literal opening or a bare-role file name. What commands
-  do and the meaning of messages do not change; script names and the wording of a message may. The
-  checks are not exported to the template.
+  another non-test module imports have at least two words and, for functions and classes, a one-line
+  docstring; every error message starts with literal text; no file has a bare-role name such as
+  `utils`, `helpers` or `config`; and the largest modules are split so that each file answers one
+  question. A repository-only check fails a pull request that brings back a copy, an imported name
+  with one word or, for a function or class, no docstring, an error message without a literal
+  opening, a bare-role file name or a module over 800 lines that the baseline does not list. What
+  commands do and the meaning of messages do not change; script names and the wording of a message
+  may. The checks are not exported to the template.
 - **Scope (in):** Phase 1, the checks: a script, with its tests, that finds bare-role file names,
   function bodies duplicated across non-test modules, error messages that do not start with literal
-  text, and names imported by another non-test module that have one word or no docstring. It starts
-  from a committed baseline of today's violations, so it fails only on new ones and on baseline
-  entries that are already fixed. The script, its tests, its baseline and the workflow that runs it
-  are excluded in `scripts/toolkit-export.toml`. Phase 2, one home for copied helpers: the real
-  copies `read_comments` and the `Refused` and `Failed` exceptions of `open_decisions.py` and
+  text, names imported by another non-test module that have one word or, for a function or class, no
+  docstring, and modules over 800 lines. It starts from a committed baseline of today's violations,
+  so it fails only on new ones and on baseline entries that are already fixed, and it fails on a
+  baseline entry that the base branch's baseline does not have, except the same entry under a file
+  Git reports as renamed, so the baseline only shrinks. The script, its tests, its baseline and the
+  workflow that runs it are excluded in `scripts/toolkit-export.toml`. Phase 2, one home for copied
+  helpers: the real copies of the `Refused` and `Failed` exceptions of `open_decisions.py` and
   `start_work.py`, whatever else the Phase 1 check reports, and `toml_string` of `agent_setup.py`
-  and `bootstrap.py`, two different implementations to merge into one. Phase 3, names and
-  messages: renaming generic names that other non-test modules import (for example
-  `blast_radius.Parser`, `scan` and `recheck`, `display_text.printable`, `quoted`, `cut` and
-  `inline`, `path_globs.matches` and `check_roadmap_spec_ids.check`), their docstrings, literal
-  openings for error messages, and snake_case names for the hyphenated `sync-*.py` scripts. Phase
-  4, splitting the largest modules: `bootstrap_start.py`, `bootstrap_steps.py` and
-  `blast_radius.py`. Each Phase updates the
+  and `bootstrap.py`, two different implementations to merge into one. Phase 3, names and messages:
+  renaming generic names that other non-test modules import (for example `blast_radius.Parser`,
+  `scan` and `recheck`, `display_text.printable`, `quoted`, `cut` and `inline`, `path_globs.matches`
+  and `check_roadmap_spec_ids.check`), their docstrings, literal openings for error messages, and
+  snake_case names for the hyphenated `sync-*.py` scripts. Phase 4, splitting the largest modules:
+  `bootstrap_start.py`, `bootstrap_steps.py` and `blast_radius.py`. Each Phase updates the
   references its renames break (docs, skills, workflows, `docs/rule-map.md`, `project-context.toml`
   paths) and shrinks the baseline; a script name the constitution cites (principle III names the
   `sync-roadmap-issues.py` section of `scripts/README.md`) keeps a valid reference or is changed
   through a constitution amendment in its own pull request.
 - **Scope (out):** `evals/`, which needs its own entry later; `scripts/langfuse_tracing_lib/`,
   copied from upstream; the `.specify/` scripts, which Spec Kit generates; the `gh` and `git`
-  command helpers and the parsing of their JSON, such as `git_output` and the `gh`-reading
-  `read_json` copies (022); the `tasks.md` task-line reader, already done in #324; shell and
-  JavaScript files; exporting the checks to the template; changing what any command does; a
-  migration path, since no project uses the template yet.
+  command helpers and the parsing of their JSON, such as `git_output`, `read_comments` and the
+  `gh`-reading `read_json` copies (022); the `tasks.md` task-line reader, already done in #324;
+  shell and JavaScript files; exporting the checks to the template; changing what any command does;
+  a migration path, since no project uses the template yet.
 - **Depends on:** none
 - **Notes:** From a read-only audit on 2026-12-13 against the write-discoverable-code and
   code-simplifier rules. Inventory on that day: 35 function names defined in more than one module
@@ -1067,14 +1071,16 @@ progress; see [docs/roadmap-format.md](docs/roadmap-format.md) for the format.
   the template because the rules are the maintainer's working style, not a toolkit rule. Phase 1
   edits `scripts/toolkit-export.toml`, so `leak-to-template` is in reach and its plan gets a
   critical review. 022 is not a dependency, since Phase 1 needs nothing from it; land Phases 2 to 4
-  after 022 where both touch the same scripts, and the baseline empties only after 022. 022 may also
-  remove the runtime swap of `project_board.sync`, a module loaded with `importlib`. Split the
-  bootstrap modules in Phase 4 only after 004's Phase 2 has moved its steps into the engine, and
-  coordinate Phases with 006, 020 and 021 where they change the same scripts. Doc-comment quality,
+  after 022 where both touch the same scripts; the baseline loses 022's entries only after 022. 022
+  may also remove the runtime swap of `project_board.sync`, a module loaded with `importlib`.
+  Coordinate Phases with 006, 020 and 021 where they change the same scripts. Doc-comment quality,
   whether a file holds one concept, and renames due to changed behaviour stay with review. `evals/`
   (`harness.py` 2,046 lines, `rules.py` 1,288) has the same kinds of findings, for example the
   generic names `rules.get`, `harness.validate` and `launchers.create` and the copies `_text` and
-  `_interpreter_ok`, and needs its own entry at some point. Open questions for clarify: whether the
-  checks also run locally through lefthook (`lefthook.yml` is exported, so it would need a
-  repository-only hook); whether to cap module size so it can only shrink; whether a name used only
-  through a module loaded with `importlib` counts as imported.
+  `_interpreter_ok`, and needs its own entry at some point. Clarify settled the open questions. The
+  check runs in CI and with one local command, not through lefthook; module size is capped at 800
+  lines, a listed module may change size, but its entry must go once it is 800 lines or shorter, and
+  no new module can be listed; a name used through a module loaded with `importlib` counts as
+  imported. Once Phase 1 is on `main`, a pull request of any entry, such as 006, 020 or 022, that
+  rewords a listed message, renames a listed name or moves it to another file must fix that problem,
+  because the check accepts no new baseline entry.

@@ -1,0 +1,20 @@
+# Quickstart: validating 022
+
+Run from the repository root.
+
+1. Guard: `python3 -m unittest scripts/test_gh_git_guard.py` passes. Plant
+   `subprocess.run(["gh", "api", "user"])` in a script that is not on the guard list: the test
+   fails naming that file and line. Remove it.
+2. Module: `python3 -m unittest scripts/test_gh_git.py` covers retry (with a stub `sleep`), the
+   error form, `check=False`, `json=True`, token routing (`board=True` only) and masking.
+3. Whole suite offline: with the network off, `GH_TOKEN`, `GITHUB_TOKEN` and `BOARD_GH_TOKEN`
+   unset and `GH_CONFIG_DIR` pointing at an empty temporary directory (so no `gh` login is found),
+   run `python3 scripts/repository_checks.py`; it passes (SC-005). Remove the fake from one test:
+   it fails with the module's test-mode error, not a network error, both in the suite and when that
+   test file runs on its own, and in a script that test starts as a child process (FR-015).
+4. No stand-ins left (SC-002, after Phase 3):
+   `grep -nE 'run=|patch\.object\([a-z_.]+, "(gh|git|run|run_command|gh_json|project_gh|git_output|git_text|run_git|run_timed|run_captured)"|\.sync\.gh\b' scripts/test_*.py`
+   prints nothing.
+5. Pilot (SC-006, once per Phase): on a scratch pilot repository, run the roadmap sync dry run,
+   `python3 scripts/start_work.py <issue>` and, for Phase 2, a fresh bootstrap; compare with the
+   same runs before the Phase: same issues, labels, branches and messages, apart from wording.
