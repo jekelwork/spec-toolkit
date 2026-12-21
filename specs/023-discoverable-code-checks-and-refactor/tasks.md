@@ -78,8 +78,8 @@ job passes on the pull request.
 
 ### Phase close
 
-- [ ] T023 Delete `scripts/discoverable_code_baseline.txt`, run `--init-baseline` again on the branch rebased on `origin/main` and confirm `git diff` shows no change (FR-004); run quickstart "Phase 1 — the check" steps 1 to 6 on a scratch branch that is never pushed, then the full `scripts/` suite, `python3 scripts/repository_checks.py`, `python3 scripts/agent_setup.py check` and `python3 scripts/check_tasks_order.py specs/023-discoverable-code-checks-and-refactor/tasks.md`, and record the results in the pull request (depends on T022).
-- [ ] T024 Run `code-reviewer` on the Phase 1 diff with the `critical-review` profile (`leak-to-template` is in reach through `scripts/toolkit-export.toml`); fix Critical and Required findings, relay the others with file:line, and fill the pull request's `Door:` line with why the export of published files stays unchanged (plan.md Phase 1) (depends on T023).
+- [x] T023 Delete `scripts/discoverable_code_baseline.txt`, run `--init-baseline` again on the branch rebased on `origin/main` and confirm `git diff` shows no change (FR-004); run quickstart "Phase 1 — the check" steps 1 to 6 on a scratch branch that is never pushed, then the full `scripts/` suite, `python3 scripts/repository_checks.py`, `python3 scripts/agent_setup.py check` and `python3 scripts/check_tasks_order.py specs/023-discoverable-code-checks-and-refactor/tasks.md`, and record the results in the pull request (depends on T022).
+- [x] T024 Run `code-reviewer` on the Phase 1 diff with the `critical-review` profile (`leak-to-template` is in reach through `scripts/toolkit-export.toml`); fix Critical and Required findings, relay the others with file:line, and fill the pull request's `Door:` line with why the export of published files stays unchanged (plan.md Phase 1) (depends on T023).
 
 **After merge (maintainer)**: add `Discoverable code` to the required status checks of the `main` ruleset; this is the closing item of the Phase 1 issue (research D11).
 
