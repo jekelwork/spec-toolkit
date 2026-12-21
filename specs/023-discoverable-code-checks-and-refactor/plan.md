@@ -163,10 +163,10 @@ Irreversible failure in reach: leak-to-template — a published file names this 
 - Escalated: shared contract changes; needs a `critical-review` review of this plan before the branch starts.
 - Files: `scripts/toolkit-export.toml`, `scripts/test_fresh_export.py`, `scripts/test_toolkit_source_workflow.py`, `.github/workflows/toolkit-source.yml`, `docs/publishing.md`, `scripts/README.md`, `scripts/open_decisions.py`, `scripts/start_work.py`, `scripts/agent_setup.py`, `scripts/bootstrap.py`, `scripts/blast_radius.py`, `scripts/display_text.py`, `scripts/path_globs.py`, `scripts/check_roadmap_spec_ids.py`, `scripts/sync-project-status.py`, `scripts/sync-roadmap-issues.py`, `scripts/sync-task-issues.py`, `scripts/project_board.py`, `scripts/bootstrap_start.py`, `scripts/bootstrap_steps.py`, `.specify/memory/constitution.md`
 - Route: code · profile: critical-review
-- Overlaps: #45 changes the same file `scripts/README.md`: fine in parallel, expect merge conflicts; #221 changes the same file `scripts/README.md`: fine in parallel, expect merge conflicts; #339 changes the same file `scripts/blast_radius.py`: fine in parallel, expect merge conflicts; #340 changes the same file `scripts/README.md`: fine in parallel, expect merge conflicts; specs/020-board-optional-status-labels-by-default changes the same file `scripts/README.md`: fine in parallel, expect merge conflicts
-- Compared: 12 issues and 6 features in progress (9 name no files; skipped 0 from outside contributors)
+- Overlaps: #45 changes the same file `scripts/README.md`: fine in parallel, expect merge conflicts; #221 changes the same file `scripts/README.md`: fine in parallel, expect merge conflicts; specs/021-autonomy-modes changes the same file `scripts/toolkit-export.toml`: fine in parallel, expect merge conflicts; specs/022-one-command-module-for-gh-and-git changes the same file `scripts/README.md`: fine in parallel, expect merge conflicts
+- Compared: 12 issues and 5 features in progress (7 name no files; skipped 0 from outside contributors)
 
-<!-- blast-radius: route=code profile=critical-review compared=18 -->
+<!-- blast-radius: route=code profile=critical-review compared=17 -->
 
 ## Complexity Tracking
 
