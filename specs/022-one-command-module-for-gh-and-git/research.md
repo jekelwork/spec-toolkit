@@ -37,7 +37,8 @@ All facts below were read from `scripts/` on `main` on 2026-12-21, after 020 mer
   script assigns `RUNNER` or wraps `gh_git.gh`; the guard test fails if one does (FR-008). The seam
   fails closed: test mode is on whenever `unittest` is loaded (`"unittest" in sys.modules`; no
   script outside the tests imports it), so it holds for a single test file as well as for the whole
-  suite, and with it the real `gh` runner refuses to
+  suite; the module then sets `GH_GIT_TEST=1` so child processes a test starts inherit it. With it
+  the real `gh` runner refuses to
   start, a real `git` call must name its `cwd`, and `GIT_ALLOW_PROTOCOL=file` keeps pushes local
   (FR-015). A test that forgets `using()` therefore fails instead of using the maintainer's `gh`
   login or acting on the working copy.

@@ -72,7 +72,9 @@ there is no board); strings shaped like GitHub tokens (`gh[pousr]_` followed by 
 ## Tests
 
 - Test mode is on whenever `unittest` is loaded (`"unittest" in sys.modules`), so it holds for one
-  test file run on its own as well as for the whole suite. In test mode the real `gh` runner raises `CommandError` at once instead of starting `gh`, so a test that forgets
+  test file run on its own as well as for the whole suite, or when `GH_GIT_TEST=1` is set. When the
+  module sees `unittest` it sets `GH_GIT_TEST=1` in `os.environ`, so scripts a test starts as child
+  processes are in test mode too. In test mode the real `gh` runner raises `CommandError` at once instead of starting `gh`, so a test that forgets
   `using(gh=fake)` fails rather than using the machine's `gh` login.
 - In test mode a real `git` call without `cwd` raises, and `GIT_ALLOW_PROTOCOL=file` keeps pushes to
   local repositories.

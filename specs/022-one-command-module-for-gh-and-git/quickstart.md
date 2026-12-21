@@ -11,7 +11,7 @@ Run from the repository root.
    unset and `GH_CONFIG_DIR` pointing at an empty temporary directory (so no `gh` login is found),
    run `python3 scripts/repository_checks.py`; it passes (SC-005). Remove the fake from one test:
    it fails with the module's test-mode error, not a network error, both in the suite and when that
-   test file runs on its own (FR-015).
+   test file runs on its own, and in a script that test starts as a child process (FR-015).
 4. No stand-ins left (SC-002, after Phase 3): `grep -nE 'run=lambda|patch\.object\([a-z_]+, "(gh|run|git)"' scripts/test_*.py`
    prints nothing.
 5. Pilot (SC-006, once per Phase): on a scratch pilot repository, run the roadmap sync dry run,
