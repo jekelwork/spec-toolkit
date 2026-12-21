@@ -62,23 +62,38 @@ Decisions for the plan. Each names what was chosen, why, and what else was consi
 
 - **Decision:** the rule reads two places: `raise E(...)` and `sys.exit(...)` (also
   `raise SystemExit(...)`).
-  - For `raise E(...)`, the first positional argument (or `message=` keyword) is the message.
-  - For `sys.exit` and `SystemExit`, only an argument that is plainly text is a message: a string
-    literal, an f-string, a `+` chain of those, or a `str(...)` call. Numbers, names and other
-    calls (`sys.exit(main())`, `sys.exit(code)`) are exit codes and are skipped.
+  - An argument is *plainly text* when it is a string literal, an f-string, a `+` chain with a
+    text operand, a `str(...)` call, a `%` or `.format` template on a string literal, or a
+    `'<sep>'.join(...)` call.
+  - For `raise E(...)`, the message is the first positional argument that is plainly text, else
+    the first positional argument (or the `message=` keyword). So
+    `argparse.ArgumentError(action, f"invalid choice ...")` is judged by its text, while
+    `StepFailed(CHANGED, EXIT_CHANGED)` is judged by `CHANGED`. A raise of a call whose last
+    name part, leading underscores ignored, does not start with a capital letter (a factory such as
+    `raise unknown_field_diagnostic(...)`) is skipped: its message is not visible there.
+  - For `sys.exit` and `SystemExit`, only an argument that is plainly text is a message. Numbers,
+    names and other calls (`sys.exit(main())`, `sys.exit(code)`, `sys.exit(code + 1)`) are exit
+    codes and are skipped.
 
   A message passes when it is a string literal, an f-string whose first part is literal text with
-  at least one non-space character, or a `+` chain whose leftmost operand passes. It fails when it
-  is a name, attribute, call, subscript, or an f-string that starts with an interpolated value.
+  at least one non-space character, a `+` chain whose leftmost operand passes, a `%` or `.format`
+  template whose literal starts with text rather than a placeholder, or a conditional expression
+  whose two branches both pass. It fails when it is a name, attribute, call (a `join` call
+  included), subscript, or an f-string or template that starts with an interpolated value.
   Raises without arguments and re-raises (`raise`, `raise error`) are not messages. Key: the
   enclosing function's qualified name and the message source from `ast.unparse`, cut to 80
-  characters, so the key survives moved lines.
-- **Rationale:** FR-010 and the spec's edge cases. The scripts have 76 `sys.exit` calls with a
-  non-number argument, and some print the error a user sees (`sys.exit(str(error))`), so leaving
-  them out would miss the main error path. Treating names and other calls as exit codes avoids
-  about 20 false positives such as `sys.exit(main())`.
+  characters and stripped of trailing spaces, so the key survives moved lines, and an editor that
+  trims trailing spaces in the baseline does not break the entry.
+- **Rationale:** FR-001 (messages in `raise` and `sys.exit`), FR-010 and the spec's edge cases:
+  the message is the text the user sees.
+  The scripts have 76 `sys.exit` calls with a non-number argument, and some print the error a user
+  sees (`sys.exit(str(error))`), so leaving them out would miss the main error path. Treating
+  names and other calls as exit codes avoids about 20 false positives such as `sys.exit(main())`.
+  Picking the first text argument, skipping factories and accepting conditionals and templates
+  with literal openings removed the remaining false positives found in Phase 1.
 - **Alternatives:** line numbers in the key (break on every edit above the raise); checking
-  `print` and logging calls too (out of scope).
+  `print` and logging calls too (out of scope); following a factory into its `return E(...)` (more
+  code for a few call sites, which review covers).
 
 ## D7 — Rule: one-word or undocumented imported name
 
@@ -133,8 +148,11 @@ Decisions for the plan. Each names what was chosen, why, and what else was consi
     another base. Local output and CI output are the same.
   - `--init-baseline` writes the first baseline and refuses when the file exists.
   - `--prune-baseline` removes stale entries, and rewrites the path of an entry whose file Git
-    reports as renamed against the base branch (`git diff --find-renames --name-status
-    <base>...HEAD`). It never adds an entry.
+    reports as renamed against the base branch. It never adds an entry.
+  - Renames, for the prune and for the base comparison, come from `git diff --find-renames
+    --name-status --merge-base <base>`: the merge base against the working tree, so a staged
+    rename that is not committed yet is followed too (Git 2.30 or later). In CI the working tree is
+    the checked-out commit, so the result is the same as against `HEAD`.
   - The base comparison reads `git show <base>:scripts/discoverable_code_baseline.txt` and fails on
     any entry not in it. The one exception (FR-003a): an added entry `(rule, new file, name)` passes
     only when the base has `(rule, old file, name)` and Git reports `old file` renamed to `new
