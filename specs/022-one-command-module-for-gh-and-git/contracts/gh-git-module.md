@@ -14,13 +14,14 @@ using(gh=None, git=None)  # context manager, tests only: install a runner, resto
 ```
 
 - `args`: the arguments after the program name. A call whose `args` or `what` contains a known
-  token value (see Masking) is refused before it starts.
+  token value (see Masking) is refused before it starts; an empty token variable is ignored.
 - `check=True`: a non-zero exit raises `CommandError`. `check=False`: returns the `Result` whatever
   the exit code (FR-005).
 - `board=True` (`gh` only): the call may carry the board credential (Environment). Accepted only
   when `args` start with `api graphql` or `project`; otherwise `ValueError` before anything starts.
-- `retry=False` (`gh` only): no rate-limit retry; for commands that make several requests and are
-  not safe to repeat (`issue create`, `pr create`, and any create with `--project`).
+- `retry=False` (`gh` only): no rate-limit retry. The module already never retries commands that
+  make several requests and are not safe to repeat (`issue create`, `pr create`, any command with
+  `--project`).
 - `cwd`: the working directory; default the repository root. Under the test suite a real `git`
   call must pass it (Tests).
 - `input`: text sent on standard input; default nothing (standard input closed).
@@ -46,7 +47,7 @@ timed out), `stdout`, `stderr` (both masked). `str(error)` is one line:
 
 ## Rate limit
 
-`gh` only, unless `retry=False`: when the exit is non-zero and `stderr` matches `gh`'s error forms
+`gh` only, except the commands above that are never retried and calls with `retry=False`: when the exit is non-zero and `stderr` matches `gh`'s error forms
 (`HTTP 429`, `API rate limit exceeded`, `secondary rate limit`), or, for `api graphql`, `stdout`
 holds an error of type `RATE_LIMITED`, wait 60 s and retry, at most 5 times, printing one line to
 stderr per wait: `GitHub rate limit; waiting 60s before retry <n>/5`. After the last retry the call
@@ -64,15 +65,16 @@ fails as any other.
 
 Replaced by `***` in every message, `CommandError.stdout`/`stderr` and `Result.stderr`: the values
 of `GH_TOKEN`, `GITHUB_TOKEN`, `BOARD_GH_TOKEN`, `GH_ENTERPRISE_TOKEN` and `GITHUB_ENTERPRISE_TOKEN`
-when set; strings shaped like GitHub tokens (`gh[pousr]_` followed by 36 or more letters and digits,
+when set, not empty and at least 8 characters long (the workflows pass `BOARD_GH_TOKEN` empty when
+there is no board); strings shaped like GitHub tokens (`gh[pousr]_` followed by 36 or more letters and digits,
 `github_pat_` followed by 20 or more); and the credentials part of a URL (`://user:secret@`).
 
 ## Tests
 
-- The test suite sets `GH_GIT_TEST=1` (`repository_checks.py` and the shared test base). With it,
-  the real `gh` runner raises `CommandError` at once instead of starting `gh`, so a test that forgets
+- Test mode is on whenever `unittest` is loaded (`"unittest" in sys.modules`), so it holds for one
+  test file run on its own as well as for the whole suite. In test mode the real `gh` runner raises `CommandError` at once instead of starting `gh`, so a test that forgets
   `using(gh=fake)` fails rather than using the machine's `gh` login.
-- With it, a real `git` call without `cwd` raises, and `GIT_ALLOW_PROTOCOL=file` keeps pushes to
+- In test mode a real `git` call without `cwd` raises, and `GIT_ALLOW_PROTOCOL=file` keeps pushes to
   local repositories.
 - `fake_github.FakeGitHub` implements the `gh` side: the same keyword arguments and checks
   (`board=True` refusal, token refusal), records each call as `Call(args, board)`, never records

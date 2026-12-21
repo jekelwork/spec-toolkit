@@ -77,8 +77,7 @@ guard list is per file.
    fake's keyword interface. Move `sync-task-issues.py`, `project_board.py`, `sync-roadmap-issues.py`,
    `sync-project-status.py`, `roadmap_gate.py`, `blast_radius.py`, `start_work.py`, `work_status.py`,
    `open_decisions.py`, `pr_blast_radius.py`. Add `scripts/gh_git.py` and
-   `scripts/test_gh_git_guard.py` to the `protection-weakened` and `leak-to-template` paths, and
-   set `GH_GIT_TEST=1` in `repository_checks.py` and the shared test base. Touches `project_board.py` (`protection-weakened`): `critical-review`
+   `scripts/test_gh_git_guard.py` to the `protection-weakened` and `leak-to-template` paths. Touches `project_board.py` (`protection-weakened`): `critical-review`
    plan and review; `security-auditor` on the token routing.
 2. **Phase 2: the bootstrap.** Move `bootstrap.py`, `bootstrap_check.py`, `bootstrap_github.py`,
    `bootstrap_start.py`, `bootstrap_steps.py`; drop the `run=` parameter and `run_command`, and

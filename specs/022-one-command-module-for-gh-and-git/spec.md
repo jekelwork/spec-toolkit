@@ -101,10 +101,10 @@ check that the error text does not contain the credential.
    request call, **Then** that call does not carry the board credential.
 2. **Given** a board credential in the environment, **When** a script makes a board call, **Then**
    that call carries the board credential as its `gh` token.
-4. **Given** a board credential in the environment, **When** a script runs `git` or marks a call
+3. **Given** a board credential in the environment, **When** a script runs `git` or marks a call
    that is not a board command as a board call, **Then** `git` runs without the credential and the
    wrongly marked call is refused before it starts.
-3. **Given** a failing call, **When** the module reports it, **Then** no token value appears in the
+4. **Given** a failing call, **When** the module reports it, **Then** no token value appears in the
    report, in the output it keeps, or in what the fake records.
 
 ---
@@ -160,7 +160,8 @@ check that the error text does not contain the credential.
   masked in error messages and in the output a failed or unchecked call returns, and the module MUST
   refuse to start a call whose arguments contain a known token value. The fake records arguments
   and the board mark only, never the environment.
-- **FR-015**: Under the test suite the real `gh` MUST fail closed: when no fake is installed, a `gh`
+- **FR-015**: Under tests, whether the whole suite or one test file runs, the real `gh` MUST fail
+  closed: when no fake is installed, a `gh`
   call fails at once instead of using the machine's `gh` login, and a real `git` call MUST name its
   working directory and cannot reach a network remote.
 - **FR-016**: `git` calls MUST keep the settings scripts rely on today: no inherited `GIT_*`

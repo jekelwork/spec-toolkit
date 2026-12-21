@@ -35,7 +35,9 @@ All facts below were read from `scripts/` on `main` on 2026-12-21, after 020 mer
   one runner object, `gh_git.RUNNER`. The real runner starts the programs. Tests swap the runner
   only with `with gh_git.using(gh=fake):` (and optionally `git=`), which restores it on exit. No
   script assigns `RUNNER` or wraps `gh_git.gh`; the guard test fails if one does (FR-008). The seam
-  fails closed: the test suite sets `GH_GIT_TEST=1`, and with it the real `gh` runner refuses to
+  fails closed: test mode is on whenever `unittest` is loaded (`"unittest" in sys.modules`; no
+  script outside the tests imports it), so it holds for a single test file as well as for the whole
+  suite, and with it the real `gh` runner refuses to
   start, a real `git` call must name its `cwd`, and `GIT_ALLOW_PROTOCOL=file` keeps pushes local
   (FR-015). A test that forgets `using()` therefore fails instead of using the maintainer's `gh`
   login or acting on the working copy.
@@ -54,9 +56,11 @@ All facts below were read from `scripts/` on `main` on 2026-12-21, after 020 mer
   `secondary rate limit`), or whose `api graphql` output holds an error of type `RATE_LIMITED`, is
   retried up to 5 times, 60 seconds
   apart, printing `GitHub rate limit; waiting 60s before retry n/5` to stderr. It applies to every
-  `gh` call, the bootstrap included (clarify Q5), except calls marked `retry=False`: commands that
-  make several requests and are not safe to repeat (`issue create`, `pr create`, a create with
-  `--project`), where a later request can fail after the first one landed. `git` calls are never
+  `gh` call, the bootstrap included (clarify Q5), except commands that make several requests and
+  are not safe to repeat (`issue create`, `pr create`, any command with `--project`), where a later
+  request can fail after the first one landed. The module recognises those itself, so no caller has
+  to remember; `retry=False` turns the retry off for any other call. A create through
+  `gh api -X POST` is one request and keeps its retry. `git` calls are never
   retried. Today's match on any `rate limit` text in `stdout` is dropped: it can match an issue body. The real runner
   takes its `sleep` function as a constructor argument so the module's own tests do not wait.
 - **Rationale**: The policy already runs in CI every day; making it universal is the change
@@ -81,10 +85,12 @@ All facts below were read from `scripts/` on `main` on 2026-12-21, after 020 mer
 
 ## R6. Guard test
 
-- **Decision**: `scripts/test_gh_git_guard.py` parses every `scripts/*.py` except `gh_git.py`,
-  `fake_github.py` and `test_*.py`, in `scripts/` and its subfolders, and fails with `file:line` for
-  (a) a list or tuple literal, or a call argument, that is or starts with the string `gh` or `git`
-  (`"gh"`, `"git"`, `"gh api ..."`), (b) `os.system`, `os.exec*`, `os.spawn*` or `shell=True`,
+- **Decision**: `scripts/test_gh_git_guard.py` parses every Python file in `scripts/` and its
+  subfolders except `gh_git.py`, `fake_github.py`, `test_*.py` and the Langfuse tracing files
+  (`langfuse_tracing.py`, `langfuse_tracing_lib/`: copied from another project, repository-only and
+  never exported), and fails with `file:line` for (a) a list or tuple literal, or a call argument,
+  that equals `gh` or `git` or starts with `gh ` or `git ` (with the space, so `"github.com"` does
+  not match), (b) `os.system`, `os.exec*`, `os.spawn*` or `shell=True`,
   (c) any use of `gh_git.using` or `gh_git.RUNNER`, or `setattr` on `gh_git`, and (d) the string
   `BOARD_GH_TOKEN`. It does not chase constants or computed names: it catches the ordinary ways, and
   review catches deliberate ones. It holds
