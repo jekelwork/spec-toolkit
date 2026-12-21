@@ -1,0 +1,485 @@
+"""Autonomy modes: works out the active mode from the local mode and the repository ceiling.
+
+Standard library only, and one self-contained file: the agent hooks run the default branch's copy
+of this file (research R2), so it imports nothing from this repository.
+"""
+
+from dataclasses import dataclass
+import os
+from pathlib import Path
+import subprocess
+import tomllib
+
+MODES = ("guarded", "auto", "yolo")
+GUARDED_MODE = "guarded"
+MODE_KEY = "autonomy.mode"
+ACCEPTED_SCOPES = ("local", "global", "system")
+CONTEXT_FILE = "project-context.toml"
+REMOTE_REFS_PREFIX = "refs/remotes/origin/"
+FALLBACK_DEFAULT_REF = "refs/remotes/origin/main"
+
+
+@dataclass(frozen=True)
+class Ceiling:
+    """The most the repository allows: `mode` is the max_mode, `decided` is False when unreadable."""
+
+    mode: str
+    source: str
+    messages: tuple
+    decided: bool
+
+
+@dataclass(frozen=True)
+class LocalMode:
+    """The person's mode: `mode` is what counts, `value` is the accepted word as written."""
+
+    mode: str
+    value: str
+    scope: str
+    origin: str
+    reasons: tuple
+
+
+@dataclass(frozen=True)
+class ConfigEntry:
+    """One autonomy.mode line of `git config --show-scope --show-origin`."""
+
+    scope: str
+    origin: str
+    value: str
+
+
+def describe_config_place(entry):
+    """Names where a config entry sits, for messages."""
+    if entry.scope == "command":
+        return "the command line or GIT_CONFIG_* variables"
+    return f"{entry.scope} config {entry.origin}"
+
+
+def home_dir_from_password_database():
+    """Returns the user's home from the password database (never the HOME variable), or None."""
+    try:
+        import pwd
+
+        home_dir = Path(pwd.getpwuid(os.getuid()).pw_dir)
+    except (ImportError, KeyError):
+        return None
+    return home_dir if home_dir.is_absolute() else None
+
+
+def is_inside_folder(path, folder):
+    """True when `path` is `folder` or lies under it (both compared after realpath)."""
+    real_path, real_folder = os.path.realpath(path), os.path.realpath(folder)
+    return os.path.commonpath([real_path, real_folder]) == real_folder
+
+
+def trusted_path_entries(path_variable, protected_folders):
+    """Keeps the absolute PATH entries that lie outside `protected_folders`.
+
+    Relative and empty entries, and entries inside the repository, could hand git a planted
+    program, so they are dropped.
+    """
+    entries = [
+        entry
+        for entry in path_variable.split(os.pathsep)
+        if os.path.isabs(entry)
+        and not any(is_inside_folder(entry, folder) for folder in protected_folders)
+    ]
+    return os.pathsep.join(entries)
+
+
+def clean_git_environment(home_dir, system_config_file=None, protected_folders=()):
+    """Builds the only environment any git call here runs with: PATH, HOME, LC_ALL.
+
+    Nothing else is passed on, so GIT_DIR, GIT_CONFIG_*, XDG_CONFIG_HOME and the replace-object
+    variables of the caller cannot change what git reads. PATH keeps only absolute entries
+    outside `protected_folders`; with none left it is /usr/bin:/bin. `system_config_file` is a
+    test seam.
+    """
+    trusted_path = trusted_path_entries(os.environ.get("PATH", ""), protected_folders)
+    environment = {"PATH": trusted_path or "/usr/bin:/bin", "LC_ALL": "C"}
+    if home_dir is not None:
+        environment["HOME"] = str(home_dir)
+    if system_config_file is not None:
+        environment["GIT_CONFIG_SYSTEM"] = str(system_config_file)
+    return environment
+
+
+def read_git_file_line(file, prefix):
+    """Returns the text after `prefix` on the first matching line of `file`, or None."""
+    try:
+        for line in file.read_text(encoding="utf-8").splitlines():
+            if line.startswith(prefix):
+                return line.removeprefix(prefix).strip()
+    except (OSError, UnicodeDecodeError):
+        return None
+    return None
+
+
+def find_repository_folders_without_git(repository):
+    """Returns (top_folder, common_dir, protected_folders) read from files, never by running git.
+
+    Walks up from `repository` through every ancestor holding `.git` (a planted `.git` in a
+    subfolder must not hide the real repository above it) and protects each one, its git
+    folder and its common folder. When `.git` is a file (a linked worktree) it follows the
+    `gitdir:` line and then the `commondir` file. The top folder and common dir returned are
+    those of the nearest `.git`, which git must agree with; they are None when there is no
+    readable `.git`, and `repository` itself is always protected.
+    """
+    start = Path(os.path.realpath(repository))
+    protected_folders = [start]
+    nearest_top_folder, nearest_common_dir = None, None
+    for top_folder in (start, *start.parents):
+        dot_git = top_folder / ".git"
+        if not dot_git.exists():
+            continue
+        protected_folders.append(top_folder)
+        git_dir = dot_git
+        if dot_git.is_file():
+            target = read_git_file_line(dot_git, "gitdir:")
+            if target is None:
+                continue
+            git_dir = Path(os.path.realpath(top_folder / target))
+        common_dir = git_dir
+        commondir_text = read_git_file_line(git_dir / "commondir", "")
+        if commondir_text:
+            common_dir = Path(os.path.realpath(git_dir / commondir_text))
+        protected_folders.extend([git_dir, common_dir])
+        if common_dir.name == ".git":
+            protected_folders.append(common_dir.parent)
+        if nearest_top_folder is None:
+            nearest_top_folder, nearest_common_dir = top_folder, common_dir
+    return nearest_top_folder, nearest_common_dir, protected_folders
+
+
+def describe_folder_mismatch(what, reported, expected):
+    """Words a mismatch between a folder git reports and the one the repository files name."""
+    return f"git reports the {what} {reported}, but the repository files point to {expected}"
+
+
+def build_git_environment(repository, home_dir, system_config_file=None):
+    """Returns (environment, top_folder, common_dir, problem) with PATH cleared of repository entries.
+
+    PATH entries inside the folders named by the repository's own files (see
+    find_repository_folders_without_git) are dropped before any git runs, so the git that locates
+    the top folder and the common git folder is not a planted one. Both are then checked against
+    what the files say: a difference sets `problem` (text starting "git reports"), and the caller
+    must not trust the repository. `common_dir` is None when git cannot find it.
+    """
+    expected_top, expected_common, protected_folders = find_repository_folders_without_git(repository)
+    environment = clean_git_environment(home_dir, system_config_file, protected_folders)
+    top_folder = find_top_folder(repository, environment)
+    common_dir = find_common_dir(repository, environment)
+    problem = None
+    if expected_top is not None:
+        if os.path.realpath(top_folder) != os.path.realpath(expected_top):
+            problem = describe_folder_mismatch("top folder", top_folder, expected_top)
+        elif common_dir is None or os.path.realpath(common_dir) != os.path.realpath(expected_common):
+            problem = describe_folder_mismatch("common git folder", common_dir, expected_common)
+    return environment, top_folder, common_dir, problem
+
+
+def config_entry_is_from_accepted_file(entry, repository, repository_config_file, home_dir):
+    """True when the entry sits in the repository's common config, a global file or the system file.
+
+    `repository` is the repository's top folder (a relative origin is relative to it).
+    """
+    if entry.scope == "system":
+        return True
+    if not entry.origin.startswith("file:"):
+        return False
+    origin_file = os.path.realpath(os.path.join(repository, entry.origin.removeprefix("file:")))
+    if entry.scope == "local":
+        accepted_files = [repository_config_file]
+    else:
+        accepted_files = [home_dir / ".gitconfig", home_dir / ".config" / "git" / "config"]
+    return origin_file in [os.path.realpath(accepted) for accepted in accepted_files]
+
+
+def list_mode_entries(repository, environment, extra_arguments=()):
+    """Returns (entries, error) for autonomy.mode as Git reads it under `environment`."""
+    result = run_git(
+        repository,
+        ["config", "--null", *extra_arguments, "--show-scope", "--show-origin", "--get-all", MODE_KEY],
+        environment,
+    )
+    if result.returncode == 1 and not result.stdout:
+        return [], None
+    if result.returncode != 0:
+        return [], f"Cannot read {MODE_KEY}: {result.stderr.strip()}; it counts as guarded."
+    return parse_mode_entries(result.stdout)
+
+
+def parse_mode_entries(null_separated_output):
+    """Returns (entries, error) from `git config --null --show-scope --show-origin` output."""
+    fields = null_separated_output.removesuffix("\0").split("\0")
+    if len(fields) % 3 != 0:
+        return [], f"Cannot read {MODE_KEY}: unexpected git output; it counts as guarded."
+    entries = [ConfigEntry(*fields[start : start + 3]) for start in range(0, len(fields), 3)]
+    return entries, None
+
+
+def find_top_folder(repository, environment):
+    """Returns the repository's top folder, which relative config origins are relative to."""
+    result = run_git(repository, ["rev-parse", "--show-toplevel"], environment)
+    if result.returncode != 0:
+        return Path(repository)
+    return Path(result.stdout.strip())
+
+
+def comparison_key(entry, top_folder):
+    """Identifies a config entry by scope, resolved origin file and value, not by spelling."""
+    origin = entry.origin
+    if origin.startswith("file:"):
+        origin = os.path.realpath(os.path.join(top_folder, origin.removeprefix("file:")))
+    return (entry.scope, origin, entry.value)
+
+
+def find_common_dir(repository, environment):
+    """Returns the git folder shared by every linked worktree of the repository, or None."""
+    result = run_git(repository, ["rev-parse", "--path-format=absolute", "--git-common-dir"], environment)
+    if result.returncode != 0:
+        return None
+    return Path(result.stdout.strip())
+
+
+def read_local_mode(repository, home_dir=None, caller_environment=None, system_config_file=None):
+    """Reads autonomy.mode from the config files Git reads by itself, every time it is called.
+
+    Accepts exactly one value, from the repository's common config, the global files or the
+    system file. Anything else gives `guarded` with a reason naming the value and the place.
+    Test seams (production passes none): `home_dir`, `caller_environment` (the environment the
+    person's shell would hand to git) and `system_config_file`.
+    """
+    home_dir = Path(home_dir) if home_dir else home_dir_from_password_database()
+    if home_dir is None:
+        return refused_local_mode(
+            [f"Cannot find your home directory in the password database; {MODE_KEY} counts as guarded."]
+        )
+    caller_environment = dict(os.environ if caller_environment is None else caller_environment)
+    if system_config_file is not None and not any(
+        name in caller_environment for name in ("GIT_CONFIG_SYSTEM", "GIT_CONFIG_NOSYSTEM")
+    ):
+        caller_environment["GIT_CONFIG_SYSTEM"] = str(system_config_file)
+    clean_environment, top_folder, common_dir, problem = build_git_environment(
+        repository, home_dir, system_config_file
+    )
+    if problem is not None:
+        return refused_local_mode([f"{MODE_KEY} counts as guarded: {problem}."])
+    if common_dir is None:
+        return refused_local_mode(
+            [f"Cannot find the repository's config file; {MODE_KEY} counts as guarded."]
+        )
+    repository_config_file = common_dir / "config"
+    # The caller's run keeps its variables but never its PATH, so no planted git can answer it.
+    caller_environment["PATH"] = clean_environment["PATH"]
+
+    entries, error = list_mode_entries(repository, clean_environment)
+    entries_as_caller_sees, caller_error = list_mode_entries(repository, caller_environment)
+    entries_without_includes, includes_error = list_mode_entries(
+        repository, clean_environment, ["--no-includes"]
+    )
+    errors = [message for message in (error, caller_error, includes_error) if message]
+    if errors:
+        return refused_local_mode(errors[:1])
+
+    keys = {
+        name: {comparison_key(entry, top_folder) for entry in group}
+        for name, group in (
+            ("clean", entries),
+            ("caller", entries_as_caller_sees),
+            ("without_includes", entries_without_includes),
+        )
+    }
+    problems = []
+    for entry in entries_as_caller_sees:
+        if comparison_key(entry, top_folder) not in keys["clean"]:
+            problems.append(
+                f"{MODE_KEY} {entry.value!r} comes from {describe_config_place(entry)}, which "
+                "Git reads only because of your environment variables; it counts as guarded."
+            )
+    for entry in entries:
+        if comparison_key(entry, top_folder) not in keys["caller"]:
+            problems.append(
+                f"{MODE_KEY} {entry.value!r} in {describe_config_place(entry)} is hidden by "
+                "your environment variables; it counts as guarded."
+            )
+        if comparison_key(entry, top_folder) not in keys["without_includes"]:
+            problems.append(
+                f"{MODE_KEY} {entry.value!r} comes from an included file "
+                f"({describe_config_place(entry)}); it counts as guarded."
+            )
+        elif entry.scope not in ACCEPTED_SCOPES:
+            problems.append(
+                f"{MODE_KEY} {entry.value!r} comes from {describe_config_place(entry)}; only "
+                "local, global and system config count; it counts as guarded."
+            )
+        elif not config_entry_is_from_accepted_file(entry, top_folder, repository_config_file, home_dir):
+            problems.append(
+                f"{MODE_KEY} {entry.value!r} comes from {describe_config_place(entry)}, which is "
+                "not the repository's config file or your home gitconfig; it counts as guarded."
+            )
+        elif entry.value not in MODES:
+            problems.append(
+                f"Unknown {MODE_KEY} {entry.value!r} in {describe_config_place(entry)}; "
+                "it counts as guarded."
+            )
+    if len(entries) > 1:
+        places = ", ".join(f"{entry.value!r} ({describe_config_place(entry)})" for entry in entries)
+        problems.append(f"{MODE_KEY} is set twice: {places}; it counts as guarded.")
+    if problems:
+        return refused_local_mode(problems)
+
+    if not entries:
+        return LocalMode(GUARDED_MODE, None, None, None, (f"{MODE_KEY} is not set; the default is guarded.",))
+    entry = entries[0]
+    if entry.value == "yolo" and entry.scope in ("global", "system"):
+        reason = (
+            f"Your mode yolo comes from {entry.scope} config; "
+            "a global or system yolo counts as auto."
+        )
+        return LocalMode("auto", entry.value, entry.scope, entry.origin, (reason,))
+    return LocalMode(entry.value, entry.value, entry.scope, entry.origin, ())
+
+
+def refused_local_mode(reasons):
+    """Builds the guarded local mode for a refused source."""
+    return LocalMode(GUARDED_MODE, None, None, None, tuple(reasons))
+
+
+@dataclass(frozen=True)
+class ActiveMode:
+    """The mode in force: the lower of the local mode and the ceiling, with every reason."""
+
+    mode: str
+    local: LocalMode
+    ceiling: Ceiling
+    reasons: tuple
+    decided: bool
+
+
+def work_out_active_mode(local, ceiling):
+    """Returns the lower of the local mode and the ceiling, so it is never above max_mode.
+
+    `reasons` holds the local mode's reasons, the ceiling's messages and, when the ceiling lowers
+    the mode, the cap. A ceiling that could not be decided counts as guarded.
+    """
+    max_mode = ceiling.mode if ceiling.decided else GUARDED_MODE
+    active_mode = min(local.mode, max_mode, key=MODES.index)
+    reasons = [*local.reasons, *ceiling.messages]
+    if active_mode != local.mode:
+        written = local.mode if local.value == local.mode else f"{local.value} (counted as {local.mode})"
+        reasons.append(f"Your mode {written} is capped by max_mode {max_mode} ({ceiling.source}).")
+    return ActiveMode(active_mode, local, ceiling, tuple(reasons), ceiling.decided)
+
+
+def run_git(repository, arguments, environment):
+    """Runs git in `repository` with replace objects off; never raises on a failed command.
+
+    Output that is not UTF-8 counts as a failed command (return code 128).
+    """
+    result = subprocess.run(
+        ["git", "--no-replace-objects", "-C", str(repository), *arguments],
+        capture_output=True,
+        env=environment,
+        check=False,
+    )
+    try:
+        return subprocess.CompletedProcess(
+            result.args, result.returncode, result.stdout.decode(), result.stderr.decode()
+        )
+    except UnicodeDecodeError:
+        return subprocess.CompletedProcess(result.args, 128, "", "git output is not valid UTF-8")
+
+
+def default_branch_ref(repository, environment):
+    """Returns (ref, outside_target): origin's default branch as a full ref, never a local branch.
+
+    Only an absent origin/HEAD falls back to origin/main; an origin/HEAD pointing outside
+    refs/remotes/origin/ gives ref None and the target it points to.
+    """
+    result = run_git(repository, ["symbolic-ref", "refs/remotes/origin/HEAD"], environment)
+    target = result.stdout.strip()
+    if result.returncode != 0:
+        return FALLBACK_DEFAULT_REF, None
+    if not target.startswith(REMOTE_REFS_PREFIX):
+        return None, target
+    return target, None
+
+
+def read_ceiling(repository, home_dir=None, system_config_file=None):
+    """Reads max_mode from project-context.toml on the default branch as last fetched.
+
+    A missing ref gives `decided=False` (the caller answers "could not decide"); an absent
+    section or key, or an unusable value, gives `guarded`. Test seams (production passes none):
+    `home_dir` and `system_config_file`.
+    """
+    home_dir = Path(home_dir) if home_dir else home_dir_from_password_database()
+    environment, _top_folder, common_dir, problem = build_git_environment(
+        repository, home_dir, system_config_file
+    )
+    if problem is not None:
+        return Ceiling(
+            GUARDED_MODE,
+            f"{CONTEXT_FILE} on {REMOTE_REFS_PREFIX}",
+            (f"Could not decide: {problem}.",),
+            False,
+        )
+    ref, outside_target = default_branch_ref(repository, environment)
+    if ref is None:
+        return Ceiling(
+            GUARDED_MODE,
+            f"{CONTEXT_FILE} on {outside_target}",
+            (
+                f"Could not decide: refs/remotes/origin/HEAD points to {outside_target}, outside "
+                f"{REMOTE_REFS_PREFIX}; run `git remote set-head origin --auto`.",
+            ),
+            False,
+        )
+    source = f"{CONTEXT_FILE} on {ref}"
+    resolved = run_git(repository, ["show-ref", "--verify", "--hash", ref], environment)
+    if resolved.returncode != 0:
+        return Ceiling(
+            GUARDED_MODE,
+            source,
+            (
+                f"Could not decide: {ref} does not exist; "
+                "run `git fetch origin` and `git remote set-head origin --auto`.",
+            ),
+            False,
+        )
+    is_symbolic_ref = run_git(repository, ["symbolic-ref", "--quiet", ref], environment).returncode == 0
+    is_symlinked_ref_file = common_dir is not None and os.path.islink(common_dir / ref)
+    if is_symbolic_ref or is_symlinked_ref_file:
+        return Ceiling(
+            GUARDED_MODE,
+            source,
+            (
+                f"Could not decide: {ref} is a symbolic ref or a symlink, not a fetched branch; "
+                "run `git fetch origin`.",
+            ),
+            False,
+        )
+    commit = resolved.stdout.strip()
+    shown = run_git(repository, ["show", f"{commit}:{CONTEXT_FILE}"], environment)
+    if shown.returncode != 0:
+        listed = run_git(repository, ["ls-tree", "--name-only", commit, CONTEXT_FILE], environment)
+        if listed.returncode == 0 and not listed.stdout.strip():
+            reason = f"{CONTEXT_FILE} is missing on {ref}; it counts as guarded."
+        else:
+            reason = f"Cannot read {source}: {shown.stderr.strip()}; it counts as guarded."
+        return Ceiling(GUARDED_MODE, source, (reason,), True)
+    try:
+        context = tomllib.loads(shown.stdout)
+    except tomllib.TOMLDecodeError as error:
+        return Ceiling(
+            GUARDED_MODE, source, (f"Cannot read {source}: {error}; it counts as guarded.",), True
+        )
+    section = context.get("autonomy")
+    value = section.get("max_mode") if isinstance(section, dict) else None
+    if value is None:
+        return Ceiling(GUARDED_MODE, source, (), True)
+    if value not in MODES:
+        message = f"Unknown max_mode {value!r} in {source}; it counts as guarded."
+        return Ceiling(GUARDED_MODE, source, (message,), True)
+    return Ceiling(value, source, (), True)

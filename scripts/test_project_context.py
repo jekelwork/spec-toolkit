@@ -1144,5 +1144,87 @@ class UnmatchedPathWarningTest(unittest.TestCase):
         self.assertEqual((result.returncode, result.stderr), (0, ""))
 
 
+class AutonomySectionTest(unittest.TestCase):
+    def setUp(self):
+        import project_context
+
+        self.module = project_context
+
+    def rejected(self, extra, expected):
+        with self.assertRaises(ValueError) as raised:
+            self.module.parse_context(VALID + extra)
+        self.assertIn(expected, str(raised.exception))
+
+    def test_an_absent_autonomy_section_is_valid(self):
+        self.assertNotIn("autonomy", self.module.parse_context(VALID))
+
+    def test_an_empty_autonomy_section_is_valid(self):
+        self.assertEqual(self.module.parse_context(VALID + "\n[autonomy]\n")["autonomy"], {})
+
+    def test_every_max_mode_value_is_accepted(self):
+        for mode in ("guarded", "auto", "yolo"):
+            with self.subTest(mode=mode):
+                context = self.module.parse_context(VALID + f'\n[autonomy]\nmax_mode = "{mode}"\n')
+                self.assertEqual(context["autonomy"], {"max_mode": mode})
+
+    def test_every_max_level_value_is_accepted(self):
+        for level in ("low", "normal"):
+            with self.subTest(level=level):
+                context = self.module.parse_context(
+                    VALID + f'\n[autonomy]\nmax_mode = "yolo"\nmax_level = "{level}"\n'
+                )
+                self.assertEqual(context["autonomy"], {"max_mode": "yolo", "max_level": level})
+
+    def test_an_invalid_max_mode_fails_naming_the_key(self):
+        for value in ('"reckless"', '"AUTO"', '""', "1"):
+            with self.subTest(value=value):
+                self.rejected(f"\n[autonomy]\nmax_mode = {value}\n", "autonomy.max_mode must be one of")
+
+    def test_an_invalid_max_level_fails_naming_the_key(self):
+        for value in ('"high"', '"critical"', '"Low"', "1"):
+            with self.subTest(value=value):
+                self.rejected(f"\n[autonomy]\nmax_level = {value}\n", "autonomy.max_level must be one of")
+
+    def test_an_unknown_autonomy_key_fails_naming_the_key(self):
+        self.rejected('\n[autonomy]\nmax_mod = "auto"\n', "autonomy.max_mod is not a known setting")
+
+    def test_an_unknown_autonomy_key_is_shown_escaped_on_one_line_and_cut(self):
+        for key, shown in (
+            ("a\\nb", "a\\nb"),
+            ("a\\u001bb", "a\\x1bb"),
+            ("k" * 100, "k" * 77 + "..."),
+        ):
+            with self.subTest(key=key), tempfile.TemporaryDirectory() as directory:
+                path = Path(directory) / "context.toml"
+                path.write_text(VALID + f'\n[autonomy]\n"{key}" = 1\n', encoding="utf-8")
+                result = subprocess.run(
+                    [sys.executable, str(SCRIPT), "--config", str(path)],
+                    capture_output=True, text=True, check=False,
+                )
+                self.assertEqual(result.returncode, 1)
+                lines = result.stderr.splitlines()
+                self.assertEqual(len(lines), 1, result.stderr)
+                self.assertNotIn("\x1b", result.stderr)
+                self.assertEqual(lines[0].split(": ", 1)[1], f"autonomy.{shown} is not a known setting")
+
+    def test_a_missing_required_section_message_is_unchanged_with_autonomy_present(self):
+        with self.assertRaises(ValueError) as raised:
+            self.module.parse_context(NO_REVIEW + "\n[autonomy]\n")
+        self.assertEqual(str(raised.exception), self.module.MISSING_REVIEW_MESSAGE)
+        with self.assertRaisesRegex(ValueError, "unknown sections: extra"):
+            self.module.parse_context(VALID + "\n[autonomy]\n[extra]\nx = 1\n")
+
+    def test_the_command_line_check_fails_on_an_invalid_max_mode(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "context.toml"
+            path.write_text(VALID + '\n[autonomy]\nmax_mode = "reckless"\n', encoding="utf-8")
+            result = subprocess.run(
+                [sys.executable, str(SCRIPT), "--config", str(path)],
+                capture_output=True, text=True, check=False,
+            )
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("autonomy.max_mode must be one of", result.stderr)
+
+
 if __name__ == "__main__":
     unittest.main()
