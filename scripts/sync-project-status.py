@@ -214,7 +214,7 @@ def write_status_labels(repository, issue_number, current_labels, desired_label,
             arguments += ["--add-label", name]
         for name in removals:
             arguments += ["--remove-label", name]
-        gh_git.gh(*arguments)
+        gh_git.gh(*arguments, what=f"the status label of #{issue_number}")
     return True
 
 

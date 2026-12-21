@@ -882,7 +882,7 @@ class PhaseSyncTest(unittest.TestCase):
 
         result, _ = self.run_sync(fake, "--apply")
 
-        self.assertEqual("gh issue edit failed: simulated failure", result)
+        self.assertRegex(result, r"^the status label of #\d+ failed: simulated failure$")
 
     def test_a_reopened_epic_loses_its_done_label_in_the_same_run(self):
         self.write_tasks("x", " ", "x")

@@ -18,6 +18,7 @@ import sys
 
 import blast_radius
 import display_text
+import gh_git
 import start_work
 
 MARKER = "<!-- open-decisions -->"
@@ -38,9 +39,10 @@ def repository(root):
         api = blast_radius.repository_api()
         repo = api.removeprefix("repos/")
         start_work.check_origin(root, repo)
-        start_work.check_host(root, blast_radius.gh_read(
-            "the repository URL", "repo", "view", "--json", "url", "--jq", ".url").strip())
-    except blast_radius.ReadError as error:
+        with blast_radius.reading("the repository URL"):
+            api_url = gh_git.gh("repo", "view", "--json", "url", "--jq", ".url").stdout.strip()
+        start_work.check_host(root, api_url)
+    except (blast_radius.ReadError, gh_git.CommandError) as error:
         raise Failed(str(error)) from None
     except start_work.Refused as error:
         raise Refused(str(error)) from None
@@ -52,7 +54,8 @@ def repository(root):
 def current_login():
     """The login of the user `gh` is logged in as: the Open decisions comment is theirs."""
     try:
-        login = blast_radius.gh_read("the gh user", "api", "user", "--jq", ".login").strip()
+        with blast_radius.reading("the gh user"):
+            login = gh_git.gh("api", "user", "--jq", ".login").stdout.strip()
     except blast_radius.ReadError as error:
         raise Failed(str(error)) from None
     if not login:
@@ -61,7 +64,7 @@ def current_login():
 
 
 def read_comments(api, number):
-    result = blast_radius.gh(
+    result = gh_git.gh(
         "api", "--paginate", f"{api}/issues/{number}/comments?per_page=100", "--jq",
         ".[] | {id, body, author_association, login: .user.login}", check=False)
     if result.returncode != 0:
@@ -98,7 +101,7 @@ def one_comment(comments, number, login):
 
 
 def write(*args, what):
-    result = blast_radius.gh("api", *args, check=False)
+    result = gh_git.gh("api", *args, check=False)
     if result.returncode != 0:
         raise Failed(f"Could not {what}: {result.stderr.strip()}")
 
@@ -157,8 +160,8 @@ def build_parser():
 def main(argv=None, root=None):
     try:
         args = build_parser().parse_args(argv)
-        where = Path(root) if root else Path(start_work.git_output(Path.cwd(), "rev-parse",
-                                                                   "--show-toplevel"))
+        where = Path(root or gh_git.git("rev-parse", "--show-toplevel",
+                                        cwd=Path.cwd()).stdout.strip())
         api = repository(where)
         if args.command == "set":
             set_items(api, args.issue, args.file)
@@ -167,7 +170,7 @@ def main(argv=None, root=None):
     except (Refused, blast_radius.UsageError) as error:
         print(display_text.printable_lines(f"Refused: {error}"), file=sys.stderr)
         return 1
-    except (Failed, start_work.Failed, OSError) as error:
+    except (Failed, start_work.Failed, gh_git.CommandError, OSError) as error:
         print(display_text.printable_lines(f"Error: {error}"), file=sys.stderr)
         return 2
     return 0

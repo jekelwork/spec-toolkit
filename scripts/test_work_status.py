@@ -7,7 +7,6 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
-from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
@@ -15,6 +14,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import blast_radius  # noqa: E402
 from fake_github import FakeGitHub  # noqa: E402
+import gh_git  # noqa: E402
 import open_decisions  # noqa: E402
 import roadmap_issues  # noqa: E402
 import start_work  # noqa: E402
@@ -66,8 +66,8 @@ class WorkStatusTest(unittest.TestCase):
         marker = roadmap_issues.phase_marker("specs/900-thing", "phase-1")
         self.fake.add_issue(7, f"{marker}\n\nBody", title="Phase 1: Kickoff", label="Story")
         self.origin_repo = ("o", "r")
+        self.enterContext(gh_git.using(gh=self.fake))
         for patcher in (
-            patch.object(blast_radius, "gh", self.fake),
             patch.object(start_work, "origin_url",
                          side_effect=lambda root: "https://github.com/o/r.git"),
             patch.object(start_work.bootstrap, "remote_defaults",
@@ -186,12 +186,12 @@ class WorkStatusTest(unittest.TestCase):
                 self.fake.add_pull_request(20, "P", head_ref=BRANCH)
                 self.fake.pull_requests[20]["head"]["sha"] = "abc"
 
-                def garbled(*args, check=True, fragment=fragment):
+                def garbled(*args, fragment=fragment, **options):
                     if any(fragment in a for a in args):
-                        return SimpleNamespace(returncode=0, stdout="not json\n", stderr="")
-                    return real(*args, check=check)
+                        return gh_git.Result(0, "not json\n", "")
+                    return real(*args, **options)
 
-                with patch.object(blast_radius, "gh", garbled):
+                with gh_git.using(gh=garbled):
                     code, _, err = run_main(root=self.root)
                 self.assertEqual(2, code)
                 self.assertIn("Error", err)

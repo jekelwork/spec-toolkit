@@ -22,6 +22,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import blast_radius  # noqa: E402
 import fake_markdown  # noqa: E402
 from fake_github import FakeGitHub  # noqa: E402
+import gh_git  # noqa: E402
 import pr_conventions  # noqa: E402
 import roadmap_issues  # noqa: E402
 import roadmap_status  # noqa: E402
@@ -140,8 +141,8 @@ class StartWorkTest(unittest.TestCase):
         self.install = patch.object(start_work, "install_dependencies").start()
         self.render = patch.object(blast_radius, "render_markdown",
                                    side_effect=fake_markdown.render_markdown_offline).start()
+        self.enterContext(gh_git.using(gh=self.fake))
         for patcher in (
-            patch.object(blast_radius, "gh", self.fake),
             patch.object(roadmap_status.sync, "origin_repo", return_value=("o", "r")),
             patch.object(start_work, "origin_url", side_effect=lambda root: self.origin_url),
             patch.object(start_work.bootstrap, "remote_defaults",
@@ -425,12 +426,12 @@ class StartWorkTest(unittest.TestCase):
         """Answer the permission of the approver with `stdout` and `returncode`, whatever the role."""
         real = self.fake
 
-        def answer(*args, check=True):
+        def answer(*args, **options):
             if any("/permission" in str(arg) for arg in args):
-                return type("R", (), {"returncode": returncode, "stdout": stdout, "stderr": ""})()
-            return real(*args, check=check)
+                return gh_git.Result(returncode, stdout, "")
+            return real(*args, **options)
 
-        return patch.object(blast_radius, "gh", answer)
+        return gh_git.using(gh=answer)
 
     def test_only_admin_maintain_and_write_roles_can_approve(self):
         roles = {"admin": True, "maintain": True, "write": True,
@@ -510,12 +511,12 @@ class StartWorkTest(unittest.TestCase):
         self.fake.add_comment(number, APPROVE)
         real = self.fake
 
-        def as_text(*args, check=True):
+        def as_text(*args, **options):
             args = tuple("-f" if arg == "-F" else arg for arg in args)
-            return real(*args, check=check)
+            return real(*args, **options)
 
         before = self.state()
-        with patch.object(blast_radius, "gh", as_text):
+        with gh_git.using(gh=as_text):
             code, _, err = self.run_command(number)
         self.assertEqual(2, code, err)
         self.assertIn("last edited", err)
@@ -526,12 +527,12 @@ class StartWorkTest(unittest.TestCase):
         self.fake.add_comment(number, APPROVE)
         real = self.fake
 
-        def other_owner(*args, check=True):
+        def other_owner(*args, **options):
             args = tuple("owner=other" if arg == "owner=o" else arg for arg in args)
-            return real(*args, check=check)
+            return real(*args, **options)
 
         before = self.state()
-        with patch.object(blast_radius, "gh", other_owner):
+        with gh_git.using(gh=other_owner):
             code, _, err = self.run_command(number)
         self.assertEqual(2, code, err)
         self.assertIn("last edited", err)
@@ -576,13 +577,13 @@ class StartWorkTest(unittest.TestCase):
     def test_main_is_updated_by_fast_forward_only(self):
         number = self.typed()
         calls = []
-        real = start_work.git
+        real = gh_git.git
 
-        def record(root, *args):
+        def record(*args, **options):
             calls.append(args)
-            return real(root, *args)
+            return real(*args, **options)
 
-        with patch.object(start_work, "git", record):
+        with patch.object(gh_git, "git", record):
             self.assertStarted(number)
         self.assertIn(("merge", "--ff-only", "origin/main"), calls)
 
@@ -883,12 +884,12 @@ class StartWorkTest(unittest.TestCase):
         before = self.state()
         real = self.fake
 
-        def answer(*args, check=True):
+        def answer(*args, **options):
             if "comments" in " ".join(args):
-                return type("R", (), {"returncode": 0, "stdout": "not json\n", "stderr": ""})()
-            return real(*args, check=check)
+                return gh_git.Result(0, "not json\n", "")
+            return real(*args, **options)
 
-        with patch.object(blast_radius, "gh", answer):
+        with gh_git.using(gh=answer):
             code, _, err = self.run_command(number)
         self.assertEqual(2, code)
         self.assertIn("Nothing was changed", err)
@@ -921,6 +922,22 @@ class StartWorkTest(unittest.TestCase):
         self.assertIn(str(self.worktree(number)), done)
         self.assertIn("gh issue edit 5", todo)
         self.assertNotIn("gh issue develop", todo)
+
+    def test_a_failed_npm_ci_exits_2_with_its_message_and_what_was_done(self):
+        number = self.typed()
+        self.install.side_effect = subprocess.SubprocessError("npm ci failed in /w: boom")
+        code, _, err = self.run_command(number)
+        self.assertEqual(2, code)
+        self.assertIn("Error: npm ci failed in /w: boom", err)
+        self.assertIn(f"assigned #{number} to you", err.split("Already done")[1])
+
+    def test_a_git_that_cannot_start_exits_2_with_its_message(self):
+        number = self.typed()
+        cannot_start = gh_git.CommandError("cannot run git: no such program", "git status")
+        with patch.object(gh_git, "git", side_effect=cannot_start):
+            code, _, err = self.run_command(number)
+        self.assertEqual((2, "Error: cannot run git: no such program\nNothing was changed.\n"),
+                         (code, err))
 
     def test_an_unreadable_issue_exits_2_before_any_change(self):
         number = self.typed()
@@ -1056,22 +1073,23 @@ class StartWorkTest(unittest.TestCase):
 
     def test_a_git_failure_is_a_warning(self):
         path, _ = self.make_worktree()
-        with patch.object(start_work, "git_output", side_effect=start_work.Failed("boom")):
+        boom = gh_git.CommandError("git worktree failed: boom", "git worktree", 1, "", "boom")
+        with patch.object(gh_git, "git", side_effect=boom):
             out = self.cleanup()
         self.assertTrue(path.exists())
         self.assertIn("Warning:", out)
 
     def test_a_branch_that_moved_after_the_check_is_not_deleted(self):
         path, _ = self.make_worktree()
-        real = start_work.git
+        real = gh_git.git
 
-        def move_branch(root, *args):
-            result = real(root, *args)
+        def move_branch(*args, **options):
+            result = real(*args, **options)
             if args[:2] == ("worktree", "remove"):
                 git(self.root, "update-ref", "refs/heads/old", git(self.root, "rev-parse", "main"))
             return result
 
-        with patch.object(start_work, "git", side_effect=move_branch):
+        with patch.object(gh_git, "git", side_effect=move_branch):
             out = self.cleanup()
         self.assertIn("old", self.branches())
         self.assertIn("Warning:", out)
@@ -1111,14 +1129,14 @@ class StartWorkTest(unittest.TestCase):
 
     def test_a_failed_removal_is_a_warning_and_keeps_the_branch(self):
         path, _ = self.make_worktree()
-        real = start_work.git
+        real = gh_git.git
 
-        def fail_remove(root, *args):
+        def fail_remove(*args, **options):
             if args[:2] == ("worktree", "remove"):
-                return subprocess.CompletedProcess(args, 1, "", "cannot remove")
-            return real(root, *args)
+                return gh_git.Result(1, "", "cannot remove")
+            return real(*args, **options)
 
-        with patch.object(start_work, "git", side_effect=fail_remove):
+        with patch.object(gh_git, "git", side_effect=fail_remove):
             out = self.cleanup()
         self.assertIn("old", self.branches())
         self.assertIn("Warning:", out)
@@ -1244,6 +1262,25 @@ class RulesTest(unittest.TestCase):
         for url, host in hosts.items():
             with self.subTest(url=url):
                 self.assertEqual(host, start_work.host_of(url))
+
+
+class InstallDependenciesTest(unittest.TestCase):
+    """`npm ci` is not `gh` or `git`, so `start_work.py` starts it through `subprocess`."""
+
+    def test_it_runs_npm_ci_in_the_folder(self):
+        done = subprocess.CompletedProcess([], 0, "", "")
+        with patch.object(start_work.subprocess, "run", return_value=done) as run:
+            start_work.install_dependencies(Path("/work/tree"))
+        self.assertEqual(["npm", "ci"], run.call_args.args[0])
+        self.assertEqual(Path("/work/tree"), run.call_args.kwargs["cwd"])
+        self.assertIs(False, run.call_args.kwargs["check"])
+
+    def test_a_failed_npm_ci_raises_with_the_folder_and_its_message(self):
+        failed = subprocess.CompletedProcess([], 1, "", "npm ERR! boom\n")
+        with patch.object(start_work.subprocess, "run", return_value=failed):
+            with self.assertRaises(subprocess.SubprocessError) as raised:
+                start_work.install_dependencies(Path("/work/tree"))
+        self.assertEqual("npm ci failed in /work/tree: npm ERR! boom", str(raised.exception))
 
 
 if __name__ == "__main__":

@@ -15,13 +15,13 @@ Standard library only.
 
 import argparse
 import base64
+import contextlib
 import json
 import os
 from pathlib import Path
 import re
 import secrets
 import shutil
-import subprocess
 import sys
 import tempfile
 from types import MappingProxyType
@@ -29,6 +29,7 @@ from typing import NamedTuple
 from urllib.parse import quote
 
 import display_text
+import gh_git
 import path_globs
 import project_context
 import roadmap_issues
@@ -54,20 +55,19 @@ def error_text(message):
     return display_text.error_text(message, single_line=True)
 
 
-def run(*command, cwd=ROOT, errors="strict", stdin_text=None):
-    """Run a command and return the result without raising. The one place git is called. The
-    command reads `stdin_text` on its standard input, or nothing when it is None."""
-    stdin = {"stdin": subprocess.DEVNULL} if stdin_text is None else {"input": stdin_text}
-    return subprocess.run(command, cwd=cwd, capture_output=True, encoding="utf-8", errors=errors,
-                          check=False, **stdin)
+def command_failure_text(error):
+    """Why a `gh_git.CommandError` failed, as the commands print it: the stripped standard error
+    of the program, or the error's own text when the program could not start or timed out."""
+    return str(error) if error.returncode is None else error.stderr.strip()
 
 
-def gh(*args, check=True):
-    """Run `gh`. Tests replace this with the fake in `fake_github.py`."""
-    result = run("gh", *args)
-    if check and result.returncode != 0:
-        raise ReadError(result.stderr.strip())
-    return result
+@contextlib.contextmanager
+def reading(what):
+    """Turn a `gh` call that fails inside the block into `ReadError("could not read <what>: ...")`."""
+    try:
+        yield
+    except gh_git.CommandError as error:
+        raise ReadError(f"could not read {what}: {command_failure_text(error)}") from error
 
 
 # -- citations ----------------------------------------------------------------------------------
@@ -87,7 +87,7 @@ def tracked_files(root=ROOT):
     # -z keeps a non-ASCII path as it is, not as an escaped, quoted string. A path that is not
     # UTF-8 gets replacement characters ("replace", not "surrogateescape"): paths are printed in
     # reports, and a lone surrogate would crash the printing.
-    result = run("git", "ls-files", "-z", cwd=root, errors="replace")
+    result = gh_git.git("ls-files", "-z", cwd=root, errors="replace", check=False)
     if result.returncode != 0:
         raise ReadError(f"git ls-files failed: {result.stderr.strip()}")
     # A path with an unsafe character is dropped: no citation may resolve to a path that would be
@@ -268,14 +268,6 @@ class Counts(NamedTuple):
         return self.compared - self.without_citations == 0
 
 
-def gh_read(what, *args):
-    """A `gh` read that raises `ReadError` naming `what` when it fails."""
-    result = gh(*args, check=False)
-    if result.returncode != 0:
-        raise ReadError(f"could not read {what}: {result.stderr.strip()}")
-    return result.stdout
-
-
 class TooManyPagesError(ReadError):
     """A listing has more pages than the caller allows."""
 
@@ -299,8 +291,9 @@ def list_open_issues_capped(api, max_pages):
     """Open issues, pull requests dropped, at most `max_pages` pages of them read."""
     issues = []
     for page in range(1, max_pages + 2):
-        text = gh_read("the open issues", "api",
-                       f"{api}/issues?state=open&per_page={ISSUES_PER_PAGE}&page={page}")
+        with reading("the open issues"):
+            text = gh_git.gh(
+                "api", f"{api}/issues?state=open&per_page={ISSUES_PER_PAGE}&page={page}").stdout
         try:
             batch = json.loads(text)
             if not isinstance(batch, list):
@@ -322,16 +315,18 @@ def list_open_issues(api, max_pages=None):
     """Open issues, pull requests dropped, every page read (at most `max_pages` when given)."""
     if max_pages is not None:
         return list_open_issues_capped(api, max_pages)
-    output = gh_read("the open issues", "api", "--paginate", f"{api}/issues?state=open&per_page=100",
-                     "--jq", f".[] | select(.pull_request == null) | {ISSUE_FIELDS}")
+    with reading("the open issues"):
+        output = gh_git.gh("api", "--paginate", f"{api}/issues?state=open&per_page=100",
+                           "--jq", f".[] | select(.pull_request == null) | {ISSUE_FIELDS}").stdout
     return [json.loads(line) for line in output.splitlines()]
 
 
 def linked_branches(api, number):
     owner, name = api.removeprefix("repos/").split("/", 1)
-    output = gh_read(f"the branches linked to #{number}", "api", "graphql", "-f",
-                     f"query={LINKED_BRANCHES_QUERY}", "-f", f"owner={owner}", "-f", f"name={name}",
-                     "-F", f"number={number}")
+    with reading(f"the branches linked to #{number}"):
+        output = gh_git.gh("api", "graphql", "-f", f"query={LINKED_BRANCHES_QUERY}",
+                           "-f", f"owner={owner}", "-f", f"name={name}",
+                           "-F", f"number={number}").stdout
     nodes = json.loads(output)["data"]["repository"]["issue"]["linkedBranches"]["nodes"]
     return [node["ref"]["name"] for node in nodes if node.get("ref")]  # a deleted branch has no ref
 
@@ -353,8 +348,9 @@ def decode_file(answer, where):
 def read_branch_file(api, branch, path):
     """A file of a branch through the contents API; None when the branch has no such file."""
     url = f"{api}/contents/{quote(path)}?ref={quote(branch, safe='/')}"
-    result = gh("api", url, check=False)
     where = f"{path} on {branch}"
+    with reading(where):
+        result = gh_git.gh("api", url, check=False)
     if result.returncode != 0:
         if NOT_FOUND.search(result.stderr):
             return None
@@ -368,15 +364,15 @@ def read_branch_file(api, branch, path):
 
 def read_main_file(root, path):
     """A file of `origin/main`; None when it is not there."""
-    result = run("git", "show", f"{MAIN_REF}:{path}", cwd=root)
+    result = gh_git.git("show", f"{MAIN_REF}:{path}", cwd=root, check=False)
     return result.stdout if result.returncode == 0 else None
 
 
 def require_main_ref(root):
     """Stops when `origin/main` is not fetched: its files cannot be read, and a feature whose files
     cannot be read must not look like one that names none."""
-    result = run("git", "rev-parse", "--verify", "--quiet", f"refs/remotes/{MAIN_REF}^{{commit}}",
-                 cwd=root)
+    result = gh_git.git("rev-parse", "--verify", "--quiet", f"refs/remotes/{MAIN_REF}^{{commit}}",
+                        cwd=root, check=False)
     if result.returncode != 0:
         raise ReadError(f"could not read {MAIN_REF}: run git fetch origin")
 
@@ -942,7 +938,8 @@ class RenderError(ReadError):
     A caller must refuse or exit 2, never guess."""
 
 
-RENDER_COMMAND = ("gh", "api", "-X", "POST", "/markdown", "-F", "mode=gfm", "-F", "text=@-")
+# The arguments of `gh`; the text to render goes in on standard input (`text=@-`).
+RENDER_COMMAND = ("api", "-X", "POST", "/markdown", "-F", "mode=gfm", "-F", "text=@-")
 
 
 def render_markdown(text):
@@ -951,13 +948,10 @@ def render_markdown(text):
     Raises `RenderError` naming the cause and the fix. Tests replace this with
     `fake_markdown.render_markdown_offline`."""
     try:
-        result = run(*RENDER_COMMAND, stdin_text=text)
-    except FileNotFoundError:
-        raise RenderError("Could not render the body with GitHub's renderer: `gh` was not found. "
-                          "Install gh, run `gh auth login`, then try again.") from None
-    except (OSError, ValueError) as error:
+        result = gh_git.gh(*RENDER_COMMAND, input=text, check=False)
+    except gh_git.CommandError as error:
         raise RenderError(f"Could not render the body with GitHub's renderer: {error}. "
-                          "Try again.") from None
+                          "Install gh, run `gh auth login`, then try again.") from None
     if result.returncode != 0:
         raise RenderError(f"Could not render the body with GitHub's renderer: "
                           f"{result.stderr.strip() or 'no answer from gh'}. If you are not signed in, run "
@@ -1091,8 +1085,8 @@ def normalize_id(value):
 
 
 def repository_api():
-    name = gh_read("the repository name", "repo", "view", "--json", "nameWithOwner",
-                   "--jq", ".nameWithOwner")
+    with reading("the repository name"):
+        name = gh_git.gh("repo", "view", "--json", "nameWithOwner", "--jq", ".nameWithOwner").stdout
     return f"repos/{name.strip()}"
 
 
@@ -1251,7 +1245,8 @@ class OpenIssue(NamedTuple):
 def read_open_issue(api, number):
     """The `OpenIssue` `number`. A missing, closed or pull request number is a usage error;
     anything that cannot be read is a `ReadError`."""
-    result = gh("api", f"{api}/issues/{number}", check=False)
+    with reading(f"#{number}"):
+        result = gh_git.gh("api", f"{api}/issues/{number}", check=False)
     if result.returncode != 0:
         if NOT_FOUND.search(result.stderr):
             raise UsageError(f"#{number} is not an issue in this repository")
@@ -1279,8 +1274,11 @@ def write_issue_body(api, number, body):
     try:
         with handle:
             handle.write(body.encode("utf-8"))
-        result = gh("api", "-X", "PATCH", f"{api}/issues/{number}", "-F", f"body=@{handle.name}",
-                    check=False)
+        result = gh_git.gh("api", "-X", "PATCH", f"{api}/issues/{number}", "-F",
+                           f"body=@{handle.name}", check=False)
+    except gh_git.CommandError as error:
+        raise WriteError(f"Could not write the Blast radius block to #{number}: "
+                         f"{command_failure_text(error)}") from error
     finally:
         Path(handle.name).unlink(missing_ok=True)
     if result.returncode != 0:

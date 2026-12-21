@@ -31,7 +31,6 @@ SKIPPED_DIRECTORIES = {"langfuse_tracing_lib", "__pycache__"}
 # moves; Phase 3 deletes the list.
 NOT_YET_MOVED = {
     "agent_setup.py",
-    "blast_radius.py",
     "bootstrap.py",
     "bootstrap_check.py",
     "bootstrap_github.py",
@@ -39,10 +38,8 @@ NOT_YET_MOVED = {
     "bootstrap_steps.py",
     "check_spec_pr_phases.py",
     "export_toolkit.py",
-    "pr_blast_radius.py",
     "pr_ready.py",
     "project_context.py",
-    "start_work.py",
 }
 
 RULES = {
