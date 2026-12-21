@@ -444,7 +444,7 @@ def bind_from_import(node, environment, index):
 
 
 def bind_assignment(node, environment, assigned, index, file, scope_nodes):
-    """Bind the names of `name = <module reference>`; the first binding of a name wins.
+    """Bind the names of `name = <module reference>`; one binding per name, the first resolved.
 
     Returns True when a name was newly bound, so a fixpoint loop over it only ever grows.
     """

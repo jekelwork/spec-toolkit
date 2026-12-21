@@ -94,8 +94,8 @@ only shrinks:
   fixes that problem instead.
 - `--init-baseline` writes the first baseline and refuses when the file exists.
 
-`Discoverable code` is a required status check of this repository's `main` ruleset; the maintainer
-added it after the check merged. A bootstrap rerun keeps it.
+`Discoverable code` is meant to be a required status check of this repository's `main` ruleset;
+the maintainer adds it by hand once the check is on `main`. A bootstrap rerun keeps it.
 
 ## Fixes made in the template
 
