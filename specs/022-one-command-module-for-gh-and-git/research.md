@@ -32,10 +32,10 @@ All facts below were read from `scripts/` on `main` on 2026-12-21, after 020 mer
 
 ## R3. How scripts reach the module, and how tests swap it
 
-- **Decision**: `scripts/gh_git.py` has module functions `gh(...)` and `git(...)` that delegate to
+- **Decision**: `scripts/gh_git.py` has module functions `run_gh(...)` and `run_git(...)` that delegate to
   one runner object, `gh_git.RUNNER`. The real runner starts the programs. Tests swap the runner
   only with `with gh_git.using(gh=fake):`, which restores it on exit. No
-  script assigns `RUNNER` or wraps `gh_git.gh`; the guard test fails if one does (FR-008). The seam
+  script assigns `RUNNER` or wraps `gh_git.run_gh`; the guard test fails if one does (FR-008). The seam
   fails closed: test mode is on whenever `unittest` is loaded (`"unittest" in sys.modules`; no
   script outside the tests imports it), so it holds for a single test file as well as for the whole
   suite; the module then sets `GH_GIT_TEST=1` so child processes a test starts inherit it. With it
@@ -47,6 +47,9 @@ All facts below were read from `scripts/` on `main` on 2026-12-21, after 020 mer
   lambdas can go (SC-002), and the redirect in `bootstrap_steps.py` (`_sync_gh_through` and the swap
   of `project_board.sync.gh`) is no longer needed because both scripts already call the same module.
   There is one seam, used only by tests, instead of one per script.
+  The entries are named `run_gh` and `run_git`, not `gh` and `git`: the discoverable-code check
+  (roadmap entry 023) rejects one-word names that other modules import, and `run_gh(` greps to
+  one place.
 - **Alternatives considered**: Passing a runner argument through every function (large signature
   churn in the sync scripts for no gain in tests); keeping per-script helpers that call the module
   (FR-013 allows thin callers, but they add a name per script to search for).
@@ -72,7 +75,7 @@ All facts below were read from `scripts/` on `main` on 2026-12-21, after 020 mer
 
 ## R5. Tokens
 
-- **Decision**: `gh(..., board=True)` marks a board call, and is refused unless the command starts
+- **Decision**: `run_gh(..., board=True)` marks a board call, and is refused unless the command starts
   with `api graphql` or `project` (every `project_gh` call today fits). The module builds every `gh`
   and every `git` environment without `BOARD_GH_TOKEN`; for a board call, when `BOARD_GH_TOKEN` is
   set and not empty (the workflows pass it empty when there is no board), it adds
@@ -119,15 +122,15 @@ All facts below were read from `scripts/` on `main` on 2026-12-21, after 020 mer
   holds: `export_toolkit.py`'s removal of `GIT_*` becomes `isolated=True` and its blob reads
   `binary=True`; `pr_ready.py`'s `GIT_TERMINAL_PROMPT=0` and `agent_setup.py`'s `LC_ALL=C` become
   the default for every `git` call; `bootstrap_start.py`'s time limit on `gh run view` becomes
-  `gh(..., timeout=)`; `blast_radius.py`'s and `project_context.py`'s lenient decoding of `git`
+  `run_gh(..., timeout=)`; `blast_radius.py`'s and `project_context.py`'s lenient decoding of `git`
   listings becomes `errors="replace"` and `errors="surrogateescape"`. `git` calls always pass `cwd`;
   `check_spec_pr_phases.py`, which relies on the current directory today, passes `Path.cwd()`. Each
   gets a test. `sync-task-issues.py`'s `gh` and `ENV`, `project_board.project_gh`,
   `blast_radius.run`/`gh`/`gh_read`, `bootstrap.run_command`, `bootstrap_github.gh_json` (its
   callers use `json=True`), `bootstrap_start.run_timed`/`run_captured`, `pr_ready.git`/`git_output`,
   `start_work.git`/`git_output`, `export_toolkit.git`/`git_text`, `agent_setup.run_git` are removed;
-  their callers call `gh_git.gh` or `gh_git.git` directly. `blast_radius.gh_read`'s naming of what
-  failed becomes the `what=` argument of `gh_git.gh` (FR-013). `bootstrap_github.CommandError` is
+  their callers call `gh_git.run_gh` or `gh_git.run_git` directly. `blast_radius.gh_read`'s naming of what
+  failed becomes the `what=` argument of `gh_git.run_gh` (FR-013). `bootstrap_github.CommandError` is
   replaced by `gh_git.CommandError`, which the bootstrap catches where it catches its own today.
   `start_work.py`'s `npm ci`, which goes through `blast_radius.run` today, runs through `subprocess`
   in `start_work.py` (not `gh` or `git`, so outside the module). `sync-task-issues.py`'s `gh` stays
