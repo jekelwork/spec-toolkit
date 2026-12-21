@@ -94,8 +94,15 @@ Rationale: whatever is published is copied into every new project.
 - Required independent approvals: **0**. This is a solo project; the maintainer merges after the
   merge gates pass. This value MUST match `[review] required_approvals` in
   `project-context.toml`. Raise it to 1 when a second maintainer joins.
-- Every commit MUST be approved by the maintainer; agents never commit, push or open pull
-  requests on their own.
+- Every commit, push and pull request MUST be approved by the person working with the agent,
+  each time or by their autonomy mode: an agent may open issues, create branches, commit, push
+  and open pull requests without asking only when `scripts/autonomy.py check <action>` allows
+  it, which takes the person's own `autonomy.mode`, capped by the `[autonomy] max_mode` committed
+  on the default branch (`docs/autonomy-modes.md`). Only the person sets their mode, and only a
+  reviewed merge changes `max_mode`; agents never change their own mode, the ceiling, or
+  `origin` and its remote-tracking refs. Work coming from a finding that bears on security, a
+  force push and a push to another branch need the person's agreement in every mode. Agents
+  never merge on their own, and sub-agents never commit, push, open pull requests or merge.
 - `main` MUST be pulled before a new branch is created.
 
 Rationale: small, reviewed, traceable changes keep `main` releasable at all times.
@@ -178,4 +185,4 @@ A pull request merges only when all of these hold:
 - Every pull request review checks compliance with these principles. Any deviation MUST be
   justified in the pull request.
 
-**Version**: 1.1.0 | **Ratified**: 2026-11-15 | **Last Amended**: 2026-12-09
+**Version**: 1.2.0 | **Ratified**: 2026-11-15 | **Last Amended**: 2026-12-21
