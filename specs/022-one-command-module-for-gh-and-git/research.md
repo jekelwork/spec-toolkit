@@ -9,8 +9,9 @@ All facts below were read from `scripts/` on `main` on 2026-12-21, after 020 mer
   3, `bootstrap_check.py` 1, `bootstrap_github.py` 17, `bootstrap_start.py` 27, `bootstrap_steps.py`
   34, `check_spec_pr_phases.py` 3, `export_toolkit.py` 1, `pr_blast_radius.py` 1, `pr_ready.py` 1,
   `project_context.py` 1, `roadmap_gate.py` 4, `start_work.py` 1, `sync-task-issues.py` 2.
-  Five more reach `gh` only through a shared helper: `project_board.py`, `sync-roadmap-issues.py`
-  and `sync-project-status.py` through `sync-task-issues.py`'s `gh`, and `work_status.py` and
+  Six more reach `gh` only through a shared helper: `project_board.py`, `sync-roadmap-issues.py`,
+  `sync-project-status.py` and `roadmap_status.py` (through `sync.load_issues`) through
+  `sync-task-issues.py`'s `gh`, and `work_status.py` and
   `open_decisions.py` through `blast_radius.gh`.
 - **Rationale**: The guard's own rule gives a list that cannot drift from what the guard checks.
 - **Alternatives considered**: Counting only `["gh", ...]` lists (47 `gh`, 43 `git`) misses calls
@@ -33,13 +34,13 @@ All facts below were read from `scripts/` on `main` on 2026-12-21, after 020 mer
 
 - **Decision**: `scripts/gh_git.py` has module functions `gh(...)` and `git(...)` that delegate to
   one runner object, `gh_git.RUNNER`. The real runner starts the programs. Tests swap the runner
-  only with `with gh_git.using(gh=fake):` (and optionally `git=`), which restores it on exit. No
+  only with `with gh_git.using(gh=fake):`, which restores it on exit. No
   script assigns `RUNNER` or wraps `gh_git.gh`; the guard test fails if one does (FR-008). The seam
   fails closed: test mode is on whenever `unittest` is loaded (`"unittest" in sys.modules`; no
   script outside the tests imports it), so it holds for a single test file as well as for the whole
   suite; the module then sets `GH_GIT_TEST=1` so child processes a test starts inherit it. With it
   the real `gh` runner refuses to
-  start, a real `git` call must name its `cwd`, and `GIT_ALLOW_PROTOCOL=file` keeps pushes local
+  start, and `GIT_ALLOW_PROTOCOL=file` keeps `git` pushes local
   (FR-015). A test that forgets `using()` therefore fails instead of using the maintainer's `gh`
   login or acting on the working copy.
 - **Rationale**: Scripts keep their signatures, the bootstrap's `run=` parameter and its 100+ test
@@ -89,11 +90,14 @@ All facts below were read from `scripts/` on `main` on 2026-12-21, after 020 mer
 - **Decision**: `scripts/test_gh_git_guard.py` parses every Python file in `scripts/` and its
   subfolders except `gh_git.py`, `fake_github.py`, `test_*.py` and the Langfuse tracing files
   (`langfuse_tracing.py`, `langfuse_tracing_lib/`: copied from another project, repository-only and
-  never exported), and fails with `file:line` for (a) a list or tuple literal, or a call argument,
-  that equals `gh` or `git` or starts with `gh ` or `git ` (with the space, so `"github.com"` does
-  not match), (b) `os.system`, `os.exec*`, `os.spawn*` or `shell=True`,
-  (c) any use of `gh_git.using` or `gh_git.RUNNER`, or `setattr` on `gh_git`, and (d) the string
-  `BOARD_GH_TOKEN`. It does not chase constants or computed names: it catches the ordinary ways, and
+  never exported), and fails with `file:line` for (a) a list or tuple literal whose first element,
+  or a call whose first positional argument, is the string `gh` or `git`; (b) a string starting with
+  `gh ` or `git ` passed to a call that starts a process (`subprocess.*`, `os.system`, `os.popen`);
+  (c) `os.system`, `os.exec*`, `os.spawn*` or `shell=True`; (d) any use of `gh_git.using` or
+  `gh_git.RUNNER`, or `setattr` on `gh_git`; (e) the string `BOARD_GH_TOKEN`; and (f) an import of
+  `unittest`, which test mode relies on. Message text such as `action("gh auth login")` or
+  `f"git switch {branch}"` is not flagged: (b) looks only at process-starting calls, and f-strings
+  are not commands. It does not chase constants or computed names: it catches the ordinary ways, and
   review catches deliberate ones. It holds
   `NOT_YET_MOVED`, a set of file names that are skipped; it fails when a listed file no longer has
   a hit, so the list can only shrink. Phase 3 deletes the set. The guard is shown failing with a
@@ -114,12 +118,21 @@ All facts below were read from `scripts/` on `main` on 2026-12-21, after 020 mer
 - **Decision**: The module is new. Per-script `git` settings move into named options so FR-012
   holds: `export_toolkit.py`'s removal of `GIT_*` becomes `isolated=True` and its blob reads
   `binary=True`; `pr_ready.py`'s `GIT_TERMINAL_PROMPT=0` and `agent_setup.py`'s `LC_ALL=C` become
-  the default for every `git` call; `bootstrap_start.py`'s time limit becomes `timeout=`. Each gets
-  a test. `sync-task-issues.py`'s `gh` and `ENV`, `project_board.project_gh`,
-  `blast_radius.run`/`gh`/`gh_read`, `bootstrap.run_command`, `pr_ready.git`/`git_output`,
+  the default for every `git` call; `bootstrap_start.py`'s time limit on `gh run view` becomes
+  `gh(..., timeout=)`; `blast_radius.py`'s and `project_context.py`'s lenient decoding of `git`
+  listings becomes `errors="replace"` and `errors="surrogateescape"`. `git` calls always pass `cwd`;
+  `check_spec_pr_phases.py`, which relies on the current directory today, passes `Path.cwd()`. Each
+  gets a test. `sync-task-issues.py`'s `gh` and `ENV`, `project_board.project_gh`,
+  `blast_radius.run`/`gh`/`gh_read`, `bootstrap.run_command`, `bootstrap_github.gh_json` (its
+  callers use `json=True`), `bootstrap_start.run_timed`/`run_captured`, `pr_ready.git`/`git_output`,
   `start_work.git`/`git_output`, `export_toolkit.git`/`git_text`, `agent_setup.run_git` are removed;
   their callers call `gh_git.gh` or `gh_git.git` directly. `blast_radius.gh_read`'s naming of what
-  failed becomes the `what=` argument of `gh_git.gh` (FR-013).
+  failed becomes the `what=` argument of `gh_git.gh` (FR-013). `bootstrap_github.CommandError` is
+  replaced by `gh_git.CommandError`, which the bootstrap catches where it catches its own today.
+  `start_work.py`'s `npm ci`, which goes through `blast_radius.run` today, runs through `subprocess`
+  in `start_work.py` (not `gh` or `git`, so outside the module). `sync-task-issues.py`'s `gh` stays
+  as a thin caller of the module during Phase 1 only, because `bootstrap_steps.py` still swaps it
+  until Phase 2 deletes the swap; Phase 2 removes it.
 - **Rationale**: Growing one of the two shared helpers would keep its script-specific error style
   (`sys.exit` or `ReadError`) in the shared path.
 

@@ -47,8 +47,8 @@ credential only on board calls and tokens never in messages, kept output or reco
 FR-014); the test suite never reaches GitHub (FR-015); published files name no adopter
 (constitution VI).
 
-**Scale/Scope**: the module about 150 lines and its tests about 300; 20 scripts changed (15 that
-start `gh` or `git`, 5 that use a shared helper); the largest test change is the bootstrap's
+**Scale/Scope**: the module about 150 lines and its tests about 300; 21 scripts changed (15 that
+start `gh` or `git`, 6 that use a shared helper); the largest test change is the bootstrap's
 (`test_bootstrap_start.py`, `test_bootstrap.py`, `test_bootstrap_steps.py`) in Phase 2.
 
 ## Constitution Check
@@ -75,13 +75,16 @@ guard list is per file.
 1. **Phase 1: the module, the fake, the guard, the sync and `blast_radius.py` callers.** Add
    `gh_git.py`, `test_gh_git.py`, `test_gh_git_guard.py` (list: every file of Phases 2 and 3), the
    fake's keyword interface. Move `sync-task-issues.py`, `project_board.py`, `sync-roadmap-issues.py`,
-   `sync-project-status.py`, `roadmap_gate.py`, `blast_radius.py`, `start_work.py`, `work_status.py`,
-   `open_decisions.py`, `pr_blast_radius.py`. Add `scripts/gh_git.py` and
-   `scripts/test_gh_git_guard.py` to the `protection-weakened` and `leak-to-template` paths. Touches `project_board.py` (`protection-weakened`): `critical-review`
-   plan and review; `security-auditor` on the token routing.
+   `sync-project-status.py`, `roadmap_gate.py`, `roadmap_status.py`, `blast_radius.py`,
+   `start_work.py`, `work_status.py`, `open_decisions.py`, `pr_blast_radius.py`, and their tests.
+   `sync-task-issues.py`'s `gh` stays as a thin caller of the module until Phase 2, because the
+   bootstrap still swaps it (R8). Add `scripts/gh_git.py` and `scripts/test_gh_git_guard.py` to the
+   `protection-weakened` and `leak-to-template` paths. Touches `project_board.py`
+   (`protection-weakened`): `critical-review` plan and review; `security-auditor` on the token
+   routing.
 2. **Phase 2: the bootstrap.** Move `bootstrap.py`, `bootstrap_check.py`, `bootstrap_github.py`,
    `bootstrap_start.py`, `bootstrap_steps.py`; drop the `run=` parameter and `run_command`, and
-   delete `_sync_gh_through` and the swap of `project_board.sync.gh`. Extend the fake to the
+   delete `_sync_gh_through`, the swap of `project_board.sync.gh` and the thin `sync.gh`. Extend the fake to the
    bootstrap's `gh` commands; bootstrap tests use temporary Git repositories. Touches
    `bootstrap_github.py` (`protection-weakened`): `critical-review` plan and review.
 3. **Phase 3: the remaining `git` callers.** Move `agent_setup.py`, `check_spec_pr_phases.py`,
@@ -111,8 +114,8 @@ scripts/
 ├── test_gh_git.py            # new: the module's tests
 ├── test_gh_git_guard.py      # new: the AST guard and its shrinking list
 ├── fake_github.py            # the test runner for gh (keyword interface, more commands)
-├── (20 scripts moved onto gh_git, listed per Phase above, and their tests)
-project-context.toml          # gh_git.py added to two irreversible-failure paths
+├── (21 scripts moved onto gh_git, listed per Phase above, and their tests)
+project-context.toml          # gh_git.py and test_gh_git_guard.py added to two irreversible-failure paths
 docs/ and scripts/README.md   # the module and the test seam described where the helpers were
 ```
 
@@ -125,7 +128,7 @@ Irreversible failure in reach: protection-weakened — a real repository's rules
 
 Irreversible failure in reach: leak-to-template — a published file names this repository, its maintainers or its issues, or carries a secret, and every new project copies it.
 - Escalated: shared contract changes; needs a `critical-review` review of this plan before the branch starts.
-- Files: `scripts/sync-task-issues.py`, `scripts/project_board.py`, `scripts/sync-roadmap-issues.py`, `scripts/sync-project-status.py`, `scripts/roadmap_gate.py`, `scripts/blast_radius.py`, `scripts/start_work.py`, `scripts/work_status.py`, `scripts/open_decisions.py`, `scripts/pr_blast_radius.py`, `scripts/bootstrap.py`, `scripts/bootstrap_check.py`, `scripts/bootstrap_github.py`, `scripts/bootstrap_start.py`, `scripts/bootstrap_steps.py`, `scripts/agent_setup.py`, `scripts/check_spec_pr_phases.py`, `scripts/export_toolkit.py`, `scripts/pr_ready.py`, `scripts/project_context.py`, `scripts/fake_github.py`, `scripts/repository_checks.py`, `./project-context.toml`, `scripts/README.md`
+- Files: `scripts/sync-task-issues.py`, `scripts/project_board.py`, `scripts/sync-roadmap-issues.py`, `scripts/sync-project-status.py`, `scripts/roadmap_gate.py`, `scripts/roadmap_status.py`, `scripts/blast_radius.py`, `scripts/start_work.py`, `scripts/work_status.py`, `scripts/open_decisions.py`, `scripts/pr_blast_radius.py`, `scripts/bootstrap.py`, `scripts/bootstrap_check.py`, `scripts/bootstrap_github.py`, `scripts/bootstrap_start.py`, `scripts/bootstrap_steps.py`, `scripts/agent_setup.py`, `scripts/check_spec_pr_phases.py`, `scripts/export_toolkit.py`, `scripts/pr_ready.py`, `scripts/project_context.py`, `scripts/fake_github.py`, `scripts/repository_checks.py`, `./project-context.toml`, `scripts/README.md`
 - Route: code · profile: critical-review
 - Overlaps: #45 changes the same file `scripts/sync-task-issues.py`: fine in parallel, expect merge conflicts; #221 changes the same file `scripts/bootstrap.py`: fine in parallel, expect merge conflicts; specs/021-autonomy-modes changes the same file `scripts/pr_blast_radius.py`: fine in parallel, expect merge conflicts; specs/023-discoverable-code-checks-and-refactor changes the same file `scripts/sync-task-issues.py`: fine in parallel, expect merge conflicts
 - Compared: 12 issues and 5 features in progress (7 name no files; skipped 0 from outside contributors)

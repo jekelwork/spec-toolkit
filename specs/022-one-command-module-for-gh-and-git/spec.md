@@ -75,9 +75,9 @@ script's GitHub calls passes through the fake, and none patches a script's own c
    **Then** the call fails at once and nothing reaches GitHub, even with the maintainer's `gh`
    login on the machine.
 3. **Given** a script that used to need a runtime swap of another module's function to redirect its
-   commands (the bootstrap redirecting the board script's calls), **When** it runs, **Then** it
-   passes its command module to the other script instead, and no module-level function is replaced
-   while it runs.
+   commands (the bootstrap redirecting the board script's calls), **When** it runs, **Then** both
+   scripts call the module directly, and no script replaces a function of another module while it
+   runs.
 
 ---
 
@@ -118,7 +118,7 @@ check that the error text does not contain the credential.
 - A call is expected to fail sometimes (for example, looking up a label or branch that may not
   exist): the caller can still ask for the result without the module turning it into an error, as
   the scripts' `check=False` calls do today.
-- `gh` or `git` is not installed: the module reports which program is missing, once, in the same
+- `gh` or `git` is not installed: the module reports which program is missing, in the same
   form for every script.
 - A call returns output that is not valid JSON where JSON was asked for: the module reports it as a
   failure of that call, not as a crash.
@@ -155,42 +155,46 @@ check that the error text does not contain the credential.
   when it is set and not empty), adds it only to marked calls and strips it from every other `gh`
   call and from every `git` call. A check MUST fail when a Python file in `scripts/` other than the
   module and the tests names the board credential.
-- **FR-014**: Tokens MUST NOT appear in what the module reports or keeps: the values of every
-  GitHub token variable in the environment, token-shaped strings and credentials in URLs MUST be
-  masked in error messages and in the output a failed or unchecked call returns, and the module MUST
-  refuse to start a call whose arguments contain a known token value. The fake records arguments
-  and the board mark only, never the environment.
-- **FR-015**: Under tests, whether the whole suite or one test file runs, the real `gh` MUST fail
-  closed: when no fake is installed, a `gh`
-  call fails at once instead of using the machine's `gh` login, and a real `git` call MUST name its
-  working directory and cannot reach a network remote.
-- **FR-016**: `git` calls MUST keep the settings scripts rely on today: no inherited `GIT_*`
-  variables where a script isolates itself from the calling repository (the toolkit export), no
-  credential prompts, a fixed locale for parsed output, byte output where a script reads file
-  contents, and a time limit where a script sets one.
 - **FR-007**: `scripts/fake_github.py` MUST be a second implementation of the module's `gh` entry
   for tests, extended to every `gh` command the moved scripts use, and MUST fail loudly on any
   command it does not understand. It does not fake `git`: tests that need Git keep real temporary
   repositories.
-- **FR-008**: Scripts MUST receive the module (or the fake) rather than reach for a global they swap
-  at runtime; the runtime swap of `project_board.sync.gh` in `bootstrap_steps.py` MUST be gone.
+- **FR-008**: Scripts MUST call the module directly; only tests install another runner, through the
+  module's own test seam. No script MUST replace a function of another module at runtime; the swap
+  of `project_board.sync.gh` in `bootstrap_steps.py` MUST be gone.
 - **FR-009**: Tests MUST use the fake through the module instead of their own `run` functions or
   patches of a script's private command helper.
 - **FR-010**: A test MUST fail, naming the file and line, when a Python script in `scripts/` outside
   the module and the tests starts `gh` or `git` or builds their command line itself (including through
-  a shell, `os.system` or `os.exec*`), or installs or changes the test runner. Until the last
+  a shell, `os.system` or `os.exec*`), or installs or changes the module's runner. Until the last
   Phase, the test MUST hold an explicit list of files not yet moved; each Phase MUST shorten the
   list, the test MUST fail when a listed file no longer needs to be listed, and the last Phase MUST
   empty and remove the list.
-- **FR-011**: The module's path and the guard test's path MUST be added to the `protection-weakened` and `leak-to-template`
-  irreversible-failure paths in `project-context.toml`, and to the toolkit export manifest so
-  adopters get it.
+- **FR-011**: The module's path and the guard test's path MUST be added to the
+  `protection-weakened` and `leak-to-template` irreversible-failure paths in `project-context.toml`,
+  and the module MUST be exported to adopters by the toolkit export manifest.
 - **FR-012**: No command's effect on GitHub or Git MUST change: the same calls, in the same order,
-  with the same inputs, apart from added retries.
+  with the same inputs, apart from the retries FR-003 adds or drops.
 - **FR-013**: The two command helpers already shared today (`gh` in `sync-task-issues.py`, used by
   the sync scripts and the board script, and `gh` in `blast_radius.py`, used by `start_work.py`,
   `work_status.py`, `open_decisions.py` and `pr_blast_radius.py`) MUST end up as thin callers of the
   module or be removed.
+- **FR-014**: Tokens MUST NOT appear in what the module reports or keeps: the values of every
+  GitHub token variable in the environment, token-shaped strings and credentials in URLs MUST be
+  masked in error messages and in the error output (standard error) a call returns or keeps; the
+  standard output is returned unchanged because callers parse it. The module MUST
+  refuse to start a call whose arguments contain a known token value. The fake records arguments
+  and the board mark only, never the environment.
+- **FR-015**: Under tests, whether the whole suite or one test file runs, the real `gh` MUST fail
+  closed: when no fake is installed, a `gh` call fails at once instead of using the machine's `gh`
+  login, also in scripts a test starts as child processes, and a real `git` call cannot reach a
+  network remote.
+- **FR-016**: `git` calls MUST keep the settings scripts rely on today: no inherited `GIT_*`
+  variables where a script isolates itself from the calling repository (the toolkit export), no
+  credential prompts, a fixed locale for parsed output, byte output where a script reads file
+  contents, and lenient decoding where a script reads paths that may not be UTF-8. Every `git` call
+  MUST name its working directory. A `gh` call MUST be able to set a time limit, as the bootstrap
+  does today.
 
 ### Key Entities *(include if feature involves data)*
 
@@ -206,12 +210,12 @@ check that the error text does not contain the credential.
 ### Measurable Outcomes
 
 - **SC-001**: Outside the module and the tests, zero Python files in `scripts/` start `gh` or `git` or
-  build their command lines (on 2026-12-19: 47 `gh` and 43 `git` command lists in 12 files, plus the command helpers that take their arguments), and the guard
-  test enforces it.
+  build their command lines (on 2026-12-21: 15 files by the guard's own rule, listed in research
+  R1), and the guard test enforces it.
 - **SC-002**: Zero tests patch a script's own command helper or pass a hand-written `run` function
   for GitHub calls (today: well over a hundred such stand-ins and patches across the test files).
-- **SC-003**: Every `gh` call in every script retries on a rate limit (today: only the calls that go
-  through the sync scripts' helper).
+- **SC-003**: Every `gh` call in every script that is safe to repeat retries on a rate limit (today:
+  only the calls that go through the sync scripts' helper).
 - **SC-004**: Adding a mark to every agent-written body (006) needs a change to the module and its
   tests only, not to each script that writes a body.
 - **SC-005**: The full test suite passes with no network access and no `gh` login.
@@ -230,8 +234,8 @@ check that the error text does not contain the credential.
 - The work changes files on the `protection-weakened` and `leak-to-template` paths, so its pull
   requests get a `critical-review` plan and review, and `security-auditor` reviews this spec because
   the module decides which token each call carries.
-- The work comes in three Phases (see Clarifications). Phases 1 and 2 touch
-  `protection-weakened` files (`project_board.py`, `bootstrap_github.py`, `project_context.py`) and
-  Phase 3 touches `export_toolkit.py` (`leak-to-template`).
+- The work comes in three Phases (see Clarifications). Phase 1 touches `project_board.py` and
+  Phase 2 `bootstrap_github.py` (`protection-weakened`); Phase 3 touches `project_context.py`
+  (`protection-weakened`) and `export_toolkit.py` (`leak-to-template`).
 - Whether one of the two shared helpers grows into the module, or the module is new and both become
   thin callers, is left to the plan.

@@ -3,10 +3,10 @@
 No stored data. The in-memory shapes:
 
 - **Call**: `args` (tuple of strings after the program name), `program` (`gh` or `git`), `board`
-  and `retry` (bool, `gh` only), `cwd`, `input`, `check`, `json`, `what`, and for `git` `isolated`,
-  `binary`, `timeout`. Built by `gh_git.gh` or `gh_git.git`;
+  and `retry` (bool, `gh` only), `cwd` (required for `git`), `input`, `check`, `json`, `what`,
+  `timeout` (`gh` only), and for `git` `isolated`, `binary`, `errors`. Built by `gh_git.gh` or `gh_git.git`;
   the fake records `args` and `board` only.
-- **Result**: `returncode` (int), `stdout`, `stderr` (str).
+- **Result**: `returncode` (int), `stdout` (str, or bytes with `binary=True`), `stderr` (str).
 - **CommandError**: `command` (the program and its subcommand), `returncode` (int or None),
   `stdout`, `stderr`; message rules in [the contract](contracts/gh-git-module.md).
 - **Runner**: the object `gh_git.RUNNER` delegates to. The real one holds `spawn` (starts a process)
