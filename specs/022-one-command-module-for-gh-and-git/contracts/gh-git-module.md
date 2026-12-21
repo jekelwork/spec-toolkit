@@ -1,52 +1,80 @@
 # Contract: `scripts/gh_git.py`
 
-The only module in `scripts/` (outside the tests) that starts `gh` or `git`.
+The only module in `scripts/` (outside the tests) that starts `gh` or `git`, and the only one that
+reads `BOARD_GH_TOKEN`.
 
 ## Functions
 
 ```text
-gh(*args, check=True, board=False, cwd=None, input=None, json=False, what=None) -> Result | parsed JSON
-git(*args, check=True, cwd=None, input=None) -> Result
-using(gh=None, git=None)  # context manager, tests only: swap the runner, restore on exit
+gh(*args, check=True, board=False, retry=True, cwd=None, input=None, json=False, what=None)
+    -> Result | parsed JSON
+git(*args, check=True, cwd=None, input=None, isolated=False, binary=False, timeout=None)
+    -> Result
+using(gh=None, git=None)  # context manager, tests only: install a runner, restore on exit
 ```
 
-- `args`: the arguments after the program name. Never a token.
+- `args`: the arguments after the program name. A call whose `args` or `what` contains a known
+  token value (see Masking) is refused before it starts.
 - `check=True`: a non-zero exit raises `CommandError`. `check=False`: returns the `Result` whatever
   the exit code (FR-005).
-- `board=True` (`gh` only): the call may carry the board credential (R5). Every other call runs
-  without it.
-- `cwd`: the working directory; default the repository root.
+- `board=True` (`gh` only): the call may carry the board credential (Environment). Accepted only
+  when `args` start with `api graphql` or `project`; otherwise `ValueError` before anything starts.
+- `retry=False` (`gh` only): no rate-limit retry; for commands that make several requests and are
+  not safe to repeat (`issue create`, `pr create`, and any create with `--project`).
+- `cwd`: the working directory; default the repository root. Under the test suite a real `git`
+  call must pass it (Tests).
 - `input`: text sent on standard input; default nothing (standard input closed).
 - `json=True` (`gh` only): parse `stdout` as JSON and return it; invalid JSON raises
   `CommandError` naming the call. Not allowed with `check=False`.
 - `what`: a short description used in the error message, such as `"the issue list"`.
+- `isolated=True` (`git` only): drop every inherited `GIT_*` variable, so a calling hook's
+  `GIT_DIR` or `GIT_INDEX_FILE` cannot point the call at another repository (the toolkit export).
+- `binary=True` (`git` only): `stdout` is bytes, for reading file contents.
+- `timeout`: seconds; on expiry the call fails with `CommandError` (returncode None).
 
 ## Result
 
-`Result(returncode, stdout, stderr)`; text decoded as UTF-8.
+`Result(returncode, stdout, stderr)`; text decoded as UTF-8 (`stdout` bytes with `binary=True`);
+`stderr` masked.
 
 ## CommandError
 
-`CommandError(Exception)` with `command` (program and first two arguments), `returncode` (None when
-the program could not start), `stdout`, `stderr`. `str(error)` is one line:
-`<what or command> failed: <first line of stderr, tokens masked>` or
-`cannot run <program>: <reason>` when the program is missing.
+`CommandError(Exception)` with `command` (the program and its subcommand, such as `gh issue edit`
+or `git rev-parse`, never paths or values), `returncode` (None when the program could not start or
+timed out), `stdout`, `stderr` (both masked). `str(error)` is one line:
+`<what or command> failed: <first line of stderr>` or `cannot run <program>: <reason>`.
 
 ## Rate limit
 
-`gh` only: when the exit is non-zero and `stderr` or `stdout` matches `HTTP\s+429|rate limit`
-(case-insensitive), wait 60 s and retry, at most 5 times, printing one line to stderr per wait:
-`GitHub rate limit; waiting 60s before retry <n>/5`. After the last retry the call fails as any
-other.
+`gh` only, unless `retry=False`: when the exit is non-zero and `stderr` matches `gh`'s error forms
+(`HTTP 429`, `API rate limit exceeded`, `secondary rate limit`), or, for `api graphql`, `stdout`
+holds an error of type `RATE_LIMITED`, wait 60 s and retry, at most 5 times, printing one line to
+stderr per wait: `GitHub rate limit; waiting 60s before retry <n>/5`. After the last retry the call
+fails as any other.
 
 ## Environment
 
-Every `gh` call: the process environment minus `BOARD_GH_TOKEN`, plus `GH_PAGER=cat` and
-`GH_PROMPT_DISABLED=1`. A `board=True` call with `BOARD_GH_TOKEN` set adds
-`GH_TOKEN=<BOARD_GH_TOKEN>`. `git` calls: the process environment unchanged.
+- Every `gh` call: the process environment minus `BOARD_GH_TOKEN`, plus `GH_PAGER=cat` and
+  `GH_PROMPT_DISABLED=1`. A `board=True` call, when `BOARD_GH_TOKEN` is set and not empty, adds
+  `GH_TOKEN=<BOARD_GH_TOKEN>`.
+- Every `git` call: the process environment minus `BOARD_GH_TOKEN`, plus `GIT_TERMINAL_PROMPT=0` and
+  `LC_ALL=C`; with `isolated=True` also minus every `GIT_*` variable.
 
-## Test runner (`fake_github.FakeGitHub`)
+## Masking
 
-Implements the `gh` side of the runner: the same keyword arguments, records each call as
-`Call(args, board)`, never records the environment, raises `AssertionError` on a command it does not
-understand, and can be told to answer a call with a rate-limit error to test callers.
+Replaced by `***` in every message, `CommandError.stdout`/`stderr` and `Result.stderr`: the values
+of `GH_TOKEN`, `GITHUB_TOKEN`, `BOARD_GH_TOKEN`, `GH_ENTERPRISE_TOKEN` and `GITHUB_ENTERPRISE_TOKEN`
+when set; strings shaped like GitHub tokens (`gh[pousr]_` followed by 36 or more letters and digits,
+`github_pat_` followed by 20 or more); and the credentials part of a URL (`://user:secret@`).
+
+## Tests
+
+- The test suite sets `GH_GIT_TEST=1` (`repository_checks.py` and the shared test base). With it,
+  the real `gh` runner raises `CommandError` at once instead of starting `gh`, so a test that forgets
+  `using(gh=fake)` fails rather than using the machine's `gh` login.
+- With it, a real `git` call without `cwd` raises, and `GIT_ALLOW_PROTOCOL=file` keeps pushes to
+  local repositories.
+- `fake_github.FakeGitHub` implements the `gh` side: the same keyword arguments and checks
+  (`board=True` refusal, token refusal), records each call as `Call(args, board)`, never records
+  the environment, raises `AssertionError` on a command it does not understand, and can answer a
+  call with a rate-limit error.

@@ -3,7 +3,8 @@
 No stored data. The in-memory shapes:
 
 - **Call**: `args` (tuple of strings after the program name), `program` (`gh` or `git`), `board`
-  (bool, `gh` only), `cwd`, `input`, `check`, `json`, `what`. Built by `gh_git.gh` or `gh_git.git`;
+  and `retry` (bool, `gh` only), `cwd`, `input`, `check`, `json`, `what`, and for `git` `isolated`,
+  `binary`, `timeout`. Built by `gh_git.gh` or `gh_git.git`;
   the fake records `args` and `board` only.
 - **Result**: `returncode` (int), `stdout`, `stderr` (str).
 - **CommandError**: `command` (program and first two arguments), `returncode` (int or None),

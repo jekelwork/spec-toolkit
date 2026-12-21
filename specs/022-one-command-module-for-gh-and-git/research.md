@@ -18,8 +18,8 @@ All facts below were read from `scripts/` on `main` on 2026-12-21, after 020 mer
 
 ## R2. Three error styles become one
 
-- **Decision**: The module raises one `CommandError` carrying the command shown short (program and
-  first two arguments), the exit code, `stdout` and `stderr`. Each script keeps its own exit code
+- **Decision**: The module raises one `CommandError` carrying the command shown short (the program
+  and its subcommand, never paths or values), the exit code, `stdout` and `stderr`. Each script keeps its own exit code
   by translating `CommandError` at the one place it handles failures today: the sync scripts' `main`
   exits with `gh <args> failed: <stderr>` as now; `blast_radius.py` raises its `ReadError` from it;
   the bootstrap scripts already catch a `CommandError` and keep doing so.
@@ -34,7 +34,11 @@ All facts below were read from `scripts/` on `main` on 2026-12-21, after 020 mer
 - **Decision**: `scripts/gh_git.py` has module functions `gh(...)` and `git(...)` that delegate to
   one runner object, `gh_git.RUNNER`. The real runner starts the programs. Tests swap the runner
   only with `with gh_git.using(gh=fake):` (and optionally `git=`), which restores it on exit. No
-  script assigns `RUNNER` or wraps `gh_git.gh`; the guard test fails if one does (FR-008).
+  script assigns `RUNNER` or wraps `gh_git.gh`; the guard test fails if one does (FR-008). The seam
+  fails closed: the test suite sets `GH_GIT_TEST=1`, and with it the real `gh` runner refuses to
+  start, a real `git` call must name its `cwd`, and `GIT_ALLOW_PROTOCOL=file` keeps pushes local
+  (FR-015). A test that forgets `using()` therefore fails instead of using the maintainer's `gh`
+  login or acting on the working copy.
 - **Rationale**: Scripts keep their signatures, the bootstrap's `run=` parameter and its 100+ test
   lambdas can go (SC-002), and the redirect in `bootstrap_steps.py` (`_sync_gh_through` and the swap
   of `project_board.sync.gh`) is no longer needed because both scripts already call the same module.
@@ -45,10 +49,15 @@ All facts below were read from `scripts/` on `main` on 2026-12-21, after 020 mer
 
 ## R4. Rate-limit retry
 
-- **Decision**: Keep today's policy from `sync-task-issues.py`: a failed `gh` call whose `stderr` or
-  `stdout` matches `HTTP 429` or `rate limit` (case-insensitive) is retried up to 5 times, 60 seconds
+- **Decision**: Keep today's timing from `sync-task-issues.py`, with a narrower match: a failed `gh`
+  call whose `stderr` shows one of `gh`'s rate-limit forms (`HTTP 429`, `API rate limit exceeded`,
+  `secondary rate limit`), or whose `api graphql` output holds an error of type `RATE_LIMITED`, is
+  retried up to 5 times, 60 seconds
   apart, printing `GitHub rate limit; waiting 60s before retry n/5` to stderr. It applies to every
-  `gh` call, the bootstrap included (clarify Q5). `git` calls are never retried. The real runner
+  `gh` call, the bootstrap included (clarify Q5), except calls marked `retry=False`: commands that
+  make several requests and are not safe to repeat (`issue create`, `pr create`, a create with
+  `--project`), where a later request can fail after the first one landed. `git` calls are never
+  retried. Today's match on any `rate limit` text in `stdout` is dropped: it can match an issue body. The real runner
   takes its `sleep` function as a constructor argument so the module's own tests do not wait.
 - **Rationale**: The policy already runs in CI every day; making it universal is the change
   (SC-003).
@@ -57,12 +66,15 @@ All facts below were read from `scripts/` on `main` on 2026-12-21, after 020 mer
 
 ## R5. Tokens
 
-- **Decision**: `gh(..., board=True)` marks a board call. The module builds every `gh` environment
-  from the process environment without `BOARD_GH_TOKEN`, plus `GH_PAGER=cat` and
-  `GH_PROMPT_DISABLED=1`; for a board call, when `BOARD_GH_TOKEN` is set, it adds
-  `GH_TOKEN=<board token>`. `CommandError` messages and the fake's recorded calls hold arguments
-  only, never the environment, and any token value that `gh` echoes in `stderr` is replaced by
-  `***` before the message is built.
+- **Decision**: `gh(..., board=True)` marks a board call, and is refused unless the command starts
+  with `api graphql` or `project` (every `project_gh` call today fits). The module builds every `gh`
+  and every `git` environment without `BOARD_GH_TOKEN`; for a board call, when `BOARD_GH_TOKEN` is
+  set and not empty (the workflows pass it empty when there is no board), it adds
+  `GH_TOKEN=<board token>`. A guard check fails when a Python file outside the module and the tests
+  names `BOARD_GH_TOKEN`. Masking (contract) covers the token variables' values, token-shaped
+  strings and URL credentials, in messages and in the output `CommandError` and `Result` keep; a
+  call whose arguments contain a known token value is refused. The fake records arguments and the
+  board mark, never the environment.
 - **Rationale**: This is the rule `sync-task-issues.py`'s `ENV` and `project_board.project_gh`
   apply today (FR-006), moved to one place, as decided in clarify Q2.
 - **Alternatives considered**: Callers passing `env` (clarify rejected it).
@@ -70,9 +82,12 @@ All facts below were read from `scripts/` on `main` on 2026-12-21, after 020 mer
 ## R6. Guard test
 
 - **Decision**: `scripts/test_gh_git_guard.py` parses every `scripts/*.py` except `gh_git.py`,
-  `fake_github.py` and `test_*.py`, and fails with `file:line` for (a) a list or tuple literal whose
-  first element is the string `gh` or `git`, (b) a call whose first positional argument is that
-  string, and (c) an assignment to `gh_git.RUNNER` or `gh_git.gh`/`gh_git.git`. It holds
+  `fake_github.py` and `test_*.py`, in `scripts/` and its subfolders, and fails with `file:line` for
+  (a) a list or tuple literal, or a call argument, that is or starts with the string `gh` or `git`
+  (`"gh"`, `"git"`, `"gh api ..."`), (b) `os.system`, `os.exec*`, `os.spawn*` or `shell=True`,
+  (c) any use of `gh_git.using` or `gh_git.RUNNER`, or `setattr` on `gh_git`, and (d) the string
+  `BOARD_GH_TOKEN`. It does not chase constants or computed names: it catches the ordinary ways, and
+  review catches deliberate ones. It holds
   `NOT_YET_MOVED`, a set of file names that are skipped; it fails when a listed file no longer has
   a hit, so the list can only shrink. Phase 3 deletes the set. The guard is shown failing with a
   planted call (constitution IV).
@@ -89,7 +104,11 @@ All facts below were read from `scripts/` on `main` on 2026-12-21, after 020 mer
 
 ## R8. Shared helpers
 
-- **Decision**: The module is new. `sync-task-issues.py`'s `gh` and `ENV`, `project_board.project_gh`,
+- **Decision**: The module is new. Per-script `git` settings move into named options so FR-012
+  holds: `export_toolkit.py`'s removal of `GIT_*` becomes `isolated=True` and its blob reads
+  `binary=True`; `pr_ready.py`'s `GIT_TERMINAL_PROMPT=0` and `agent_setup.py`'s `LC_ALL=C` become
+  the default for every `git` call; `bootstrap_start.py`'s time limit becomes `timeout=`. Each gets
+  a test. `sync-task-issues.py`'s `gh` and `ENV`, `project_board.project_gh`,
   `blast_radius.run`/`gh`/`gh_read`, `bootstrap.run_command`, `pr_ready.git`/`git_output`,
   `start_work.git`/`git_output`, `export_toolkit.git`/`git_text`, `agent_setup.run_git` are removed;
   their callers call `gh_git.gh` or `gh_git.git` directly. `blast_radius.gh_read`'s naming of what
@@ -102,4 +121,5 @@ All facts below were read from `scripts/` on `main` on 2026-12-21, after 020 mer
 - **Decision**: `scripts/gh_git.py` is already exported by the `scripts/**` include in
   `scripts/toolkit-export.toml`; no manifest change is needed, and `export_toolkit.py --check` shows
   it. `project-context.toml` gains `scripts/gh_git.py` in both `protection-weakened` and
-  `leak-to-template` paths in Phase 1 (FR-011).
+  `leak-to-template` paths in Phase 1, and so does `scripts/test_gh_git_guard.py`, because weakening
+  its list is what would let a direct call bypass the module (FR-011).

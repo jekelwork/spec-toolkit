@@ -62,7 +62,7 @@ and check the calls it recorded.
 
 **Why this priority**: Tests are where the cost of many call styles shows most: today the tests carry
 well over a hundred stand-ins and patches of this kind. One fake that every script accepts makes tests
-shorter and makes it impossible for a test to reach the real GitHub by accident.
+shorter, and a test that forgets to install the fake fails instead of reaching the real GitHub.
 
 **Independent Test**: Run the test suite with no network and no `gh` login; every test that covers a
 script's GitHub calls passes through the fake, and none patches a script's own command helper.
@@ -71,7 +71,10 @@ script's GitHub calls passes through the fake, and none patches a script's own c
 
 1. **Given** a test for any script that calls GitHub, **When** it runs, **Then** it uses the shared
    fake through the module, and the fake fails loudly on a command it does not understand.
-2. **Given** a script that used to need a runtime swap of another module's function to redirect its
+2. **Given** a test that does not install the fake, **When** the script under test calls `gh`,
+   **Then** the call fails at once and nothing reaches GitHub, even with the maintainer's `gh`
+   login on the machine.
+3. **Given** a script that used to need a runtime swap of another module's function to redirect its
    commands (the bootstrap redirecting the board script's calls), **When** it runs, **Then** it
    passes its command module to the other script instead, and no module-level function is replaced
    while it runs.
@@ -97,9 +100,12 @@ check that the error text does not contain the credential.
 1. **Given** a board credential in the environment, **When** a script makes an issue, label or pull
    request call, **Then** that call does not carry the board credential.
 2. **Given** a board credential in the environment, **When** a script makes a board call, **Then**
-   that call carries the board credential and no other token.
+   that call carries the board credential as its `gh` token.
+4. **Given** a board credential in the environment, **When** a script runs `git` or marks a call
+   that is not a board command as a board call, **Then** `git` runs without the credential and the
+   wrongly marked call is refused before it starts.
 3. **Given** a failing call, **When** the module reports it, **Then** no token value appears in the
-   report.
+   report, in the output it keeps, or in what the fake records.
 
 ---
 
@@ -132,7 +138,10 @@ check that the error text does not contain the credential.
   environment (including which token the call carries), the retry on rate limits, the mapping of a
   failure to an error, and parsing JSON output when the caller asks for it.
 - **FR-003**: Every `gh` call, in every script including the interactive bootstrap, MUST be retried
-  on a rate limit with one shared policy (how many times, how long to wait). Each wait MUST print one
+  on a rate limit with one shared policy (how many times, how long to wait). A rate limit MUST be
+  recognised only from `gh`'s own error forms, not from any text in the output, and a command that
+  makes several requests and is not safe to repeat (such as creating an issue or a pull request)
+  MUST NOT be retried after its first request may have landed. Each wait MUST print one
   line saying it is waiting for GitHub's rate limit and for how long. Today's policy in the sync
   scripts is the starting point.
 - **FR-004**: A failed call MUST be reported in one shared form that names what was attempted and the
@@ -141,9 +150,23 @@ check that the error text does not contain the credential.
 - **FR-005**: A caller MUST be able to make a call whose failure it handles itself, and get the exit
   status and output back without an error being raised.
 - **FR-006**: The board credential MUST reach only board calls, as today. A caller MUST mark a call
-  as a board call to get it; the module alone reads the board credential, adds it only to marked
-  calls and strips it from every other call. No error, log line or recorded call made by the module
-  shows any token's value.
+  as a board call to get it; the module MUST refuse the mark on a command that is not a board
+  command (the GraphQL API and `gh project`). The module alone reads the board credential (only
+  when it is set and not empty), adds it only to marked calls and strips it from every other `gh`
+  call and from every `git` call. A check MUST fail when a Python file in `scripts/` other than the
+  module and the tests names the board credential.
+- **FR-014**: Tokens MUST NOT appear in what the module reports or keeps: the values of every
+  GitHub token variable in the environment, token-shaped strings and credentials in URLs MUST be
+  masked in error messages and in the output a failed or unchecked call returns, and the module MUST
+  refuse to start a call whose arguments contain a known token value. The fake records arguments
+  and the board mark only, never the environment.
+- **FR-015**: Under the test suite the real `gh` MUST fail closed: when no fake is installed, a `gh`
+  call fails at once instead of using the machine's `gh` login, and a real `git` call MUST name its
+  working directory and cannot reach a network remote.
+- **FR-016**: `git` calls MUST keep the settings scripts rely on today: no inherited `GIT_*`
+  variables where a script isolates itself from the calling repository (the toolkit export), no
+  credential prompts, a fixed locale for parsed output, byte output where a script reads file
+  contents, and a time limit where a script sets one.
 - **FR-007**: `scripts/fake_github.py` MUST be a second implementation of the module's `gh` entry
   for tests, extended to every `gh` command the moved scripts use, and MUST fail loudly on any
   command it does not understand. It does not fake `git`: tests that need Git keep real temporary
@@ -153,11 +176,12 @@ check that the error text does not contain the credential.
 - **FR-009**: Tests MUST use the fake through the module instead of their own `run` functions or
   patches of a script's private command helper.
 - **FR-010**: A test MUST fail, naming the file and line, when a Python script in `scripts/` outside
-  the module and the tests starts `gh` or `git` or builds their command line itself. Until the last
+  the module and the tests starts `gh` or `git` or builds their command line itself (including through
+  a shell, `os.system` or `os.exec*`), or installs or changes the test runner. Until the last
   Phase, the test MUST hold an explicit list of files not yet moved; each Phase MUST shorten the
   list, the test MUST fail when a listed file no longer needs to be listed, and the last Phase MUST
   empty and remove the list.
-- **FR-011**: The module's path MUST be added to the `protection-weakened` and `leak-to-template`
+- **FR-011**: The module's path and the guard test's path MUST be added to the `protection-weakened` and `leak-to-template`
   irreversible-failure paths in `project-context.toml`, and to the toolkit export manifest so
   adopters get it.
 - **FR-012**: No command's effect on GitHub or Git MUST change: the same calls, in the same order,
