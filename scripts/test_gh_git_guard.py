@@ -42,7 +42,6 @@ NOT_YET_MOVED = {
     "pr_blast_radius.py",
     "pr_ready.py",
     "project_context.py",
-    "roadmap_gate.py",
     "start_work.py",
 }
 

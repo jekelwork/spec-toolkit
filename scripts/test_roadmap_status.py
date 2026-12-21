@@ -10,6 +10,7 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import check_roadmap_dependencies as dependencies
+import gh_git
 import roadmap_issues
 import roadmap_status
 from fake_github import FakeGitHub, OWNER, REPO
@@ -302,7 +303,7 @@ class RoadmapStatusTest(unittest.TestCase):
             path.write_text(roadmap_text(), encoding="utf-8")
             with (
                 patch.object(roadmap_status.sync, "origin_repo", return_value=(OWNER, REPO)),
-                patch.object(roadmap_status.sync, "gh", fake),
+                gh_git.using(gh=fake),
                 contextlib.redirect_stdout(io.StringIO()),
             ):
                 code = roadmap_status.main(["--roadmap", str(path), "--json"])

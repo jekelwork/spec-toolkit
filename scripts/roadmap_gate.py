@@ -11,6 +11,7 @@ import sys
 
 import check_roadmap
 import check_roadmap_dependencies as dependencies
+import gh_git
 import pr_conventions
 import roadmap_issues
 import roadmap_status
@@ -229,17 +230,12 @@ def evaluate_phase_status(roadmap_id, status, labels, verify_acknowledgement):
 
 def github_issue(repository, number):
     """Read one issue body from GitHub without trusting shell-interpolated inputs."""
-    result = subprocess.run(
-        [
-            "gh",
-            "api",
-            f"repos/{repository}/issues/{number}",
-            "--jq",
-            "{number, body, state, state_reason, labels: [.labels[].name]}",
-        ],
+    result = gh_git.gh(
+        "api",
+        f"repos/{repository}/issues/{number}",
+        "--jq",
+        "{number, body, state, state_reason, labels: [.labels[].name]}",
         check=False,
-        capture_output=True,
-        text=True,
     )
     if result.returncode:
         raise dependencies.InvalidData(
@@ -256,17 +252,12 @@ def github_issue(repository, number):
 
 def github_parent(repository, number):
     """Read a parent issue number; distinguish no parent from API failures."""
-    result = subprocess.run(
-        [
-            "gh",
-            "api",
-            f"repos/{repository}/issues/{number}/parent",
-            "--jq",
-            ".number",
-        ],
+    result = gh_git.gh(
+        "api",
+        f"repos/{repository}/issues/{number}/parent",
+        "--jq",
+        ".number",
         check=False,
-        capture_output=True,
-        text=True,
     )
     if result.returncode == 0:
         try:
@@ -330,10 +321,10 @@ def live_roadmap_status(roadmap_id):
 
 def github_pr_labels(repository, number):
     """Read fresh pull request labels across all pages, never from the event snapshot."""
-    result = subprocess.run(
-        ["gh", "api", "--paginate", "--slurp",
-         f"repos/{repository}/issues/{number}/labels?per_page=100"],
-        check=False, capture_output=True, text=True,
+    result = gh_git.gh(
+        "api", "--paginate", "--slurp",
+        f"repos/{repository}/issues/{number}/labels?per_page=100",
+        check=False,
     )
     if result.returncode:
         raise dependencies.InvalidData(
@@ -359,10 +350,10 @@ def github_pr_labels(repository, number):
 
 def github_pr_events(repository, number):
     """Read every issue event of the pull request across all pages."""
-    result = subprocess.run(
-        ["gh", "api", "--paginate", "--slurp",
-         f"repos/{repository}/issues/{number}/events?per_page=100"],
-        check=False, capture_output=True, text=True,
+    result = gh_git.gh(
+        "api", "--paginate", "--slurp",
+        f"repos/{repository}/issues/{number}/events?per_page=100",
+        check=False,
     )
     if result.returncode:
         raise dependencies.InvalidData(
@@ -516,6 +507,7 @@ def main():
         OSError,
         UnicodeError,
         json.JSONDecodeError,
+        gh_git.CommandError,
         subprocess.SubprocessError,
         ValueError,
         KeyError,

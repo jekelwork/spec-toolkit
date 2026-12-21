@@ -66,7 +66,23 @@ def gh(*args, check=True, board=False):
     try:
         return gh_git.gh(*args, check=check, board=board)
     except gh_git.CommandError as error:
-        sys.exit(f"gh {' '.join(args)} failed: {error.stderr.strip() or error}")
+        reason = error_reason(error)
+        sys.exit(f"gh {gh_git.mask_tokens(' '.join(args))} failed: {reason}")
+
+
+def error_reason(error):
+    """Why a `gh_git.CommandError` failed: the full stderr, `exit <code>` when stderr is empty,
+    or the error's own text when the program could not start or timed out."""
+    if error.returncode is None:
+        return str(error)
+    return error.stderr.strip() or f"exit {error.returncode}"
+
+
+def command_error_text(error):
+    """The exit message of a `main` for a `CommandError` it did not see the arguments of:
+    `<what or command> failed: <first stderr line or exit N>` (`gh_git` keeps the arguments out
+    of `command`, so a call says what it did with `what=`)."""
+    return str(error)
 
 
 # Also used by bootstrap_start.py, which must read the origin the way this script does.
@@ -834,6 +850,13 @@ def project_arguments(args):
 
 
 def main(argv=None):
+    try:
+        return run_task_sync(argv)
+    except gh_git.CommandError as error:
+        sys.exit(command_error_text(error))
+
+
+def run_task_sync(argv=None):
     parser = argparse.ArgumentParser()
     parser.add_argument(
         "--feature",

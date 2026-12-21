@@ -8,6 +8,8 @@ import unittest
 from unittest.mock import patch
 
 import check_roadmap_dependencies as dependencies
+from fake_github import FakeGitHub
+import gh_git
 import roadmap_gate
 
 
@@ -40,6 +42,32 @@ def accept_acknowledgement():
     return True, None
 
 
+class GateGitHub(FakeGitHub):
+    """A `FakeGitHub` that answers the gate's four `gh api` reads (issue, parent, labels, events).
+
+    `answers` maps an endpoint path such as `repos/owner/repo/issues/90` to (exit code, stdout,
+    stderr); `default` answers every other path. Install it with `gh_git.using(gh=...)`.
+    """
+
+    def __init__(self, answers=None, default=None):
+        super().__init__()
+        self.answers = answers or {}
+        self.default = default
+
+    def _dispatch(self, args):
+        path = next(arg for arg in args if arg.startswith("repos/"))
+        answer = self.answers.get(path, self.default)
+        if answer is None:
+            raise AssertionError(f"Unexpected gh read: {path}")
+        code, stdout, stderr = answer
+        return self._result(code, stdout, stderr, check=False)
+
+
+def answering(code, stdout="", stderr=""):
+    """A `GateGitHub` that gives the same answer to every read."""
+    return GateGitHub(default=(code, stdout, stderr))
+
+
 BLOCKED = {"result": "blocked", "entry": {"id": "012"}, "diagnostics": [],
            "dependencies": [{"id": "005", "satisfied": False}]}
 READY = {"result": "ready", "entry": {"id": "012"}, "diagnostics": [], "dependencies": []}
@@ -69,20 +97,19 @@ class RoadmapGateTest(unittest.TestCase):
         ):
             event = {"number": 123, "pull_request": {
                 "number": 123, "head": {"ref": "101-phase-1-build-feature"}, "labels": event_labels}}
+            fake = answering(0, json.dumps([api_labels]))
             with (
                 patch.object(roadmap_gate.check_roadmap, "validate_roadmap", return_value=ENTRIES),
                 patch.object(roadmap_gate, "load_issue_chain", return_value=chain),
                 patch.object(roadmap_gate, "live_roadmap_status", return_value=status),
                 patch.object(roadmap_gate, "github_pr_events",
                              return_value=[labeled()]) as events,
-                patch.object(roadmap_gate.subprocess, "run", return_value=subprocess.CompletedProcess(
-                    [], 0, json.dumps([api_labels]), ""
-                )) as run,
+                gh_git.using(gh=fake),
             ):
                 self.assertEqual(roadmap_gate.run_event(event, "owner/repo")["result"], expected)
                 if expected == "blocked":
                     events.assert_not_called()
-                command = run.call_args.args[0]
+                command = fake.calls[-1]
                 self.assertIn("repos/owner/repo/issues/123/labels?per_page=100", command)
                 self.assertIn("--paginate", command)
                 self.assertIn("--slurp", command)
@@ -100,15 +127,18 @@ class RoadmapGateTest(unittest.TestCase):
                 "number": 124, "head": {"ref": "101-phase-1-build-feature"}}}, "owner/repo")
 
     def test_non_phase_event_never_reads_roadmap_or_github(self):
+        fake = answering(1, "", "unexpected read")
         with (
             patch.object(roadmap_gate.check_roadmap, "validate_roadmap") as roadmap,
             patch.object(roadmap_gate.subprocess, "run") as run,
+            gh_git.using(gh=fake),
         ):
             for branch in ("123-chore-tooling-change", "005-workspace-feature"):
                 event = {"pull_request": {"head": {"ref": branch}}}
                 self.assertEqual(roadmap_gate.run_event(event, None)["result"], "pass")
             roadmap.assert_not_called()
             run.assert_not_called()
+            self.assertEqual(fake.calls, [])
 
     def test_github_parent_distinguishes_absence_errors_and_malformed_json(self):
         for code, output, error, expected in (
@@ -117,9 +147,8 @@ class RoadmapGateTest(unittest.TestCase):
             (0, "not json", "", "invalid parent"),
             (0, "true", "", "invalid parent"), (0, "0", "", "invalid parent"),
         ):
-            with self.subTest(output=output, error=error), patch.object(
-                roadmap_gate.subprocess, "run",
-                return_value=subprocess.CompletedProcess([], code, output, error)
+            with self.subTest(output=output, error=error), gh_git.using(
+                gh=answering(code, output, error)
             ):
                 if isinstance(expected, str):
                     with self.assertRaisesRegex(dependencies.InvalidData, expected):
@@ -127,12 +156,17 @@ class RoadmapGateTest(unittest.TestCase):
                 else:
                     self.assertEqual(roadmap_gate.github_parent("owner/repo", 101), expected)
 
+    def test_a_read_without_an_answer_is_an_assertion_error_not_a_type_error(self):
+        with gh_git.using(gh=GateGitHub()), self.assertRaisesRegex(
+            AssertionError, "Unexpected gh read: repos/owner/repo/issues/90"
+        ):
+            roadmap_gate.github_issue("owner/repo", 90)
+
     def test_github_issue_includes_label_metadata(self):
-        with patch.object(roadmap_gate.subprocess, "run", return_value=subprocess.CompletedProcess(
-            [], 0, json.dumps(issue(90)), ""
-        )) as run:
+        fake = answering(0, json.dumps(issue(90)))
+        with gh_git.using(gh=fake):
             self.assertEqual(roadmap_gate.github_issue("owner/repo", 90), issue(90))
-            self.assertIn("labels", run.call_args.args[0][-1])
+            self.assertIn("labels", fake.calls[0][-1])
 
     def test_fresh_labels_validate_every_page_and_fail_on_api_errors(self):
         for code, output in (
@@ -140,22 +174,20 @@ class RoadmapGateTest(unittest.TestCase):
             (0, '[[{"name": "Epic"}], [{"name": 1}]]'),
             (0, '[[{"name": "Epic"}], {}]'),
         ):
-            with self.subTest(code=code, output=output), patch.object(
-                roadmap_gate.subprocess, "run",
-                return_value=subprocess.CompletedProcess([], code, output, "HTTP 403")
+            with self.subTest(code=code, output=output), gh_git.using(
+                gh=answering(code, output, "HTTP 403")
             ), self.assertRaises(dependencies.InvalidData):
                 roadmap_gate.github_pr_labels("owner/repo", 123)
-        with patch.object(roadmap_gate.subprocess, "run", return_value=subprocess.CompletedProcess(
-            [], 0, '[[{"name": "Epic"}], [{"name": "prerequisites-acknowledged"}]]', ""
+        with gh_git.using(gh=answering(
+            0, '[[{"name": "Epic"}], [{"name": "prerequisites-acknowledged"}]]'
         )):
             self.assertEqual(roadmap_gate.github_pr_labels("owner/repo", 123),
                              {"Epic", "prerequisites-acknowledged"})
 
     def test_github_issue_fails_closed_on_api_errors_and_malformed_json(self):
         for code, output in ((1, ""), (0, "bad json")):
-            with self.subTest(code=code), patch.object(
-                roadmap_gate.subprocess, "run",
-                return_value=subprocess.CompletedProcess([], code, output, "HTTP 403")
+            with self.subTest(code=code), gh_git.using(
+                gh=answering(code, output, "HTTP 403")
             ), self.assertRaises(dependencies.InvalidData):
                 roadmap_gate.github_issue("owner/repo", 90)
 
@@ -374,19 +406,17 @@ class RoadmapGateTest(unittest.TestCase):
 
     def test_label_events_are_paginated_and_validated(self):
         events = [[labeled()], [{"event": "closed"}]]
-        with patch.object(roadmap_gate.subprocess, "run", return_value=subprocess.CompletedProcess(
-            [], 0, json.dumps(events), ""
-        )) as run:
+        fake = answering(0, json.dumps(events))
+        with gh_git.using(gh=fake):
             self.assertEqual(roadmap_gate.github_pr_events("owner/repo", 123),
                              events[0] + events[1])
-            command = run.call_args.args[0]
+            command = fake.calls[-1]
             self.assertIn("repos/owner/repo/issues/123/events?per_page=100", command)
             self.assertIn("--paginate", command)
             self.assertIn("--slurp", command)
         for code, output in ((1, ""), (0, "bad json"), (0, "{}"), (0, "[{}]"), (0, "[[1]]")):
-            with self.subTest(code=code, output=output), patch.object(
-                roadmap_gate.subprocess, "run",
-                return_value=subprocess.CompletedProcess([], code, output, "HTTP 403")
+            with self.subTest(code=code, output=output), gh_git.using(
+                gh=answering(code, output, "HTTP 403")
             ), self.assertRaises(dependencies.InvalidData):
                 roadmap_gate.github_pr_events("owner/repo", 123)
 
@@ -640,34 +670,26 @@ class RoadmapGateTest(unittest.TestCase):
         event = {"number": 123, "pull_request": {
             "number": 123, "head": {"ref": "101-phase-1-build-feature"}}}
         issues = {101: issue(101), 90: issue(90, "<!-- speckit-roadmap: 012 -->")}
-        calls = []
+        status_calls = []
+        fake = GateGitHub({
+            "repos/owner/repo/issues/101": (0, json.dumps(issues[101]), ""),
+            "repos/owner/repo/issues/90": (0, json.dumps(issues[90]), ""),
+            "repos/owner/repo/issues/101/parent": (0, "90", ""),
+            "repos/owner/repo/issues/90/parent": (1, "", "gh: Not Found (HTTP 404)"),
+            "repos/owner/repo/issues/123/labels?per_page=100": (
+                0, json.dumps([[{"name": "prerequisites-acknowledged"}]]), ""),
+            "repos/owner/repo/issues/123/events?per_page=100": (
+                0, json.dumps([[labeled()]]), ""),
+        })
 
-        def answer(code, output="", error=""):
-            return subprocess.CompletedProcess([], code, output, error)
-
-        def fake_run(command, **kwargs):
-            calls.append((command, kwargs))
-            if command[0] == "gh":
-                path = command[-1] if "--jq" not in command else command[-3]
-                if path == "repos/owner/repo/issues/101":
-                    return answer(0, json.dumps(issues[101]))
-                if path == "repos/owner/repo/issues/90":
-                    return answer(0, json.dumps(issues[90]))
-                if path == "repos/owner/repo/issues/101/parent":
-                    return answer(0, "90")
-                if path == "repos/owner/repo/issues/90/parent":
-                    return answer(1, "", "gh: Not Found (HTTP 404)")
-                if path == "repos/owner/repo/issues/123/labels?per_page=100":
-                    return answer(0, json.dumps([[{"name": "prerequisites-acknowledged"}]]))
-                if path == "repos/owner/repo/issues/123/events?per_page=100":
-                    return answer(0, json.dumps([[labeled()]]))
-            elif command[1].endswith("roadmap_status.py"):
-                return answer(1, json.dumps(BLOCKED))
-            self.fail(f"unexpected command {command}")
+        def run_status(command, **kwargs):
+            status_calls.append((command, kwargs))
+            return subprocess.CompletedProcess(command, 1, json.dumps(BLOCKED), "")
 
         with (
             patch.object(roadmap_gate.check_roadmap, "validate_roadmap", return_value=ENTRIES),
-            patch.object(roadmap_gate.subprocess, "run", side_effect=fake_run),
+            patch.object(roadmap_gate.subprocess, "run", side_effect=run_status),
+            gh_git.using(gh=fake),
         ):
             decision = roadmap_gate.run_event(event, "owner/repo")
 
@@ -675,25 +697,45 @@ class RoadmapGateTest(unittest.TestCase):
         self.assertIs(decision["override"], True)
         self.assertEqual(decision["roadmap_id"], "012")
         self.assertEqual(decision["blockers"], ["005"])
-        commands = [command for command, _ in calls]
         issue_jq = "{number, body, state, state_reason, labels: [.labels[].name]}"
-        self.assertEqual(commands, [
-            ["gh", "api", "repos/owner/repo/issues/101", "--jq", issue_jq],
-            ["gh", "api", "repos/owner/repo/issues/101/parent", "--jq", ".number"],
-            ["gh", "api", "repos/owner/repo/issues/90", "--jq", issue_jq],
-            ["gh", "api", "repos/owner/repo/issues/90/parent", "--jq", ".number"],
+        self.assertEqual(fake.calls, [
+            ("api", "repos/owner/repo/issues/101", "--jq", issue_jq),
+            ("api", "repos/owner/repo/issues/101/parent", "--jq", ".number"),
+            ("api", "repos/owner/repo/issues/90", "--jq", issue_jq),
+            ("api", "repos/owner/repo/issues/90/parent", "--jq", ".number"),
+            ("api", "--paginate", "--slurp",
+             "repos/owner/repo/issues/123/labels?per_page=100"),
+            ("api", "--paginate", "--slurp",
+             "repos/owner/repo/issues/123/events?per_page=100"),
+        ])
+        self.assertEqual([command for command, _ in status_calls], [
             [roadmap_gate.sys.executable,
              str(roadmap_gate.ROOT / "scripts" / "roadmap_status.py"),
              "--id", "012", "--json"],
-            ["gh", "api", "--paginate", "--slurp",
-             "repos/owner/repo/issues/123/labels?per_page=100"],
-            ["gh", "api", "--paginate", "--slurp",
-             "repos/owner/repo/issues/123/events?per_page=100"],
         ])
-        for command, kwargs in calls:
-            self.assertIs(kwargs["check"], False, command)
-            self.assertIs(kwargs["capture_output"], True, command)
-            self.assertIs(kwargs["text"], True, command)
+
+    def test_a_gh_that_cannot_run_makes_main_exit_one_with_its_message(self):
+        event = {"number": 123, "pull_request": {
+            "number": 123, "head": {"ref": "101-phase-1-build-feature"}}}
+
+        def cannot_run(*args, **options):
+            raise gh_git.CommandError(
+                "cannot run gh: timed out after 60s", "gh api", None)
+
+        with (
+            patch.dict(roadmap_gate.os.environ,
+                       {"GITHUB_EVENT_PATH": "event.json", "GITHUB_REPOSITORY": "owner/repo"},
+                       clear=True),
+            patch.object(Path, "read_text", return_value=json.dumps(event)),
+            patch.object(roadmap_gate.check_roadmap, "validate_roadmap", return_value=ENTRIES),
+            gh_git.using(gh=cannot_run),
+            contextlib.redirect_stdout(io.StringIO()) as output,
+            contextlib.redirect_stderr(io.StringIO()) as errors,
+        ):
+            self.assertEqual(roadmap_gate.main(), 1)
+        self.assertEqual(output.getvalue(), "")
+        self.assertEqual(errors.getvalue(),
+                         "Roadmap gate failed: cannot run gh: timed out after 60s\n")
 
     def test_issue_chain_accepts_a_null_body(self):
         issues = {

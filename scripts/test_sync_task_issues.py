@@ -4,6 +4,7 @@ import io
 import json
 import os
 from pathlib import Path
+import subprocess
 import sys
 import tempfile
 from types import SimpleNamespace
@@ -231,6 +232,42 @@ class SyncTaskIssuesTest(unittest.TestCase):
 
         self.assertEqual("gh label list failed: To get started with GitHub CLI, please run:  "
                          "gh auth login", str(stopped.exception))
+
+    def test_a_failed_call_with_empty_stderr_ends_with_the_exit_code(self):
+        def spawn(argv, *, cwd, env, input, timeout):
+            return subprocess.CompletedProcess(argv, 4, b"", b"")
+
+        runner = gh_git.Runner(spawn=spawn, sleep=lambda seconds: None)
+
+        with gh_git.using(gh=runner.gh):
+            with self.assertRaises(SystemExit) as stopped:
+                sync_task_issues.gh("label", "list")
+
+        self.assertEqual("gh label list failed: exit 4", str(stopped.exception))
+
+    def test_a_call_that_cannot_start_exits_with_the_modules_reason(self):
+        def cannot_start(*args, **options):
+            raise gh_git.CommandError("cannot run gh: no such file", "gh label")
+
+        with gh_git.using(gh=cannot_start):
+            with self.assertRaises(SystemExit) as stopped:
+                sync_task_issues.gh("label", "list")
+
+        self.assertEqual("gh label list failed: cannot run gh: no such file",
+                         str(stopped.exception))
+
+    def test_the_exit_message_masks_a_token_in_the_arguments(self):
+        token = "ghp_" + "a" * 36
+
+        def cannot_start(*args, **options):
+            raise gh_git.CommandError("boom", "gh api")
+
+        with gh_git.using(gh=cannot_start):
+            with self.assertRaises(SystemExit) as stopped:
+                sync_task_issues.gh("api", f"user?access_token={token}")
+
+        self.assertNotIn(token, str(stopped.exception))
+        self.assertIn("access_token=***", str(stopped.exception))
 
     def test_a_failed_call_with_check_false_returns_the_result(self):
         fake = FakeGitHub()
@@ -774,7 +811,7 @@ class PhaseSyncTest(unittest.TestCase):
     def status_labels_of(issue):
         return sorted(name for name in issue["labels"] if name.startswith("status: "))
 
-    def test_issue_label_and_pull_request_calls_are_not_board_calls(self):
+    def test_a_run_without_the_board_makes_no_board_call(self):
         fake = self.initialized()
 
         self.run_sync(fake, "--apply")
@@ -783,6 +820,23 @@ class PhaseSyncTest(unittest.TestCase):
         self.assertIn(("label", "create"), kinds)
         self.assertIn(("issue", "create"), kinds)
         self.assertEqual({False}, {call.board for call in fake.recorded_calls})
+
+    def test_in_a_run_with_the_board_only_the_project_graphql_calls_are_board_calls(self):
+        fake = self.initialized()
+
+        self.run_sync(fake, "--apply", *self.BOARD, skip_project=False)
+
+        board_calls = [call for call in fake.recorded_calls if call.board]
+        other_calls = [call for call in fake.recorded_calls if not call.board]
+        self.assertTrue(board_calls)
+        self.assertEqual({("api", "graphql")}, {call.args[:2] for call in board_calls})
+        board_words = ("projectV2", "ProjectV2", "projectItems", "projectId")
+        non_board_text = " ".join(" ".join(call.args) for call in other_calls)
+        for word in board_words:
+            with self.subTest(word):
+                self.assertNotIn(word, non_board_text)
+        self.assertIn(("issue", "create"), {call.args[:2] for call in other_calls})
+        self.assertIn(("label", "create"), {call.args[:2] for call in other_calls})
 
     def test_the_status_labels_are_ensured_before_the_first_phase_is_created(self):
         fake = self.initialized()
@@ -818,6 +872,17 @@ class PhaseSyncTest(unittest.TestCase):
 
         self.assertEqual("not_planned", fake.issues[7]["state_reason"])
         self.assertEqual([], self.status_labels_of(fake.issues[7]))
+
+    def test_a_failed_status_label_write_exits_with_the_command_and_its_stderr(self):
+        self.write_tasks("x", "x", "x")
+        fake = self.initialized()
+        fake.fail_on = lambda args: args[:2] == ("issue", "edit") and any(
+            arg.startswith("status: ") for arg in args
+        )
+
+        result, _ = self.run_sync(fake, "--apply")
+
+        self.assertEqual("gh issue edit failed: simulated failure", result)
 
     def test_a_reopened_epic_loses_its_done_label_in_the_same_run(self):
         self.write_tasks("x", " ", "x")
