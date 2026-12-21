@@ -82,7 +82,7 @@ that enforce part of it are named in `docs/rule-map.md`.
   `speckit-analyze` after structural edits (Phases, tasks, dependencies), not after checkbox-only or
   wording changes. Mark only the finished task done, and prefer completing a whole phase at once;
   if not, do the tasks that block other tasks first.
-- **Between tasks, commit and push the Phase branch as `python3 scripts/autonomy.py check` allows.**
+- **Between tasks, commit and push the Phase branch as `python3 -I scripts/autonomy.py check` allows.**
   When `check commit` or `check push` does not exit 0, ask for the commit and the push together,
   showing the files, the commit message and the remote branch; if the user approves only the
   commit, do not push. Propose several commits when a task grows past

@@ -39,7 +39,7 @@ handed a list of findings to decide on a first project brief, constitution and r
 ## Delegated review fixes
 
 When the user explicitly tells the agent to fix review findings without asking (for a change or for
-the session), or `python3 scripts/autonomy.py check review-fix` exits 0, the agent fixes
+the session), or `python3 -I scripts/autonomy.py check review-fix` exits 0, the agent fixes
 `code-reviewer` findings, within these limits (fixing work still goes to `tdd-implementer`
 whenever possible):
 
@@ -61,7 +61,7 @@ whenever possible):
   a revised diff" in the `code-review-and-quality` skill), which opens no new Optional or Nit items
   on code it already approved.
 - Delegating fixes does not approve commits, pushes or pull requests; they go through
-  `python3 scripts/autonomy.py check` like any other.
+  `python3 -I scripts/autonomy.py check` like any other.
 - `security-auditor` findings and the bootstrap pull request
   ([Bootstrap review exception](#bootstrap-review-exception)) are not covered.
 

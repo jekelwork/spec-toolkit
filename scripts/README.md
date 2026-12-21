@@ -290,8 +290,8 @@ and the `[autonomy] max_mode` ceiling on the default branch as last fetched (see
 [docs/autonomy-modes.md](../docs/autonomy-modes.md)). Standard library only, one file.
 
 ```bash
-python3 scripts/autonomy.py status [--json]
-python3 scripts/autonomy.py check <issue|branch|commit|push|pull-request|review-fix|merge> [--json]
+python3 -I scripts/autonomy.py status [--json]
+python3 -I scripts/autonomy.py check <issue|branch|commit|push|pull-request|review-fix|merge> [--json]
 python3 -m unittest scripts.test_autonomy
 ```
 

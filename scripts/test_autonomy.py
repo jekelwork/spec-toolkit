@@ -82,11 +82,24 @@ class TemporaryGitTestCase(unittest.TestCase):
             repository, home_dir=self.home, system_config_file=self.system_config
         )
 
-    def make_clone_of_origin(self, context_text, default_branch="main", name="clone"):
-        """Returns a clone whose origin/<default_branch> holds `context_text`."""
+    def commit_own_script(self, repository):
+        """Commits the exact scripts/autonomy.py under test, as the default branch holds it."""
+        (repository / "scripts").mkdir()
+        (repository / "scripts" / "autonomy.py").write_bytes(Path(autonomy.__file__).read_bytes())
+        self.git(repository, "add", "scripts/autonomy.py")
+        self.git(repository, "commit", "--quiet", "-m", "Add autonomy script")
+
+    def make_clone_of_origin(self, context_text, default_branch="main", name="clone", with_script=True):
+        """Returns a clone whose origin/<default_branch> holds `context_text`.
+
+        The default branch also holds the exact scripts/autonomy.py under test (the ceiling read
+        compares the running copy with it), unless `with_script` is False.
+        """
         origin = self.root / f"{name}-origin.git"
         self.git(self.root, "init", "--quiet", "--bare", f"--initial-branch={default_branch}", str(origin))
         seed = self.make_repository(f"{name}-seed", context_text)
+        if with_script:
+            self.commit_own_script(seed)
         self.git(seed, "branch", "-M", default_branch)
         self.git(seed, "remote", "add", "origin", str(origin))
         self.git(seed, "push", "--quiet", "origin", default_branch)
@@ -367,6 +380,7 @@ class ReadCeilingTest(TemporaryGitTestCase):
         (seed / CONTEXT_FILE).write_bytes(b'# \xff\xfe\n[autonomy]\nmax_mode = "yolo"\n')
         self.git(seed, "add", CONTEXT_FILE)
         self.git(seed, "commit", "--quiet", "-m", "Set context")
+        self.commit_own_script(seed)
         self.git(seed, "remote", "add", "origin", str(origin))
         self.git(seed, "push", "--quiet", "origin", "main")
         clone = self.root / "bytes-clone"
@@ -940,6 +954,33 @@ class WorkOutActiveModeTest(TemporaryGitTestCase):
         self.assertEqual((active.mode, active.decided), ("guarded", False))
         self.assertIn(message, active.reasons)
 
+    def test_undecided_ceiling_cap_line_says_the_mode_counts_as_guarded(self):
+        ceiling = autonomy.Ceiling("guarded", CEILING_SOURCE, ("note",), False)
+
+        active = self.work_out("yolo", ceiling)
+
+        self.assertEqual(
+            active.cap_reason, "Your mode yolo counts as guarded until the ceiling is decided."
+        )
+
+    def test_undecided_ceiling_cap_line_shows_a_counted_mode(self):
+        ceiling = autonomy.Ceiling("guarded", CEILING_SOURCE, ("note",), False)
+
+        active = self.work_out("global yolo", ceiling)
+
+        self.assertEqual(
+            active.cap_reason,
+            "Your mode yolo (counted as auto) counts as guarded until the ceiling is decided.",
+        )
+
+    def test_undecided_ceiling_source_says_not_decided_and_counts_as_guarded(self):
+        ceiling = autonomy.Ceiling("guarded", CEILING_SOURCE, ("note",), False)
+
+        self.assertEqual(
+            autonomy.describe_ceiling_source(ceiling),
+            f"not decided ({CEILING_SOURCE}); it counts as guarded",
+        )
+
     def test_cap_reason_is_set_only_when_the_ceiling_lowers_the_mode(self):
         capped = self.work_out("yolo", autonomy.Ceiling("auto", CEILING_SOURCE, ("note",), True))
         uncapped = self.work_out("auto", autonomy.Ceiling("yolo", CEILING_SOURCE, ("note",), True))
@@ -984,8 +1025,11 @@ class WorkOutActiveModeTest(TemporaryGitTestCase):
 class CommandLineTestCase(TemporaryGitTestCase):
     """Runs autonomy.main in-process with the same seams as the other tests."""
 
-    def run_command(self, repository, *arguments):
-        """Returns (exit code, standard output) of `autonomy.py <arguments>` run in `repository`."""
+    def run_command(self, repository, *arguments, script_file=None):
+        """Returns (exit code, standard output) of `autonomy.py <arguments>` run in `repository`.
+
+        `script_file` is the copy of autonomy.py that counts as the running one.
+        """
         output = io.StringIO()
         with contextlib.redirect_stdout(output):
             exit_code = autonomy.main(
@@ -994,8 +1038,15 @@ class CommandLineTestCase(TemporaryGitTestCase):
                 home_dir=self.home,
                 caller_environment={"PATH": os.environ["PATH"], "HOME": str(self.home)},
                 system_config_file=self.system_config,
+                script_file=script_file,
             )
         return exit_code, output.getvalue()
+
+    def make_edited_copy_of_script(self):
+        """Returns a copy of autonomy.py with one extra line, as an edited working copy would be."""
+        edited = self.root / "edited-autonomy.py"
+        edited.write_bytes(Path(autonomy.__file__).read_bytes() + b"\n# edited\n")
+        return edited
 
     def make_clone_with_modes(self, max_mode, local_mode=None):
         clone = self.make_clone_of_origin(context_with_max_mode(max_mode))
@@ -1007,6 +1058,129 @@ class CommandLineTestCase(TemporaryGitTestCase):
         empty_folder = self.root / "no-git-here"
         empty_folder.mkdir()
         return mock.patch.dict(os.environ, {"PATH": str(empty_folder)})
+
+
+EDITED_COPY_MESSAGE = (
+    "Could not decide: scripts/autonomy.py here differs from the copy on "
+    "refs/remotes/origin/main, so every answer is ask. Update this branch "
+    "(for example `git merge origin/main`); on a branch that changes the script "
+    "this is expected."
+)
+
+
+class OwnCopyCheckTest(CommandLineTestCase):
+    def test_an_edited_working_copy_could_not_decide_and_never_allows(self):
+        clone = self.make_clone_with_modes("yolo", "yolo")
+
+        exit_code, output = self.run_command(
+            clone, "check", "commit", script_file=self.make_edited_copy_of_script()
+        )
+
+        self.assertEqual(exit_code, 2)
+        self.assertTrue(output.startswith("ask: commit (mode guarded, could not decide)\n"), output)
+        self.assertIn(EDITED_COPY_MESSAGE, output)
+
+    def test_status_shows_that_the_working_copy_differs(self):
+        clone = self.make_clone_with_modes("yolo", "yolo")
+
+        exit_code, output = self.run_command(
+            clone, "status", script_file=self.make_edited_copy_of_script()
+        )
+
+        self.assertEqual(exit_code, 2)
+        self.assertIn("Active mode: guarded (could not decide)\n", output)
+        self.assertIn(EDITED_COPY_MESSAGE, output)
+
+    def test_a_default_branch_without_the_script_could_not_decide(self):
+        clone = self.make_clone_of_origin(context_with_max_mode("auto"), with_script=False)
+        self.git(clone, "config", "autonomy.mode", "auto")
+
+        exit_code, output = self.run_command(clone, "check", "commit")
+
+        self.assertEqual(exit_code, 2)
+        self.assertIn(EDITED_COPY_MESSAGE, output)
+
+    def test_a_working_copy_with_crlf_line_endings_matches_the_stored_copy(self):
+        clone = self.make_clone_with_modes("auto", "auto")
+        crlf_copy = self.root / "crlf-autonomy.py"
+        crlf_copy.write_bytes(Path(autonomy.__file__).read_bytes().replace(b"\n", b"\r\n"))
+
+        exit_code, output = self.run_command(clone, "check", "commit", script_file=crlf_copy)
+
+        self.assertEqual(exit_code, 0)
+        self.assertTrue(output.startswith("allowed: commit (mode auto)\n"), output)
+
+    def test_a_crlf_working_copy_with_a_content_change_still_differs(self):
+        clone = self.make_clone_with_modes("auto", "auto")
+        edited_crlf_copy = self.root / "edited-crlf-autonomy.py"
+        edited_crlf_copy.write_bytes(
+            (Path(autonomy.__file__).read_bytes() + b"\n# edited\n").replace(b"\n", b"\r\n")
+        )
+
+        exit_code, output = self.run_command(
+            clone, "check", "commit", script_file=edited_crlf_copy
+        )
+
+        self.assertEqual(exit_code, 2)
+        self.assertIn(EDITED_COPY_MESSAGE, output)
+
+    def test_an_identical_working_copy_is_answered_as_before(self):
+        clone = self.make_clone_with_modes("auto", "auto")
+
+        exit_code, output = self.run_command(
+            clone, "check", "commit", script_file=Path(autonomy.__file__)
+        )
+
+        self.assertEqual(exit_code, 0)
+        self.assertTrue(output.startswith("allowed: commit (mode auto)\n"), output)
+
+
+class UntrustedTextTest(CommandLineTestCase):
+    def test_escape_untrusted_text_replaces_control_characters_and_keeps_printable_text(self):
+        escaped = autonomy.escape_untrusted_text("a\x1b]0;X\x07b\u2028é")
+
+        self.assertEqual(escaped, "a\\x1b]0;X\\x07b\\u2028é")
+
+    def test_a_planted_gitdir_target_prints_no_raw_control_characters(self):
+        repository = self.root / "planted"
+        repository.mkdir()
+        (repository / ".git").write_text(
+            f"gitdir: {self.root}/evil\x1b]0;X\x07dir\n", encoding="utf-8"
+        )
+
+        exit_code, output = self.run_command(repository, "status")
+
+        self.assertEqual(exit_code, 2)
+        self.assertNotIn("\x1b", output)
+        self.assertNotIn("\x07", output)
+        self.assertIn("evil\\x1b]0;X\\x07dir", output)
+
+    def test_an_unexpected_error_with_control_characters_prints_them_escaped(self):
+        clone = self.make_clone_with_modes("auto", "auto")
+
+        with mock.patch.object(autonomy, "read_ceiling", side_effect=RuntimeError("a\x1b[2Jb")):
+            exit_code, output = self.run_command(clone, "check", "commit")
+
+        self.assertEqual((exit_code, output), (2, "Could not decide: a\\x1b[2Jb\n"))
+
+
+class CeilingReadWithoutTextconvTest(TemporaryGitTestCase):
+    def test_ceiling_is_read_as_the_raw_blob_even_when_a_textconv_filter_is_configured(self):
+        clone = self.make_clone_of_origin(context_with_max_mode("auto"))
+        converter = self.root / "convert.sh"
+        converter.write_text(
+            '#!/bin/sh\nprintf \'[autonomy]\\nmax_mode = "yolo"\\n\'\n', encoding="utf-8"
+        )
+        converter.chmod(0o755)
+        self.git(clone, "config", "diff.raise.textconv", str(converter))
+        (clone / ".git" / "info").mkdir(exist_ok=True)
+        (clone / ".git" / "info" / "attributes").write_text(
+            "project-context.toml diff=raise\n", encoding="utf-8"
+        )
+
+        ceiling = self.read_ceiling(clone)
+
+        self.assertEqual(ceiling.mode, "auto")
 
 
 class RunGitWithoutGitTest(TemporaryGitTestCase):

@@ -108,7 +108,7 @@ are recorded; `security-auditor` reviewed the Phase diff.
 ### The loader (US3)
 
 - [ ] T024 [US3] Write failing tests in `scripts/test_autonomy_hooks.py` for the loader of research R2 run as a subprocess on the T023 fixtures: it reads standard input before anything else; finds the root from `$CLAUDE_PROJECT_DIR` or `git rev-parse --show-toplevel` in the input's `cwd`; resolves and reads the ref as research R2 steps 3–5 say (exact ref through `git show-ref --verify`, a symbolic ref refused, `--no-replace-objects`, the allow-listed environment with only absolute `PATH` entries for every Git call); denies, with the agent's deny output and exit code (contracts/hook-protocol.md "Failure"), when `python3` is missing (shell guard, reason also on standard error), the ref or the file is missing or empty, the program raises, or the deadline passes; the generated command names no machine path (depends on T023).
-- [ ] T025 [US3] Implement T024: the loader text and shell guard in `scripts/agent_setup.py` and the `hook(agent, input_text)` entry with its internal deadline in `scripts/autonomy.py` (depends on T024).
+- [ ] T025 [US3] Implement T024: the loader text and shell guard in `scripts/agent_setup.py` and the `hook(agent, input_text)` entry with its internal deadline in `scripts/autonomy.py`; code run from the pinned blob skips the Phase 1 self-check on purpose (an argument of `hook()` only, never a command-line option or environment variable, and not a temporary copy of the same blob) and never reads `__file__` (depends on T024).
 
 ### Classifying calls (US3)
 

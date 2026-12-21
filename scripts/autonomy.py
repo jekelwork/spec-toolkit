@@ -26,6 +26,7 @@ ACTIONS = ("issue", "branch", "commit", "push", "pull-request", "review-fix", "m
 MERGE_ACTION = "merge"
 COMMAND_LINE_DESCRIPTION = "Autonomy modes: print the active mode or answer allowed or ask for an action."
 NO_GIT_MESSAGE = "No git was found on the trusted PATH"
+OWN_SCRIPT_PATH = "scripts/autonomy.py"
 
 
 @dataclass(frozen=True)
@@ -58,11 +59,36 @@ class ConfigEntry:
     value: str
 
 
+def escape_character(character):
+    """Returns `character`, or its \\x, \\u or \\U escape when it is not printable."""
+    code_point = ord(character)
+    if character.isprintable():
+        return character
+    if code_point <= 0xFF:
+        return f"\\x{code_point:02x}"
+    if code_point <= 0xFFFF:
+        return f"\\u{code_point:04x}"
+    return f"\\U{code_point:08x}"
+
+
+def escape_untrusted_text(text):
+    """Escapes non-printable characters in text from files, git or exceptions.
+
+    Raw control characters could move the cursor, set the terminal title or forge lines.
+    """
+    return "".join(escape_character(character) for character in str(text))
+
+
+def print_text_lines(lines):
+    """Prints `lines` for people with every non-printable character escaped."""
+    print("\n".join(escape_untrusted_text(line) for line in lines))
+
+
 def describe_config_place(entry):
     """Names where a config entry sits, for messages."""
     if entry.scope == "command":
         return "the command line or GIT_CONFIG_* variables"
-    return f"{entry.scope} config {entry.origin}"
+    return escape_untrusted_text(f"{entry.scope} config {entry.origin}")
 
 
 def home_dir_from_password_database():
@@ -163,6 +189,7 @@ def find_repository_folders_without_git(repository):
 
 def describe_folder_mismatch(what, reported, expected):
     """Words a mismatch between a folder git reports and the one the repository files name."""
+    reported, expected = escape_untrusted_text(reported), escape_untrusted_text(expected)
     return f"git reports the {what} {reported}, but the repository files point to {expected}"
 
 
@@ -218,7 +245,8 @@ def list_mode_entries(repository, environment, extra_arguments=()):
     if result.returncode == 1 and not result.stdout:
         return [], None
     if result.returncode != 0:
-        return [], f"Cannot read {MODE_KEY}: {result.stderr.strip()}; it counts as guarded."
+        detail = escape_untrusted_text(result.stderr.strip())
+        return [], f"Cannot read {MODE_KEY}: {detail}; it counts as guarded."
     return parse_mode_entries(result.stdout)
 
 
@@ -384,7 +412,10 @@ def work_out_active_mode(local, ceiling):
     cap_reason = None
     if active_mode != local.mode:
         written = local.mode if local.value == local.mode else f"{local.value} (counted as {local.mode})"
-        cap_reason = f"Your mode {written} is capped by max_mode {max_mode} ({ceiling.source})."
+        if ceiling.decided:
+            cap_reason = f"Your mode {written} is capped by max_mode {max_mode} ({ceiling.source})."
+        else:
+            cap_reason = f"Your mode {written} counts as guarded until the ceiling is decided."
         reasons.append(cap_reason)
     return ActiveMode(active_mode, local, ceiling, tuple(reasons), ceiling.decided, cap_reason)
 
@@ -423,12 +454,31 @@ def default_branch_ref(repository, environment):
     return target, None
 
 
-def read_ceiling(repository, home_dir=None, system_config_file=None):
+def own_copy_matches_commit(repository, commit, environment, script_file=None):
+    """True when this file is the scripts/autonomy.py stored in `commit`, line endings aside.
+
+    A CRLF checkout matches the LF blob, because line endings cannot change what Python runs.
+    A missing or unreadable copy on either side counts as different, so an edited working copy
+    can only lower an answer to "could not decide", never raise it.
+    """
+    own_file = Path(__file__) if script_file is None else Path(script_file)
+    try:
+        own_text = own_file.read_bytes().decode()
+    except (OSError, UnicodeDecodeError):
+        return False
+    stored = run_git(repository, ["cat-file", "blob", f"{commit}:{OWN_SCRIPT_PATH}"], environment)
+    if stored.returncode != 0:
+        return False
+    return stored.stdout.replace("\r\n", "\n") == own_text.replace("\r\n", "\n")
+
+
+def read_ceiling(repository, home_dir=None, system_config_file=None, script_file=None):
     """Reads max_mode from project-context.toml on the default branch as last fetched.
 
-    A missing ref gives `decided=False` (the caller answers "could not decide"); an absent
-    section or key, or an unusable value, gives `guarded`. Test seams (production passes none):
-    `home_dir` and `system_config_file`.
+    A missing ref gives `decided=False` (the caller answers "could not decide"), and so does a
+    running copy of this script that differs from the default branch's. An absent section or key,
+    or an unusable value, gives `guarded`. Test seams (production passes none): `home_dir`,
+    `system_config_file` and `script_file` (the file that counts as the running script).
     """
     home_dir = Path(home_dir) if home_dir else home_dir_from_password_database()
     environment, _top_folder, common_dir, problem = build_git_environment(
@@ -477,19 +527,30 @@ def read_ceiling(repository, home_dir=None, system_config_file=None):
             False,
         )
     commit = resolved.stdout.strip()
-    shown = run_git(repository, ["show", f"{commit}:{CONTEXT_FILE}"], environment)
+    if not own_copy_matches_commit(repository, commit, environment, script_file):
+        message = (
+            f"Could not decide: {OWN_SCRIPT_PATH} here differs from the copy on {ref}, "
+            f"so every answer is ask. Update this branch (for example "
+            f"`git merge {ref.removeprefix('refs/remotes/')}`); "
+            "on a branch that changes the script this is expected."
+        )
+        return Ceiling(GUARDED_MODE, source, (message,), False)
+    # cat-file prints the stored bytes; `git show` could run a configured textconv filter on them.
+    shown = run_git(repository, ["cat-file", "blob", f"{commit}:{CONTEXT_FILE}"], environment)
     if shown.returncode != 0:
         listed = run_git(repository, ["ls-tree", "--name-only", commit, CONTEXT_FILE], environment)
         if listed.returncode == 0 and not listed.stdout.strip():
             reason = f"{CONTEXT_FILE} is missing on {ref}; it counts as guarded."
         else:
-            reason = f"Cannot read {source}: {shown.stderr.strip()}; it counts as guarded."
+            detail = escape_untrusted_text(shown.stderr.strip())
+            reason = f"Cannot read {source}: {detail}; it counts as guarded."
         return Ceiling(GUARDED_MODE, source, (reason,), True)
     try:
         context = tomllib.loads(shown.stdout)
     except tomllib.TOMLDecodeError as error:
+        detail = escape_untrusted_text(str(error))
         return Ceiling(
-            GUARDED_MODE, source, (f"Cannot read {source}: {error}; it counts as guarded.",), True
+            GUARDED_MODE, source, (f"Cannot read {source}: {detail}; it counts as guarded.",), True
         )
     section = context.get("autonomy")
     value = section.get("max_mode") if isinstance(section, dict) else None
@@ -509,9 +570,9 @@ def describe_local_mode_source(local):
 
 
 def describe_ceiling_source(ceiling):
-    """Words for the repository ceiling and where it was read, or that it could not be read."""
+    """Words for the repository ceiling and where it was read, or that it is not decided."""
     if not ceiling.decided:
-        return f"could not be read ({ceiling.source}); it counts as {GUARDED_MODE}"
+        return f"not decided ({ceiling.source}); it counts as {GUARDED_MODE}"
     return f"{ceiling.mode} ({ceiling.source})"
 
 
@@ -544,10 +605,10 @@ def describe_active_mode_as_json(active):
     }
 
 
-def read_active_mode(repository, home_dir, caller_environment, system_config_file):
+def read_active_mode(repository, home_dir, caller_environment, system_config_file, script_file):
     """Reads the local mode and the ceiling afresh and returns the active mode."""
     local = read_local_mode(repository, home_dir, caller_environment, system_config_file)
-    ceiling = read_ceiling(repository, home_dir, system_config_file)
+    ceiling = read_ceiling(repository, home_dir, system_config_file, script_file)
     return work_out_active_mode(local, ceiling)
 
 
@@ -562,7 +623,7 @@ def run_status_command(active, as_json):
         }
         print(json.dumps(answer, indent=2))
     else:
-        print("\n".join(format_status_text(active)))
+        print_text_lines(format_status_text(active))
     return 0 if active.decided else 2
 
 
@@ -621,7 +682,7 @@ def run_check_command(answer, as_json):
         }
         print(json.dumps(document, indent=2))
     else:
-        print("\n".join(format_check_text(answer)))
+        print_text_lines(format_check_text(answer))
     if not active.decided:
         return 2
     return 0 if answer.answer == "allowed" else 1
@@ -639,11 +700,18 @@ def build_argument_parser():
     return parser
 
 
-def main(argv=None, repository=None, home_dir=None, caller_environment=None, system_config_file=None):
+def main(
+    argv=None,
+    repository=None,
+    home_dir=None,
+    caller_environment=None,
+    system_config_file=None,
+    script_file=None,
+):
     """Runs one command and returns its exit code: 0 success, 1 ask, 2 could not decide.
 
-    Test seams (the command line passes none): `repository`, `home_dir`, `caller_environment`
-    and `system_config_file`. The repository defaults to the current folder.
+    Test seams (the command line passes none): `repository`, `home_dir`, `caller_environment`,
+    `system_config_file` and `script_file`. The repository defaults to the current folder.
     """
     try:
         # argparse prints help to stdout and exits 0; here 0 means allowed, so every exit is 2.
@@ -653,18 +721,22 @@ def main(argv=None, repository=None, home_dir=None, caller_environment=None, sys
         return 2
     try:
         return run_parsed_command(
-            arguments, repository, home_dir, caller_environment, system_config_file
+            arguments, repository, home_dir, caller_environment, system_config_file, script_file
         )
     except Exception as error:
         return report_unexpected_error(error, arguments)
 
 
-def run_parsed_command(arguments, repository, home_dir, caller_environment, system_config_file):
+def run_parsed_command(
+    arguments, repository, home_dir, caller_environment, system_config_file, script_file
+):
     """Runs `status` or `check` for parsed arguments and returns the exit code."""
     if arguments.command == "check" and arguments.action not in ACTIONS:
         return run_unknown_action_command(arguments.action, arguments.json)
     repository = Path.cwd() if repository is None else repository
-    active = read_active_mode(repository, home_dir, caller_environment, system_config_file)
+    active = read_active_mode(
+        repository, home_dir, caller_environment, system_config_file, script_file
+    )
     if arguments.command == "status":
         return run_status_command(active, arguments.json)
     return run_check_command(decide_answer(active, arguments.action), arguments.json)
@@ -672,12 +744,12 @@ def run_parsed_command(arguments, repository, home_dir, caller_environment, syst
 
 def report_unexpected_error(error, arguments):
     """Prints the error as could-not-decide (an ask answer with --json) and returns exit code 2."""
-    message = f"Could not decide: {error}"
+    message = f"Could not decide: {escape_untrusted_text(error)}"
     if arguments.json:
         action = arguments.action if arguments.command == "check" else None
         print_ask_answer_as_json(action, message)
     else:
-        print(message)
+        print_text_lines([message])
     return 2
 
 
@@ -693,7 +765,7 @@ def run_unknown_action_command(action, as_json):
     if as_json:
         print_ask_answer_as_json(action, message)
     else:
-        print(message)
+        print_text_lines([message])
     return 2
 
 
