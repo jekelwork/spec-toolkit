@@ -59,9 +59,11 @@ user counts; if it is edited or malformed, the answer is ask.
 
 ## Local controls
 
-`LOCAL_CONTROL_PATHS` in `scripts/autonomy.py`: what the agent or its harness loads on this
-machine ([research.md R7](research.md#r7-control-files-and-the-import-closure)), plus `git config`
-writes to `autonomy.*` and `include*`. Compared after `realpath`. Used only by the hooks, which
+`LOCAL_CONTROL_PATHS` in `scripts/autonomy.py`: what the agent or its harness loads, or the guard
+reads, on this machine ([research.md R7](research.md#r7-control-files-and-the-import-closure)), plus
+`git config` writes to `autonomy.*` and `include*`. Compared after `realpath`, and
+case-insensitively on a case-insensitive file system; a write that reaches a control through a
+folder or file leading to it counts, by the one rule of research R4. Used only by the hooks, which
 block changes to them in every mode.
 
 ## Control files

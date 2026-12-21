@@ -118,7 +118,8 @@ A temporary `git worktree` per call: slow and leaves state behind.
 of bypass the guard does not claim to stop; the hooks ask before `git update-ref`,
 `git symbolic-ref`, `git remote` changes and `git fetch` with an explicit refspec into
 `refs/remotes`. Deleting the remote-tracking ref (`git branch -dr`) makes the answer "could not
-decide", never a higher mode, and `git replace` has no effect on the read (step 4). A clone
+decide", never a higher mode, and `git replace` has no effect on the read (step 4). Direct file
+writes to the ref store are blocked (FR-014); Git commands that move refs ask. A clone
 without the ref (some CI checkouts) denies every call the hook sees, with the fix as the reason;
 the docs say so.
 
@@ -158,8 +159,18 @@ and re-implements Git's parser.
   `git update-ref`, a force push (`-f`, `--force`, `--force-with-lease`, `+refspec`), a push to a
   branch other than the current branch of the worktree the command targets;
 - **control change** (blocked, FR-014): any `git config` write to `autonomy.*` or `include*`, and
-  any shell write (redirect, `tee`, `sed -i`, `cp`, `mv`, `rm`, `chmod`, `ln`, `python -c`, …) whose
-  arguments name a local control path (R7) or a Git config file.
+  any shell write (redirect, `tee`, `sed -i`, `cp`, `mv`, `rm`, `chmod`, `ln`, `python -c`, …) that
+  reaches a local control (R7) or a Git config file, by this one rule: (a) a write counts when its
+  effective target is a control or lies inside one; for `cp`, `mv`, `ln` and `install` into a folder
+  the effective target is the folder plus the source's file name; (b) a command that writes many
+  files into a folder (`cp -r`, `tar -x -C`, `unzip -d`, `rsync`) counts when that folder is a
+  control, lies inside one or is a leading folder under (c), and asks when it is the working copy
+  root or the home folder; (c) a command that moves, deletes or replaces a folder or file leading to
+  a control counts, for every control, up to but not including the working copy root and the home
+  folder; for Git this includes the common dir, a worktree's `.git` file and
+  `<git common dir>/worktrees/<name>/` with its `gitdir` and `commondir` files; (d) other writes
+  inside a leading folder are not affected (for example `rm .git/index.lock`). Paths are compared
+  after `realpath`, and case-insensitively when the file system is (macOS by default).
 
 Before classifying, the hook unwraps wrapper commands (`env`, `command`, `exec`, `timeout`,
 `nice`, `sudo`, `xargs`, `find -exec`, `eval`, `sh -c`, `bash -c`), reads `VAR=value` prefixes and
@@ -223,12 +234,14 @@ implementation profile), so `code-reviewer` states `auditor_needed` in the count
 
 **Decision**: Two lists live in `scripts/autonomy.py`.
 
-- `LOCAL_CONTROL_PATHS`, used only by the hooks (FR-014): what the agent or its harness loads on
-  this machine. The Git config files of R3 including the common `config` of every worktree, the
-  generated hook files and agent settings files in the working copy (`.claude/settings.json`,
-  `.codex/hooks.json`, `.github/hooks/autonomy.json`), `.claude/settings.local.json`,
-  `~/.claude/settings.json`, `~/.codex/config.toml` and `~/.codex/hooks.json`,
-  `lefthook-local.yml`, gh's `config.yml`, and `<git common dir>/autonomy/`.
+- `LOCAL_CONTROL_PATHS`, used only by the hooks (FR-014): what the agent or its harness loads, or
+  the guard reads, on this machine. The Git config files of R3 including the common `config` of
+  every worktree, the generated hook files and agent settings files in the working copy
+  (`.claude/settings.json`, `.codex/hooks.json`, `.github/hooks/autonomy.json`),
+  `.claude/settings.local.json`, `~/.claude/settings.json`, `~/.codex/config.toml` and
+  `~/.codex/hooks.json`, `lefthook-local.yml`, gh's `config.yml`, Git's ref store
+  (`<git common dir>/refs/`, `<git common dir>/packed-refs` and `<git common dir>/reftable/`,
+  written only through Git commands), and `<git common dir>/autonomy/`.
 - `CONTROL_FILES` and `CONTROL_GLOBS`, the FR-022 list, used only by rule 7. A test walks the
   imports of `autonomy.py` and `pr_blast_radius.py` and fails when an imported module is missing
   from the list, as 017's `LEVEL_FILES` test does.

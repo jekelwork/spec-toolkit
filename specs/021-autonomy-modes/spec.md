@@ -37,7 +37,7 @@ setting that a script reads, not a grant the user retypes in every session."
   agent or its harness loads on this machine (Git config files, the generated hook and agent
   settings files in the working copy, `.claude/settings.local.json`, the person's `~/.claude` and
   `~/.codex` settings, and `<git common dir>/autonomy/`); the full control list is used only by
-  merge rule 7.
+  merge rule 7. (Amended 2026-12-21: plus Git's ref store.)
 - Q: Which paths join 017's `protection-weakened` failure? → A: Only the autonomy script, the
   modules it imports and the generated hook files.
 - Q: What do the Codex and Copilot cloud-agent hooks do in `guarded` mode, where those agents
@@ -54,6 +54,13 @@ setting that a script reads, not a grant the user retypes in every session."
   (never a local ref with a similar name), with Git's replace objects turned off and with only the
   environment variables research R2 step 5 lists; the hook loader of Phase 2 and the merge check's
   copy of `scripts/` are read the same way.
+- Q: Do the hooks also block direct file writes to Git's ref store? → A: Yes:
+  `<git common dir>/refs/`, `<git common dir>/packed-refs` and `<git common dir>/reftable/` join
+  the local controls, so the remote-tracking ref the pinned read uses changes only through Git
+  commands.
+- Q: Does a write that reaches a local control through a folder or file leading to it, or through a
+  path that differs only in letter case on a case-insensitive file system, count as a change to it?
+  → A: Yes, both count, by the one rule of research R4.
 
 ## User Scenarios & Testing *(mandatory)*
 
@@ -286,12 +293,16 @@ breaks none; the merge check refuses each of the first set, naming the rule, and
   repository with a different Git common directory, and tools of GitHub or Git-capable MCP servers
   that are not on a short read-only list. Other MCP servers are not affected.
 - **FR-014**: The hooks MUST block, in every mode, changes to the local controls the agent or its
-  harness loads on this machine: `git config` writes to `autonomy.*` or `include*` keys, edits to
-  Git config files, the generated hook files and agent settings files in the working copy,
-  `.claude/settings.local.json`, the person's `~/.claude` and `~/.codex` settings, and
-  `<git common dir>/autonomy/`. Claude Code, Codex and Copilot can all block (research R1). Other
-  control files (FR-022) are not blocked: their edits cannot raise the mode, because settings and
-  code are read from the default branch, and merge rule 7 keeps them from merging on their own.
+  harness loads, or the guard reads, on this machine: `git config` writes to `autonomy.*` or
+  `include*` keys, edits to Git config files, the generated hook files and agent settings files in
+  the working copy, `.claude/settings.local.json`, the person's `~/.claude` and `~/.codex` settings,
+  Git's ref store (`<git common dir>/refs/`, `<git common dir>/packed-refs` and
+  `<git common dir>/reftable/`) and `<git common dir>/autonomy/`, including writes that reach one
+  through a folder or file leading to it, and paths that differ only in letter case on a
+  case-insensitive file system, by the one rule of research R4. Claude Code, Codex and Copilot can
+  all block (research R1). Other control files (FR-022) are not blocked: their edits cannot raise
+  the mode, because settings and code are read from the default branch, and merge rule 7 keeps them
+  from merging on their own.
 - **FR-015**: An agent whose hooks cannot enforce FR-011 to FR-014 MUST be capped at `auto`: it
   follows the script by instruction and never merges on its own; the documentation says which
   agents this applies to.
