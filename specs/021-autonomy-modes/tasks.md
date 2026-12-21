@@ -81,7 +81,7 @@ setting, `check` exits 1 for all seven actions; `security-auditor` reviewed the 
 
 ### Phase 1 wrap-up
 
-- [ ] T020 Run `security-auditor` on the Phase 1 diff (plan, Constitution Check V); fix its Critical and High findings, and relay the others to the user (depends on T019).
+- [X] T020 Run `security-auditor` on the Phase 1 diff (plan, Constitution Check V); fix its Critical and High findings, and relay the others to the user (depends on T019).
 - [ ] T021 Run the full `scripts/` suite, `python3 scripts/repository_checks.py`, `python3 scripts/check_tasks_order.py specs/021-autonomy-modes/tasks.md` and quickstart "Phase 1" steps 1–5; confirm every new test was seen failing first; check neutrality of the published files in the Phase diff (`git diff --name-only origin/main...HEAD` minus `specs/`): no adopter, maintainer, this repository or its issues are named; record the results for the Phase pull request (depends on T020).
 
 ---
