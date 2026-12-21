@@ -4,6 +4,9 @@ It understands only the `gh` invocations made by the issue-sync scripts, records
 and fails loudly on anything else so a test can never reach the real GitHub API. It also
 provides a fixture ROADMAP.md with a made-up roadmap ID, so the tests never depend on live
 repository data.
+
+`with gh_git.using(gh=FakeGitHub(...)):` makes it the `gh` runner of `gh_git`; see
+`FakeGitHub.__call__`.
 """
 
 import base64
@@ -14,7 +17,10 @@ import shutil
 import subprocess
 import sys
 from types import SimpleNamespace
+from typing import NamedTuple
 from urllib.parse import unquote
+
+import gh_git
 
 OWNER, REPO = "o", "r"
 API = f"repos/{OWNER}/{REPO}"
@@ -68,6 +74,12 @@ def typed(value):
     return int(value) if re.fullmatch(r"-?\d+", value) else value
 
 
+class Call(NamedTuple):
+    """A recorded `gh` call: the arguments and whether it was marked `board=True`."""
+    args: tuple
+    board: bool
+
+
 class FakeGitHub:
     def __init__(self, issues=(), project_owner="example-org", project_number=123, login="tester",
                  project_owner_kind="organization"):
@@ -84,6 +96,12 @@ class FakeGitHub:
         self.check_runs = {}
         self.branches = []
         self.calls = []
+        # The same calls as `Call(args, board)`: the arguments and the board mark, never the
+        # environment.
+        self.recorded_calls = []
+        # Rate-limit answers still to give (see `answer_rate_limit`) and the waits made for them.
+        self.rate_limited_answers = 0
+        self.waits = []
         self.fail_on = None
         # When set, called with the arguments of every call before it is answered, so a test can
         # change the state between two reads (an edit made by someone else in the meantime).
@@ -223,10 +241,48 @@ class FakeGitHub:
         return [call for call in self.calls if call[:2] == ("issue", "create")]
 
     # -- gh entry point ------------------------------------------------------------
-    def __call__(self, *args, check=True):
+    def __call__(self, *args, check=True, board=False, retry=True, cwd=None, input=None,
+                 json=False, what=None, timeout=None):
+        """Answer a `gh` call with the keyword arguments of `gh_git.gh`. Installed with
+        `gh_git.using(gh=fake)` it behaves like the module's runner: the module's refusals, its
+        rate-limit retry (`answer_rate_limit`), `CommandError` on a failure, parsed JSON for
+        `json=True`. Called any other way (patched in as `blast_radius.gh` or `sync.gh`, until
+        those scripts move to the module) it exits with `gh <args> failed: <stderr>` as the sync
+        helper does. `cwd`, `input` and `timeout` are accepted and ignored."""
+        gh_git.refuse_unsafe_call(args, what, board)
+        if json and not check:
+            raise ValueError("gh(json=True) needs check=True")
         self.calls.append(tuple(args))
+        self.recorded_calls.append(Call(tuple(args), board))
         if self.before_call:
             self.before_call(args)
+        # Temporary: this switch between the legacy positional form and the module's form goes
+        # when T013-T022 move the last scripts that patch the fake in as `sync.gh` or
+        # `blast_radius.gh`.
+        if gh_git.RUNNER.gh is not self:
+            return self._answer(args, check)
+        result = gh_git.retry_rate_limited(lambda: self._attempt(args), args, retry, self._wait)
+        if check and result.returncode != 0:
+            raise gh_git.command_failed("gh", args, what, result)
+        return gh_git.parse_json_output(args, what, result) if json else result
+
+    def answer_rate_limit(self, times=1):
+        """Answer the next `times` attempts (of calls made through `gh_git.using`) with a
+        rate-limit error, which the module retries; `waits` records the 60 s waits."""
+        self.rate_limited_answers = times
+
+    def _wait(self, seconds):
+        self.waits.append(seconds)
+
+    def _attempt(self, args):
+        """One request made through `gh_git.using`: a rate-limit answer or the real answer."""
+        if self.rate_limited_answers > 0:
+            self.rate_limited_answers -= 1
+            return gh_git.Result(1, "", "HTTP 429: Too Many Requests")
+        answer = self._answer(args, check=False)
+        return gh_git.Result(answer.returncode, answer.stdout, gh_git.mask_tokens(answer.stderr))
+
+    def _answer(self, args, check):
         if self.unauthenticated:
             # Like gh: exit 4 and no "gh:" prefix.
             return self._result(4, stderr="To get started with GitHub CLI, please run:  "

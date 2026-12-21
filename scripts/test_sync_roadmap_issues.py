@@ -14,6 +14,7 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from fake_github import FakeGitHub, OWNER, REPO  # noqa: E402
+import gh_git  # noqa: E402
 # Importing project_board registers sync_task_issues in sys.modules, which the import below relies on.
 import project_board  # noqa: E402
 import check_roadmap  # noqa: E402
@@ -1948,30 +1949,33 @@ class RoadmapIssueSyncTest(unittest.TestCase):
         from subprocess import CompletedProcess
 
         responses = [
-            CompletedProcess(["gh"], 1, "", "HTTP 429: secondary rate limit"),
-            CompletedProcess(["gh"], 0, "ok", ""),
+            CompletedProcess(["gh"], 1, b"", b"HTTP 429: secondary rate limit"),
+            CompletedProcess(["gh"], 0, b"ok", b""),
         ]
+        spawn = unittest.mock.Mock(side_effect=responses)
+        sleeps = []
+        runner = gh_git.Runner(spawn=spawn, sleep=sleeps.append)
         stderr = io.StringIO()
-        with patch.object(sync_task_issues.subprocess, "run", side_effect=responses) as run, \
-             patch.object(sync_task_issues.time, "sleep") as sleep, \
-             contextlib.redirect_stderr(stderr):
+        with gh_git.using(gh=runner.gh), contextlib.redirect_stderr(stderr):
             result = sync_task_issues.gh("api", "repos/o/r/issues")
 
         self.assertEqual("ok", result.stdout)
-        self.assertEqual(2, run.call_count)
-        sleep.assert_called_once_with(60)
-        self.assertIn("retrying in 60s", stderr.getvalue())
+        self.assertEqual(2, spawn.call_count)
+        self.assertEqual([60], sleeps)
+        self.assertIn("waiting 60s before retry 1/5", stderr.getvalue())
 
     def test_permission_403_is_not_retried(self):
         from subprocess import CompletedProcess
 
         response = CompletedProcess(
-            ["gh"], 1, "", "HTTP 403: Resource not accessible by integration"
+            ["gh"], 1, b"", b"HTTP 403: Resource not accessible by integration"
         )
-        with patch.object(sync_task_issues.subprocess, "run", return_value=response) as run:
+        spawn = unittest.mock.Mock(return_value=response)
+        runner = gh_git.Runner(spawn=spawn, sleep=lambda seconds: None)
+        with gh_git.using(gh=runner.gh):
             result = sync_task_issues.gh("api", "repos/o/r/issues", check=False)
 
-        self.assertEqual(1, run.call_count)
+        self.assertEqual(1, spawn.call_count)
         self.assertEqual(1, result.returncode)
 
 

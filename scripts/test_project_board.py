@@ -1,3 +1,4 @@
+import contextlib
 import json
 from pathlib import Path
 import sys
@@ -6,6 +7,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+import gh_git  # noqa: E402
 import project_board  # noqa: E402
 from fake_github import FakeGitHub, OWNER, REPO  # noqa: E402
 
@@ -17,9 +19,9 @@ def gh_project_calls(fake):
 
 class ProjectBoardTest(unittest.TestCase):
     def use(self, fake):
-        patcher = patch.object(project_board.sync, "gh", fake)
-        patcher.start()
-        self.addCleanup(patcher.stop)
+        stack = contextlib.ExitStack()
+        stack.enter_context(gh_git.using(gh=fake))
+        self.addCleanup(stack.close)
         return fake
 
     def item(self, fake, number, owner="example-org", project_number=123):
@@ -27,6 +29,18 @@ class ProjectBoardTest(unittest.TestCase):
 
 
 class ProjectItemTest(ProjectBoardTest):
+    def test_every_board_call_is_marked_board(self):
+        fake = self.use(FakeGitHub())
+        fake.add_issue(4, "body", status="Done")
+
+        self.item(fake, 4)
+
+        self.assertEqual(["api"], [call.args[0] for call in fake.recorded_calls])
+        self.assertEqual({True}, {call.board for call in fake.recorded_calls})
+
+    def test_the_board_helper_that_read_the_token_itself_is_gone(self):
+        self.assertFalse(hasattr(project_board, "project_gh"))
+
     def test_returns_item_id_and_status(self):
         fake = self.use(FakeGitHub())
         fake.add_issue(4, "body", status="In review")

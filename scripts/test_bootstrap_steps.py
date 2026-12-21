@@ -23,6 +23,7 @@ import bootstrap_github  # noqa: E402
 import bootstrap_start  # noqa: E402
 import bootstrap_steps  # noqa: E402
 from display_text_testing import raw_unsafe  # noqa: E402
+import gh_git  # noqa: E402
 import project_board  # noqa: E402
 import pr_conventions  # noqa: E402
 import project_context  # noqa: E402
@@ -2809,10 +2810,12 @@ class FirstSyncTest(unittest.TestCase):
 
     def test_the_syncs_own_error_message_masks_the_credentials(self):
         url = "https://user:SECRET@github.com/acme/widgets.git"
-        done = mock.Mock(stdout=url + "\n")
-        with mock.patch.object(project_board.sync.subprocess, "run", return_value=done):
-            with self.assertRaises(SystemExit) as raised:
-                project_board.sync.origin_repo()
+        with tempfile.TemporaryDirectory() as directory:
+            gh_git.git("init", "-q", cwd=directory)
+            gh_git.git("remote", "add", "origin", url, cwd=directory)
+            with mock.patch.object(project_board.sync, "ROOT", Path(directory)):
+                with self.assertRaises(SystemExit) as raised:
+                    project_board.sync.origin_repo()
 
         self.assertNotIn("SECRET", str(raised.exception.code))
         self.assertIn("https://***@github.com/acme/widgets.git", str(raised.exception.code))

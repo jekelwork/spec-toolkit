@@ -11,11 +11,13 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+import fake_github  # noqa: E402
 import gh_git  # noqa: E402
 
 REPLACEMENT_CHARACTER = "\N{REPLACEMENT CHARACTER}"
@@ -668,6 +670,11 @@ class MaskingTests(unittest.TestCase):
 
         self.assertEqual(error.stderr, "unable to access https://***@github.com/org/repo")
 
+    def test_url_password_holding_a_raw_at_sign_is_masked_whole(self):
+        error = self.failing_gh_error("unable to access https://user:p@ss@github.com/org/repo")
+
+        self.assertEqual(error.stderr, "unable to access https://***@github.com/org/repo")
+
     def test_scp_style_remote_without_a_scheme_is_not_masked(self):
         error = self.failing_gh_error("unable to access git@github.com:org/repo.git")
 
@@ -871,6 +878,155 @@ class UsingTests(unittest.TestCase):
             self.assertEqual(result.returncode, 0)
             self.assertTrue((Path(directory) / ".git").is_dir())
         self.assertEqual(self.fake_calls, [])
+
+
+LABEL_LIST = ("label", "list", "--json", "name,color,description")
+
+
+class FakeGitHubAsGhRunnerTests(unittest.TestCase):
+    def setUp(self):
+        self.fake = fake_github.FakeGitHub()
+        self.fake.add_issue(7, "body")
+
+    def test_fake_accepts_every_keyword_argument_of_gh_through_using(self):
+        with gh_git.using(gh=self.fake):
+            result = gh_git.gh("issue", "edit", "7", "--add-label", "bug", check=True,
+                               board=False, retry=True, cwd="/example/dir", input="text",
+                               json=False, what="the label edit", timeout=5)
+
+        self.assertEqual(result.returncode, 0)
+        self.assertEqual(self.fake.issues[7]["labels"], ["bug"])
+
+    def test_fake_returns_parsed_json_for_json_true(self):
+        self.fake.repo_labels["bug"] = {"name": "bug", "color": "ff0000", "description": ""}
+
+        with gh_git.using(gh=self.fake):
+            labels = gh_git.gh(*LABEL_LIST, json=True)
+
+        self.assertEqual(labels, [{"name": "bug", "color": "ff0000", "description": ""}])
+
+    def test_fake_refuses_json_with_check_false(self):
+        with gh_git.using(gh=self.fake):
+            with self.assertRaises(ValueError):
+                gh_git.gh(*LABEL_LIST, json=True, check=False)
+
+    def test_fake_refuses_a_board_call_on_another_command(self):
+        with gh_git.using(gh=self.fake):
+            with self.assertRaises(ValueError):
+                gh_git.gh("issue", "list", board=True)
+
+    def test_fake_refuses_a_token_value_in_the_arguments(self):
+        with patch.dict(os.environ, {"GH_TOKEN": TOKEN_VARIABLES["GH_TOKEN"]}):
+            with gh_git.using(gh=self.fake):
+                with self.assertRaises(ValueError):
+                    gh_git.gh("issue", "comment", "7", "--body", TOKEN_VARIABLES["GH_TOKEN"])
+
+        self.assertEqual(self.fake.calls, [])
+
+    def test_fake_reuses_the_modules_own_refusal_check(self):
+        with patch.object(gh_git, "refuse_unsafe_call",
+                          side_effect=ValueError("module check")) as module_check:
+            with gh_git.using(gh=self.fake):
+                with self.assertRaises(ValueError):
+                    gh_git.gh(*LABEL_LIST)
+
+        module_check.assert_called_once()
+
+    def test_fake_records_each_call_as_call_with_args_and_board(self):
+        with gh_git.using(gh=self.fake):
+            gh_git.gh(*LABEL_LIST, json=True)
+            gh_git.gh("project", "list", board=True, check=False)
+
+        self.assertEqual(self.fake.recorded_calls, [
+            fake_github.Call(LABEL_LIST, False),
+            fake_github.Call(("project", "list"), True),
+        ])
+
+    def test_fake_call_record_holds_the_arguments_and_the_board_mark_only(self):
+        self.assertEqual(fake_github.Call._fields, ("args", "board"))
+
+    def test_fake_raises_assertion_error_on_a_command_it_does_not_understand(self):
+        with gh_git.using(gh=self.fake):
+            with self.assertRaises(AssertionError):
+                gh_git.gh("frobnicate", "everything")
+
+    def test_fake_failure_raises_the_modules_command_error(self):
+        self.fake.unauthenticated = True
+
+        with gh_git.using(gh=self.fake):
+            with self.assertRaises(gh_git.CommandError) as caught:
+                gh_git.gh("label", "list")
+
+        self.assertEqual(caught.exception.command, "gh label list")
+        self.assertEqual(caught.exception.returncode, 4)
+        self.assertTrue(str(caught.exception).startswith("gh label list failed: To get started"))
+
+    def test_fake_returns_the_modules_own_result_type(self):
+        with gh_git.using(gh=self.fake):
+            result = gh_git.gh(*LABEL_LIST)
+
+        self.assertIs(type(result), gh_git.Result)
+
+    def test_fake_masks_tokens_in_the_stderr_of_its_result(self):
+        answer = SimpleNamespace(returncode=1, stdout="", stderr=f"bad {CLASSIC_TOKEN}")
+
+        with patch.object(self.fake, "_answer", return_value=answer):
+            with gh_git.using(gh=self.fake):
+                result = gh_git.gh(*LABEL_LIST, check=False)
+
+        self.assertEqual(result.stderr, "bad ***")
+
+    def test_fake_failure_with_check_false_returns_the_result(self):
+        self.fake.unauthenticated = True
+
+        with gh_git.using(gh=self.fake):
+            result = gh_git.gh("label", "list", check=False)
+
+        self.assertEqual(result.returncode, 4)
+
+    def test_fake_rate_limit_answer_is_retried_like_the_module_does(self):
+        self.fake.answer_rate_limit(times=2)
+
+        printed = io.StringIO()
+        with contextlib.redirect_stderr(printed):
+            with gh_git.using(gh=self.fake):
+                labels = gh_git.gh(*LABEL_LIST, json=True)
+
+        self.assertEqual(labels, [])
+        self.assertEqual(self.fake.waits, [60, 60])
+        self.assertEqual(printed.getvalue(),
+                         "GitHub rate limit; waiting 60s before retry 1/5\n"
+                         "GitHub rate limit; waiting 60s before retry 2/5\n")
+        self.assertEqual(self.fake.calls, [LABEL_LIST])
+
+    def test_fake_rate_limit_answer_fails_after_five_retries(self):
+        self.fake.answer_rate_limit(times=6)
+
+        with contextlib.redirect_stderr(io.StringIO()):
+            with gh_git.using(gh=self.fake):
+                with self.assertRaises(gh_git.CommandError) as caught:
+                    gh_git.gh(*LABEL_LIST)
+
+        self.assertEqual(self.fake.waits, [60] * 5)
+        self.assertEqual(str(caught.exception),
+                         "gh label list failed: HTTP 429: Too Many Requests")
+
+    def test_fake_does_not_retry_a_command_the_module_never_retries(self):
+        self.fake.answer_rate_limit(times=1)
+
+        with gh_git.using(gh=self.fake):
+            with self.assertRaises(gh_git.CommandError):
+                gh_git.gh("issue", "create", "--title", "A title")
+
+        self.assertEqual(self.fake.waits, [])
+
+    def test_fake_called_positionally_keeps_its_calls_and_exits_on_failure(self):
+        self.fake.unauthenticated = True
+
+        with self.assertRaises(SystemExit):
+            self.fake("label", "list")
+
+        self.assertEqual(self.fake.calls, [("label", "list")])
 
 
 class ModuleFunctionTests(unittest.TestCase):

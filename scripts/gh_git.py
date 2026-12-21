@@ -31,7 +31,7 @@ TOKEN_VARIABLES = ("GH_TOKEN", "GITHUB_TOKEN", "BOARD_GH_TOKEN", "GH_ENTERPRISE_
                    "GITHUB_ENTERPRISE_TOKEN")
 MIN_MASKED_TOKEN_LENGTH = 8
 TOKEN_SHAPES = re.compile(r"gh[pousr]_[A-Za-z0-9]{36,}|github_pat_[A-Za-z0-9_]{20,}")
-URL_CREDENTIALS = re.compile(r"(?<=://)[^/@\s]+@")
+URL_CREDENTIALS = re.compile(r"(?<=://)[^/\s]+@")
 OPTIONS_WITH_VALUE = {"git": ("-c", "-C", "--git-dir", "--work-tree", "--namespace"),
                       "gh": ("-R", "--repo")}
 
@@ -145,6 +145,45 @@ def is_rate_limited(args, result):
     return is_graphql and bool(GRAPHQL_RATE_LIMITED.search(result.stdout))
 
 
+def retry_rate_limited(attempt, args, retry, sleep):
+    """Return the `Result` of `attempt()`. While a `gh` call is rate limited (and `retry` is true
+    and the command is safe to repeat), print one line to stderr, `sleep` 60 s and call `attempt()`
+    again, at most 5 times. The fake in `fake_github.py` uses this too."""
+    retry = retry and is_safe_to_repeat(args)
+    waits = 0
+    while True:
+        result = attempt()
+        if not (retry and is_rate_limited(args, result)) or waits == RATE_LIMIT_RETRIES:
+            return result
+        waits += 1
+        print(f"GitHub rate limit; waiting {RATE_LIMIT_WAIT_SECONDS}s before retry "
+              f"{waits}/{RATE_LIMIT_RETRIES}", file=sys.stderr)
+        sleep(RATE_LIMIT_WAIT_SECONDS)
+
+
+def command_failed(program, args, what, result):
+    """The `CommandError` for a call that exited non-zero: `<what or command> failed: <reason>`,
+    the reason being the first line of stderr or `exit <code>`. Streams are masked."""
+    command = command_name(program, args)
+    reason = result.stderr.strip().split("\n")[0] or f"exit {result.returncode}"
+    stdout = result.stdout
+    if isinstance(stdout, bytes):
+        stdout = stdout.decode(errors="replace")
+    return CommandError(f"{what or command} failed: {mask_tokens(reason)}", command,
+                        result.returncode, mask_tokens(stdout), mask_tokens(result.stderr))
+
+
+def parse_json_output(args, what, result):
+    """The parsed `result.stdout`, or a `CommandError` naming the call when it is not JSON."""
+    try:
+        return json_module.loads(result.stdout)
+    except ValueError:
+        command = command_name("gh", args)
+        raise CommandError(f"{what or command} failed: output is not JSON", command,
+                           result.returncode, mask_tokens(result.stdout),
+                           mask_tokens(result.stderr)) from None
+
+
 class Runner:
     """Starts `gh` and `git` through `spawn`; `sleep` waits between rate-limit retries."""
 
@@ -163,16 +202,8 @@ class Runner:
             env["GH_TOKEN"] = os.environ["BOARD_GH_TOKEN"]
         result = self._run("gh", args, cwd=cwd or ROOT, env=env, input=input, check=check,
                            what=what, timeout=timeout, errors="replace", binary=False,
-                           retry=retry and is_safe_to_repeat(args))
-        if not json:
-            return result
-        try:
-            return json_module.loads(result.stdout)
-        except ValueError:
-            command = command_name("gh", args)
-            raise CommandError(f"{what or command} failed: output is not JSON", command,
-                               result.returncode, mask_tokens(result.stdout),
-                               result.stderr) from None
+                           retry=retry)
+        return parse_json_output(args, what, result) if json else result
 
     def git(self, *args, cwd, check=True, input=None, isolated=False, binary=False,
             errors="strict"):
@@ -191,8 +222,8 @@ class Runner:
              retry):
         command = command_name(program, args)
         stdin = None if input is None else input.encode()
-        waits = 0
-        while True:
+
+        def start_once():
             try:
                 process = self.spawn([program, *args], cwd=cwd, env=env, input=stdin,
                                      timeout=timeout)
@@ -203,19 +234,12 @@ class Runner:
                 raise CommandError(f"cannot run {program}: {mask_tokens(str(error))}",
                                    command) from None
             stdout = process.stdout if binary else process.stdout.decode(errors=errors)
-            stderr = mask_tokens(process.stderr.decode(errors="replace"))
-            result = Result(process.returncode, stdout, stderr)
-            if not (retry and is_rate_limited(args, result)) or waits == RATE_LIMIT_RETRIES:
-                break
-            waits += 1
-            print(f"GitHub rate limit; waiting {RATE_LIMIT_WAIT_SECONDS}s before retry "
-                  f"{waits}/{RATE_LIMIT_RETRIES}", file=sys.stderr)
-            self.sleep(RATE_LIMIT_WAIT_SECONDS)
+            return Result(process.returncode, stdout,
+                          mask_tokens(process.stderr.decode(errors="replace")))
+
+        result = retry_rate_limited(start_once, args, retry, self.sleep)
         if check and result.returncode != 0:
-            reason = stderr.strip().split("\n")[0] or f"exit {result.returncode}"
-            error_stdout = stdout.decode(errors="replace") if binary else stdout
-            raise CommandError(f"{what or command} failed: {reason}", command,
-                               result.returncode, mask_tokens(error_stdout), stderr)
+            raise command_failed(program, args, what, result)
         return result
 
 
