@@ -1,0 +1,220 @@
+# Known discoverable-code violations. Only shrinks: fix an entry, then run --prune-baseline.
+imported-name	scripts/agent_setup.py	TOOLS
+imported-name	scripts/agent_setup.py	find_problems
+imported-name	scripts/blast_radius.py	BlastConfig
+imported-name	scripts/blast_radius.py	Citation
+imported-name	scripts/blast_radius.py	HEADING
+imported-name	scripts/blast_radius.py	PROVENANCE
+imported-name	scripts/blast_radius.py	Parser
+imported-name	scripts/blast_radius.py	WorkItem
+imported-name	scripts/blast_radius.py	gh
+imported-name	scripts/blast_radius.py	recheck
+imported-name	scripts/blast_radius.py	repository_api
+imported-name	scripts/blast_radius.py	run
+imported-name	scripts/blast_radius.py	scan
+imported-name	scripts/blast_radius.py	sorted_overlaps
+imported-name	scripts/bootstrap_check.py	CONSTITUTION
+imported-name	scripts/bootstrap_check.py	check_roadmap_step
+imported-name	scripts/bootstrap_check.py	first_line
+imported-name	scripts/bootstrap_github.py	LABELS
+imported-name	scripts/bootstrap_start.py	main
+imported-name	scripts/bootstrap_steps.py	RepositoryContext
+imported-name	scripts/check_roadmap_dependencies.py	BASELINE
+imported-name	scripts/check_roadmap_dependencies.py	ID
+imported-name	scripts/check_roadmap_dependencies.py	Parser
+imported-name	scripts/check_roadmap_dependencies.py	evaluate
+imported-name	scripts/check_roadmap_dependencies.py	parse_roadmap
+imported-name	scripts/check_roadmap_dependencies.py	print_human
+imported-name	scripts/check_roadmap_spec_ids.py	check
+imported-name	scripts/display_text.py	cut
+imported-name	scripts/display_text.py	inline
+imported-name	scripts/display_text.py	printable
+imported-name	scripts/display_text.py	quoted
+imported-name	scripts/open_decisions.py	Failed
+imported-name	scripts/open_decisions.py	Refused
+imported-name	scripts/open_decisions.py	marked
+imported-name	scripts/open_decisions.py	read_comments
+imported-name	scripts/open_decisions.py	repository
+imported-name	scripts/path_globs.py	matches
+imported-name	scripts/pr_conventions.py	has_closing_reference
+imported-name	scripts/pr_conventions.py	parse_branch
+imported-name	scripts/pr_conventions.py	validate_issue
+imported-name	scripts/project_board.py	Project
+imported-name	scripts/project_context.py	ROOT
+imported-name	scripts/project_context.py	load_context
+imported-name	scripts/roadmap_issues.py	PLANNING
+imported-name	scripts/roadmap_issues.py	duplicate_hint
+imported-name	scripts/roadmap_issues.py	epic_title
+imported-name	scripts/roadmap_issues.py	existing_artifacts
+imported-name	scripts/roadmap_issues.py	feature_path
+imported-name	scripts/roadmap_issues.py	find_roadmap_entry
+imported-name	scripts/roadmap_issues.py	load_roadmap_entry
+imported-name	scripts/roadmap_issues.py	only_match
+imported-name	scripts/roadmap_issues.py	phase_marker
+imported-name	scripts/roadmap_issues.py	planning_marker
+imported-name	scripts/roadmap_issues.py	planning_title
+imported-name	scripts/roadmap_issues.py	provisional_phase_body
+imported-name	scripts/roadmap_issues.py	provisional_phase_title
+imported-name	scripts/roadmap_issues.py	roadmap_marker
+imported-name	scripts/roadmap_issues.py	roadmap_phase_marker
+imported-name	scripts/roadmap_issues.py	slugify
+imported-name	scripts/roadmap_issues.py	spec_plan_body
+imported-name	scripts/roadmap_issues.py	validate_roadmap_id
+imported-name	scripts/roadmap_status.py	main
+imported-name	scripts/spec_kit_hooks.py	find_problems
+imported-name	scripts/start_work.py	Failed
+imported-name	scripts/start_work.py	Refused
+imported-name	scripts/start_work.py	git
+imported-name	scripts/sync-project-status.py	reconcile
+imported-name	scripts/sync-task-issues.py	ENV
+imported-name	scripts/sync-task-issues.py	ROOT
+imported-name	scripts/sync-task-issues.py	current_blocker_numbers
+imported-name	scripts/sync-task-issues.py	dry_run
+imported-name	scripts/sync-task-issues.py	gh
+imported-name	scripts/sync-task-issues.py	is_retired
+imported-name	scripts/sync-task-issues.py	load_issues
+imported-name	scripts/sync-task-issues.py	origin_repo
+imported-name	scripts/sync-task-issues.py	project_arguments
+imported-name	scripts/sync-task-issues.py	sync_parent
+message-opening	scripts/agent_setup.py	read_agent: f"{source}: 'name' must match the file name ({agent.stem})"
+message-opening	scripts/agent_setup.py	read_agent: f"{source}: frontmatter needs '{key}'"
+message-opening	scripts/agent_setup.py	read_agent: f"{source}: remove '{key}'; set it in {AGENT_CONFIG.as_posix()}"
+message-opening	scripts/agent_setup.py	read_agent: f"{source}: write '{key}' as a plain one-line value"
+message-opening	scripts/agent_setup.py	read_agent: f'{source}: {error}'
+message-opening	scripts/blast_radius.py	Parser.error: message
+message-opening	scripts/blast_radius.py	feature_draft: f'{feature_id}/{name} is not a file inside this repository'
+message-opening	scripts/blast_radius.py	feature_folder: f'{feature_id} is not a feature folder in this repository'
+message-opening	scripts/blast_radius.py	gh: result.stderr.strip()
+message-opening	scripts/blast_radius.py	issue_block: f'{display_text.quoted(args.number)} is not an issue number'
+message-opening	scripts/blast_radius.py	issue_block: f'{item_id} changed after it was read, so nothing was written. Run the command a
+message-opening	scripts/blast_radius.py	issue_block: f'{item_id} was opened by someone outside the project, so its body was not chang
+message-opening	scripts/blast_radius.py	load_blast_config: str(error)
+message-opening	scripts/blast_radius.py	normalize_id: f'{display_text.quoted(value)} is not an issue number or a feature directory suc
+message-opening	scripts/blast_radius.py	read_plan: f'{name} is not a file inside this repository'
+message-opening	scripts/blast_radius.py	recheck: f'{display_text.quoted(args.feature)} is not a feature directory such as specs/0
+message-opening	scripts/blast_radius.py	recheck: f'{display_text.quoted(args.issue)} is not an issue number'
+message-opening	scripts/blast_radius.py	recheck: f'{item_id} is a Phase issue; use --feature <feature dir> (for example specs/001
+message-opening	scripts/bootstrap.py	init.resolve: f'{label} is required: pass {flag}'
+message-opening	scripts/bootstrap.py	init: f'{error} (board #{number} was created; rerun with --project-number {number})'
+message-opening	scripts/bootstrap.py	init: f'{target} already exists; use --force to overwrite it'
+message-opening	scripts/bootstrap.py	insert_board_section: CANNOT_ADD_BOARD_MESSAGE
+message-opening	scripts/bootstrap.py	run_command: result.stderr.strip() or f"{' '.join(argv[:3])} failed"
+message-opening	scripts/bootstrap.py	validate: flag
+message-opening	scripts/bootstrap_github.py	plan_fork_approval.write: f'{error}; {FORK_APPROVAL_HINT}'
+message-opening	scripts/bootstrap_github.py	plan_ruleset.write: f'{error}; {denied_hint(error)}'
+message-opening	scripts/bootstrap_github.py	run_github: project_context.missing_context_message(path)
+message-opening	scripts/bootstrap_start.py	BootstrapIssueAction._create: f"{ISSUE_STEP} failed: could not read the issue number from: {created.strip() or
+message-opening	scripts/bootstrap_start.py	BootstrapIssueAction.perform: f'{ISSUE_STEP} failed: {error}'
+message-opening	scripts/bootstrap_start.py	FirstSyncAction.perform: f'{FIRST_SYNC} failed: run {run_id} did not succeed or could not be watched ({di
+message-opening	scripts/bootstrap_start.py	FirstSyncAction.perform: f'{FIRST_SYNC} failed: the apply was dispatched; do not rerun start until it fin
+message-opening	scripts/bootstrap_start.py	FirstSyncAction.perform: f'{FIRST_SYNC} failed: {display_text.inline(error)}'
+message-opening	scripts/bootstrap_start.py	FirstSyncAction.preview: '\n'.join([*stderr, f'{FIRST_SYNC}: {advice}; no apply is offered'])
+message-opening	scripts/bootstrap_start.py	FirstSyncAction.stop: f'{FIRST_SYNC} failed: cannot read the tip of {default} (not found)'
+message-opening	scripts/bootstrap_start.py	FirstSyncAction.stop: f'{FIRST_SYNC} failed: cannot read the working tree state ({error})'
+message-opening	scripts/bootstrap_start.py	FirstSyncAction.stop: f'{FIRST_SYNC} failed: {error}'
+message-opening	scripts/bootstrap_start.py	GitHubSettingsAction.perform: f'{GITHUB_SETTINGS} failed: {error}'
+message-opening	scripts/bootstrap_start.py	GitHubSettingsAction.preview: f'{GITHUB_SETTINGS} failed: {error}'
+message-opening	scripts/bootstrap_start.py	GitHubSettingsAction.stop: f'{GITHUB_SETTINGS} failed: cannot read {bootstrap_steps.CONTEXT_FILE} on {defau
+message-opening	scripts/bootstrap_start.py	ProjectContextAction._ask: f'{PROJECT_CONTEXT} failed: input ended: pass {flag}'
+message-opening	scripts/bootstrap_start.py	ProjectContextAction.perform: f"{PROJECT_CONTEXT} failed: needs {', '.join(missing)}"
+message-opening	scripts/bootstrap_start.py	ProjectContextAction.perform: f'{PROJECT_CONTEXT} failed: {error}'
+message-opening	scripts/bootstrap_start.py	ProjectContextAction.prepare: PROJECT_SCOPE_MESSAGE
+message-opening	scripts/bootstrap_start.py	PullRequestAction._contained: f'{PULL_REQUEST} failed: cannot list the files ({error}); run `git fetch origin`
+message-opening	scripts/bootstrap_start.py	PullRequestAction._notes: f'{PULL_REQUEST} failed: {error}'
+message-opening	scripts/bootstrap_start.py	PullRequestAction._plan: f'{PULL_REQUEST} failed: cannot read the tip of {env.default_branch} (not found)
+message-opening	scripts/bootstrap_start.py	PullRequestAction._plan: f'{PULL_REQUEST} failed: no bootstrap branch is checked out'
+message-opening	scripts/bootstrap_start.py	PullRequestAction._plan: f'{PULL_REQUEST} failed: {error}'
+message-opening	scripts/bootstrap_start.py	PullRequestAction._state: f'{PULL_REQUEST} failed: cannot read the working tree state ({error})'
+message-opening	scripts/bootstrap_start.py	PullRequestAction.perform: CHANGED
+message-opening	scripts/bootstrap_start.py	PullRequestAction.perform: f'{PULL_REQUEST} failed: cannot remove the {SYNC_IMPACT_REPORT} comment from {CO
+message-opening	scripts/bootstrap_start.py	PullRequestAction.perform: f'{PULL_REQUEST} failed: nothing to commit, push or open'
+message-opening	scripts/bootstrap_start.py	PullRequestAction.perform: f'{PULL_REQUEST} failed: {error}{earlier}'
+message-opening	scripts/bootstrap_start.py	_Parser.error: message
+message-opening	scripts/bootstrap_start.py	_RemovedDescription.__call__: project_context.DESCRIPTION_REMOVED_MESSAGE
+message-opening	scripts/bootstrap_start.py	_refuse_publishing_risks: f'{NOTES_FILE} contains something that looks like a credential (a token, a priva
+message-opening	scripts/bootstrap_start.py	_refuse_publishing_risks: f'{NOTES_FILE} has a line with a closing keyword and an issue reference, which w
+message-opening	scripts/bootstrap_start.py	_refuse_publishing_risks: f'{NOTES_FILE} has an @ mention, which would notify someone'
+message-opening	scripts/bootstrap_start.py	origin_mismatch: f'{step_id} failed: cannot read the origin remote ({error})'
+message-opening	scripts/bootstrap_start.py	read_review_notes: f'{NOTES_FILE} cannot be read ({_reason(error)})'
+message-opening	scripts/bootstrap_start.py	read_review_notes: f'{NOTES_FILE} cannot be read as UTF-8 text'
+message-opening	scripts/bootstrap_start.py	read_review_notes: f'{NOTES_FILE} contains a character that cannot be shown safely (a control or fo
+message-opening	scripts/bootstrap_start.py	read_review_notes: f'{NOTES_FILE} contains {name}, which cannot be shown safely; use spaces and lin
+message-opening	scripts/bootstrap_start.py	read_review_notes: f'{NOTES_FILE} is a symbolic link; it must be a regular file'
+message-opening	scripts/bootstrap_start.py	read_review_notes: f'{NOTES_FILE} is empty'
+message-opening	scripts/bootstrap_start.py	read_review_notes: f'{NOTES_FILE} is longer than {NOTES_BYTE_LIMIT} bytes'
+message-opening	scripts/bootstrap_start.py	read_review_notes: f'{NOTES_FILE} is longer than {NOTES_LIMIT} characters'
+message-opening	scripts/bootstrap_start.py	read_review_notes: f'{NOTES_FILE} is missing at the repository root ({top})'
+message-opening	scripts/bootstrap_start.py	read_review_notes: f'{NOTES_FILE} is not a regular file'
+message-opening	scripts/bootstrap_start.py	run_timed: done.stderr.strip() or f"{' '.join(argv[:3])} failed"
+message-opening	scripts/bootstrap_start.py	run_timed: f'{argv[0]} did not answer within {timeout} seconds'
+message-opening	scripts/bootstrap_steps.py	_board_context: ctx.error or 'project-context.toml is not readable'
+message-opening	scripts/bootstrap_steps.py	detect_github_settings: ctx.error or 'project-context.toml is not readable'
+message-opening	scripts/check_roadmap.py	validate_roadmap: '\n'.join(spec_errors)
+message-opening	scripts/check_roadmap.py	validate_roadmap: f'{project_context.ROADMAP_MISSING_HINT}: {roadmap_path}'
+message-opening	scripts/check_roadmap.py	validate_roadmap_text: f'{number}: Spec dir prefix must be specs/{number}-<slug>/'
+message-opening	scripts/check_roadmap.py	validate_roadmap_text: f'{number}: missing required field {name!r}'
+message-opening	scripts/check_roadmap_dependencies.py	Parser.error: f'{message}; use --help for usage'
+message-opening	scripts/check_roadmap_dependencies.py	main: f'{args.id!r}: expected a canonical three-digit roadmap ID'
+message-opening	scripts/check_roadmap_dependencies.py	parse_roadmap: f"{current['id']}: ambiguous Depends on continuation at line {line_number}"
+message-opening	scripts/check_roadmap_dependencies.py	parse_roadmap: f"{current['id']}: duplicate Depends on field"
+message-opening	scripts/check_roadmap_dependencies.py	parse_roadmap: f"{current['id']}: duplicate Notes field"
+message-opening	scripts/check_roadmap_dependencies.py	parse_roadmap: f"{current['id']}: malformed Depends on field at line {line_number}"
+message-opening	scripts/check_roadmap_dependencies.py	parse_roadmap: f"{number}: 'none' cannot be mixed with dependencies"
+message-opening	scripts/check_roadmap_dependencies.py	parse_roadmap: f'{number}: dependency {dependency} does not exist in roadmap'
+message-opening	scripts/check_roadmap_dependencies.py	parse_roadmap: f'{number}: duplicate dependency in Depends on'
+message-opening	scripts/check_roadmap_dependencies.py	parse_roadmap: f'{number}: invalid dependency {dependency!r}; use canonical three-digit IDs'
+message-opening	scripts/check_roadmap_dependencies.py	parse_roadmap: f'{number}: missing or empty Depends on field'
+message-opening	scripts/export_toolkit.py	check_destinations: f'{out} exists and is not an empty directory'
+message-opening	scripts/export_toolkit.py	check_destinations: f'{out} is a symbolic link'
+message-opening	scripts/export_toolkit.py	check_destinations: f'{tb} already exists'
+message-opening	scripts/export_toolkit.py	check_destinations: f'{tb} must be a .tar.gz file whose name is a single safe path component'
+message-opening	scripts/export_toolkit.py	export_tarball: f'{tb} already exists'
+message-opening	scripts/export_toolkit.py	refuse_inside_repo: f'{destination} is inside the repository work tree {top}'
+message-opening	scripts/export_toolkit.py	refuse_inside_repo: f'{destination} passes through the dangling symlink {probe}'
+message-opening	scripts/export_toolkit.py	safe_parent: f'{current} exists and is not a directory'
+message-opening	scripts/export_toolkit.py	safe_parent: f'{relative} would be written outside {root}'
+message-opening	scripts/export_toolkit.py	validate_symlinks: f"{path} lies below the symlink {'/'.join(parts[:i])}"
+message-opening	scripts/open_decisions.py	current_login: str(error)
+message-opening	scripts/open_decisions.py	repository: str(error)
+message-opening	scripts/open_decisions.py	set_items: f'{path} contains {MARKER}; the command adds the marker itself.'
+message-opening	scripts/open_decisions.py	set_items: f'{path} is larger than 64 KB. Keep the items short.'
+message-opening	scripts/pr_blast_radius.py	parse_arguments: f'{display_text.quoted(args.pr_number)} is not a positive pull request number'
+message-opening	scripts/pr_conventions.py	main: str(error)
+message-opening	scripts/project_context.py	bootstrap_state: f'{root} is not a repository root (scripts/project_context.py not found)'
+message-opening	scripts/project_context.py	parse_context: MISSING_REVIEW_MESSAGE
+message-opening	scripts/project_context.py	parse_context: f"{'; '.join(problems)} (required sections: {', '.join(REQUIRED_SECTIONS)})"
+message-opening	scripts/project_context.py	parse_context: f'{section} must be a table'
+message-opening	scripts/project_context.py	profile_names: f'{AGENTS_FILE} is not valid: {error}'
+message-opening	scripts/project_context.py	profile_names: f'{AGENTS_FILE} not found: it is needed to check the [blast_radius] routes.'
+message-opening	scripts/project_context.py	validate_blast_radius: f'{where} must be a table'
+message-opening	scripts/project_context.py	validate_blast_radius: f'{where}.name "{name}" is already used by entry {names.index(name)}'
+message-opening	scripts/project_context.py	validate_blast_radius: f'{where}.name must be lowercase words joined by hyphens'
+message-opening	scripts/project_context.py	validate_blast_radius: f'{where}.outcome must be a non-empty single line'
+message-opening	scripts/project_context.py	validate_blast_radius: f'{where}.outcome: "{outcome}" must not contain <, > or @'
+message-opening	scripts/project_context.py	validate_blast_radius: f'{where}.paths must be a non-empty list of path patterns'
+message-opening	scripts/project_context.py	validate_blast_radius: f'{where}.{display_text.cut(key)} is not a known field'
+message-opening	scripts/project_context.py	validate_blast_radius: f'{where}.{key} is missing'
+message-opening	scripts/project_context.py	validate_path_patterns: f'{where}.paths must be relative patterns without ".." or control characters'
+message-opening	scripts/project_context.py	validate_path_patterns: f'{where}.paths must be {expected}'
+message-opening	scripts/project_context.py	validate_path_patterns: f'{where}.paths: "{path}" must not have an empty or "." segment, a trailing "/",
+message-opening	scripts/project_context.py	validate_path_patterns: f'{where}.paths: invalid pattern {display_text.quoted(path)}: {error}'
+message-opening	scripts/project_context.py	validate_route_table: f'{where}.profile must be a non-empty profile name'
+message-opening	scripts/project_context.py	validate_route_table: f'{where}.{display_text.cut(key)} is not a known field'
+message-opening	scripts/repository_checks.py	when_initialized.step: NOT_INITIALIZED
+message-opening	scripts/start_work.py	check_origin: f"{stop['title']}. {stop['text']} Try: {stop['command']}"
+message-opening	scripts/start_work.py	find_block: str(error)
+message-opening	scripts/start_work.py	has_plan: str(error)
+message-opening	scripts/start_work.py	start: str(error)
+message-opening	scripts/start_work.py	step: f'{what} failed: {result.stderr.strip()}'
+message-opening	scripts/sync-roadmap-issues.py	apply_sync: f'{project_context.ROADMAP_MISSING_HINT}: {roadmap_path}'
+message-opening	scripts/sync-task-issues.py	main: f'{feature_path}/tasks.md defines ' + ', '.join((f"{key} (#{issue['number']})" f
+message-opening	scripts/sync-task-issues.py	stop_for_removed_phases: f'{feature_path}/tasks.md no longer defines ' + ', '.join((f"{key} (#{issue['num
+message-opening	scripts/work_status.py	read_json: str(error)
+module-size	scripts/agent_setup.py	-
+module-size	scripts/blast_radius.py	-
+module-size	scripts/bootstrap_github.py	-
+module-size	scripts/bootstrap_start.py	-
+module-size	scripts/bootstrap_steps.py	-
+module-size	scripts/pr_blast_radius.py	-
+module-size	scripts/sync-roadmap-issues.py	-
+module-size	scripts/sync-task-issues.py	-
