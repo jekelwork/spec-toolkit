@@ -971,17 +971,18 @@ progress; see [docs/roadmap-format.md](docs/roadmap-format.md) for the format.
 - **Outcome:** No Python script in `scripts/` other than the module and the tests builds a `gh` or
   `git` command line or starts `gh` or `git` itself; each calls the module. A rate-limited `gh` call
   is retried the same way in every script, and a failed call is reported the same way everywhere.
-  The tests swap the module for `scripts/fake_github.py` instead of passing their own `run`
-  functions or patching each script's helpers, and no script swaps another module's `gh` at
-  runtime. Commands, their effects and the meaning of messages do not change; the wording of a
+  Scripts call the module directly. The tests swap its `gh` runner for `scripts/fake_github.py`
+  through the module's one test seam, instead of passing their own `run` functions or patching
+  each script's helpers, and test `git` in real temporary repositories. No script swaps another
+  module's `gh` at runtime. Commands, their effects and the meaning of messages do not change; the wording of a
   message may.
 - **Scope (in):** The module, which owns the command's arguments, working directory and
   environment (such as the token a call uses), the retry on rate limits, the mapping of failures to
   errors, and JSON parsing. Moving onto it the `gh` and `git` calls and command helpers of every
   Python script other than the tests (the inventory in Notes is where to start). Moving the rate-limit retry into the
-  module. Replacing the runtime swap of `project_board.sync.gh` in `bootstrap_steps.py` by passing
-  the module in. Making `scripts/fake_github.py` the module's second implementation, extended to the
-  commands the moved scripts use, and changing the tests to use it. Adding the module to the
+  module. Removing the runtime swap of `project_board.sync.gh` in `bootstrap_steps.py`, since both
+  scripts call the module directly. Making `scripts/fake_github.py` the module's test stand-in for
+  `gh`, extended to the commands the moved scripts use, and changing the tests to use it. Adding the module to the
   `protection-weakened` and `leak-to-template` paths in `project-context.toml`, since every
   ruleset, board and export command will pass through it. A test that fails when a Python script
   outside the module and the tests starts `gh` or `git` itself.
