@@ -34,5 +34,6 @@ paths = ["migrations/**"]
 # [autonomy]
 # "guarded" (default), "auto" or "yolo".
 # max_mode = "auto"
-# Used from a later version, yolo only: the highest blast radius level an agent may merge, "low" (default) or "normal".
+# Used from a later version, yolo only:
+# the highest blast radius level an agent may merge, "low" (default) or "normal".
 # max_level = "low"
