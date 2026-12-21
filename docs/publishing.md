@@ -35,6 +35,9 @@ exported (the script warns about them).
   project creates its own through `docs/bootstrap.md`.
 - The export tooling (`export_toolkit.py`, the manifest and their tests), the `Toolkit source`
   workflow and this page exist only here.
+- The discoverable-code check (`scripts/check_discoverable_code.py`, its tests and
+  `scripts/discoverable_code_baseline.txt`) is this repository's working style, not a toolkit
+  rule; see [Discoverable code check](#discoverable-code-check).
 - `evals/` (the bootstrap-guide evaluation) and `.github/workflows/evals.yml` are never exported:
   the evaluation tests this repository's working tree and is not part of the template. How to run
   it and read its report: [evals/bootstrap-guide/README.md](../evals/bootstrap-guide/README.md).
@@ -63,6 +66,36 @@ permissions, no secrets and no coding agent. It is skipped, which counts as pass
 pull request changes nothing but `specs/`, `ROADMAP.md` or the docs other than `docs/bootstrap.md`;
 any other change, including a new path, runs it, and so does a failed change check. It can
 therefore stay a required check. The maintainer added them; the template has neither workflow.
+
+## Discoverable code check
+
+The `Discoverable code` job of the `Toolkit source` workflow checks the Python scripts in
+`scripts/` (not tests, `evals/` or `scripts/langfuse_tracing_lib/`) for code that is hard to find
+by plain-text search: bare-role file names such as `utils.py`, function bodies copied across
+modules, error messages that do not start with literal text, one-word or undocumented names that
+another module imports, and modules over 800 lines. Run it locally with:
+
+```bash
+python3 scripts/check_discoverable_code.py
+```
+
+It compares with `origin/main` (`--base-ref <ref>` names another base, as CI does with the pull
+request's base) and prints the same lines as CI; run `git fetch origin main` first, so the base is
+current.
+
+Problems that were already there are listed in `scripts/discoverable_code_baseline.txt`, which
+only shrinks:
+
+- Fix a listed problem, then run `python3 scripts/check_discoverable_code.py --prune-baseline` to
+  drop its entry and follow files Git reports as renamed. The check fails while a fixed entry is
+  still listed.
+- A pull request cannot add an entry: the check compares the baseline with the base branch's copy.
+  A pull request that rewords a listed message, renames a listed name or moves it to another file
+  fixes that problem instead.
+- `--init-baseline` writes the first baseline and refuses when the file exists.
+
+`Discoverable code` is a required status check of this repository's `main` ruleset; the maintainer
+added it after the check merged. A bootstrap rerun keeps it.
 
 ## Fixes made in the template
 

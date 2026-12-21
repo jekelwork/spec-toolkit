@@ -20,6 +20,11 @@ import export_toolkit  # noqa: E402
 
 REPO = Path(__file__).resolve().parent.parent
 GIT_IDENTITY = ("-c", "user.name=Test", "-c", "user.email=test@example.invalid")
+DISCOVERABLE_CODE_FILES = (
+    "scripts/check_discoverable_code.py",
+    "scripts/test_check_discoverable_code.py",
+    "scripts/discoverable_code_baseline.txt",
+)
 EXCLUDED_FILES = (
     "project-context.toml",
     "ROADMAP.md",
@@ -34,6 +39,7 @@ EXCLUDED_FILES = (
     ".github/workflows/toolkit-source.yml",
     "evals",
     ".github/workflows/evals.yml",
+    *DISCOVERABLE_CODE_FILES,
 )
 
 
@@ -159,6 +165,17 @@ class FreshExportTest(unittest.TestCase):
     def test_the_exports_agent_setup_check_passes(self):
         result = self.run_script("scripts/agent_setup.py", "check")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+
+class ManifestExcludesRepositoryOnlyFilesTest(unittest.TestCase):
+    def test_the_manifest_excludes_the_discoverable_code_files(self):
+        # Checks the manifest itself, so the rule holds even before the files exist.
+        manifest = REPO / export_toolkit.DEFAULT_MANIFEST
+        include, exclude, _ = export_toolkit.parse_manifest(manifest.read_text(encoding="utf-8"), "working tree")
+
+        _, excluded, _ = export_toolkit.classify(DISCOVERABLE_CODE_FILES, include, exclude)
+
+        self.assertEqual(excluded, sorted(DISCOVERABLE_CODE_FILES))
 
 
 class RealRepositoryUntouchedTest(unittest.TestCase):
