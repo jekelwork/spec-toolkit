@@ -103,10 +103,17 @@ All facts below were read from `scripts/` on `main` on 2026-12-21, after 020 mer
   are not commands. It does not chase constants or computed names: it catches the ordinary ways, and
   review catches deliberate ones. It holds
   `NOT_YET_MOVED`, a set of file names that are skipped; it fails when a listed file no longer has
-  a hit, so the list can only shrink. Phase 3 deletes the set. The guard is shown failing with a
+  a hit, so the list can only shrink. Phase 3 deletes the set. A second, permanent mapping,
+  `SELF_CONTAINED`, names each self-contained script the agent hooks run on their own, with its
+  reason (today `autonomy.py`: 021 research R2 runs the default branch's copy of that one file with
+  `python3 -I`, so it imports nothing from the repository and starts `git` from a trusted PATH with
+  its own environment). Those scripts are skipped too, and the guard fails when one no longer has a
+  hit (spec clarification 2026-12-22). The guard is shown failing with a
   planted call (constitution IV).
 - **Rationale**: Standard library only (`ast`), no false positives from text such as docstrings.
 - **Alternatives considered**: A text grep (matches comments and docs); a lint plugin (third-party).
+  For `autonomy.py`: putting it on `NOT_YET_MOVED` (it would never leave, breaking "only shrinks");
+  copying the module's settings into it (it already has stricter ones of its own).
 
 ## R7. Git in tests
 

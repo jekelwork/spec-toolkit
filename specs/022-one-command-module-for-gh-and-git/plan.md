@@ -13,7 +13,8 @@ Scripts call `gh_git.run_gh(...)` and `gh_git.run_git(...)` directly; their own 
 the runner once with `gh_git.using(gh=fake)`, where the fake is `scripts/fake_github.py`, instead of
 `run=` lambdas and per-script patches; under the test suite the real `gh` refuses to start, so a
 test that forgets the fake fails instead of reaching GitHub. An AST guard test lists the files not yet moved and only lets
-the list shrink. The work comes in three Phases: the module with the sync and `blast_radius.py`
+the list shrink; a separate permanent list names the self-contained scripts the agent hooks run on
+their own, which start `git` themselves (today `autonomy.py`, from 021). The work comes in three Phases: the module with the sync and `blast_radius.py`
 callers, then the bootstrap, then the remaining `git` callers. Design: [research.md](research.md),
 [contract](contracts/gh-git-module.md).
 
@@ -73,7 +74,8 @@ Each Phase is one Phase issue and one pull request; every file moves whole in on
 guard list is per file.
 
 1. **Phase 1: the module, the fake, the guard, the sync and `blast_radius.py` callers.** Add
-   `gh_git.py`, `test_gh_git.py`, `test_gh_git_guard.py` (list: every file of Phases 2 and 3), the
+   `gh_git.py`, `test_gh_git.py`, `test_gh_git_guard.py` (list: every file of Phases 2 and 3; permanent exception list:
+   `autonomy.py`), the
    fake's keyword interface. Move `sync-task-issues.py`, `project_board.py`, `sync-roadmap-issues.py`,
    `sync-project-status.py`, `roadmap_gate.py`, `roadmap_status.py`, `blast_radius.py`,
    `start_work.py`, `work_status.py`, `open_decisions.py`, `pr_blast_radius.py`, and their tests.
@@ -90,7 +92,8 @@ guard list is per file.
    `bootstrap_github.py` (`protection-weakened`): `critical-review` plan and review.
 3. **Phase 3: the remaining `git` callers.** Move `agent_setup.py`, `check_discoverable_code.py`
    (added by 023 after the inventory), `check_spec_pr_phases.py`, `export_toolkit.py`,
-   `pr_ready.py`, `project_context.py`; delete the guard list. Touches
+   `pr_ready.py`, `project_context.py`; delete the guard list (the permanent exception list
+   stays). Touches
    `project_context.py` (`protection-weakened`) and `export_toolkit.py` (`leak-to-template`):
    `critical-review` plan and review.
 
@@ -114,7 +117,7 @@ specs/022-one-command-module-for-gh-and-git/
 scripts/
 ├── gh_git.py                 # new: the command module
 ├── test_gh_git.py            # new: the module's tests
-├── test_gh_git_guard.py      # new: the AST guard and its shrinking list
+├── test_gh_git_guard.py      # new: the AST guard, its shrinking list and its permanent exceptions
 ├── fake_github.py            # the test runner for gh (keyword interface, more commands)
 ├── (21 scripts moved onto gh_git, listed per Phase above, and their tests)
 project-context.toml          # gh_git.py and test_gh_git_guard.py added to two irreversible-failure paths
@@ -132,7 +135,7 @@ Irreversible failure in reach: leak-to-template — a published file names this 
 - Escalated: shared contract changes; needs a `critical-review` review of this plan before the branch starts.
 - Files: `scripts/sync-task-issues.py`, `scripts/project_board.py`, `scripts/sync-roadmap-issues.py`, `scripts/sync-project-status.py`, `scripts/roadmap_gate.py`, `scripts/roadmap_status.py`, `scripts/blast_radius.py`, `scripts/start_work.py`, `scripts/work_status.py`, `scripts/open_decisions.py`, `scripts/pr_blast_radius.py`, `scripts/bootstrap.py`, `scripts/bootstrap_check.py`, `scripts/bootstrap_github.py`, `scripts/bootstrap_start.py`, `scripts/bootstrap_steps.py`, `scripts/agent_setup.py`, `scripts/check_discoverable_code.py`, `scripts/check_spec_pr_phases.py`, `scripts/export_toolkit.py`, `scripts/pr_ready.py`, `scripts/project_context.py`, `scripts/fake_github.py`, `scripts/repository_checks.py`, `./project-context.toml`, `scripts/README.md`
 - Route: code · profile: critical-review
-- Overlaps: #45 changes the same file `scripts/sync-task-issues.py`: fine in parallel, expect merge conflicts; #221 changes the same file `scripts/bootstrap.py`: fine in parallel, expect merge conflicts; specs/021-autonomy-modes changes the same file `scripts/agent_setup.py`: fine in parallel, expect merge conflicts; specs/023-discoverable-code-checks-and-refactor changes the same file `scripts/sync-task-issues.py`: fine in parallel, expect merge conflicts
+- Overlaps: #45 changes the same file `scripts/sync-task-issues.py`: fine in parallel, expect merge conflicts; #221 changes the same file `scripts/bootstrap.py`: fine in parallel, expect merge conflicts; specs/021-autonomy-modes changes the same file `scripts/pr_blast_radius.py`: fine in parallel, expect merge conflicts; specs/023-discoverable-code-checks-and-refactor changes the same file `scripts/sync-task-issues.py`: fine in parallel, expect merge conflicts
 - Compared: 12 issues and 5 features in progress (7 name no files; skipped 0 from outside contributors)
 
 <!-- blast-radius: route=code profile=critical-review compared=17 -->

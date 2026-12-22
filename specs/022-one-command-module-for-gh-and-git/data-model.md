@@ -14,3 +14,7 @@ No stored data. The in-memory shapes:
   counters.
 - **Guard list** (`NOT_YET_MOVED` in the guard test): file names still allowed to start `gh` or
   `git`. Only shrinks; gone after Phase 3.
+- **Self-contained exception** (`SELF_CONTAINED` in the guard test): file name → reason, for scripts
+  the agent hooks run on their own with `python3 -I`, which cannot import the module and start `git`
+  themselves (spec FR-010; 021 research R2). Today only `autonomy.py`. Permanent; the guard fails
+  when a listed script no longer starts `gh` or `git`.

@@ -4,7 +4,8 @@ Run from the repository root.
 
 1. Guard: `python3 -m unittest scripts/test_gh_git_guard.py` passes. Plant
    `subprocess.run(["gh", "api", "user"])` in a script that is not on the guard list: the test
-   fails naming that file and line. Remove it.
+   fails naming that file and line. Remove it. `autonomy.py` passes because the guard's
+   `SELF_CONTAINED` list names it with its reason.
 2. Module: `python3 -m unittest scripts/test_gh_git.py` covers retry (with a stub `sleep`), the
    error form, `check=False`, `json=True`, token routing (`board=True` only) and masking.
 3. Whole suite offline: with the network off, `GH_TOKEN`, `GITHUB_TOKEN` and `BOARD_GH_TOKEN`
