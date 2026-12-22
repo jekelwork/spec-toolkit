@@ -18,6 +18,10 @@
 - Q: How is the move split into Phases? → A: Three. Phase 1: the module, the fake, the guard test, and the sync and board scripts and the users of `blast_radius.py`'s `gh`. Phase 2: the bootstrap scripts. Phase 3: the remaining `git` callers. The guard test starts with a list of files not yet moved; each Phase shortens it and Phase 3 empties it.
 - Q: Does the rate-limit retry also apply to the interactive bootstrap? → A: Yes, the same policy everywhere; each wait prints one line saying it is waiting for GitHub's rate limit and for how long.
 
+### Session 2026-12-22
+
+- Q: May a script start `git` itself when it cannot import the module? → A: Only a self-contained script that the agent hooks run on its own (021 research R2: they run the default branch's copy of that one file with `python3 -I`, importing nothing from the repository). The guard names each such script, with its reason, in a permanent exception list kept apart from the list of files not yet moved; today that is only `scripts/autonomy.py`.
+
 ## User Scenarios & Testing *(mandatory)*
 
 The people served here are the toolkit's maintainers and contributors (people and coding agents)
@@ -111,6 +115,9 @@ check that the error text does not contain the credential.
 
 ### Edge Cases
 
+- A script that the agent hooks run on its own, from the default branch's copy and with
+  `python3 -I`, cannot import the module: it starts `git` itself and the guard names it as a
+  permanent exception with its reason (FR-010).
 - A script runs in a GitHub Actions workflow with `GITHUB_TOKEN` and no `gh` login: calls behave as
   they do today.
 - A rate limit outlasts every retry: the call fails with the same kind of error as any other failure,
@@ -132,8 +139,8 @@ check that the error text does not contain the credential.
 ### Functional Requirements
 
 - **FR-001**: The toolkit MUST have one command module, with one entry for `gh` and one for `git`,
-  through which every Python script in `scripts/`, other than the module itself and the tests, runs
-  `gh` and `git`.
+  through which every Python script in `scripts/`, other than the module itself, the tests and the
+  self-contained scripts of FR-010, runs `gh` and `git`.
 - **FR-002**: The module MUST own, for each call: the command's arguments, the working directory, the
   environment (including which token the call carries), the retry on rate limits, the mapping of a
   failure to an error, and parsing JSON output when the caller asks for it.
@@ -169,7 +176,10 @@ check that the error text does not contain the credential.
   a shell, `os.system` or `os.exec*`), or installs or changes the module's runner. Until the last
   Phase, the test MUST hold an explicit list of files not yet moved; each Phase MUST shorten the
   list, the test MUST fail when a listed file no longer needs to be listed, and the last Phase MUST
-  empty and remove the list.
+  empty and remove the list. Separately, the test MUST hold a permanent exception list of
+  self-contained scripts that the agent hooks run on their own and that therefore start `git`
+  themselves (today only `scripts/autonomy.py`), each with its reason; the test MUST fail when a
+  listed script no longer starts `git` or `gh`.
 - **FR-011**: The module's path and the guard test's path MUST be added to the
   `protection-weakened` and `leak-to-template` irreversible-failure paths in `project-context.toml`,
   and the module MUST be exported to adopters by the toolkit export manifest.
@@ -209,7 +219,8 @@ check that the error text does not contain the credential.
 
 ### Measurable Outcomes
 
-- **SC-001**: Outside the module and the tests, zero Python files in `scripts/` start `gh` or `git` or
+- **SC-001**: Outside the module, the tests and the self-contained scripts named in the guard's
+  exception list (FR-010), zero Python files in `scripts/` start `gh` or `git` or
   build their command lines (on 2026-12-21: 15 files by the guard's own rule, listed in research
   R1), and the guard test enforces it.
 - **SC-002**: Zero tests patch a script's own command helper or pass a hand-written `run` function
