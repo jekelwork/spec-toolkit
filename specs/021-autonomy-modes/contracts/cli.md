@@ -15,7 +15,7 @@ Active mode: auto
 
 The ceiling is the default branch as last fetched. Lowering reasons are printed under the line
 they affect, for example
-`Your mode yolo comes from global config; a global yolo counts as auto.`
+`Your mode yolo comes from global config; a global or system yolo counts as auto.`
 
 ## `check <action>`
 
@@ -54,7 +54,8 @@ ask: merge #412 at 3f2c…e91 (mode yolo, level normal, max_level low)
 ```
 
 Fetches the default branch, then reads its settings and runs its rules from `scripts/` extracted
-at the fetched default-branch tip ([research.md R2](../research.md#r2-running-the-default-branchs-copy-of-the-script)).
+at the fetched default-branch tip, resolved and read as the ceiling is
+([research.md R2](../research.md#r2-running-the-default-branchs-copy-of-the-script)).
 Run by hand it prints the verdict and `The merge hook checks again; agents without enforced hooks
 never merge.`, never a runnable merge command. Inside the merge hook the same verdict decides the
 pinned merge ([hook-protocol.md](hook-protocol.md)).
