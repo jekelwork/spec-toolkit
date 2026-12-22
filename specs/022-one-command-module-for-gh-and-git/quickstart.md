@@ -13,7 +13,7 @@ Run from the repository root.
    it fails with the module's test-mode error, not a network error, both in the suite and when that
    test file runs on its own, and in a script that test starts as a child process (FR-015).
 4. No stand-ins for GitHub calls left (SC-002, after Phase 3):
-   `grep -nE 'run=|patch\.object\([a-z_]+, "(gh|run|run_command|gh_json|project_gh|run_gh|run_timed|run_captured)"|\.sync\.gh\b' scripts/test_*.py | grep -v '^scripts/test_repository_checks.py:'`
+   `grep -nE '(^|[^A-Za-z0-9_])run=|patch\.object\([a-z_]+, "(gh|run_command|gh_json|project_gh|run_gh|run_timed|run_captured)"|\.sync\.gh\b' scripts/test_*.py | grep -v '^scripts/test_repository_checks.py:'`
    prints nothing (`repository_checks.py`'s own `run=` runs the repository's checks, not
    GitHub calls). Tests may still patch `subprocess.run` of a module for a program other than
    `gh` or `git`, and `gh_git.run_git` to inject a Git failure; scripts' own `git` helpers are
