@@ -101,7 +101,7 @@ routing; the Phase 1 files' tests hold no `run=` stand-in or patch of a command 
 
 ### Phase 1 wrap-up
 
-- [ ] T026 Run the full `scripts/` suite, `python3 scripts/repository_checks.py`, `python3 scripts/check_tasks_order.py specs/022-one-command-module-for-gh-and-git/tasks.md`, quickstart steps 1–3 and, on a scratch pilot repository, quickstart step 5 for the roadmap sync dry run and `start_work.py`; run the quickstart step 4 grep on the Phase 1 test files and confirm it prints nothing for them; confirm every new test was seen failing first; check neutrality of the published files in the Phase diff (`git diff --name-only origin/main...HEAD` minus `specs/`): no adopter, maintainer, this repository, its issues or a real token are named; record the results for the Phase pull request (depends on T023, T024, T025).
+- [x] T026 Run the full `scripts/` suite, `python3 scripts/repository_checks.py`, `python3 scripts/check_tasks_order.py specs/022-one-command-module-for-gh-and-git/tasks.md`, quickstart steps 1–3 and, on a scratch pilot repository, quickstart step 5 for the roadmap sync dry run and `start_work.py`; run the quickstart step 4 grep on the Phase 1 test files and confirm it prints nothing for them; confirm every new test was seen failing first; check neutrality of the published files in the Phase diff (`git diff --name-only origin/main...HEAD` minus `specs/`): no adopter, maintainer, this repository, its issues or a real token are named; record the results for the Phase pull request (depends on T023, T024, T025).
 
 ---
 
@@ -148,8 +148,8 @@ bootstrap gives the same issues, labels, branches and messages as before, apart 
 
 ## Phase 3: The remaining git callers
 
-**Goal**: `agent_setup.py`, `check_spec_pr_phases.py`, `export_toolkit.py`, `pr_ready.py` and
-`project_context.py` call `gh_git.run_git` with the settings they rely on today; the guard has no list
+**Goal**: `agent_setup.py`, `check_discoverable_code.py`, `check_spec_pr_phases.py`,
+`export_toolkit.py`, `pr_ready.py` and `project_context.py` call `gh_git.run_git` with the settings they rely on today; the guard has no list
 left (User Story 1; FR-001, FR-010's last Phase, FR-016; SC-001, SC-002).
 
 **Independent test**: quickstart steps 1–4; quickstart step 5 (pilot) for a toolkit export and `pr_ready.py`.
@@ -168,8 +168,8 @@ export gives the same files as before.
 - [ ] T040 [US1] Implement T039 in `scripts/export_toolkit.py`: `git` and `git_text` go (depends on T039).
 - [ ] T041 [P] [US1] Write failing tests in `scripts/test_pr_ready.py` and `scripts/test_agent_setup.py`: remove `pr_ready.py` and `agent_setup.py` from `NOT_YET_MOVED`; assert with temporary repositories that their checks and messages are unchanged now that `GIT_TERMINAL_PROMPT=0` and `LC_ALL=C` come from the module (depends on T038).
 - [ ] T042 [P] [US1] Implement T041 in `scripts/pr_ready.py` and `scripts/agent_setup.py`: `pr_ready.git`/`git_output` and `agent_setup.run_git` go (depends on T041).
-- [ ] T043 [P] [US1] Write failing tests in `scripts/test_project_context.py` and `scripts/test_check_spec_pr_phases.py`: remove `project_context.py` and `check_spec_pr_phases.py` from `NOT_YET_MOVED`; assert that `project_context.py` reads `git` listings with `errors="surrogateescape"` (data-model.md `Call.errors`) and that `check_spec_pr_phases.py` passes `cwd=Path.cwd()`, with unchanged results (depends on T038).
-- [ ] T044 [P] [US1] Implement T043 in `scripts/project_context.py` and `scripts/check_spec_pr_phases.py` (depends on T043).
+- [ ] T043 [P] [US1] Write failing tests in `scripts/test_project_context.py`, `scripts/test_check_spec_pr_phases.py` and `scripts/test_check_discoverable_code.py`: remove `project_context.py`, `check_spec_pr_phases.py` and `check_discoverable_code.py` (added by 023 after the inventory) from `NOT_YET_MOVED`; assert that `check_discoverable_code.py`'s `git` calls go through `gh_git.run_git(..., cwd=)` with unchanged results; assert that `project_context.py` reads `git` listings with `errors="surrogateescape"` (data-model.md `Call.errors`) and that `check_spec_pr_phases.py` passes `cwd=Path.cwd()`, with unchanged results (depends on T038).
+- [ ] T044 [P] [US1] Implement T043 in `scripts/project_context.py`, `scripts/check_spec_pr_phases.py` and `scripts/check_discoverable_code.py`, whose `run_git` helper goes (research R8) (depends on T043).
 - [ ] T045 [US1] Delete `NOT_YET_MOVED` (data-model.md `Guard list`) and its stale-entry check from `scripts/test_gh_git_guard.py`, and show the guard failing with a planted `subprocess.run(["git", "status"])` in any script (FR-010; quickstart step 1) (depends on T040, T042, T044).
 
 ### Documentation and wrap-up
