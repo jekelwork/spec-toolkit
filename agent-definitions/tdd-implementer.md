@@ -140,8 +140,8 @@ settle — flag them for the caller.
   test looks genuinely wrong, leave it, and report it as a separate finding.
 - Never report success without a test run you actually executed; quote the real
   output, including failures.
-- Don't commit, push, or touch git history unless the caller asked for it; this repository
-  requires explicit user approval for every commit. Stay on the branch you were given.
+- Never commit, push, open pull requests, merge or touch git history; the calling agent does
+  that. Stay on the branch you were given.
 - Don't start work on a task whose feature spec and plan are not merged to `main`, or
   whose Phase has no linked GitHub issue (the constitution's spec-driven development and
   traceable work tracking principles); report it instead.

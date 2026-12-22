@@ -6,7 +6,9 @@ description: Prepare and open a pull request. Use before creating or opening any
 # Open a pull request
 
 Do these in order. The checks that enforce part of them are named in `docs/rule-map.md`. The user
-approves every commit, push and merge of the branch; this skill never replaces that approval.
+approves every commit, push, pull request and merge of the branch unless
+`python3 -I scripts/autonomy.py check <action>` exits 0 for it; this skill never replaces that
+approval.
 
 ## Before the review
 
@@ -14,9 +16,10 @@ approves every commit, push and merge of the branch; this skill never replaces t
   It checks that nothing is uncommitted, that the branch contains `origin/main`, that the remote
   branch equals `HEAD`, and that `scripts/repository_checks.py` (the "Repository tools" job) passes.
   Fix each `FAIL` it prints and run it again. A commit, the `git merge origin/main` it asks for
-  (prefer a merge on a branch already pushed; a rebase needs a force push) and a push each need
-  the user's approval: ask first and show the method. Commit uncommitted work with approval rather
-  than stashing it.
+  (prefer a merge on a branch already pushed; a rebase needs a force push) and a push each go
+  through `python3 -I scripts/autonomy.py check` (`commit`, `push`); when it does not exit 0, ask
+  first and show the method. Commit uncommitted work (through `check commit`) rather than stashing
+  it.
 - **Before creating or opening any pull request, run the `code-review-and-quality` skill on the exact final diff, preferably through the `code-reviewer` agent.**
   Fix its Critical and Required findings (passing the work to `tdd-implementer` whenever possible;
   if you believe a finding is wrong, show it to the user with your reasoning instead of fixing it)
@@ -25,8 +28,10 @@ approves every commit, push and merge of the branch; this skill never replaces t
 - **A changed diff gets a new review.** If the diff changes after review, rerun the review on the
   updated diff, passing the earlier findings so the rerun is a scoped re-review (see the skill's
   "Re-reviewing a revised diff"); every diff change still gets a review.
-- **When the user delegated the fixes, follow the delegated limits.** [Delegated review fixes](../../../docs/review-and-approvals.md#delegated-review-fixes)
-  sets how many rounds the agent fixes Optional and Nit findings itself; Critical and Required are
+- **When the fixes are delegated, follow the delegated limits.** They are delegated when the user
+  says so or `python3 -I scripts/autonomy.py check review-fix` exits 0.
+  [Delegated review fixes](../../../docs/review-and-approvals.md#delegated-review-fixes) sets how
+  many rounds the agent fixes Optional and Nit findings itself; Critical and Required are
   always fixed.
 - **The bootstrap pull request has its own review rule.** The `bootstrap-guide` skill covers it
   ([Bootstrap review exception](../../../docs/review-and-approvals.md#bootstrap-review-exception));

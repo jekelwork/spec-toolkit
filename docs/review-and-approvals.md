@@ -39,8 +39,9 @@ handed a list of findings to decide on a first project brief, constitution and r
 ## Delegated review fixes
 
 When the user explicitly tells the agent to fix review findings without asking (for a change or for
-the session), the agent fixes `code-reviewer` findings, within these limits
-(fixing work still goes to `tdd-implementer` whenever possible):
+the session), or `python3 -I scripts/autonomy.py check review-fix` exits 0, the agent fixes
+`code-reviewer` findings, within these limits (fixing work still goes to `tdd-implementer`
+whenever possible):
 
 - **Critical and Required:** always fixed; re-review until none remain.
 - **Optional:** fixed in review rounds 1–3; from round 4 on, left to the user.
@@ -59,8 +60,8 @@ the session), the agent fixes `code-reviewer` findings, within these limits
 - A round is one review of the diff: the first review, then each scoped re-review ("Re-reviewing
   a revised diff" in the `code-review-and-quality` skill), which opens no new Optional or Nit items
   on code it already approved.
-- Delegating fixes does not approve commits, pushes or pull requests; they still need the user's
-  approval.
+- Delegating fixes does not approve commits, pushes or pull requests; they go through
+  `python3 -I scripts/autonomy.py check` like any other.
 - `security-auditor` findings and the bootstrap pull request
   ([Bootstrap review exception](#bootstrap-review-exception)) are not covered.
 

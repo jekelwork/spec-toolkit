@@ -63,6 +63,12 @@ BLAST_RADIUS_KEYS = ("routes", "irreversible_failures")
 ROUTE_KEYS = ("profile", "paths")
 FAILURE_KEYS = ("name", "outcome", "paths")
 MAX_IRREVERSIBLE_FAILURES = 5
+# The [autonomy] keys and the values each accepts (data-model.md Mode for max_mode;
+# contracts/project-context.md and FR-017 for max_level).
+AUTONOMY_VALUES = {
+    "max_mode": ("guarded", "auto", "yolo"),
+    "max_level": ("low", "normal"),
+}
 MISSING_REVIEW_MESSAGE = (
     "missing review.required_approvals: add `[review] required_approvals = N`, using the "
     "number of independent approvals your constitution's Git workflow principle sets "
@@ -182,8 +188,9 @@ def load_context(path):
 def parse_context(text):
     """Validate project-context.toml text; the one validation shared with the bootstrap scripts."""
     context = tomllib.loads(text)
-    # The optional blast_radius section is not a required section; check it on its own.
-    unknown_sections = set(context) - set(SCHEMA) - {"blast_radius"}
+    # The optional blast_radius and autonomy sections are not required sections; check each on
+    # its own.
+    unknown_sections = set(context) - set(SCHEMA) - {"blast_radius", "autonomy"}
     missing_sections = set(REQUIRED_SECTIONS) - set(context)
     if missing_sections == {"review"} and not unknown_sections:
         raise ValueError(MISSING_REVIEW_MESSAGE)
@@ -226,7 +233,21 @@ def parse_context(text):
         raise ValueError("review.required_approvals must be a non-negative integer")
     if "blast_radius" in context:
         validate_blast_radius(context["blast_radius"])
+    if "autonomy" in context:
+        validate_autonomy(context["autonomy"])
     return context
+
+
+def validate_autonomy(section):
+    """Check the optional [autonomy] section: only the known keys, each with an accepted value."""
+    if not isinstance(section, dict):
+        raise ValueError("autonomy must be a table")
+    for key, value in section.items():
+        if key not in AUTONOMY_VALUES:
+            raise ValueError(f"autonomy.{display_text.cut(key)} is not a known setting")
+        if not isinstance(value, str) or value not in AUTONOMY_VALUES[key]:
+            accepted = ", ".join(AUTONOMY_VALUES[key])
+            raise ValueError(f"autonomy.{key} must be one of: {accepted}")
 
 
 def validate_blast_radius(section):
