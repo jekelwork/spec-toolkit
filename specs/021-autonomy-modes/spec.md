@@ -37,7 +37,7 @@ setting that a script reads, not a grant the user retypes in every session."
   agent or its harness loads on this machine (Git config files, the generated hook and agent
   settings files in the working copy, `.claude/settings.local.json`, the person's `~/.claude` and
   `~/.codex` settings, and `<git common dir>/autonomy/`); the full control list is used only by
-  merge rule 7.
+  merge rule 7. (Amended 2026-12-21: plus Git's ref store.)
 - Q: Which paths join 017's `protection-weakened` failure? → A: Only the autonomy script, the
   modules it imports and the generated hook files.
 - Q: What do the Codex and Copilot cloud-agent hooks do in `guarded` mode, where those agents
@@ -45,6 +45,22 @@ setting that a script reads, not a grant the user retypes in every session."
   instruction, so `guarded` works as today.
 - Q: How does a `yolo` merge know a change needs `security-auditor` outside the critical-review
   routes? → A: `code-reviewer`'s counts line adds `auditor_needed=yes|no`; `yes` fails rule 5.
+
+### Session 2026-12-21
+
+- Q: Should `autonomy.mode = yolo` in the system Git config count as `yolo`? → A: No: like a
+  global `yolo`, a system `yolo` counts as `auto`, so `yolo` is always chosen for one repository.
+- Q: How exactly is the default branch's copy read? → A: Only from the exact remote-tracking ref
+  (never a local ref with a similar name), with Git's replace objects turned off and with only the
+  environment variables research R2 step 5 lists; the hook loader of Phase 2 and the merge check's
+  copy of `scripts/` are read the same way.
+- Q: Do the hooks also block direct file writes to Git's ref store? → A: Yes:
+  `<git common dir>/refs/`, `<git common dir>/packed-refs` and `<git common dir>/reftable/` join
+  the local controls, so the remote-tracking ref the pinned read uses changes only through Git
+  commands.
+- Q: Does a write that reaches a local control through a folder or file leading to it, or through a
+  path that differs only in letter case on a case-insensitive file system, count as a change to it?
+  → A: Yes, both count, by the one rule of research R4.
 
 ## User Scenarios & Testing *(mandatory)*
 
@@ -177,9 +193,9 @@ breaks none; the merge check refuses each of the first set, naming the rule, and
 - `autonomy.mode` has more than one value, or comes from an environment variable, a command-line
   option, a worktree config file or an included file: the script treats it as `guarded` and names
   the source.
-- The local mode is set globally (`git config --global autonomy.mode`): it applies, still capped by
-  each repository's `max_mode`, except that a global `yolo` counts as `auto`; a merge needs a
-  per-repository `yolo`.
+- The local mode is set globally (`git config --global autonomy.mode`) or in the system file: it
+  applies, still capped by each repository's `max_mode`, except that a global or system `yolo`
+  counts as `auto`; a merge needs a per-repository `yolo`.
 - The working copy's `project-context.toml` or autonomy script was edited (committed or not): the
   answers still come from the default branch's copies, so the edit cannot raise the mode.
 - `max_level` is set above `normal`: the setting is rejected (the most it can be is `normal`), and
@@ -209,7 +225,11 @@ breaks none; the merge check refuses each of the first set, naming the rule, and
 - **FR-002**: `project-context.toml` MAY have an `[autonomy]` section with `max_mode`, the most the
   repository allows; when the section or the key is absent, `max_mode` is `guarded`. The script
   MUST read `max_mode` from the default branch as last fetched (`origin/<default>`), never from the
-  working copy, so an uncommitted or branch-only edit cannot raise it.
+  working copy, so an uncommitted or branch-only edit cannot raise it. It MUST read only the exact
+  remote-tracking ref, never a local ref with a similar name; a missing or symbolic ref means it
+  could not decide. It MUST read with Git's replace objects turned off and with only the
+  environment variables [research.md R2](research.md#r2-running-the-default-branchs-copy-of-the-script)
+  step 5 lists.
 - **FR-003**: Each person MAY set their own mode with the Git config key `autonomy.mode`
   (`git config autonomy.mode auto`), which is never committed and is shared by every worktree of
   the clone. The active mode MUST be the lower of the local mode and `max_mode`; with no local mode
@@ -220,7 +240,7 @@ breaks none; the merge check refuses each of the first set, naming the rule, and
   environment overrides cleared. A value from anywhere else (environment variables, command-line
   options, a worktree config file, an included file), more than one value, or an unknown or
   unreadable value in either setting MUST make the active mode `guarded`, with a message naming
-  the value and the place. A global `yolo` MUST count as `auto`.
+  the value and the place. A global or system `yolo` MUST count as `auto`.
 - **FR-005**: Bootstrap MUST NOT ask about or write any autonomy setting; `auto` and `yolo` are
   documented only, in `docs/autonomy-modes.md` and a commented example in
   `project-context.example.toml`.
@@ -251,11 +271,12 @@ breaks none; the merge check refuses each of the first set, naming the rule, and
 **Agent hooks**
 
 - **FR-011**: `agent_setup.py sync` MUST generate Claude Code, Codex and Copilot hooks that run the
-  default branch's copy of the script before `git commit`, `git push` and any pull request merge,
-  and ask the person or block when the answer is ask. In `guarded` mode the Codex hooks and the
-  Copilot cloud-agent hooks MUST drop only the asks (commit, push, FR-013), leaving them to the
-  instructions, because there an ask becomes a refusal; they still block changes to the local
-  controls (FR-014), every merge and any administrator override.
+  default branch's copy of the script, read as FR-002 reads `max_mode`, before `git commit`,
+  `git push` and any pull request merge, and ask the person or block when the answer is ask. In
+  `guarded` mode the Codex hooks and the Copilot cloud-agent hooks MUST drop only the asks
+  (commit, push, FR-013), leaving them to the instructions, because there an ask becomes a
+  refusal; they still block changes to the local controls (FR-014), every merge and any
+  administrator override.
 - **FR-012**: The hooks MUST treat as a merge every way to merge a pull request they can recognise
   (`gh pr merge`, `gh api` calls to the merge endpoint, the GraphQL merge and auto-merge
   mutations, GitHub MCP merge tools). In `yolo` the only merge the hooks let through without asking
@@ -272,12 +293,16 @@ breaks none; the merge check refuses each of the first set, naming the rule, and
   repository with a different Git common directory, and tools of GitHub or Git-capable MCP servers
   that are not on a short read-only list. Other MCP servers are not affected.
 - **FR-014**: The hooks MUST block, in every mode, changes to the local controls the agent or its
-  harness loads on this machine: `git config` writes to `autonomy.*` or `include*` keys, edits to
-  Git config files, the generated hook files and agent settings files in the working copy,
-  `.claude/settings.local.json`, the person's `~/.claude` and `~/.codex` settings, and
-  `<git common dir>/autonomy/`. Claude Code, Codex and Copilot can all block (research R1). Other
-  control files (FR-022) are not blocked: their edits cannot raise the mode, because settings and
-  code are read from the default branch, and merge rule 7 keeps them from merging on their own.
+  harness loads, or the guard reads, on this machine: `git config` writes to `autonomy.*` or
+  `include*` keys, edits to Git config files, the generated hook files and agent settings files in
+  the working copy, `.claude/settings.local.json`, the person's `~/.claude` and `~/.codex` settings,
+  Git's ref store (`<git common dir>/refs/`, `<git common dir>/packed-refs` and
+  `<git common dir>/reftable/`) and `<git common dir>/autonomy/`, including writes that reach one
+  through a folder or file leading to it, and paths that differ only in letter case on a
+  case-insensitive file system, by the one rule of research R4. Claude Code, Codex and Copilot can
+  all block (research R1). Other control files (FR-022) are not blocked: their edits cannot raise
+  the mode, because settings and code are read from the default branch, and merge rule 7 keeps them
+  from merging on their own.
 - **FR-015**: An agent whose hooks cannot enforce FR-011 to FR-014 MUST be capped at `auto`: it
   follows the script by instruction and never merges on its own; the documentation says which
   agents this applies to.
@@ -317,7 +342,7 @@ breaks none; the merge check refuses each of the first set, naming the rule, and
 - **FR-020**: The merge check MUST return the commit it checked, and rules 3 to 8 MUST NOT be
   configurable.
 - **FR-021**: The merge check MUST read its settings and its own code from the default branch,
-  never from the pull request.
+  never from the pull request, read as FR-002 reads `max_mode`.
 - **FR-022**: One list in the default branch's code MUST name the control files merge rule 7 uses,
   kept complete by a test: `project-context.toml`, the constitution, the autonomy script and every
   module it imports, `agent_setup.py`, the generated hook and agent settings files, the agent

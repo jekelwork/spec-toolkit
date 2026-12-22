@@ -151,10 +151,10 @@ Irreversible failure in reach: leak-to-template — a published file names this 
 - Escalated: shared contract changes; needs a `critical-review` review of this plan before the branch starts.
 - Files: `scripts/agent_setup.py`, `scripts/test_agent_setup.py`, `scripts/project_context.py`, `scripts/test_project_context.py`, `scripts/fake_github.py`, `scripts/README.md`, `scripts/export_toolkit.py`, `scripts/toolkit-export.toml`, `scripts/test_export_toolkit.py`, `.claude/settings.json`, `agent-definitions/code-reviewer.md`, `./AGENTS.md`, `.agents/skills/start-work/SKILL.md`, `.agents/skills/open-pull-request/SKILL.md`, `.specify/memory/constitution.md`, `docs/rule-map.md`, `./project-context.toml`, `./project-context.example.toml`
 - Route: github-write · profile: critical-review
-- Overlaps: #45 changes the same file `scripts/README.md`: fine in parallel, expect merge conflicts; #221 changes the same file `scripts/README.md`: fine in parallel, expect merge conflicts; #349 changes the same file `docs/rule-map.md`: fine in parallel, expect merge conflicts; #355 changes the same file `scripts/agent_setup.py`: fine in parallel, expect merge conflicts; specs/020-board-optional-status-labels-by-default changes the same file `scripts/project_context.py`: fine in parallel, expect merge conflicts
-- Compared: 14 issues and 6 features in progress (9 name no files; skipped 0 from outside contributors)
+- Overlaps: #45 changes the same file `scripts/README.md`: fine in parallel, expect merge conflicts; #221 changes the same file `scripts/README.md`: fine in parallel, expect merge conflicts; #349 changes the same file `docs/rule-map.md`: fine in parallel, expect merge conflicts; specs/023-discoverable-code-checks-and-refactor changes the same file `scripts/agent_setup.py`: fine in parallel, expect merge conflicts
+- Compared: 12 issues and 5 features in progress (8 name no files; skipped 0 from outside contributors)
 
-<!-- blast-radius: route=github-write profile=critical-review compared=20 -->
+<!-- blast-radius: route=github-write profile=critical-review compared=17 -->
 
 ## Complexity Tracking
 
