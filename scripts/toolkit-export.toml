@@ -54,6 +54,7 @@ include = [
   "docs/sub-agents.md",
   "docs/review-and-approvals.md",
   "docs/rule-map.md",
+  "docs/autonomy-modes.md",
   ".gitignore",
   ".nvmrc",
   ".prettierignore",

@@ -11,6 +11,9 @@ Ordered values `guarded` < `auto` < `yolo`. Unknown text is invalid and counts a
 
 - Source: `[autonomy] max_mode` in `project-context.toml` at `refs/remotes/origin/<default>`;
   `can-merge` fetches it first.
+- Read as in [research.md R2](research.md#r2-running-the-default-branchs-copy-of-the-script): the
+  exact ref, replace objects off, an allow-listed environment. A missing or symbolic ref: could
+  not decide.
 - Absent section or key: `guarded`. Unknown value: `guarded`, with a message.
 
 ## Local mode
@@ -18,12 +21,12 @@ Ordered values `guarded` < `auto` < `yolo`. Unknown text is invalid and counts a
 - Source: Git config key `autonomy.mode`, read as in [research.md R3](research.md#r3-reading-autonomymode-safely).
 - Fields: value, scope (`local`, `global`, `system`), origin file.
 - Valid only with exactly one value from an accepted scope and file; otherwise `guarded`.
-- A `global` `yolo` is lowered to `auto`.
+- A `global` or `system` `yolo` is lowered to `auto`.
 
 ## Active mode
 
 `min(local mode, ceiling)`, with the reason for every lowering (no local mode, capped by the
-ceiling, global `yolo`, invalid source).
+ceiling, global or system `yolo`, invalid source).
 
 ## Action
 
@@ -56,9 +59,11 @@ user counts; if it is edited or malformed, the answer is ask.
 
 ## Local controls
 
-`LOCAL_CONTROL_PATHS` in `scripts/autonomy.py`: what the agent or its harness loads on this
-machine ([research.md R7](research.md#r7-control-files-and-the-import-closure)), plus `git config`
-writes to `autonomy.*` and `include*`. Compared after `realpath`. Used only by the hooks, which
+`LOCAL_CONTROL_PATHS` in `scripts/autonomy.py`: what the agent or its harness loads, or the guard
+reads, on this machine ([research.md R7](research.md#r7-control-files-and-the-import-closure)), plus
+`git config` writes to `autonomy.*` and `include*`. Compared after `realpath`, and
+case-insensitively on a case-insensitive file system; a write that reaches a control through a
+folder or file leading to it counts, by the one rule of research R4. Used only by the hooks, which
 block changes to them in every mode.
 
 ## Control files
