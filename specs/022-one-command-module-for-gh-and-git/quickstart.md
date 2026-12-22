@@ -12,9 +12,12 @@ Run from the repository root.
    run `python3 scripts/repository_checks.py`; it passes (SC-005). Remove the fake from one test:
    it fails with the module's test-mode error, not a network error, both in the suite and when that
    test file runs on its own, and in a script that test starts as a child process (FR-015).
-4. No stand-ins left (SC-002, after Phase 3):
-   `grep -nE 'run=|patch\.object\([a-z_.]+, "(gh|git|run|run_command|gh_json|project_gh|git_output|git_text|run_gh|run_git|run_timed|run_captured)"|\.sync\.gh\b' scripts/test_*.py`
-   prints nothing.
+4. No stand-ins for GitHub calls left (SC-002, after Phase 3):
+   `grep -nE 'run=|patch\.object\([a-z_]+, "(gh|run|run_command|gh_json|project_gh|run_gh|run_timed|run_captured)"|\.sync\.gh\b' scripts/test_*.py | grep -v '^scripts/test_repository_checks.py:'`
+   prints nothing (`repository_checks.py`'s own `run=` runs the repository's checks, not
+   GitHub calls). Tests may still patch `subprocess.run` of a module for a program other than
+   `gh` or `git`, and `gh_git.run_git` to inject a Git failure; scripts' own `git` helpers are
+   caught by the guard (step 1).
 5. Pilot (SC-006, once per Phase): on a scratch pilot repository, run the roadmap sync dry run,
    `python3 scripts/start_work.py <issue>` and, for Phase 2, a fresh bootstrap; compare with the
    same runs before the Phase: same issues, labels, branches and messages, apart from wording.
