@@ -48,8 +48,8 @@ All facts below were read from `scripts/` on `main` on 2026-12-21, after 020 mer
   of `project_board.sync.gh`) is no longer needed because both scripts already call the same module.
   There is one seam, used only by tests, instead of one per script.
   The entries are named `run_gh` and `run_git`, not `gh` and `git`: the discoverable-code check
-  (roadmap entry 023) rejects one-word names that other modules import, and `run_gh(` greps to
-  one place.
+  (roadmap entry 023) rejects one-word names that other modules import, and the name says it
+  runs the program.
 - **Alternatives considered**: Passing a runner argument through every function (large signature
   churn in the sync scripts for no gain in tests); keeping per-script helpers that call the module
   (FR-013 allows thin callers, but they add a name per script to search for).
@@ -128,7 +128,8 @@ All facts below were read from `scripts/` on `main` on 2026-12-21, after 020 mer
   gets a test. `sync-task-issues.py`'s `gh` and `ENV`, `project_board.project_gh`,
   `blast_radius.run`/`gh`/`gh_read`, `bootstrap.run_command`, `bootstrap_github.gh_json` (its
   callers use `json=True`), `bootstrap_start.run_timed`/`run_captured`, `pr_ready.git`/`git_output`,
-  `start_work.git`/`git_output`, `export_toolkit.git`/`git_text`, `agent_setup.run_git` are removed;
+  `start_work.git`/`git_output`, `export_toolkit.git`/`git_text`, `agent_setup.run_git` and
+  `check_discoverable_code.run_git` (added by 023 after the inventory in R1) are removed;
   their callers call `gh_git.run_gh` or `gh_git.run_git` directly. `blast_radius.gh_read`'s naming of what
   failed becomes the `what=` argument of `gh_git.run_gh` (FR-013). `bootstrap_github.CommandError` is
   replaced by `gh_git.CommandError`, which the bootstrap catches where it catches its own today.
