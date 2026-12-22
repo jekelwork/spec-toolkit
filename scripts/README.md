@@ -348,6 +348,9 @@ refused.
 whose first element is `"gh"` or `"git"`, `shell=True`, `os.system`), names `BOARD_GH_TOKEN`,
 swaps the runner, or imports `unittest`. Its `NOT_YET_MOVED` list holds the scripts that still do
 and are skipped; the list only shrinks, and the guard fails when a listed script no longer needs it.
+Its `SELF_CONTAINED` list names, for good, the scripts the agent hooks run as a single file (today
+`autonomy.py`): the guard skips only their `git` hits, and fails when one imports anything outside
+the standard library or no longer starts `git`.
 
 ```bash
 python3 -m unittest scripts/test_gh_git.py scripts/test_gh_git_guard.py

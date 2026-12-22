@@ -38,10 +38,10 @@ merged.
 **Goal**: `scripts/gh_git.py` runs every `gh` and `git` call of the sync, board and roadmap scripts
 and of the users of `blast_radius.py`'s `gh`, with one error form, one rate-limit retry, the board
 credential only on calls marked `board=True`, tokens masked, and a test mode that fails closed;
-`scripts/fake_github.py` is its `gh` runner in tests; the guard test fails on any script outside
-its shrinking list that starts `gh` or `git` itself (User Stories 1, 2 and 3; FR-001–FR-007,
-FR-009–FR-015, FR-016's `errors` and `timeout`; SC-001 and SC-002 for the Phase 1 files, SC-003,
-SC-005).
+`scripts/fake_github.py` is its `gh` runner in tests; the guard test fails on any script outside its
+shrinking list and its self-contained exceptions that starts `gh` or `git` itself (User Stories 1, 2
+and 3; FR-001–FR-007, FR-009–FR-015, FR-016's `errors` and `timeout`; SC-001 and SC-002 for the
+Phase 1 files, SC-003, SC-005).
 
 **Independent test**: quickstart steps 1–3; quickstart step 5 (pilot) for the roadmap sync dry run
 and `start_work.py`.
@@ -76,6 +76,7 @@ routing; the Phase 1 files' tests hold no `run=` stand-in or patch of a command 
 ### Guard (US1)
 
 - [x] T012 [US1] Write the new `scripts/test_gh_git_guard.py` (research R6): parse every Python file in `scripts/` and its subfolders except `gh_git.py`, `fake_github.py`, `test_*.py`, `langfuse_tracing.py` and `langfuse_tracing_lib/`, and fail with `file:line` on (a) a list or tuple literal whose first element, or a call whose first positional argument, is the string `gh` or `git`; (b) a string starting with `gh ` or `git ` passed to `subprocess.*`, `os.system` or `os.popen`; (c) `os.system`, `os.exec*`, `os.spawn*` or `shell=True`; (d) any use of `gh_git.using` or `gh_git.RUNNER`, or `setattr` on `gh_git`; (e) the string `BOARD_GH_TOKEN`; (f) an import of `unittest`. Hold `NOT_YET_MOVED` (data-model.md `Guard list`: only shrinks, gone after Phase 3), the set of every file that has a hit on the Phase 1 branch, skip those files, and fail when a listed file has no hit. Add fixture cases per rule, the non-hits `action("gh auth login")`, `f"git switch {branch}"` and a docstring naming `gh`, and show the test failing with `subprocess.run(["gh", "api", "user"])` planted in a file not on the list and with a stale entry on the list (FR-006's check, FR-010; quickstart step 1) (depends on T003).
+- [x] T048 [US1] Add `SELF_CONTAINED` to `scripts/test_gh_git_guard.py` (spec clarification 2026-12-22; research R6; data-model.md `Self-contained exception`): a mapping from path under `scripts/` to reason, today only `autonomy.py` (021 research R2). For a listed script drop only the (a) and (b) hits whose program is `git`; every other rule and every `gh` hit still fails. Fail when a listed script imports anything outside `sys.stdlib_module_names` (a relative import counts as outside) or has no `git` hit left. Show the guard failing with `subprocess.run(["gh", "api", "user"])`, with `shell=True` and with a sibling-script import planted in a listed fixture script, and with a stale entry; then name the exception in `scripts/README.md`, `docs/rule-map.md` and `docs/ci-and-conventions.md` (FR-001, FR-010; SC-001; quickstart step 1) (depends on T012).
 
 ### Sync and board scripts (US1, US2, US3)
 
@@ -101,7 +102,7 @@ routing; the Phase 1 files' tests hold no `run=` stand-in or patch of a command 
 
 ### Phase 1 wrap-up
 
-- [x] T026 Run the full `scripts/` suite, `python3 scripts/repository_checks.py`, `python3 scripts/check_tasks_order.py specs/022-one-command-module-for-gh-and-git/tasks.md`, quickstart steps 1–3 and, on a scratch pilot repository, quickstart step 5 for the roadmap sync dry run and `start_work.py`; run the quickstart step 4 grep on the Phase 1 test files and confirm it prints nothing for them; confirm every new test was seen failing first; check neutrality of the published files in the Phase diff (`git diff --name-only origin/main...HEAD` minus `specs/`): no adopter, maintainer, this repository, its issues or a real token are named; record the results for the Phase pull request (depends on T023, T024, T025).
+- [x] T026 Run the full `scripts/` suite, `python3 scripts/repository_checks.py`, `python3 scripts/check_tasks_order.py specs/022-one-command-module-for-gh-and-git/tasks.md`, quickstart steps 1–3 and, on a scratch pilot repository, quickstart step 5 for the roadmap sync dry run and `start_work.py`; run the quickstart step 4 grep on the Phase 1 test files and confirm it prints nothing for them; confirm every new test was seen failing first; check neutrality of the published files in the Phase diff (`git diff --name-only origin/main...HEAD` minus `specs/`): no adopter, maintainer, this repository, its issues or a real token are named; record the results for the Phase pull request (depends on T023, T024, T025, T048).
 
 ---
 
@@ -149,15 +150,15 @@ bootstrap gives the same issues, labels, branches and messages as before, apart 
 ## Phase 3: The remaining git callers
 
 **Goal**: `agent_setup.py`, `check_discoverable_code.py`, `check_spec_pr_phases.py`,
-`export_toolkit.py`, `pr_ready.py` and `project_context.py` call `gh_git.run_git` with the
-settings they rely on today; the guard has no list left (User Story 1; FR-001, FR-010's last
-Phase, FR-016; SC-001, SC-002).
+`export_toolkit.py`, `pr_ready.py` and `project_context.py` call `gh_git.run_git` with the settings
+they rely on today; the guard has no `NOT_YET_MOVED` list left, only its permanent `SELF_CONTAINED`
+exceptions (User Story 1; FR-001, FR-010's last Phase, FR-016; SC-001, SC-002).
 
 **Independent test**: quickstart steps 1–4; quickstart step 5 (pilot) for a toolkit export and `pr_ready.py`.
 
 **Checkpoint**: all tests pass with every new test seen failing first; `NOT_YET_MOVED` is deleted
-and the guard passes over every script; the quickstart step 4 grep prints nothing; the toolkit
-export gives the same files as before.
+and the guard passes over every script, `SELF_CONTAINED` ones only for their `git` hits; the
+quickstart step 4 grep prints nothing; the toolkit export gives the same files as before.
 
 ### Setup
 
@@ -171,11 +172,11 @@ export gives the same files as before.
 - [ ] T042 [P] [US1] Implement T041 in `scripts/pr_ready.py` and `scripts/agent_setup.py`: `pr_ready.git`/`git_output` and `agent_setup.run_git` go (depends on T041).
 - [ ] T043 [P] [US1] Write failing tests in `scripts/test_project_context.py`, `scripts/test_check_spec_pr_phases.py` and `scripts/test_check_discoverable_code.py`: remove `project_context.py`, `check_spec_pr_phases.py` and `check_discoverable_code.py` (added by 023 after the inventory) from `NOT_YET_MOVED`; assert that `check_discoverable_code.py`'s `git` calls go through `gh_git.run_git(..., cwd=root, check=False)`, so a missing base baseline and an unreadable base ref give unchanged results; assert that `project_context.py` reads `git` listings with `errors="surrogateescape"` (data-model.md `Call.errors`) and that `check_spec_pr_phases.py` passes `cwd=Path.cwd()`, with unchanged results (depends on T038).
 - [ ] T044 [P] [US1] Implement T043 in `scripts/project_context.py`, `scripts/check_spec_pr_phases.py` and `scripts/check_discoverable_code.py`, whose `run_git` helper goes (research R8) (depends on T043).
-- [ ] T045 [US1] Delete `NOT_YET_MOVED` (data-model.md `Guard list`) and its stale-entry check from `scripts/test_gh_git_guard.py`, and show the guard failing with a planted `subprocess.run(["git", "status"])` in any script (FR-010; quickstart step 1) (depends on T040, T042, T044).
+- [ ] T045 [US1] Delete `NOT_YET_MOVED` (data-model.md `Guard list`) and its stale-entry check from `scripts/test_gh_git_guard.py`, and show the guard failing with a planted `subprocess.run(["git", "status"])` in any script not on `SELF_CONTAINED` (FR-010; quickstart step 1) (depends on T040, T042, T044).
 
 ### Documentation and wrap-up
 
-- [ ] T046 [P] Update the text Phase 3 makes false: `scripts/README.md` and `docs/rule-map.md` (the guard has no list) and every doc that names a removed `git` helper (depends on T045).
+- [ ] T046 [P] Update the text Phase 3 makes false: `scripts/README.md` and `docs/rule-map.md` (the guard has no `NOT_YET_MOVED` list; `SELF_CONTAINED` stays) and every doc that names a removed `git` helper (depends on T045).
 - [ ] T047 Run the full `scripts/` suite, `python3 scripts/repository_checks.py`, `python3 scripts/check_tasks_order.py specs/022-one-command-module-for-gh-and-git/tasks.md` and quickstart steps 1–4 (step 4 now over every test file); compare `python3 scripts/export_toolkit.py --check` with the result before the Phase; run quickstart step 5 for this Phase on a scratch pilot repository (a toolkit export and `python3 scripts/pr_ready.py` on a branch, compared with the same runs before the Phase: same files, checks and messages, apart from wording; SC-006); get the `critical-review` review of the Phase diff; check neutrality of the published files in the Phase diff as in T026; record the results for the Phase pull request (depends on T046).
 
 ---
@@ -189,7 +190,8 @@ export gives the same files as before.
   sync and board scripts T013 → T014 → T015 → T016, `roadmap_gate.py` T017 → T018, and
   `blast_radius.py` and its users T019 → T020 → T021 → T022, each chain after T011 and T012; the
   three chains touch separate files, apart from the guard list, which each test task shortens by its
-  own entries. T023 after T012. T024 after T014 and T022. T025 after T022. Wrap-up T026 last.
+  own entries. T048 after T012. T023 after T012. T024 after T014 and T022. T025 after T022.
+  Wrap-up T026 last.
 - **Within Phase 2**: T027 first. T028 → T029 → T030 → T031 → T032 → T033 → T034 → T035 → T036 →
   T037.
 - **Within Phase 3**: T038 first. T039 → T040, T041 → T042 and T043 → T044 in any order; T045 after

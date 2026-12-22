@@ -74,7 +74,7 @@ All workflows are in [.github/workflows/](../.github/workflows/); each workflow 
 
 Status labels (`status: backlog`, `status: planned`, `status: in progress`, `status: in review`, `status: done`) are only written, never read as input. No workflow or action reads a status label, and only the status scripts name one (`bootstrap_github.py`, the three syncs and `roadmap_status.py`). The status sync workflow keeps its two-job shape. `scripts/test_workflow_status_labels.py` checks all three.
 
-No script starts `gh` or `git` except `scripts/gh_git.py`, and only that module names the board credential `BOARD_GH_TOKEN`. `scripts/test_gh_git_guard.py` checks both; its `NOT_YET_MOVED` list names the scripts that still start them themselves, and the list only shrinks (see [`gh_git.py`](../scripts/README.md#gh_gitpy)).
+No script starts `gh` or `git` except `scripts/gh_git.py`, and only that module names the board credential `BOARD_GH_TOKEN`. `scripts/test_gh_git_guard.py` checks both; its `NOT_YET_MOVED` list names the scripts that still start them themselves, and the list only shrinks (see [`gh_git.py`](../scripts/README.md#gh_gitpy)). A self-contained script that the agent hooks run as a single file, named in its `SELF_CONTAINED` list (today `scripts/autonomy.py`), may start `git` itself.
 
 Which of these block merging is configured in the ruleset; see [Repository rulesets](#repository-rulesets). Application build, test and deployment workflows are project-specific: add them in their own workflow files, separate from `toolkit.yml`.
 

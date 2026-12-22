@@ -1,4 +1,5 @@
-"""Guard: no script starts `gh` or `git` itself; only `gh_git.py` does (spec 022, research R6).
+"""Guard: no script starts `gh` or `git` itself; only `gh_git.py` does (spec 022, research R6),
+apart from `git` in the self-contained scripts.
 
 It parses every Python file in `scripts/` with `ast` and reports `file:line` for six kinds of hit:
 
@@ -12,10 +13,14 @@ It parses every Python file in `scripts/` with `ast` and reports `file:line` for
 Message text such as `action("gh auth login")`, an f-string or a docstring is not a hit.
 `NOT_YET_MOVED` lists the files not yet moved onto the module; the guard skips them and fails when
 a listed file no longer has a hit, so the list only shrinks.
+`SELF_CONTAINED` lists, for good, the scripts the agent hooks run on their own: the guard drops only
+their rule (a) and (b) hits for `git`, and fails when one imports anything outside the standard
+library or no longer starts `git`.
 """
 
 import ast
 from pathlib import Path
+import sys
 import unittest
 
 SCRIPTS = Path(__file__).resolve().parent
@@ -41,6 +46,12 @@ NOT_YET_MOVED = {
     "export_toolkit.py",
     "pr_ready.py",
     "project_context.py",
+}
+
+# Permanent exceptions, path under `scripts/` -> reason: scripts that start `git` themselves.
+SELF_CONTAINED = {
+    "autonomy.py": "the agent hooks run the default branch's copy of this one file with "
+                   "`python3 -I`, so it imports nothing from the repository (021 research R2)",
 }
 
 RULES = {
@@ -87,67 +98,104 @@ def docstring_nodes(tree):
 
 
 def call_hits(node):
-    """The rule letters a call node breaks."""
+    """The (rule letter, program) pairs a call node breaks; the program is None except for
+    rules (a) and (b)."""
     name = dotted_name(node.func)
     hits = []
     if node.args and is_string(node.args[0], PROGRAM_NAMES.__contains__):
-        hits.append("a")
+        hits.append(("a", node.args[0].value))
     starts_process = name.startswith("subprocess.") or name in PROCESS_CALLS
-    command_string = any(is_string(argument, lambda text: text.startswith(("gh ", "git ")))
-                         for argument in node.args)
-    if starts_process and command_string:
-        hits.append("b")
+    command_programs = {argument.value.split(" ")[0] for argument in node.args
+                        if is_string(argument, lambda text: text.startswith(("gh ", "git ")))}
+    if starts_process and command_programs:
+        hits.extend(("b", program) for program in sorted(command_programs))
     shell_true = any(keyword.arg == "shell" and getattr(keyword.value, "value", None) is True
                      for keyword in node.keywords)
     if name in STARTS_PROCESS_CALLS or name.startswith(STARTS_PROCESS_PREFIXES) or shell_true:
-        hits.append("c")
+        hits.append(("c", None))
     if name == "setattr" and node.args and dotted_name(node.args[0]) == "gh_git":
-        hits.append("d")
+        hits.append(("d", None))
     return hits
 
 
 def find_hits(source):
     """The (line, rule letter) of every direct gh or git call in `source`, in line order."""
+    return [(line, rule) for line, rule, _program in find_program_hits(source)]
+
+
+def find_program_hits(source):
+    """Like `find_hits`, with the program a rule (a) or (b) hit names (None for other rules)."""
     tree = ast.parse(source)
     docstrings = docstring_nodes(tree)
     hits = []
     for node in ast.walk(tree):
         if isinstance(node, (ast.List, ast.Tuple)):
             if node.elts and is_string(node.elts[0], PROGRAM_NAMES.__contains__):
-                hits.append((node.lineno, "a"))
+                hits.append((node.lineno, "a", node.elts[0].value))
         elif isinstance(node, ast.Call):
-            hits.extend((node.lineno, rule) for rule in call_hits(node))
+            hits.extend((node.lineno, rule, program) for rule, program in call_hits(node))
         elif isinstance(node, ast.Attribute):
             if dotted_name(node) in ("gh_git.using", "gh_git.RUNNER"):
-                hits.append((node.lineno, "d"))
+                hits.append((node.lineno, "d", None))
         elif isinstance(node, ast.ImportFrom):
             if node.module == "gh_git" and {"using", "RUNNER"} & {a.name for a in node.names}:
-                hits.append((node.lineno, "d"))
+                hits.append((node.lineno, "d", None))
             if node.module and node.module.split(".")[0] == "unittest":
-                hits.append((node.lineno, "f"))
+                hits.append((node.lineno, "f", None))
         elif isinstance(node, ast.Import):
             if any(alias.name.split(".")[0] == "unittest" for alias in node.names):
-                hits.append((node.lineno, "f"))
+                hits.append((node.lineno, "f", None))
         elif id(node) not in docstrings and is_string(node, lambda t: "BOARD_GH_TOKEN" in t):
-            hits.append((node.lineno, "e"))
-    return sorted(hits)
+            hits.append((node.lineno, "e", None))
+    # By line and rule only: the program is None for some rules and does not sort against text.
+    return sorted(hits, key=lambda hit: hit[:2])
 
 
-def guard_failures(sources, not_yet_moved, in_repository=True):
-    """One message per problem in `sources` (path -> source text): a hit in a file not on the
-    list as `path:line: ...`, and a listed file that has no hit. A listed file that is absent
-    counts as having none, except in the toolkit export (`in_repository` false), which leaves
-    some scripts out."""
+def non_stdlib_imports(source):
+    """The (line, module) of every import outside the standard library; a relative import counts
+    as outside and keeps its leading dots."""
+    imports = []
+    for node in ast.walk(ast.parse(source)):
+        if isinstance(node, ast.Import):
+            modules = [alias.name for alias in node.names]
+        elif isinstance(node, ast.ImportFrom):
+            modules = ["." * node.level + (node.module or "")]
+        else:
+            continue
+        # A relative name starts with a dot, so its first part is empty and never in the library.
+        imports.extend((node.lineno, module) for module in modules
+                       if module.split(".")[0] not in sys.stdlib_module_names)
+    return sorted(imports)
+
+
+def guard_failures(sources, not_yet_moved, in_repository=True, self_contained=frozenset()):
+    """One message per problem in `sources` (path -> source text): a hit in a file not on
+    `not_yet_moved` as `path:line: ...`, and a listed file that has no hit. A file on
+    `self_contained` may start `git` (not `gh`), must import only the standard library and must
+    still start `git`. A listed file that is absent counts as having no hit, except in the toolkit
+    export (`in_repository` false), which leaves some scripts out."""
     stale = "{}: listed in NOT_YET_MOVED but has no direct gh or git call; remove it from the list"
+    stale_self_contained = "{}: listed in SELF_CONTAINED but starts no git; remove it from the list"
     failures = []
     for path, source in sorted(sources.items()):
-        hits = find_hits(source)
-        if path in not_yet_moved and not hits:
-            failures.append(stale.format(path))
-        elif path not in not_yet_moved:
-            failures.extend(f"{path}:{line}: {RULES[rule]}" for line, rule in hits)
+        hits = find_program_hits(source)
+        if path in not_yet_moved:
+            if not hits:
+                failures.append(stale.format(path))
+            continue
+        if path in self_contained:
+            git_hits = [hit for hit in hits if hit[2] == "git"]
+            if not git_hits:
+                failures.append(stale_self_contained.format(path))
+            hits = [hit for hit in hits if hit not in git_hits]
+            failures.extend(f"{path}:{line}: imports {module}, but a SELF_CONTAINED script "
+                            "imports only the standard library"
+                            for line, module in non_stdlib_imports(source))
+        failures.extend(f"{path}:{line}: {RULES[rule]}" for line, rule, _program in hits)
     if in_repository:
         failures.extend(stale.format(path) for path in sorted(not_yet_moved - sources.keys()))
+        failures.extend(stale_self_contained.format(path)
+                        for path in sorted(set(self_contained) - sources.keys()))
     return failures
 
 
@@ -165,7 +213,8 @@ def read_scripts():
 
 class GuardOnScriptsTests(unittest.TestCase):
     def test_no_script_outside_the_not_yet_moved_list_starts_gh_or_git(self):
-        failures = guard_failures(read_scripts(), NOT_YET_MOVED, in_repository=IN_REPOSITORY)
+        failures = guard_failures(read_scripts(), NOT_YET_MOVED, in_repository=IN_REPOSITORY,
+                                  self_contained=SELF_CONTAINED)
 
         self.assertEqual(failures, [])
 
@@ -295,6 +344,99 @@ class GuardFailureTests(unittest.TestCase):
         self.assertNotIn("fake_github.py", read_scripts())
         self.assertNotIn("test_gh_git_guard.py", read_scripts())
         self.assertNotIn("langfuse_tracing.py", read_scripts())
+
+
+class SelfContainedExceptionTests(unittest.TestCase):
+    # Line 2 is the allowed `git` start; a planted line follows it on line 3.
+    STARTS_GIT = 'import subprocess\nsubprocess.run(["git", "status"])\n'
+
+    def failures_for(self, source):
+        return guard_failures({"alone.py": source}, not_yet_moved=set(),
+                              self_contained={"alone.py": "reason"})
+
+    def test_git_list_and_git_command_string_in_a_self_contained_script_pass(self):
+        failures = self.failures_for(self.STARTS_GIT + 'subprocess.run("git status")\n')
+
+        self.assertEqual(failures, [])
+
+    def test_git_in_a_script_that_is_not_self_contained_fails(self):
+        failures = guard_failures({"other.py": self.STARTS_GIT}, not_yet_moved=set(),
+                                  self_contained={"alone.py": "reason"}, in_repository=False)
+
+        self.assertEqual(failures, [f"other.py:2: {RULES['a']}"])
+
+    def test_a_planted_gh_call_in_a_self_contained_script_fails(self):
+        failures = self.failures_for(self.STARTS_GIT + 'subprocess.run(["gh", "api", "user"])\n')
+
+        self.assertEqual(failures, [f"alone.py:3: {RULES['a']}"])
+
+    def test_a_planted_gh_command_string_in_a_self_contained_script_fails(self):
+        failures = self.failures_for(self.STARTS_GIT + 'subprocess.run("gh api user")\n')
+
+        self.assertEqual(failures, [f"alone.py:3: {RULES['b']}"])
+
+    def test_one_call_with_git_and_gh_command_strings_in_a_self_contained_script_fails(self):
+        failures = self.failures_for('import subprocess\n'
+                                     'subprocess.run("git status", "gh api user")\n')
+
+        self.assertEqual(failures, [f"alone.py:2: {RULES['b']}"])
+
+    def test_no_script_is_both_not_yet_moved_and_self_contained_and_each_has_a_reason(self):
+        self.assertEqual(NOT_YET_MOVED & SELF_CONTAINED.keys(), set())
+        self.assertNotIn("", [reason.strip() for reason in SELF_CONTAINED.values()])
+
+    def test_planted_shell_true_in_a_self_contained_script_fails(self):
+        failures = self.failures_for(self.STARTS_GIT + "subprocess.run(command, shell=True)\n")
+
+        self.assertEqual(failures, [f"alone.py:3: {RULES['c']}"])
+
+    def test_a_sibling_script_import_in_a_self_contained_script_fails(self):
+        failures = self.failures_for(self.STARTS_GIT + "import gh_git\n")
+
+        self.assertEqual(failures, ["alone.py:3: imports gh_git, but a SELF_CONTAINED script "
+                                    "imports only the standard library"])
+
+    def test_a_from_import_of_a_sibling_script_in_a_self_contained_script_fails(self):
+        failures = self.failures_for(self.STARTS_GIT + "from gh_git import CommandError\n")
+
+        self.assertEqual(failures, ["alone.py:3: imports gh_git, but a SELF_CONTAINED script "
+                                    "imports only the standard library"])
+
+    def test_a_relative_import_without_a_module_name_fails(self):
+        failures = self.failures_for(self.STARTS_GIT + "from . import gh_git\n")
+
+        self.assertEqual(failures, ["alone.py:3: imports ., but a SELF_CONTAINED script "
+                                    "imports only the standard library"])
+
+    def test_a_relative_import_named_like_a_standard_library_module_fails(self):
+        failures = self.failures_for(self.STARTS_GIT + "from .json import loads\n")
+
+        self.assertEqual(failures, ["alone.py:3: imports .json, but a SELF_CONTAINED script "
+                                    "imports only the standard library"])
+
+    def test_standard_library_imports_in_a_self_contained_script_pass(self):
+        failures = self.failures_for(self.STARTS_GIT + "import os.path\nfrom pathlib import Path\n")
+
+        self.assertEqual(failures, [])
+
+    def test_a_self_contained_script_that_no_longer_starts_git_is_a_stale_entry(self):
+        failures = self.failures_for("x = 1\n")
+
+        self.assertEqual(failures, ["alone.py: listed in SELF_CONTAINED but starts no git; "
+                                    "remove it from the list"])
+
+    def test_in_the_repository_an_absent_self_contained_script_is_a_stale_entry(self):
+        failures = guard_failures({}, not_yet_moved=set(), in_repository=True,
+                                  self_contained={"deleted.py": "reason"})
+
+        self.assertEqual(failures, ["deleted.py: listed in SELF_CONTAINED but starts no git; "
+                                    "remove it from the list"])
+
+    def test_in_the_export_an_absent_self_contained_script_is_not_a_failure(self):
+        failures = guard_failures({}, not_yet_moved=set(), in_repository=False,
+                                  self_contained={"not_exported.py": "reason"})
+
+        self.assertEqual(failures, [])
 
 
 if __name__ == "__main__":
