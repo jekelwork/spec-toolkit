@@ -1,4 +1,5 @@
-# Source-only: tests the toolkit export. It is excluded from the export and never published.
+# Source-only: tests the toolkit export and checks that new code is easy to find by search.
+# It is excluded from the export and never published.
 name: Toolkit source
 
 on:
@@ -17,3 +18,17 @@ jobs:
           persist-credentials: false
       - name: Check the manifest classifies every tracked file
         run: python3 scripts/export_toolkit.py --check
+
+  discoverable-code:
+    name: Discoverable code
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Check that new code is easy to find by search
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: python3 scripts/check_discoverable_code.py --base-ref "origin/$BASE_REF"
