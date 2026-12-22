@@ -6,9 +6,9 @@ reads `BOARD_GH_TOKEN`.
 ## Functions
 
 ```text
-gh(*args, check=True, board=False, retry=True, cwd=None, input=None, json=False, what=None,
-   timeout=None) -> Result | parsed JSON
-git(*args, cwd, check=True, input=None, isolated=False, binary=False, errors="strict") -> Result
+run_gh(*args, check=True, board=False, retry=True, cwd=None, input=None, json=False, what=None,
+       timeout=None) -> Result | parsed JSON
+run_git(*args, cwd, check=True, input=None, isolated=False, binary=False, errors="strict") -> Result
 using(gh)  # context manager, tests only: install a gh runner, restore on exit
 ```
 
