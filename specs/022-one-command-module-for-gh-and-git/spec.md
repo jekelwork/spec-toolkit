@@ -39,9 +39,9 @@ After this feature they change the command module, and every script follows.
 how scripts reach GitHub gets cheaper and safer once there is one place to make it.
 
 **Independent Test**: Search `scripts/` for Python code outside the command module, the tests and
-the self-contained scripts of FR-010 that starts `gh` or `git` or builds their command lines; the guard test finds none. Then change one
-behaviour in the module (for example, log every call) and see it apply to a sync script, a bootstrap
-script and `start_work.py` without touching them.
+the self-contained scripts of FR-010 that starts `gh` or `git` or builds their command lines; the
+guard test finds none. Then change one behaviour in the module (for example, log every call) and see
+it apply to a sync script, a bootstrap script and `start_work.py` without touching them.
 
 **Acceptance Scenarios**:
 

@@ -102,17 +102,19 @@ All facts below were read from `scripts/` on `main` on 2026-12-21, after 020 mer
   `unittest`, which test mode relies on. Message text such as `action("gh auth login")` or
   `f"git switch {branch}"` is not flagged: (b) looks only at process-starting calls, and f-strings
   are not commands. It does not chase constants or computed names: it catches the ordinary ways, and
-  review catches deliberate ones. It holds
-  `NOT_YET_MOVED`, a set of file names that are skipped; it fails when a listed file no longer has
-  a hit, so the list can only shrink. Phase 3 deletes the set. A second, permanent mapping,
-  `SELF_CONTAINED`, keyed by path under `scripts/`, names each self-contained script the agent
-  hooks run on their own, with its reason (today `autonomy.py`: 021 research R2 runs the default
-  branch's copy of that one file with `python3 -I`, so it imports nothing from the repository and
-  starts `git` from a trusted PATH with its own environment). For those scripts the guard drops
-  only the (a) and (b) hits whose program is `git`; every other rule and every `gh` hit still
-  fails. The guard also fails when a listed script imports anything outside
-  `sys.stdlib_module_names`, or has no `git` hit left (spec clarification 2026-12-22). The guard is shown failing with a
-  planted call (constitution IV).
+  review catches deliberate ones. It holds `NOT_YET_MOVED`, a set of paths under `scripts/` that are
+  skipped; it fails when a listed file no longer has a hit, so the list can only shrink. Phase 3
+  deletes the set. A second, permanent mapping, `SELF_CONTAINED`, keyed by path under `scripts/`,
+  names each self-contained script the agent hooks run on their own, with its reason (today
+  `autonomy.py`: 021 research R2 runs the default branch's copy of that one file with `python3 -I`,
+  so it imports nothing from the repository and starts `git` from a trusted PATH with its own
+  environment). For those scripts the guard drops only the (a) and (b) hits whose program is `git`;
+  every other rule and every `gh` hit still fails. The guard also fails when a listed script imports
+  anything outside `sys.stdlib_module_names`, or has no `git` hit left (spec clarification
+  2026-12-22). A relative import counts as outside the standard library; dynamic loading
+  (`importlib`, `__import__`, `runpy`) is left to review, like the other deliberate ways. Once 021's
+  hook loader exists, a follow-up outside 022's Phases adds a check that each entry is a file the
+  loader runs. The guard is shown failing with a planted call (constitution IV).
 - **Rationale**: Standard library only (`ast`), no false positives from text such as docstrings.
 - **Alternatives considered**: A text grep (matches comments and docs); a lint plugin (third-party).
   For `autonomy.py`: putting it on `NOT_YET_MOVED` (it would never leave, breaking "only shrinks");

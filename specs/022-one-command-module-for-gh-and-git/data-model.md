@@ -12,7 +12,7 @@ No stored data. The in-memory shapes:
 - **Runner**: the object `gh_git.RUNNER` delegates to. The real one holds `spawn` (starts a process)
   and `sleep`; the fake holds in-memory issues, labels, pull requests, board items and rate-limit
   counters.
-- **Guard list** (`NOT_YET_MOVED` in the guard test): file names still allowed to start `gh` or
+- **Guard list** (`NOT_YET_MOVED` in the guard test): paths under `scripts/` still allowed to start `gh` or
   `git`. Only shrinks; gone after Phase 3.
 - **Self-contained exception** (`SELF_CONTAINED` in the guard test): path under `scripts/` → reason,
   for scripts the agent hooks run on their own with `python3 -I`, which cannot import the module and
