@@ -7,10 +7,8 @@ imported-name	scripts/blast_radius.py	HEADING
 imported-name	scripts/blast_radius.py	PROVENANCE
 imported-name	scripts/blast_radius.py	Parser
 imported-name	scripts/blast_radius.py	WorkItem
-imported-name	scripts/blast_radius.py	gh
 imported-name	scripts/blast_radius.py	recheck
 imported-name	scripts/blast_radius.py	repository_api
-imported-name	scripts/blast_radius.py	run
 imported-name	scripts/blast_radius.py	scan
 imported-name	scripts/blast_radius.py	sorted_overlaps
 imported-name	scripts/bootstrap_check.py	CONSTITUTION
@@ -64,9 +62,7 @@ imported-name	scripts/roadmap_status.py	main
 imported-name	scripts/spec_kit_hooks.py	find_problems
 imported-name	scripts/start_work.py	Failed
 imported-name	scripts/start_work.py	Refused
-imported-name	scripts/start_work.py	git
 imported-name	scripts/sync-project-status.py	reconcile
-imported-name	scripts/sync-task-issues.py	ENV
 imported-name	scripts/sync-task-issues.py	ROOT
 imported-name	scripts/sync-task-issues.py	current_blocker_numbers
 imported-name	scripts/sync-task-issues.py	dry_run
@@ -84,7 +80,6 @@ message-opening	scripts/agent_setup.py	read_agent: f'{source}: {error}'
 message-opening	scripts/blast_radius.py	Parser.error: message
 message-opening	scripts/blast_radius.py	feature_draft: f'{feature_id}/{name} is not a file inside this repository'
 message-opening	scripts/blast_radius.py	feature_folder: f'{feature_id} is not a feature folder in this repository'
-message-opening	scripts/blast_radius.py	gh: result.stderr.strip()
 message-opening	scripts/blast_radius.py	issue_block: f'{display_text.quoted(args.number)} is not an issue number'
 message-opening	scripts/blast_radius.py	issue_block: f'{item_id} changed after it was read, so nothing was written. Run the command a
 message-opening	scripts/blast_radius.py	issue_block: f'{item_id} was opened by someone outside the project, so its body was not chang
@@ -207,7 +202,6 @@ message-opening	scripts/start_work.py	has_plan: str(error)
 message-opening	scripts/start_work.py	start: str(error)
 message-opening	scripts/start_work.py	step: f'{what} failed: {result.stderr.strip()}'
 message-opening	scripts/sync-roadmap-issues.py	apply_sync: f'{project_context.ROADMAP_MISSING_HINT}: {roadmap_path}'
-message-opening	scripts/sync-task-issues.py	main: f'{feature_path}/tasks.md defines ' + ', '.join((f"{key} (#{issue['number']})" f
 message-opening	scripts/sync-task-issues.py	stop_for_removed_phases: f'{feature_path}/tasks.md no longer defines ' + ', '.join((f"{key} (#{issue['num
 message-opening	scripts/work_status.py	read_json: str(error)
 module-size	scripts/agent_setup.py	-

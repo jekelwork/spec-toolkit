@@ -1334,7 +1334,7 @@ class BoardTokenRoutingTest(unittest.TestCase):
 
 
 class DirectGhCallsTest(unittest.TestCase):
-    """The script calls `gh_git.gh` itself: a failed call raises the module's `CommandError`, and
+    """The script calls `gh_git.run_gh` itself: a failed call raises the module's `CommandError`, and
     `main` turns it into the exit message."""
 
     def test_a_failed_label_listing_raises_command_error_with_the_fakes_calls_recorded(self):

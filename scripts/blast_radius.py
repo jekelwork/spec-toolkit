@@ -62,7 +62,7 @@ def command_failure_text(error):
 
 
 @contextlib.contextmanager
-def reading(what):
+def as_read_error(what):
     """Turn a `gh` call that fails inside the block into `ReadError("could not read <what>: ...")`."""
     try:
         yield
@@ -87,7 +87,7 @@ def tracked_files(root=ROOT):
     # -z keeps a non-ASCII path as it is, not as an escaped, quoted string. A path that is not
     # UTF-8 gets replacement characters ("replace", not "surrogateescape"): paths are printed in
     # reports, and a lone surrogate would crash the printing.
-    result = gh_git.git("ls-files", "-z", cwd=root, errors="replace", check=False)
+    result = gh_git.run_git("ls-files", "-z", cwd=root, errors="replace", check=False)
     if result.returncode != 0:
         raise ReadError(f"git ls-files failed: {result.stderr.strip()}")
     # A path with an unsafe character is dropped: no citation may resolve to a path that would be
@@ -291,8 +291,8 @@ def list_open_issues_capped(api, max_pages):
     """Open issues, pull requests dropped, at most `max_pages` pages of them read."""
     issues = []
     for page in range(1, max_pages + 2):
-        with reading("the open issues"):
-            text = gh_git.gh(
+        with as_read_error("the open issues"):
+            text = gh_git.run_gh(
                 "api", f"{api}/issues?state=open&per_page={ISSUES_PER_PAGE}&page={page}").stdout
         try:
             batch = json.loads(text)
@@ -315,18 +315,18 @@ def list_open_issues(api, max_pages=None):
     """Open issues, pull requests dropped, every page read (at most `max_pages` when given)."""
     if max_pages is not None:
         return list_open_issues_capped(api, max_pages)
-    with reading("the open issues"):
-        output = gh_git.gh("api", "--paginate", f"{api}/issues?state=open&per_page=100",
-                           "--jq", f".[] | select(.pull_request == null) | {ISSUE_FIELDS}").stdout
+    with as_read_error("the open issues"):
+        output = gh_git.run_gh("api", "--paginate", f"{api}/issues?state=open&per_page=100",
+                               "--jq", f".[] | select(.pull_request == null) | {ISSUE_FIELDS}").stdout
     return [json.loads(line) for line in output.splitlines()]
 
 
 def linked_branches(api, number):
     owner, name = api.removeprefix("repos/").split("/", 1)
-    with reading(f"the branches linked to #{number}"):
-        output = gh_git.gh("api", "graphql", "-f", f"query={LINKED_BRANCHES_QUERY}",
-                           "-f", f"owner={owner}", "-f", f"name={name}",
-                           "-F", f"number={number}").stdout
+    with as_read_error(f"the branches linked to #{number}"):
+        output = gh_git.run_gh("api", "graphql", "-f", f"query={LINKED_BRANCHES_QUERY}",
+                               "-f", f"owner={owner}", "-f", f"name={name}",
+                               "-F", f"number={number}").stdout
     nodes = json.loads(output)["data"]["repository"]["issue"]["linkedBranches"]["nodes"]
     return [node["ref"]["name"] for node in nodes if node.get("ref")]  # a deleted branch has no ref
 
@@ -349,8 +349,8 @@ def read_branch_file(api, branch, path):
     """A file of a branch through the contents API; None when the branch has no such file."""
     url = f"{api}/contents/{quote(path)}?ref={quote(branch, safe='/')}"
     where = f"{path} on {branch}"
-    with reading(where):
-        result = gh_git.gh("api", url, check=False)
+    with as_read_error(where):
+        result = gh_git.run_gh("api", url, check=False)
     if result.returncode != 0:
         if NOT_FOUND.search(result.stderr):
             return None
@@ -364,15 +364,15 @@ def read_branch_file(api, branch, path):
 
 def read_main_file(root, path):
     """A file of `origin/main`; None when it is not there."""
-    result = gh_git.git("show", f"{MAIN_REF}:{path}", cwd=root, check=False)
+    result = gh_git.run_git("show", f"{MAIN_REF}:{path}", cwd=root, check=False)
     return result.stdout if result.returncode == 0 else None
 
 
 def require_main_ref(root):
     """Stops when `origin/main` is not fetched: its files cannot be read, and a feature whose files
     cannot be read must not look like one that names none."""
-    result = gh_git.git("rev-parse", "--verify", "--quiet", f"refs/remotes/{MAIN_REF}^{{commit}}",
-                        cwd=root, check=False)
+    result = gh_git.run_git("rev-parse", "--verify", "--quiet", f"refs/remotes/{MAIN_REF}^{{commit}}",
+                            cwd=root, check=False)
     if result.returncode != 0:
         raise ReadError(f"could not read {MAIN_REF}: run git fetch origin")
 
@@ -948,7 +948,7 @@ def render_markdown(text):
     Raises `RenderError` naming the cause and the fix. Tests replace this with
     `fake_markdown.render_markdown_offline`."""
     try:
-        result = gh_git.gh(*RENDER_COMMAND, input=text, check=False)
+        result = gh_git.run_gh(*RENDER_COMMAND, input=text, check=False)
     except gh_git.CommandError as error:
         advice = ("Install gh, run `gh auth login`, then try again."
                   if str(error).startswith("cannot run gh") else "Try again.")
@@ -1087,8 +1087,8 @@ def normalize_id(value):
 
 
 def repository_api():
-    with reading("the repository name"):
-        name = gh_git.gh("repo", "view", "--json", "nameWithOwner", "--jq", ".nameWithOwner").stdout
+    with as_read_error("the repository name"):
+        name = gh_git.run_gh("repo", "view", "--json", "nameWithOwner", "--jq", ".nameWithOwner").stdout
     return f"repos/{name.strip()}"
 
 
@@ -1247,8 +1247,8 @@ class OpenIssue(NamedTuple):
 def read_open_issue(api, number):
     """The `OpenIssue` `number`. A missing, closed or pull request number is a usage error;
     anything that cannot be read is a `ReadError`."""
-    with reading(f"#{number}"):
-        result = gh_git.gh("api", f"{api}/issues/{number}", check=False)
+    with as_read_error(f"#{number}"):
+        result = gh_git.run_gh("api", f"{api}/issues/{number}", check=False)
     if result.returncode != 0:
         if NOT_FOUND.search(result.stderr):
             raise UsageError(f"#{number} is not an issue in this repository")
@@ -1273,8 +1273,8 @@ def write_issue_body(api, number, body):
     the repository name comes from `gh repo view`). `-F body=@-` sends the text on standard input
     as a string, never as a number, `true` or `null`."""
     try:
-        result = gh_git.gh("api", "-X", "PATCH", f"{api}/issues/{number}", "-F", "body=@-",
-                           input=body, check=False)
+        result = gh_git.run_gh("api", "-X", "PATCH", f"{api}/issues/{number}", "-F", "body=@-",
+                               input=body, check=False)
     except gh_git.CommandError as error:
         raise WriteError(f"Could not write the Blast radius block to #{number}: "
                          f"{command_failure_text(error)}") from error

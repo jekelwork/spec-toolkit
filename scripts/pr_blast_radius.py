@@ -390,8 +390,8 @@ class PullRequest(NamedTuple):
 
 def read_json(what, *args):
     """The JSON a `gh api` read answers; `ReadError` names `what` and never repeats the answer."""
-    with blast_radius.reading(what):
-        text = gh_git.gh(*args).stdout
+    with blast_radius.as_read_error(what):
+        text = gh_git.run_gh(*args).stdout
     try:
         return json.loads(text)
     except ValueError:
@@ -772,7 +772,7 @@ def send_comment(method, path, body):
     """Create (POST) or change (PATCH) a comment; `-F body=@-` sends the text on standard input as
     a string."""
     try:
-        result = gh_git.gh("api", "-X", method, path, "-F", "body=@-", input=body, check=False)
+        result = gh_git.run_gh("api", "-X", method, path, "-F", "body=@-", input=body, check=False)
     except gh_git.CommandError as error:
         raise blast_radius.WriteError(
             f"could not write the report comment: {blast_radius.command_failure_text(error)}"
@@ -783,8 +783,8 @@ def send_comment(method, path, body):
 
 def delete_comment(api, comment_id):
     try:
-        result = gh_git.gh("api", "-X", "DELETE", f"{api}/issues/comments/{comment_id}",
-                           check=False)
+        result = gh_git.run_gh("api", "-X", "DELETE", f"{api}/issues/comments/{comment_id}",
+                               check=False)
     except gh_git.CommandError as error:
         raise blast_radius.WriteError(
             f"could not delete an old report comment: {blast_radius.command_failure_text(error)}"
@@ -846,7 +846,7 @@ def repository_api():
 
 def rules_commit(root):
     """The commit of the checkout whose code and configuration rate the pull request."""
-    done = gh_git.git("rev-parse", "HEAD", cwd=root, check=False)
+    done = gh_git.run_git("rev-parse", "HEAD", cwd=root, check=False)
     commit = done.stdout.strip()
     if done.returncode != 0 or not COMMIT_ID.fullmatch(commit):
         raise blast_radius.ReadError("could not read the rules commit (git rev-parse HEAD)")

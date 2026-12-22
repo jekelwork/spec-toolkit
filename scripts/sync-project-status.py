@@ -35,7 +35,7 @@ REPO_API = "repos/{owner}/{repo}"
 
 
 def api_json(*args):
-    result = gh_git.gh("api", *args)
+    result = gh_git.run_gh("api", *args)
     try:
         return json.loads(result.stdout)
     except json.JSONDecodeError as error:
@@ -189,7 +189,7 @@ def write_status_labels(repository, issue_number, current_labels, desired_label,
 
     Only the five status labels are touched; names match ignoring ASCII case, so `Status: Done`
     counts as `status: done`. Every other label stays. Writes with `gh issue edit` through
-    `gh_git.gh`, not through the roadmap sync's `update_labels`, which skips completed issues.
+    `gh_git.run_gh`, not through the roadmap sync's `update_labels`, which skips completed issues.
     Prints the issue number and label name only, never the title or body.
     """
     status_names = {ascii_lowercase(name) for name in bootstrap_github.STATUS_LABELS}
@@ -214,7 +214,7 @@ def write_status_labels(repository, issue_number, current_labels, desired_label,
             arguments += ["--add-label", name]
         for name in removals:
             arguments += ["--remove-label", name]
-        gh_git.gh(*arguments, what=f"the status label of #{issue_number}")
+        gh_git.run_gh(*arguments, what=f"the status label of #{issue_number}")
     return True
 
 
@@ -228,7 +228,7 @@ def ensure_status_labels(repository, apply):
     five, with the colors and descriptions of `bootstrap_github.LABELS`. A create that answers
     "already exists" (a parallel run made it) counts as done.
     """
-    listing = gh_git.gh(
+    listing = gh_git.run_gh(
         "label", "list", "--repo", repository, "--limit", "500",
         "--json", "name,color,description",
     )
@@ -242,7 +242,7 @@ def ensure_status_labels(repository, apply):
         if not apply:
             sync.dry_run(f"create label {name}")
             continue
-        result = gh_git.gh(
+        result = gh_git.run_gh(
             "label", "create", name, "--repo", repository,
             "--color", color, "--description", description, check=False,
         )

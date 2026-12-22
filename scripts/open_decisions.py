@@ -39,8 +39,8 @@ def repository(root):
         api = blast_radius.repository_api()
         repo = api.removeprefix("repos/")
         start_work.check_origin(root, repo)
-        with blast_radius.reading("the repository URL"):
-            api_url = gh_git.gh("repo", "view", "--json", "url", "--jq", ".url").stdout.strip()
+        with blast_radius.as_read_error("the repository URL"):
+            api_url = gh_git.run_gh("repo", "view", "--json", "url", "--jq", ".url").stdout.strip()
         start_work.check_host(root, api_url)
     except (blast_radius.ReadError, gh_git.CommandError) as error:
         raise Failed(str(error)) from None
@@ -54,8 +54,8 @@ def repository(root):
 def current_login():
     """The login of the user `gh` is logged in as: the Open decisions comment is theirs."""
     try:
-        with blast_radius.reading("the gh user"):
-            login = gh_git.gh("api", "user", "--jq", ".login").stdout.strip()
+        with blast_radius.as_read_error("the gh user"):
+            login = gh_git.run_gh("api", "user", "--jq", ".login").stdout.strip()
     except blast_radius.ReadError as error:
         raise Failed(str(error)) from None
     if not login:
@@ -64,7 +64,7 @@ def current_login():
 
 
 def read_comments(api, number):
-    result = gh_git.gh(
+    result = gh_git.run_gh(
         "api", "--paginate", f"{api}/issues/{number}/comments?per_page=100", "--jq",
         ".[] | {id, body, author_association, login: .user.login}", check=False)
     if result.returncode != 0:
@@ -101,7 +101,7 @@ def one_comment(comments, number, login):
 
 
 def write(*args, what):
-    result = gh_git.gh("api", *args, check=False)
+    result = gh_git.run_gh("api", *args, check=False)
     if result.returncode != 0:
         raise Failed(f"Could not {what}: {result.stderr.strip()}")
 
@@ -160,8 +160,8 @@ def build_parser():
 def main(argv=None, root=None):
     try:
         args = build_parser().parse_args(argv)
-        where = Path(root or gh_git.git("rev-parse", "--show-toplevel",
-                                        cwd=Path.cwd()).stdout.strip())
+        where = Path(root or gh_git.run_git("rev-parse", "--show-toplevel",
+                                            cwd=Path.cwd()).stdout.strip())
         api = repository(where)
         if args.command == "set":
             set_items(api, args.issue, args.file)

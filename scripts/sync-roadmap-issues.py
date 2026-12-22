@@ -129,7 +129,7 @@ def close_as_not_planned(api, issue, reason, apply, phase_marker=None):
         if not apply:
             dry_run(f"mark Phase #{issue['number']} as retired")
         else:
-            gh_git.gh(
+            gh_git.run_gh(
                 "api",
                 "-X",
                 "PATCH",
@@ -146,7 +146,7 @@ def close_as_not_planned(api, issue, reason, apply, phase_marker=None):
     if not apply:
         dry_run(f"close #{issue['number']} as not planned ({reason})")
     github_issue_comments.ensure_issue_comment(
-        gh_git.gh,
+        gh_git.run_gh,
         api,
         issue["number"],
         NOT_PLANNED_COMMENTS[reason],
@@ -156,7 +156,7 @@ def close_as_not_planned(api, issue, reason, apply, phase_marker=None):
     record_status_label_change(issue, "closed", "not_planned")
     if not apply:
         return True
-    gh_git.gh(
+    gh_git.run_gh(
         "api",
         "-X",
         "PATCH",
@@ -237,7 +237,7 @@ def reopen_paused_phase(repository, issue, apply):
         dry_run(f"reopen deferred Phase #{issue['number']}")
     else:
         body = (issue.get("body") or "").replace(sync.PHASE_PAUSED_MARKER, "").rstrip()
-        gh_git.gh(
+        gh_git.run_gh(
             "api",
             "-X",
             "PATCH",
@@ -276,7 +276,7 @@ def update_labels(repository, issue, add=(), remove=(), apply=False):
         args.extend(["--add-label", label])
     for label in removals:
         args.extend(["--remove-label", label])
-    gh_git.gh(*args, what=f"the labels of #{issue['number']}")
+    gh_git.run_gh(*args, what=f"the labels of #{issue['number']}")
     issue["labels"] = sorted((labels | set(additions)) - set(removals))
     return True
 
@@ -299,8 +299,8 @@ def reopen_if_deferred(repository, issue, apply):
     if not apply:
         dry_run(f"reopen deferred issue #{issue['number']}")
     else:
-        gh_git.gh("issue", "reopen", str(issue["number"]), "--repo", repository,
-                  what=f"reopening #{issue['number']}")
+        gh_git.run_gh("issue", "reopen", str(issue["number"]), "--repo", repository,
+                      what=f"reopening #{issue['number']}")
         issue["state"] = "open"
         issue["state_reason"] = None
         print(f"#{issue['number']} reopened")
@@ -574,7 +574,7 @@ def sync_planning_relationships(root, api, entry, epic, planning, phase1, apply)
         if not apply:
             dry_run(message)
         else:
-            gh_git.gh(
+            gh_git.run_gh(
                 "api",
                 "-X",
                 "DELETE",
@@ -589,7 +589,7 @@ def sync_planning_relationships(root, api, entry, epic, planning, phase1, apply)
     if not apply:
         dry_run(message)
     else:
-        gh_git.gh(
+        gh_git.run_gh(
             "api",
             "-X",
             "POST",
@@ -770,7 +770,7 @@ def sync_dependencies(api, source_ids, entries_by_id, issue_map, apply):
             if not apply:
                 dry_run(message)
             else:
-                gh_git.gh(
+                gh_git.run_gh(
                     "api",
                     "-X",
                     "POST",
@@ -789,7 +789,7 @@ def sync_dependencies(api, source_ids, entries_by_id, issue_map, apply):
             if not apply:
                 dry_run(message)
             else:
-                gh_git.gh(
+                gh_git.run_gh(
                     "api",
                     "-X",
                     "DELETE",

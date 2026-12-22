@@ -29,8 +29,8 @@ FAILED = {"failure", "cancelled", "timed_out", "action_required", "startup_failu
 
 def read_json(what, *args):
     try:
-        with blast_radius.reading(what):
-            return json.loads(gh_git.gh(*args).stdout)
+        with blast_radius.as_read_error(what):
+            return json.loads(gh_git.run_gh(*args).stdout)
     except blast_radius.ReadError as error:
         raise start_work.Failed(str(error)) from None
     except ValueError:
@@ -38,7 +38,7 @@ def read_json(what, *args):
 
 
 def read_issue(api, number):
-    result = gh_git.gh("api", f"{api}/issues/{number}", check=False)
+    result = gh_git.run_gh("api", f"{api}/issues/{number}", check=False)
     if result.returncode != 0:
         if blast_radius.NOT_FOUND.search(result.stderr):
             return None, False, ""
@@ -66,7 +66,7 @@ def check_state(runs):
 
 def read_pull_request(api, branch):
     head = quote(f"{api.removeprefix('repos/').split('/')[0]}:{branch}", safe="")
-    output = gh_git.gh(
+    output = gh_git.run_gh(
         "api", "--paginate", f"{api}/pulls?state=open&head={head}&per_page=100",
         "--jq", ".[] | {number, sha: .head.sha}", check=False)
     if output.returncode != 0:
@@ -80,7 +80,7 @@ def read_pull_request(api, branch):
     if not pull:
         return None
     number, sha = pull
-    runs = gh_git.gh(
+    runs = gh_git.run_gh(
         "api", "--paginate", f"{api}/commits/{sha}/check-runs?per_page=100",
         "--jq", ".check_runs[] | {status, conclusion}", check=False)
     if runs.returncode != 0:
@@ -122,8 +122,8 @@ def read_tasks(root, body):
 
 
 def collect(root):
-    branch = gh_git.git("branch", "--show-current", cwd=root).stdout.strip()
-    result = gh_git.git("status", "--short", cwd=root, check=False)
+    branch = gh_git.run_git("branch", "--show-current", cwd=root).stdout.strip()
+    result = gh_git.run_git("status", "--short", cwd=root, check=False)
     if result.returncode != 0:
         raise start_work.Failed(f"git status failed: {result.stderr.strip()}")
     status = result.stdout.splitlines()
@@ -179,8 +179,8 @@ def build_parser():
 def main(argv=None, root=None):
     try:
         args = build_parser().parse_args(argv)
-        where = Path(root or gh_git.git("rev-parse", "--show-toplevel",
-                                        cwd=Path.cwd()).stdout.strip())
+        where = Path(root or gh_git.run_git("rev-parse", "--show-toplevel",
+                                            cwd=Path.cwd()).stdout.strip())
         data = collect(where)
     except (open_decisions.Refused, blast_radius.UsageError) as error:
         print(display_text.printable_lines(f"Refused: {error}"), file=sys.stderr)

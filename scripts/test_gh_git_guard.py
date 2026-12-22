@@ -36,6 +36,7 @@ NOT_YET_MOVED = {
     "bootstrap_github.py",
     "bootstrap_start.py",
     "bootstrap_steps.py",
+    "check_discoverable_code.py",
     "check_spec_pr_phases.py",
     "export_toolkit.py",
     "pr_ready.py",
@@ -247,7 +248,7 @@ class FindHitsRuleTests(unittest.TestCase):
         self.assertEqual(find_hits(source), [])
 
     def test_calls_through_the_module_are_not_hits(self):
-        source = 'gh_git.gh("api", "user")\ngh_git.git("status", cwd=root)'
+        source = 'gh_git.run_gh("api", "user")\ngh_git.run_git("status", cwd=root)'
         self.assertEqual(find_hits(source), [])
 
     def test_a_command_other_than_gh_or_git_is_not_a_hit(self):

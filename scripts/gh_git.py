@@ -1,7 +1,7 @@
 """The one place that starts `gh` and `git` (spec 022, contracts/gh-git-module.md).
 
-    gh_git.gh("issue", "list", "--json", "number,title", json=True, what="the issue list")
-    gh_git.git("rev-parse", "HEAD", cwd=root)
+    gh_git.run_gh("issue", "list", "--json", "number,title", json=True, what="the issue list")
+    gh_git.run_git("rev-parse", "HEAD", cwd=root)
 
 Both return a `Result` or raise one `CommandError`. Tests install a fake `gh` with `using()`.
 
@@ -187,10 +187,24 @@ def parse_json_output(args, what, result):
     try:
         return json_module.loads(result.stdout)
     except ValueError:
-        command = command_name("gh", args)
-        raise CommandError(f"{what or command} failed: output is not JSON", command,
-                           result.returncode, mask_tokens(result.stdout),
-                           mask_tokens(result.stderr)) from None
+        raise output_not_json(args, what, result) from None
+
+
+def output_not_json(args, what, result):
+    """The `CommandError` for a `gh` call whose output is not JSON: `<what or command> failed:
+    output is not JSON`. Streams are masked."""
+    command = command_name("gh", args)
+    message = f"{what or command} failed: output is not JSON"
+    return CommandError(message, command, result.returncode, mask_tokens(result.stdout),
+                        mask_tokens(result.stderr))
+
+
+def command_timed_out(program, args, what, timeout):
+    """The `CommandError` for a call that ran longer than `timeout` seconds: `<what or command>
+    failed: timed out after <timeout>s`."""
+    command = command_name(program, args)
+    message = f"{what or command} failed: timed out after {timeout}s"
+    return CommandError(message, command)
 
 
 class Runner:
@@ -237,8 +251,7 @@ class Runner:
                 process = self.spawn([program, *args], cwd=cwd, env=env, input=stdin,
                                      timeout=timeout)
             except subprocess.TimeoutExpired:
-                raise CommandError(f"{what or command} failed: timed out after {timeout}s",
-                                   command) from None
+                raise command_timed_out(program, args, what, timeout) from None
             except OSError as error:
                 raise CommandError(f"cannot run {program}: {mask_tokens(str(error))}",
                                    command) from None
@@ -268,12 +281,12 @@ def using(gh):
         RUNNER = previous
 
 
-def gh(*args, **options):
+def run_gh(*args, **options):
     """Run `gh` through the installed runner and return a `Result`, or parsed JSON with
     `json=True`. A non-zero exit raises `CommandError` unless `check=False`."""
     return RUNNER.gh(*args, **options)
 
 
-def git(*args, **options):
+def run_git(*args, **options):
     """Run `git` in `cwd=` (required) through the real runner and return a `Result`."""
     return RUNNER.git(*args, **options)

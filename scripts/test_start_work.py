@@ -577,13 +577,13 @@ class StartWorkTest(unittest.TestCase):
     def test_main_is_updated_by_fast_forward_only(self):
         number = self.typed()
         calls = []
-        real = gh_git.git
+        real = gh_git.run_git
 
         def record(*args, **options):
             calls.append(args)
             return real(*args, **options)
 
-        with patch.object(gh_git, "git", record):
+        with patch.object(gh_git, "run_git", record):
             self.assertStarted(number)
         self.assertIn(("merge", "--ff-only", "origin/main"), calls)
 
@@ -934,7 +934,7 @@ class StartWorkTest(unittest.TestCase):
     def test_a_git_that_cannot_start_exits_2_with_its_message(self):
         number = self.typed()
         cannot_start = gh_git.CommandError("cannot run git: no such program", "git status")
-        with patch.object(gh_git, "git", side_effect=cannot_start):
+        with patch.object(gh_git, "run_git", side_effect=cannot_start):
             code, _, err = self.run_command(number)
         self.assertEqual((2, "Error: cannot run git: no such program\nNothing was changed.\n"),
                          (code, err))
@@ -1074,14 +1074,14 @@ class StartWorkTest(unittest.TestCase):
     def test_a_git_failure_is_a_warning(self):
         path, _ = self.make_worktree()
         boom = gh_git.CommandError("git worktree failed: boom", "git worktree", 1, "", "boom")
-        with patch.object(gh_git, "git", side_effect=boom):
+        with patch.object(gh_git, "run_git", side_effect=boom):
             out = self.cleanup()
         self.assertTrue(path.exists())
         self.assertIn("Warning:", out)
 
     def test_a_branch_that_moved_after_the_check_is_not_deleted(self):
         path, _ = self.make_worktree()
-        real = gh_git.git
+        real = gh_git.run_git
 
         def move_branch(*args, **options):
             result = real(*args, **options)
@@ -1089,7 +1089,7 @@ class StartWorkTest(unittest.TestCase):
                 git(self.root, "update-ref", "refs/heads/old", git(self.root, "rev-parse", "main"))
             return result
 
-        with patch.object(gh_git, "git", side_effect=move_branch):
+        with patch.object(gh_git, "run_git", side_effect=move_branch):
             out = self.cleanup()
         self.assertIn("old", self.branches())
         self.assertIn("Warning:", out)
@@ -1129,14 +1129,14 @@ class StartWorkTest(unittest.TestCase):
 
     def test_a_failed_removal_is_a_warning_and_keeps_the_branch(self):
         path, _ = self.make_worktree()
-        real = gh_git.git
+        real = gh_git.run_git
 
         def fail_remove(*args, **options):
             if args[:2] == ("worktree", "remove"):
                 return gh_git.Result(1, "", "cannot remove")
             return real(*args, **options)
 
-        with patch.object(gh_git, "git", side_effect=fail_remove):
+        with patch.object(gh_git, "run_git", side_effect=fail_remove):
             out = self.cleanup()
         self.assertIn("old", self.branches())
         self.assertIn("Warning:", out)

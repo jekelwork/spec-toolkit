@@ -230,7 +230,7 @@ def evaluate_phase_status(roadmap_id, status, labels, verify_acknowledgement):
 
 def github_issue(repository, number):
     """Read one issue body from GitHub without trusting shell-interpolated inputs."""
-    result = gh_git.gh(
+    result = gh_git.run_gh(
         "api",
         f"repos/{repository}/issues/{number}",
         "--jq",
@@ -252,7 +252,7 @@ def github_issue(repository, number):
 
 def github_parent(repository, number):
     """Read a parent issue number; distinguish no parent from API failures."""
-    result = gh_git.gh(
+    result = gh_git.run_gh(
         "api",
         f"repos/{repository}/issues/{number}/parent",
         "--jq",
@@ -321,7 +321,7 @@ def live_roadmap_status(roadmap_id):
 
 def github_pr_labels(repository, number):
     """Read fresh pull request labels across all pages, never from the event snapshot."""
-    result = gh_git.gh(
+    result = gh_git.run_gh(
         "api", "--paginate", "--slurp",
         f"repos/{repository}/issues/{number}/labels?per_page=100",
         check=False,
@@ -350,7 +350,7 @@ def github_pr_labels(repository, number):
 
 def github_pr_events(repository, number):
     """Read every issue event of the pull request across all pages."""
-    result = gh_git.gh(
+    result = gh_git.run_gh(
         "api", "--paginate", "--slurp",
         f"repos/{repository}/issues/{number}/events?per_page=100",
         check=False,

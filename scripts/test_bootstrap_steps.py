@@ -2811,8 +2811,8 @@ class FirstSyncTest(unittest.TestCase):
     def test_the_syncs_own_error_message_masks_the_credentials(self):
         url = "https://user:SECRET@github.com/acme/widgets.git"
         with tempfile.TemporaryDirectory() as directory:
-            gh_git.git("init", "-q", cwd=directory)
-            gh_git.git("remote", "add", "origin", url, cwd=directory)
+            gh_git.run_git("init", "-q", cwd=directory)
+            gh_git.run_git("remote", "add", "origin", url, cwd=directory)
             with mock.patch.object(project_board.sync, "ROOT", Path(directory)):
                 with self.assertRaises(SystemExit) as raised:
                     project_board.sync.origin_repo()

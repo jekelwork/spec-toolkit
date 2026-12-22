@@ -249,7 +249,7 @@ class FakeGitHub:
     # -- gh entry point ------------------------------------------------------------
     def __call__(self, *args, check=True, board=False, retry=True, cwd=None, input=None,
                  json=False, what=None, timeout=None):
-        """Answer a `gh` call with the keyword arguments of `gh_git.gh`. Installed with
+        """Answer a `gh` call with the keyword arguments of `gh_git.run_gh`. Installed with
         `gh_git.using(gh=fake)` it behaves like the module's runner: the module's refusals, its
         rate-limit retry (`answer_rate_limit`), `CommandError` on a failure, parsed JSON for
         `json=True`. Called any other way (patched in as `sync.gh`, the one positional caller

@@ -602,7 +602,7 @@ class ReadItemsTest(unittest.TestCase):
 
     def test_git_ls_files_runs_once_per_read(self):
         self.fake.add_issue(1, "`scripts/a.py`", title="FIX: x")
-        with patch.object(gh_git, "git", side_effect=gh_git.git) as spy:
+        with patch.object(gh_git, "run_git", side_effect=gh_git.run_git) as spy:
             blast_radius.read_items(API, self.root)
         listings = [c for c in spy.call_args_list if "ls-files" in c.args]
         self.assertEqual(len(listings), 1)
@@ -625,7 +625,7 @@ class ReadItemsTest(unittest.TestCase):
                          "could not read the open issues: cannot run gh: no such program")
 
     def test_git_ls_files_decodes_its_answer_with_replacement_characters(self):
-        with patch.object(gh_git, "git", side_effect=gh_git.git) as spy:
+        with patch.object(gh_git, "run_git", side_effect=gh_git.run_git) as spy:
             blast_radius.tracked_files(self.root)
         listing = next(call for call in spy.call_args_list if "ls-files" in call.args)
         self.assertEqual((listing.args, listing.kwargs["errors"], listing.kwargs["cwd"]),
@@ -993,7 +993,7 @@ class CollisionsTest(unittest.TestCase):
 
     def test_git_ls_files_runs_once_with_a_draft(self):
         self.issue(1, "`scripts/a.py`")
-        with patch.object(gh_git, "git", side_effect=gh_git.git) as spy:
+        with patch.object(gh_git, "run_git", side_effect=gh_git.run_git) as spy:
             self.collisions("--draft", self.write_draft("`scripts/a.py`"), "--as", "55")
         self.assertEqual(sum("ls-files" in c.args for c in spy.call_args_list), 1)
 

@@ -64,7 +64,7 @@ def gh(*args, check=True, board=False):
     `board=True` marks a board call (`gh_git` gives it the board credential). Stays a thin caller
     until Phase 2, because `bootstrap_steps.py` still swaps this function."""
     try:
-        return gh_git.gh(*args, check=check, board=board)
+        return gh_git.run_gh(*args, check=check, board=board)
     except gh_git.CommandError as error:
         reason = error_reason(error)
         sys.exit(f"gh {gh_git.mask_tokens(' '.join(args))} failed: {reason}")
@@ -91,7 +91,7 @@ ORIGIN_URL = re.compile(r"(?:https://github\.com/|git@github\.com:)([^/]+)/(.+?)
 
 
 def origin_repo():
-    url = gh_git.git("config", "--get", "remote.origin.url", cwd=ROOT).stdout.strip()
+    url = gh_git.run_git("config", "--get", "remote.origin.url", cwd=ROOT).stdout.strip()
     match = ORIGIN_URL.match(url)
     if not match:
         sys.exit(f"Remote is not a GitHub URL: {project_context.mask_url_credentials(url)!r}")
@@ -941,7 +941,7 @@ def run_task_sync(argv=None):
     retired = reused_retired_phases(phase_issues, feature)
     if retired:
         sys.exit(
-            f"{feature_path}/tasks.md defines "
+            f"The tasks.md of {feature_path} defines "
             + ", ".join(f"{key} (#{issue['number']})" for key, issue in retired)
             + ", but that Phase number is retired (its issue is closed as not planned). "
             "Phase numbers are never reused: give the Phase a new number, or reopen the issue "

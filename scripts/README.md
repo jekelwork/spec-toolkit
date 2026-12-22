@@ -291,16 +291,16 @@ the program itself.
 ```python
 import gh_git
 
-gh_git.gh("issue", "list", "--repo", repo, "--json", "number,title", json=True,
-          what="the issue list")
-gh_git.git("rev-parse", "HEAD", cwd=root)
+gh_git.run_gh("issue", "list", "--repo", repo, "--json", "number,title", json=True,
+              what="the issue list")
+gh_git.run_git("rev-parse", "HEAD", cwd=root)
 ```
 
 Both return a `Result(returncode, stdout, stderr)`, or raise one `CommandError` (it has `command`,
 `returncode`, `stdout` and `stderr`). The message reads `<what or command> failed: <first line of
 stderr, or exit N>`. When the program does not start the message is `cannot run gh: ...`, and a
 timeout gives `<what or command> failed: timed out after Ns`. Tokens,
-token-shaped strings and credentials in a URL are masked in every message. Options of `gh_git.gh`:
+token-shaped strings and credentials in a URL are masked in every message. Options of `gh_git.run_gh`:
 
 - `check=False`: return a failed `Result` instead of raising.
 - `json=True`: return the parsed JSON (needs `check=True`).
@@ -314,7 +314,7 @@ token-shaped strings and credentials in a URL are masked in every message. Optio
   Only this module reads that variable.
 - `cwd=` and `timeout=`.
 
-`gh_git.git` needs `cwd=` and takes `check`, `input`, `isolated`, `binary` and `errors`
+`gh_git.run_git` needs `cwd=` and takes `check`, `input`, `isolated`, `binary` and `errors`
 (`errors="replace"` for output that may not be UTF-8).
 
 Tests never start the real `gh`. The module is in test mode when `unittest` is loaded or

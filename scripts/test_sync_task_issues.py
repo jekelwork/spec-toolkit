@@ -48,8 +48,8 @@ PARSE_FIXTURE_TASKS = """# Tasks: Example Feature
 class OriginRepoTest(unittest.TestCase):
     def origin(self, url):
         with tempfile.TemporaryDirectory() as directory:
-            gh_git.git("init", "-q", cwd=directory)
-            gh_git.git("remote", "add", "origin", url, cwd=directory)
+            gh_git.run_git("init", "-q", cwd=directory)
+            gh_git.run_git("remote", "add", "origin", url, cwd=directory)
             with patch.object(sync_task_issues, "ROOT", Path(directory)):
                 return sync_task_issues.origin_repo()
 
@@ -567,9 +567,9 @@ class PhaseSyncTest(unittest.TestCase):
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
         self.root = write_fixture_repo(Path(directory.name).resolve())
-        gh_git.git("init", "-q", cwd=self.root)
-        gh_git.git("remote", "add", "origin", f"https://github.com/{OWNER}/{REPO}.git",
-                   cwd=self.root)
+        gh_git.run_git("init", "-q", cwd=self.root)
+        gh_git.run_git("remote", "add", "origin", f"https://github.com/{OWNER}/{REPO}.git",
+                       cwd=self.root)
         self.write_tasks(" ", " ", " ")
 
     def write_tasks(self, *checks, feature_path=FEATURE_900, text=None):
@@ -1538,6 +1538,8 @@ class PhaseSyncTest(unittest.TestCase):
         self.assertIsInstance(result, str)
         self.assertIn("phase-2 (#4)", result)
         self.assertIn("never reused", result)
+        self.assertTrue(result.startswith(f"The tasks.md of {FEATURE_900} defines phase-2 (#4)"),
+                        result)
 
     def test_removed_active_phase_stops_without_changes(self):
         cases = {
