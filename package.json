@@ -10,11 +10,5 @@
   "devDependencies": {
     "lefthook": "^2.1.14",
     "prettier": "^3.9.9"
-  },
-  "devEngines": {
-    "packageManager": {
-      "name": "pnpm",
-      "onFail": "error"
-    }
   }
 }

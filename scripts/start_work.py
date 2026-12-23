@@ -21,6 +21,7 @@ from datetime import datetime
 from pathlib import Path
 import re
 import secrets
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -429,15 +430,16 @@ def check_branch_free(root, branch, worktree):
 
 
 def install_dependencies(path):
-    # Not `gh` or `git`, so it does not go through `gh_git` (research R8).
-    try:
-        result = subprocess.run(["pnpm", "install", "--frozen-lockfile"], cwd=path,
-                                capture_output=True, encoding="utf-8", check=False,
-                                stdin=subprocess.DEVNULL)
-    except FileNotFoundError:
+    # Not `gh` or `git`, so it does not go through `gh_git` (research R8). `shutil.which` also
+    # finds `pnpm.cmd` on Windows, which `subprocess.run` alone does not.
+    pnpm = shutil.which("pnpm")
+    if pnpm is None:
         raise subprocess.SubprocessError(
             "pnpm is not installed. Install it (https://pnpm.io/installation), then run "
-            f"`pnpm install` in {path}.") from None
+            f"`pnpm install` in {path}.")
+    result = subprocess.run([pnpm, "install", "--frozen-lockfile"], cwd=path,
+                            capture_output=True, encoding="utf-8", check=False,
+                            stdin=subprocess.DEVNULL)
     if result.returncode != 0:
         raise subprocess.SubprocessError(
             f"pnpm install failed in {path}: {result.stderr.strip() or result.stdout.strip()}")

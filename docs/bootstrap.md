@@ -801,9 +801,9 @@ version the toolkit CI runs on.
 ## pnpm and your own JavaScript code
 
 The template's tooling (lefthook, Prettier) installs with pnpm: `package.json` pins it in
-`packageManager`, and its `devEngines` setting stops `npm install` and `npm ci` with an error, so
-no `package-lock.json` appears by accident. If your application keeps its JavaScript at the
-repository root, it shares that `package.json` and uses pnpm too. An application in its own folder
+`packageManager`, and `.gitignore` leaves out `package-lock.json`, so an `npm install` by habit
+adds no second lockfile (run `pnpm install` instead). If your application keeps its JavaScript at
+the repository root, it shares that `package.json` and uses pnpm too. An application in its own folder
 with its own `package.json` is not affected: it installs on its own, with any package manager.
 
 The **YAML and JSON format** check sets up pnpm with the `pnpm/action-setup` action. If your
@@ -1548,6 +1548,7 @@ the reason in `title` and the fix in `action`, and `result` is `incomplete`.
 | "Board sync skipped" notice                                  | No board credential or no `project-context.toml` yet; see [Board credentials](#board-credentials). |
 | Sub-agents not found or out of date                          | `python3 scripts/agent_setup.py sync`, then restart the agent session. |
 | Git hooks do not run                                         | See [Troubleshooting: hooks don't run](local-setup.md#troubleshooting-hooks-dont-run).               |
+| `Prettier is not installed in this checkout: run pnpm install here.` | Run `pnpm install` in this checkout. |
 | `Can't find lefthook in PATH` / `Operation is aborted due to lefthook settings` | Run `pnpm install` in this checkout; see [Troubleshooting: lefthook not found](local-setup.md#troubleshooting-lefthook-not-found). |
 | **Repository tools** fails in `AgentsIndexTest` (`scripts/test_agents_index.py`) | The "Where to find what" table in `AGENTS.md` is checked on every pull request: it needs the header `Question \| Where to look`, 6 to 16 rows, links that resolve to existing files, and anchors that match a heading; code-span paths must exist and must not be excluded from the export. A broken row, link or heading is named in the failure message; a wrong header or row count is reported with the rule it breaks. Fix the row, or update the target when you rename a heading or move a file. |
 | **Repository tools** fails in `DocsLinksTest` (`scripts/test_docs_links.py`) | Every relative link in `README.md` and `docs/*.md` is checked on every pull request: a link must be relative and stay inside the repository, the target file must exist, an anchor must match a heading, and the link must not point at a file excluded from the export (docs that are themselves excluded may). `ROADMAP.md`, `project-context.toml` and `.specify/memory/constitution.md` are exempt because bootstrap creates them. The failure names the file, line and link. Fix the link, or update the target when you rename a heading or move a file. |

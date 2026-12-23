@@ -569,7 +569,7 @@ python3 -m unittest scripts.test_start_work
   starts with `SPEC:`), or a typed issue (title starts with `CHORE:`, `CI:`, `DOCS:`, `FIX:`,
   `REFACTOR:`, `SPEC:` or `TEST:`).
 - Default: run it from the checkout that has `main` checked out. It creates the branch, a sibling
-  worktree `../<this folder>-<ISSUE>` on it, runs `pnpm install` there when `package.json` exists, and
+  worktree `../<this folder>-<ISSUE>` on it, runs `pnpm install --frozen-lockfile` there when `package.json` exists, and
   prints the worktree's path. `--here` checks the branch out in the current checkout instead (any
   branch; `main` is fast-forwarded only when it is the current branch, and the new branch starts
   from `origin/main` either way).

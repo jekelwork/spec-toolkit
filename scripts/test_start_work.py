@@ -1267,11 +1267,17 @@ class RulesTest(unittest.TestCase):
 class InstallDependenciesTest(unittest.TestCase):
     """`pnpm install` is not `gh` or `git`, so `start_work.py` starts it through `subprocess`."""
 
+    def setUp(self):
+        which = patch.object(start_work.shutil, "which", return_value="/bin/pnpm.cmd")
+        self.which = which.start()
+        self.addCleanup(which.stop)
+
     def test_it_runs_pnpm_install_with_the_locked_versions_in_the_folder(self):
         done = subprocess.CompletedProcess([], 0, "", "")
         with patch.object(start_work.subprocess, "run", return_value=done) as run:
             start_work.install_dependencies(Path("/work/tree"))
-        self.assertEqual(["pnpm", "install", "--frozen-lockfile"], run.call_args.args[0])
+        self.assertEqual(["/bin/pnpm.cmd", "install", "--frozen-lockfile"], run.call_args.args[0])
+        self.which.assert_called_once_with("pnpm")
         self.assertEqual(Path("/work/tree"), run.call_args.kwargs["cwd"])
         self.assertIs(False, run.call_args.kwargs["check"])
 
@@ -1291,12 +1297,13 @@ class InstallDependenciesTest(unittest.TestCase):
                          str(raised.exception))
 
     def test_a_missing_pnpm_says_how_to_install_it(self):
-        missing = FileNotFoundError(2, "No such file or directory", "pnpm")
-        with patch.object(start_work.subprocess, "run", side_effect=missing):
+        self.which.return_value = None
+        with patch.object(start_work.subprocess, "run") as run:
             with self.assertRaises(subprocess.SubprocessError) as raised:
                 start_work.install_dependencies(Path("/work/tree"))
         self.assertEqual("pnpm is not installed. Install it (https://pnpm.io/installation), then run "
                          "`pnpm install` in /work/tree.", str(raised.exception))
+        run.assert_not_called()
 
 
 if __name__ == "__main__":
