@@ -102,8 +102,8 @@ are recorded; `security-auditor` reviewed the Phase diff.
 
 ### Phase 1 follow-up and verification
 
-- [ ] T022 Verify with `git` and `gh` that the Phase 1 pull request is merged and `origin/main` has `scripts/autonomy.py`; run the full `scripts/` suite and record that it passes.
-- [ ] T023 Do the verification tasks of research R1 and record each result for the Phase pull request: whether Claude Code still prompts on a hook `ask` and blocks on `deny` in `bypassPermissions` mode; whether Claude Code's hook input tells a sub-agent's call apart; the exact shell and edit tool names each agent reports; how the Copilot hook tells the cloud agent from Copilot CLI, and how `report_progress` appears; how each agent treats the exit code together with deny JSON. Save one recorded hook input per agent and tool kind as fixtures under `scripts/fixtures/autonomy_hooks/` with generic paths (depends on T022).
+- [X] T022 Verify with `git` and `gh` that the Phase 1 pull request is merged and `origin/main` has `scripts/autonomy.py`; run the full `scripts/` suite and record that it passes.
+- [X] T023 Do the verification tasks of research R1 and record each result for the Phase pull request: whether Claude Code still prompts on a hook `ask` and blocks on `deny` in `bypassPermissions` mode; whether Claude Code's hook input tells a sub-agent's call apart; the exact shell and edit tool names each agent reports; how the Copilot hook tells the cloud agent from Copilot CLI, and how `report_progress` appears; how each agent treats the exit code together with deny JSON. Save one recorded hook input per agent and tool kind as fixtures under `scripts/fixtures/autonomy_hooks/` with generic paths (depends on T022).
 
 ### The loader (US3)
 
