@@ -1,6 +1,6 @@
 node_modules/
 # The tooling installs with pnpm (pnpm-lock.yaml); an `npm install` by habit must not add a second lockfile.
-package-lock.json
+/package-lock.json
 dist/
 build/
 coverage/
