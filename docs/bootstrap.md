@@ -771,6 +771,9 @@ skips only its board job.
 
 ## Your first feature
 
+A bug fix, docs or another small change needs no roadmap entry or spec: use a typed issue (see
+[Small change or new feature?](spec-workflow.md#small-change-or-new-feature)).
+
 If the roadmap has no planned entry yet, add one (`roadmap-write`) and merge it. Run the first sync,
 then start from the entry's `SPEC: <ID> Create and approve spec and plan` issue. The step order is
 specify → clarify → plan → tasks → analyze → implement, enforced by the hooks in

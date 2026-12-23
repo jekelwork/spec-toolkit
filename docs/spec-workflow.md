@@ -2,6 +2,32 @@
 
 The step order, hooks and roadmap dependency guard, and how tasks become Phase issues.
 
+## Small change or new feature?
+
+Not every change needs a spec. Pick the path before you start.
+
+**Use a typed issue** for a bug fix, docs, CI, tests, a dependency update, a refactor or a small
+tweak to existing behavior: one pull request, and you already know what to build.
+
+**Use a roadmap entry** for a new feature, work that spans several pull requests, a change to a
+shared contract (an API, a file format, a command other code calls), or design choices someone
+should approve before any code is written.
+
+Not sure? Start with a typed issue. Your agent suggests a roadmap entry when the work turns out
+bigger, and you decide.
+
+A typed issue skips the roadmap, spec, plan and tasks. Its title starts with `FIX:`, `DOCS:`,
+`CHORE:`, `CI:`, `REFACTOR:` or `TEST:` (`SPEC:` is only for changing a feature's spec or plan).
+Tell your agent, for example, "File a FIX issue for the login crash and start work on it". It opens
+the issue, adds its Blast radius block and runs `python3 scripts/start_work.py <issue>`, which
+creates the branch. The pull request still gets the code review and the CI checks. If the change
+puts one of your project's irreversible failures in reach or changes a shared contract, the issue
+also needs a short `## Plan` and a stronger review before the branch starts; `start_work.py` says
+what is missing.
+
+A roadmap entry takes the full path below: add it with `roadmap-write`, then specify → clarify →
+plan → tasks → analyze → implement.
+
 ## Spec Kit workflow best practices
 
 The step order is specify → clarify → plan → tasks → analyze → implement. It is enforced by the hooks in [`.specify/extensions.yml`](../.specify/extensions.yml) and the rules in [`AGENTS.md`](../AGENTS.md); `.specify/workflows/` is not used. Start a roadmap item with one persistent epic, one spec-plan planning issue and one provisional Phase 1 story. Use an issue-backed `spec` branch for the **spec-and-plan pull request**; `tasks.md` is generated afterwards on the Phase 1 implementation branch:
