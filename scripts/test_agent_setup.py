@@ -518,7 +518,7 @@ class AgentSetupTest(unittest.TestCase):
         self.assertEqual(0, code)
         self.assertIn(
             "Generated sub-agents for all tools (Claude Code, GitHub Copilot, Codex). "
-            "Optional: run npm run setup-agents to keep only the ones you use; "
+            "Optional: run pnpm run setup-agents to keep only the ones you use; "
             "run it again whenever you change coding agents.",
             output,
         )
@@ -619,7 +619,7 @@ class AgentSetupTest(unittest.TestCase):
         self.assertEqual(0, code)
         self.assertTrue(
             output.rstrip().endswith(
-                "Run npm run setup-agents again whenever you change coding agents, "
+                "Run pnpm run setup-agents again whenever you change coding agents, "
                 "to generate the files for the new ones."
             )
         )

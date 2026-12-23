@@ -1,0 +1,4 @@
+# pnpm settings for the repository tooling (lefthook and Prettier).
+# lefthook's own install script is not needed: the `prepare` script runs `lefthook install`.
+allowBuilds:
+  lefthook: false

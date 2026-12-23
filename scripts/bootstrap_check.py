@@ -169,7 +169,7 @@ def check_agents(root):
     missing = [path for path in wanted if not (root / path).is_file()]
     stale = missing + [path for path, text in wanted.items() if path not in missing
                        and (root / path).read_text(encoding="utf-8") != text]
-    sync = "run `npm ci` or `python3 scripts/agent_setup.py sync`"
+    sync = "run `pnpm install` or `python3 scripts/agent_setup.py sync`"
     if len(missing) == len(wanted):
         return Step(FAIL, "Agent files are not generated", sync, fixable_by_sync=True)
     if stale:

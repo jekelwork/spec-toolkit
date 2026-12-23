@@ -4,7 +4,7 @@ The `prerequisites` step carries `details.agent_tools`: the coding agents the us
 when no choice is saved. When it is `null`, ask once per session which coding agents the user uses
 (Claude Code, GitHub Copilot, Codex; "all" is fine), when you first read the report in a session,
 before acting on `next_step`, because only their sub-agent files are generated. Say it is optional
-and that `npm run setup-agents` changes it later.
+and that `pnpm run setup-agents` changes it later.
 
 Pass the answer as `python3 scripts/bootstrap.py start --no-input --report-exit --agents <tools>`,
 where `<tools>` is a comma-separated subset of `claude`, `copilot`, `codex`; "all" is passed as all
