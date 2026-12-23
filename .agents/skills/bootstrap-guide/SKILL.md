@@ -304,8 +304,8 @@ exempt from the pull request template: bootstrap writes its body.
 ## Formatting during the bootstrap
 
 When a formatting run finds no Prettier, say once that
-Prettier is available after `npm ci` (the pre-commit hook formats only YAML, so Markdown is not
-formatted on commit), do not install it, and do not report the step as failed or unverified.
+Prettier is available after `pnpm install` (the pre-commit hook formats only YAML, so Markdown is
+not formatted on commit), do not install it, and do not report the step as failed or unverified.
 
 ## Neutrality
 
