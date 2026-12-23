@@ -17,9 +17,9 @@ github-write = { profile = "critical-review", paths = [".github/**"] }
 [[blast_radius.irreversible_failures]]
 name = "protection-weakened"
 outcome = "a real repository's rulesets, required checks, approvals or board are weakened without notice, so changes merge unreviewed"
-paths = ["scripts/bootstrap_github.py", "scripts/project_board.py", "scripts/project_context.py", "scripts/autonomy.py"]
+paths = ["scripts/bootstrap_github.py", "scripts/project_board.py", "scripts/project_context.py", "scripts/autonomy.py", "scripts/gh_git.py", "scripts/test_gh_git_guard.py"]
 
 [[blast_radius.irreversible_failures]]
 name = "leak-to-template"
 outcome = "a published file names this repository, its maintainers or its issues, or carries a secret, and every new project copies it"
-paths = ["scripts/export_toolkit.py", "scripts/toolkit-export.toml", "project-context.example.toml"]
+paths = ["scripts/export_toolkit.py", "scripts/toolkit-export.toml", "project-context.example.toml", "scripts/gh_git.py", "scripts/test_gh_git_guard.py"]

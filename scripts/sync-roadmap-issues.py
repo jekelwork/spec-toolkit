@@ -14,6 +14,7 @@ import sys
 import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import gh_git  # noqa: E402
 import project_board  # noqa: E402
 import project_context  # noqa: E402
 import roadmap_issues  # noqa: E402
@@ -128,7 +129,7 @@ def close_as_not_planned(api, issue, reason, apply, phase_marker=None):
         if not apply:
             dry_run(f"mark Phase #{issue['number']} as retired")
         else:
-            sync.gh(
+            gh_git.run_gh(
                 "api",
                 "-X",
                 "PATCH",
@@ -137,6 +138,7 @@ def close_as_not_planned(api, issue, reason, apply, phase_marker=None):
                 f"body={body}",
                 "--jq",
                 ".number",
+                what=f"marking Phase #{issue['number']} as retired",
             )
             issue["body"] = body
             print(f"Phase #{issue['number']} marked as retired")
@@ -144,7 +146,7 @@ def close_as_not_planned(api, issue, reason, apply, phase_marker=None):
     if not apply:
         dry_run(f"close #{issue['number']} as not planned ({reason})")
     github_issue_comments.ensure_issue_comment(
-        sync.gh,
+        gh_git.run_gh,
         api,
         issue["number"],
         NOT_PLANNED_COMMENTS[reason],
@@ -154,7 +156,7 @@ def close_as_not_planned(api, issue, reason, apply, phase_marker=None):
     record_status_label_change(issue, "closed", "not_planned")
     if not apply:
         return True
-    sync.gh(
+    gh_git.run_gh(
         "api",
         "-X",
         "PATCH",
@@ -165,6 +167,7 @@ def close_as_not_planned(api, issue, reason, apply, phase_marker=None):
         "state=closed",
         "-f",
         "state_reason=not_planned",
+        what=f"closing #{issue['number']} as not planned",
     )
     issue["body"] = body
     issue["state"] = "closed"
@@ -234,7 +237,7 @@ def reopen_paused_phase(repository, issue, apply):
         dry_run(f"reopen deferred Phase #{issue['number']}")
     else:
         body = (issue.get("body") or "").replace(sync.PHASE_PAUSED_MARKER, "").rstrip()
-        sync.gh(
+        gh_git.run_gh(
             "api",
             "-X",
             "PATCH",
@@ -243,6 +246,7 @@ def reopen_paused_phase(repository, issue, apply):
             "state=open",
             "-f",
             f"body={body}",
+            what=f"reopening Phase #{issue['number']}",
         )
         issue["state"] = "open"
         issue["state_reason"] = None
@@ -272,7 +276,7 @@ def update_labels(repository, issue, add=(), remove=(), apply=False):
         args.extend(["--add-label", label])
     for label in removals:
         args.extend(["--remove-label", label])
-    sync.gh(*args)
+    gh_git.run_gh(*args, what=f"the labels of #{issue['number']}")
     issue["labels"] = sorted((labels | set(additions)) - set(removals))
     return True
 
@@ -295,7 +299,8 @@ def reopen_if_deferred(repository, issue, apply):
     if not apply:
         dry_run(f"reopen deferred issue #{issue['number']}")
     else:
-        sync.gh("issue", "reopen", str(issue["number"]), "--repo", repository)
+        gh_git.run_gh("issue", "reopen", str(issue["number"]), "--repo", repository,
+                      what=f"reopening #{issue['number']}")
         issue["state"] = "open"
         issue["state_reason"] = None
         print(f"#{issue['number']} reopened")
@@ -569,11 +574,12 @@ def sync_planning_relationships(root, api, entry, epic, planning, phase1, apply)
         if not apply:
             dry_run(message)
         else:
-            sync.gh(
+            gh_git.run_gh(
                 "api",
                 "-X",
                 "DELETE",
                 f"{api}/issues/{phase1['number']}/dependencies/blocked_by/{spec_plan['id']}",
+                what=f"the dependency link of #{phase1['number']}",
             )
             print(message)
         return
@@ -583,7 +589,7 @@ def sync_planning_relationships(root, api, entry, epic, planning, phase1, apply)
     if not apply:
         dry_run(message)
     else:
-        sync.gh(
+        gh_git.run_gh(
             "api",
             "-X",
             "POST",
@@ -592,6 +598,7 @@ def sync_planning_relationships(root, api, entry, epic, planning, phase1, apply)
             f"issue_id={spec_plan['id']}",
             "--jq",
             ".number",
+            what=f"the dependency link of #{phase1['number']}",
         )
         print(message)
 
@@ -763,7 +770,7 @@ def sync_dependencies(api, source_ids, entries_by_id, issue_map, apply):
             if not apply:
                 dry_run(message)
             else:
-                sync.gh(
+                gh_git.run_gh(
                     "api",
                     "-X",
                     "POST",
@@ -772,6 +779,7 @@ def sync_dependencies(api, source_ids, entries_by_id, issue_map, apply):
                     f"issue_id={target['id']}",
                     "--jq",
                     ".number",
+                    what=f"the dependency link of #{epic['number']}",
                 )
                 print(message)
         for dependency in sorted(current - desired):
@@ -781,12 +789,13 @@ def sync_dependencies(api, source_ids, entries_by_id, issue_map, apply):
             if not apply:
                 dry_run(message)
             else:
-                sync.gh(
+                gh_git.run_gh(
                     "api",
                     "-X",
                     "DELETE",
                     f"{api}/issues/{epic['number']}/dependencies/blocked_by/"
                     f"{managed_issue_by_number[dependency]['id']}",
+                    what=f"the dependency link of #{epic['number']}",
                 )
                 print(message)
 
@@ -1015,7 +1024,10 @@ def main(argv=None):
             print("Roadmap Epic exists: no")  # nothing is synced before the repository is initialized
         return 0
     sync.project_arguments(args)
-    return apply_sync(args, sync.ROOT)
+    try:
+        return apply_sync(args, sync.ROOT)
+    except gh_git.CommandError as error:
+        sys.exit(sync.command_error_text(error))
 
 
 if __name__ == "__main__":

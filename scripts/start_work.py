@@ -33,6 +33,7 @@ import bootstrap_steps
 import check_roadmap
 import check_roadmap_dependencies as dependencies
 import display_text
+import gh_git
 import pr_conventions
 import roadmap_issues
 import roadmap_status
@@ -57,6 +58,11 @@ EDITED_QUERY = ("query($owner: String!, $name: String!, $number: Int!) { reposit
 
 class Refused(Exception):
     """A rule is broken; nothing was changed (exit 1)."""
+
+
+def command_failed(error):
+    """The `Failed` that carries the text of a `gh_git.CommandError` as it is."""
+    return Failed(str(error))
 
 
 class Failed(Exception):
@@ -90,20 +96,8 @@ class Issue(NamedTuple):
 # -- reading ------------------------------------------------------------------------------------
 
 
-def git(root, *args):
-    return blast_radius.run("git", *args, cwd=root)
-
-
-def git_output(root, *args):
-    """The output of a git read; a failure is exit 2 with nothing changed."""
-    result = git(root, *args)
-    if result.returncode != 0:
-        raise Failed(f"git {args[0]} failed: {result.stderr.strip()}")
-    return result.stdout.strip()
-
-
 def read_issue(api, number):
-    result = blast_radius.gh("api", f"{api}/issues/{number}", check=False)
+    result = gh_git.run_gh("api", f"{api}/issues/{number}", check=False)
     if result.returncode != 0:
         if blast_radius.NOT_FOUND.search(result.stderr):
             raise Refused(f"#{number} is not an issue of this repository. Give the number of "
@@ -126,8 +120,9 @@ def read_issue(api, number):
 
 
 def read_comments(api, number):
-    result = blast_radius.gh("api", "--paginate", f"{api}/issues/{number}/comments?per_page=100",
-                             "--jq", ".[] | {body, author_association, created_at, login: .user.login}", check=False)
+    result = gh_git.run_gh("api", "--paginate", f"{api}/issues/{number}/comments?per_page=100",
+                           "--jq", ".[] | {body, author_association, created_at, login: .user.login}",
+                           check=False)
     if result.returncode != 0:
         raise Failed(f"Could not read the comments of #{number}: {result.stderr.strip()}")
     try:
@@ -139,7 +134,7 @@ def read_comments(api, number):
 
 def read_roadmap(root):
     """The text of ROADMAP.md on `origin/main`: the working copy may be behind."""
-    result = git(root, "show", f"{blast_radius.MAIN_REF}:ROADMAP.md")
+    result = gh_git.run_git("show", f"{blast_radius.MAIN_REF}:ROADMAP.md", cwd=root, check=False)
     if result.returncode != 0:
         raise Failed(f"Could not read ROADMAP.md on {blast_radius.MAIN_REF}: "
                      f"{result.stderr.strip()}")
@@ -279,8 +274,8 @@ def parse_time(text):
 def check_review_is_current(issue, review, repo):
     """The approval must come after the last edit of the issue, from someone who can write."""
     owner, name = repo.split("/", 1)
-    result = blast_radius.gh("api", "graphql", "-f", f"query={EDITED_QUERY}", "-f", f"owner={owner}",
-                             "-f", f"name={name}", "-F", f"number={issue.number}", check=False)
+    result = gh_git.run_gh("api", "graphql", "-f", f"query={EDITED_QUERY}", "-f", f"owner={owner}",
+                           "-f", f"name={name}", "-F", f"number={issue.number}", check=False)
     try:
         edited = json.loads(result.stdout)["data"]["repository"]["issue"]["lastEditedAt"]
         stale = edited is not None and parse_time(edited) > parse_time(review["created_at"])
@@ -293,7 +288,7 @@ def check_review_is_current(issue, review, repo):
         raise Refused(f"#{issue.number} changed after the review; review it again and post a new "
                       f"`{APPROVAL}` comment.")
     login = review.get("login") or ""
-    answer = blast_radius.gh("api", f"repos/{repo}/collaborators/{login}/permission", check=False)
+    answer = gh_git.run_gh("api", f"repos/{repo}/collaborators/{login}/permission", check=False)
     try:
         data = json.loads(answer.stdout)
         allowed = bool({data.get("permission"), data.get("role_name")} & WRITE_ROLES)
@@ -386,7 +381,7 @@ def check_acknowledged(issue, kind, blockers, given, here=False):
 
 
 def origin_url(root):
-    return git_output(root, "remote", "get-url", "origin")
+    return gh_git.run_git("remote", "get-url", "origin", cwd=root).stdout.strip()
 
 
 def host_of(url):
@@ -415,8 +410,10 @@ def check_origin(root, repo):
 
 def check_branch_free(root, branch, worktree):
     """An existing branch or folder is reported, never overwritten."""
-    taken = git(root, "rev-parse", "--verify", "--quiet", f"refs/heads/{branch}").returncode == 0
-    remote = git(root, "ls-remote", "--exit-code", "--heads", "origin", branch)
+    taken = gh_git.run_git("rev-parse", "--verify", "--quiet", f"refs/heads/{branch}", cwd=root,
+                           check=False).returncode == 0
+    remote = gh_git.run_git("ls-remote", "--exit-code", "--heads", "origin", branch, cwd=root,
+                            check=False)
     if remote.returncode not in (0, 2):
         raise Failed(f"git ls-remote failed: {remote.stderr.strip()}")
     if taken or remote.returncode == 0:
@@ -432,7 +429,9 @@ def check_branch_free(root, branch, worktree):
 
 
 def install_dependencies(path):
-    result = blast_radius.run("npm", "ci", cwd=path)
+    # Not `gh` or `git`, so it does not go through `gh_git` (research R8).
+    result = subprocess.run(["npm", "ci"], cwd=path, capture_output=True, encoding="utf-8",
+                            check=False, stdin=subprocess.DEVNULL)
     if result.returncode != 0:
         raise subprocess.SubprocessError(f"npm ci failed in {path}: {result.stderr.strip()}")
 
@@ -446,7 +445,8 @@ def linked_worktrees(root):
     """`(path, branch)` of each linked worktree that is on a branch and neither locked nor
     prunable: never the main checkout (the first entry), `root` itself, a detached or a bare one."""
     found = []
-    entries = git_output(root, "worktree", "list", "--porcelain", "-z").split("\0\0")
+    entries = gh_git.run_git("worktree", "list", "--porcelain", "-z",
+                             cwd=root).stdout.strip().split("\0\0")
     for position, block in enumerate(entries):
         fields = {}
         for field in block.split("\0"):
@@ -466,19 +466,20 @@ def linked_worktrees(root):
 def merged_state(root, path, branch, repo):
     """`(None, None, None)` without a merged pull request, else `(number, reason, tip)`: `reason`
     is None when the worktree can go, or why it stays; `tip` is the branch tip that was checked."""
-    output = blast_radius.gh_read(
-        "merged pull requests", "pr", "list", "--repo", repo, "--head", branch, "--state", "merged",
-        "--json", "number,headRefOid")
+    with blast_radius.as_read_error("merged pull requests"):
+        output = gh_git.run_gh("pr", "list", "--repo", repo, "--head", branch, "--state", "merged",
+                               "--json", "number,headRefOid").stdout
     merged = json.loads(output)
     if not merged:
         return None, None, None
-    tip = git_output(root, "rev-parse", f"refs/heads/{branch}")
+    tip = gh_git.run_git("rev-parse", f"refs/heads/{branch}", cwd=root).stdout.strip()
     match, uncomparable = None, False
     for pull in merged:
         if tip == pull["headRefOid"]:
             match = pull
             break
-        ancestor = git(root, "merge-base", "--is-ancestor", tip, pull["headRefOid"])
+        ancestor = gh_git.run_git("merge-base", "--is-ancestor", tip, pull["headRefOid"], cwd=root,
+                                  check=False)
         if ancestor.returncode == 0:
             match = pull
             break
@@ -488,7 +489,7 @@ def merged_state(root, path, branch, repo):
         if uncomparable:  # the merged head was never fetched: cannot compare
             return number, "its merged head is not here, so it cannot be compared", tip
         return number, "the branch has commits that are not in the merged pull request", tip
-    if git_output(path, "status", "--porcelain"):
+    if gh_git.run_git("status", "--porcelain", cwd=path).stdout.strip():
         return number, "it has uncommitted changes", tip
     return number, None, tip
 
@@ -498,7 +499,7 @@ def remove_merged_worktrees(root, repo):
     lost. A failure is a warning: starting the new work goes on. Returns how many were removed."""
     try:
         candidates = linked_worktrees(root)
-    except (Failed, OSError) as error:
+    except (gh_git.CommandError, OSError) as error:
         print(display_text.printable(f"Warning: could not list the worktrees: {error}"))
         return 0
     removed = 0
@@ -514,13 +515,14 @@ def remove_merged_worktrees(root, repo):
             # Deleting with the checked tip keeps a branch that moved in the meantime.
             for command in (("worktree", "remove", str(path)),
                             ("update-ref", "-d", f"refs/heads/{branch}", tip)):
-                result = git(root, *command)
+                result = gh_git.run_git(*command, cwd=root, check=False)
                 if result.returncode != 0:
                     raise Failed(f"git {command[0]} failed: {result.stderr.strip()}")
             removed += 1
             print(display_text.printable(f"Removed the worktree {path} and its branch {branch}: "
                                          f"pull request #{number} merged."))
-        except (Failed, blast_radius.ReadError, OSError, ValueError, KeyError, TypeError) as error:
+        except (Failed, gh_git.CommandError, blast_radius.ReadError, OSError, ValueError, KeyError,
+                TypeError) as error:
             print(display_text.printable(f"Warning: could not clean up {path} ({branch}): {error}"))
     return removed
 
@@ -529,27 +531,29 @@ def create_branch(root, issue, branch, worktree, repo, progress, on_main, checke
     """Fast-forward `main`, create the linked branch and check it out; returns where it is.
     `checked` is the `origin/main` commit the checks ran against."""
     if on_main:
-        step(git(root, "merge", "--ff-only", blast_radius.MAIN_REF), "Updating main", progress)
+        step(gh_git.run_git("merge", "--ff-only", blast_radius.MAIN_REF, cwd=root, check=False),
+             "Updating main", progress)
         progress.did("updated main from origin/main")
         if remove_merged_worktrees(root, repo) and not worktree:
             print("The Git hooks may point at a removed checkout; run "
                   "`npx --no-install lefthook install` here.")
-    step(blast_radius.gh("issue", "develop", str(issue.number), "--base", "main", "--name", branch,
-                         "--repo", repo, check=False), f"gh issue develop {issue.number}", progress)
+    step(gh_git.run_gh("issue", "develop", str(issue.number), "--base", "main", "--name", branch,
+                       "--repo", repo, check=False), f"gh issue develop {issue.number}", progress)
     progress.did(f"created {branch} on GitHub, linked to #{issue.number}")
     remote = f"origin/{branch}"
-    step(git(root, "fetch", "origin", f"+refs/heads/{branch}:refs/remotes/{remote}"),
-         f"Fetching {branch}", progress)
-    base = git_output(root, "rev-parse", remote)
+    step(gh_git.run_git("fetch", "origin", f"+refs/heads/{branch}:refs/remotes/{remote}", cwd=root,
+                        check=False), f"Fetching {branch}", progress)
+    base = gh_git.run_git("rev-parse", remote, cwd=root).stdout.strip()
     if base != checked:
         print(f"Warning: origin/main moved after the checks, from {checked[:12]} to {base[:12]}; "
               f"the branch starts from {base[:12]}. Look at what changed.")
     if worktree:
-        step(git(root, "worktree", "add", "--track", "-b", branch, str(worktree), remote),
-             "Adding the worktree", progress)
+        step(gh_git.run_git("worktree", "add", "--track", "-b", branch, str(worktree), remote,
+                            cwd=root, check=False), "Adding the worktree", progress)
         progress.did(f"added the worktree {worktree}")
         return worktree
-    step(git(root, "checkout", "--track", "-b", branch, remote), "Checking out the branch", progress)
+    step(gh_git.run_git("checkout", "--track", "-b", branch, remote, cwd=root, check=False),
+         "Checking out the branch", progress)
     progress.did(f"checked out {branch} in {root}")
     return root
 
@@ -571,13 +575,13 @@ def recheck(issue, where, api):
 
 def start(args, root):
     here = args.here
-    current = git_output(root, "branch", "--show-current")
+    current = gh_git.run_git("branch", "--show-current", cwd=root).stdout.strip()
     if not here and current != "main":
         raise Refused("Run this from the checkout that has main checked out, or add --here to use "
                       "this checkout.")
-    if git_output(root, "status", "--porcelain", "--untracked-files=no"):
+    if gh_git.run_git("status", "--porcelain", "--untracked-files=no", cwd=root).stdout.strip():
         raise Refused("This checkout has uncommitted changes: commit or stash them first.")
-    fetched = git(root, "fetch", "origin")
+    fetched = gh_git.run_git("fetch", "origin", cwd=root, check=False)
     if fetched.returncode != 0:
         raise Failed(f"git fetch failed: {fetched.stderr.strip()}")
 
@@ -587,8 +591,12 @@ def start(args, root):
         raise Failed(str(error)) from None
     repo = api.removeprefix("repos/")
     check_origin(root, repo)
-    check_host(root, blast_radius.gh_read("the repository URL", "repo", "view", "--json", "url",
-                                          "--jq", ".url").strip())
+    try:
+        with blast_radius.as_read_error("the repository URL"):
+            api_url = gh_git.run_gh("repo", "view", "--json", "url", "--jq", ".url").stdout.strip()
+    except blast_radius.ReadError as error:
+        raise Failed(str(error)) from None
+    check_host(root, api_url)
     issue = read_issue(api, args.issue)
     if not issue.insider:
         raise Refused(f"#{issue.number} was opened by someone outside the project. File an issue "
@@ -614,7 +622,7 @@ def start(args, root):
 
     worktree = None if here else root.parent / f"{root.name}-{issue.number}"
     check_branch_free(root, branch, worktree)
-    checked = git_output(root, "rev-parse", blast_radius.MAIN_REF)
+    checked = gh_git.run_git("rev-parse", blast_radius.MAIN_REF, cwd=root).stdout.strip()
 
     for note in notes:
         print(display_text.printable(note))
@@ -635,8 +643,8 @@ def start(args, root):
     if kind == "typed":
         ran = recheck(issue, where, api)
         progress.did("ran the collision recheck" if ran else "the collision recheck could not run")
-    step(blast_radius.gh("issue", "edit", str(number), "--add-assignee", "@me", "--repo", repo,
-                         check=False), f"Assigning #{number}", progress)
+    step(gh_git.run_gh("issue", "edit", str(number), "--add-assignee", "@me", "--repo", repo,
+                       check=False), f"Assigning #{number}", progress)
     progress.did(f"assigned #{number} to you")
     if install:
         try:
@@ -669,8 +677,12 @@ def build_parser():
 
 def main(argv=None, root=None):
     try:
-        args = build_parser().parse_args(argv)
-        start(args, Path(root) if root else Path(git_output(Path.cwd(), "rev-parse", "--show-toplevel")))
+        try:
+            args = build_parser().parse_args(argv)
+            top = root or gh_git.run_git("rev-parse", "--show-toplevel", cwd=Path.cwd()).stdout.strip()
+            start(args, Path(top))
+        except gh_git.CommandError as error:
+            raise command_failed(error) from error
     except (Refused, blast_radius.UsageError) as error:
         print(display_text.printable_lines(f"Refused: {error}"), file=sys.stderr)
         return 1

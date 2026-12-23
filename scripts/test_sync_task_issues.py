@@ -4,6 +4,7 @@ import io
 import json
 import os
 from pathlib import Path
+import subprocess
 import sys
 import tempfile
 from types import SimpleNamespace
@@ -15,6 +16,8 @@ SCRIPT_PATH = Path(__file__).with_name("sync-task-issues.py")
 SPEC = importlib.util.spec_from_file_location("sync_task_issues", SCRIPT_PATH)
 sync_task_issues = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(sync_task_issues)
+
+import gh_git  # noqa: E402  (the module loaded above puts `scripts/` on `sys.path`)
 
 
 PARSE_FIXTURE_TASKS = """# Tasks: Example Feature
@@ -44,9 +47,11 @@ PARSE_FIXTURE_TASKS = """# Tasks: Example Feature
 
 class OriginRepoTest(unittest.TestCase):
     def origin(self, url):
-        done = type("Done", (), {"stdout": url + "\n"})()
-        with patch.object(sync_task_issues.subprocess, "run", return_value=done):
-            return sync_task_issues.origin_repo()
+        with tempfile.TemporaryDirectory() as directory:
+            gh_git.run_git("init", "-q", cwd=directory)
+            gh_git.run_git("remote", "add", "origin", url, cwd=directory)
+            with patch.object(sync_task_issues, "ROOT", Path(directory)):
+                return sync_task_issues.origin_repo()
 
     def test_the_remote_forms_name_owner_and_repository(self):
         for url in ("https://github.com/acme/widgets", "https://github.com/acme/widgets.git",
@@ -217,50 +222,114 @@ class SyncTaskIssuesTest(unittest.TestCase):
 
         self.assertEqual({"phase-1": 1}, {key: issue["number"] for key, issue in phases.items()})
 
-    @patch.object(sync_task_issues, "gh")
-    def test_creates_issue_with_label(self, gh):
-        gh.return_value.stdout = "https://github.com/o/r/issues/1\n"
+    def test_a_failed_call_exits_with_the_command_and_its_stderr(self):
+        fake = FakeGitHub()
+        fake.unauthenticated = True
 
-        sync_task_issues.create_issue("o/r", "Title", "Body", "Story")
+        with gh_git.using(gh=fake):
+            with self.assertRaises(SystemExit) as stopped:
+                sync_task_issues.gh("label", "list")
 
-        arguments = gh.call_args.args
-        self.assertEqual("Story", arguments[arguments.index("--label") + 1])
+        self.assertEqual("gh label list failed: To get started with GitHub CLI, please run:  "
+                         "gh auth login", str(stopped.exception))
 
-    @patch.object(sync_task_issues, "gh")
-    def test_creates_issue_with_several_labels(self, gh):
-        gh.return_value.stdout = "https://github.com/o/r/issues/1\n"
+    def test_a_failed_call_with_empty_stderr_ends_with_the_exit_code(self):
+        def spawn(argv, *, cwd, env, input, timeout):
+            return subprocess.CompletedProcess(argv, 4, b"", b"")
 
-        sync_task_issues.create_issue("o/r", "Title", "Body", ("Planning", "needs-info"))
+        runner = gh_git.Runner(spawn=spawn, sleep=lambda seconds: None)
 
-        arguments = list(gh.call_args.args)
-        self.assertEqual(2, arguments.count("--label"))
+        with gh_git.using(gh=runner.gh):
+            with self.assertRaises(SystemExit) as stopped:
+                sync_task_issues.gh("label", "list")
 
-    @patch.object(sync_task_issues, "gh")
-    def test_reads_existing_parent(self, gh):
-        gh.return_value.returncode = 0
-        gh.return_value.stdout = "79\n"
+        self.assertEqual("gh label list failed: exit 4", str(stopped.exception))
 
-        parent = sync_task_issues.current_parent_number("repos/example/project", {"number": 80})
+    def test_a_call_that_cannot_start_exits_with_the_modules_reason(self):
+        def cannot_start(*args, **options):
+            raise gh_git.CommandError("cannot run gh: no such file", "gh label")
+
+        with gh_git.using(gh=cannot_start):
+            with self.assertRaises(SystemExit) as stopped:
+                sync_task_issues.gh("label", "list")
+
+        self.assertEqual("gh label list failed: cannot run gh: no such file",
+                         str(stopped.exception))
+
+    def test_the_exit_message_masks_a_token_in_the_arguments(self):
+        token = "ghp_" + "a" * 36
+
+        def cannot_start(*args, **options):
+            raise gh_git.CommandError("boom", "gh api")
+
+        with gh_git.using(gh=cannot_start):
+            with self.assertRaises(SystemExit) as stopped:
+                sync_task_issues.gh("api", f"user?access_token={token}")
+
+        self.assertNotIn(token, str(stopped.exception))
+        self.assertIn("access_token=***", str(stopped.exception))
+
+    def test_a_failed_call_with_check_false_returns_the_result(self):
+        fake = FakeGitHub()
+        fake.unauthenticated = True
+
+        with gh_git.using(gh=fake):
+            result = sync_task_issues.gh("label", "list", check=False)
+
+        self.assertEqual(4, result.returncode)
+
+    def test_the_sync_has_no_environment_or_retry_of_its_own_any_more(self):
+        for name in ("ENV", "RATE_LIMIT_RETRIES", "RATE_LIMIT_ERROR"):
+            with self.subTest(name):
+                self.assertFalse(hasattr(sync_task_issues, name))
+
+    def test_creates_issue_with_label(self):
+        fake = FakeGitHub()
+
+        with gh_git.using(gh=fake):
+            url = sync_task_issues.create_issue("o/r", "Title", "Body", "Story")
+
+        self.assertEqual("https://github.com/o/r/issues/1", url)
+        self.assertEqual(["Story"], fake.issues[1]["labels"])
+
+    def test_creates_issue_with_several_labels(self):
+        fake = FakeGitHub()
+
+        with gh_git.using(gh=fake):
+            sync_task_issues.create_issue("o/r", "Title", "Body", ("Planning", "needs-info"))
+
+        self.assertEqual(["Planning", "needs-info"], fake.issues[1]["labels"])
+
+    def test_reads_existing_parent(self):
+        fake = FakeGitHub()
+        fake.add_issue(79, "Epic")
+        fake.add_issue(80, "Phase", parent=79)
+
+        with gh_git.using(gh=fake):
+            parent = sync_task_issues.current_parent_number("repos/o/r", {"number": 80})
 
         self.assertEqual(79, parent)
 
-    @patch.object(sync_task_issues, "gh")
-    def test_missing_parent_returns_none(self, gh):
-        gh.return_value.returncode = 1
-        gh.return_value.stderr = "gh: No parent issue found (HTTP 404)"
+    def test_missing_parent_returns_none(self):
+        fake = FakeGitHub()
+        fake.add_issue(80, "Phase")
 
-        parent = sync_task_issues.current_parent_number("repos/example/project", {"number": 80})
+        with gh_git.using(gh=fake):
+            parent = sync_task_issues.current_parent_number("repos/o/r", {"number": 80})
 
         self.assertIsNone(parent)
 
-    @patch.object(sync_task_issues, "gh")
-    def test_reads_existing_blockers(self, gh):
-        gh.return_value.stdout = "13\n16\n"
+    def test_reads_existing_blockers(self):
+        fake = FakeGitHub()
+        for number in (13, 16, 18):
+            fake.add_issue(number, f"Issue {number}")
+        fake.blockers[18] = {13, 16}
 
-        blockers = sync_task_issues.current_blocker_numbers("repos/example/project", {"number": 18})
+        with gh_git.using(gh=fake):
+            blockers = sync_task_issues.current_blocker_numbers("repos/o/r", {"number": 18})
 
         self.assertEqual({13, 16}, blockers)
-        self.assertIn("--paginate", gh.call_args.args)
+        self.assertIn("--paginate", fake.calls[0])
 
     def test_parses_done_state(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -304,30 +373,38 @@ class SyncTaskIssuesTest(unittest.TestCase):
         )
         self.assertEqual([], completed)
 
-    @patch.object(sync_task_issues, "gh")
-    def test_closes_only_open_issues(self, gh):
-        closed, already_closed = sync_task_issues.close_completed_issues(
-            "repos/example/project",
-            [
-                ("Phase 1", {"number": 1, "state": "open"}),
-                ("Phase 2", {"number": 2, "state": "closed"}),
-            ],
-            apply=True,
-        )
+    def test_closes_only_open_issues(self):
+        fake = FakeGitHub()
+        fake.add_issue(1, "Phase 1")
+        fake.add_issue(2, "Phase 2", state="closed", state_reason="completed")
+
+        with gh_git.using(gh=fake):
+            closed, already_closed = sync_task_issues.close_completed_issues(
+                "repos/o/r",
+                [
+                    ("Phase 1", {"number": 1, "state": "open"}),
+                    ("Phase 2", {"number": 2, "state": "closed"}),
+                ],
+                apply=True,
+            )
 
         self.assertEqual((1, 1), (closed, already_closed))
-        gh.assert_called_once()
-        self.assertIn("repos/example/project/issues/1", gh.call_args.args)
+        self.assertEqual(1, len(fake.calls))
+        self.assertIn("repos/o/r/issues/1", fake.calls[0])
+        self.assertEqual("closed", fake.issues[1]["state"])
 
-    @patch.object(sync_task_issues, "gh")
-    def test_records_every_state_change_including_the_epic(self, gh):
+    def test_records_every_state_change_including_the_epic(self):
+        fake = FakeGitHub()
         state_changes = {}
-        sync_task_issues.close_completed_issues(
-            "repos/example/project",
-            [("Phase 1", {"number": 1, "state": "open"}), ("epic", {"number": 20, "state": "open"})],
-            apply=False,
-            state_changes=state_changes,
-        )
+
+        with gh_git.using(gh=fake):
+            sync_task_issues.close_completed_issues(
+                "repos/o/r",
+                [("Phase 1", {"number": 1, "state": "open"}),
+                 ("epic", {"number": 20, "state": "open"})],
+                apply=False,
+                state_changes=state_changes,
+            )
 
         self.assertEqual(
             {1: ("closed", "completed"), 20: ("closed", "completed")}, state_changes
@@ -346,16 +423,17 @@ class SyncTaskIssuesTest(unittest.TestCase):
         for call in status.reconcile.call_args_list:
             self.assertEqual(changes, call.kwargs["state_overrides"])
 
-    @patch.object(sync_task_issues, "gh")
-    def test_dry_run_does_not_close(self, gh):
-        sync_task_issues.close_completed_issues(
-            "repos/example/project", [("Phase 1", {"number": 1, "state": "open"})], apply=False
-        )
+    def test_dry_run_does_not_close(self):
+        fake = FakeGitHub()
 
-        gh.assert_not_called()
+        with gh_git.using(gh=fake):
+            sync_task_issues.close_completed_issues(
+                "repos/o/r", [("Phase 1", {"number": 1, "state": "open"})], apply=False
+            )
 
-    @patch.object(sync_task_issues, "gh")
-    def test_updates_open_phase_when_tasks_md_changes(self, gh):
+        self.assertEqual([], fake.calls)
+
+    def test_updates_open_phase_when_tasks_md_changes(self):
         feature = {
             "title": "Demo",
             "phases": [{"key": "phase-1", "title": "Phase 1: Renamed", "summary": []}],
@@ -368,22 +446,29 @@ class SyncTaskIssuesTest(unittest.TestCase):
             "title": "Phase 1: Kickoff — Demo",
             "body": sync_task_issues.phase_body("specs/900-demo", old, old["phases"][0]),
         }
+        fake = FakeGitHub()
+        fake.add_issue(230, issue["body"], title=issue["title"])
 
-        changed = sync_task_issues.update_existing_issues(
-            "repos/o/r", "specs/900-demo", feature, None, {"phase-1": issue}, True, None
-        )
+        with gh_git.using(gh=fake):
+            changed = sync_task_issues.update_existing_issues(
+                "repos/o/r", "specs/900-demo", feature, None, {"phase-1": issue}, True, None
+            )
 
         self.assertEqual(1, changed)
-        self.assertIn("title=Phase 1: Renamed", gh.call_args.args)
+        self.assertIn("title=Phase 1: Renamed", fake.calls[-1])
+        self.assertEqual("Phase 1: Renamed", fake.issues[230]["title"])
 
-    @patch.object(sync_task_issues, "gh")
-    def test_skips_unchanged_and_closed_issues(self, gh):
+    def test_skips_unchanged_and_closed_issues(self):
         same = {"number": 1, "state": "open", "title": "T", "body": "B\n"}
         closed = {"number": 2, "state": "closed", "title": "old", "body": "old"}
+        fake = FakeGitHub()
 
-        self.assertFalse(sync_task_issues.update_issue_content("r", same, "P", "T", "B", True))
-        self.assertFalse(sync_task_issues.update_issue_content("r", closed, "P", "T", "B", True))
-        gh.assert_not_called()
+        with gh_git.using(gh=fake):
+            self.assertFalse(sync_task_issues.update_issue_content("r", same, "P", "T", "B", True))
+            self.assertFalse(
+                sync_task_issues.update_issue_content("r", closed, "P", "T", "B", True))
+
+        self.assertEqual([], fake.calls)
 
     def test_finds_removed_phases_but_not_retired_ones(self):
         feature_path = "specs/004-example-state"
@@ -405,40 +490,51 @@ class SyncTaskIssuesTest(unittest.TestCase):
 
         self.assertEqual([("phase-2", 3)], [(key, issue["number"]) for key, issue in removed])
 
-    @patch.object(sync_task_issues, "gh")
-    def test_retires_removed_phases_as_not_planned_once(self, gh):
-        closed = sync_task_issues.retire_removed_phases(
-            "repos/o/r",
-            [
-                ("phase-2", {"number": 2, "state": "open"}),
-                ("phase-3", {"number": 3, "state": "closed"}),
-            ],
-            apply=True,
-        )
+    def test_retires_removed_phases_as_not_planned_once(self):
+        fake = FakeGitHub()
+        fake.add_issue(2, "Phase 2")
+        fake.add_issue(3, "Phase 3", state="closed", state_reason="not_planned")
+
+        with gh_git.using(gh=fake):
+            closed = sync_task_issues.retire_removed_phases(
+                "repos/o/r",
+                [
+                    ("phase-2", {"number": 2, "state": "open"}),
+                    ("phase-3", {"number": 3, "state": "closed"}),
+                ],
+                apply=True,
+            )
 
         self.assertEqual(1, closed)
-        self.assertIn("state_reason=not_planned", gh.call_args.args)
+        closing_calls = [call for call in fake.calls if "state_reason=not_planned" in call]
+        self.assertEqual(1, len(closing_calls))
+        self.assertIn("repos/o/r/issues/2", closing_calls[0])
+        self.assertEqual("not_planned", fake.issues[2]["state_reason"])
 
-    @patch.object(sync_task_issues, "current_parent_number", return_value=5)
-    @patch.object(sync_task_issues, "gh")
-    def test_moves_phase_to_new_epic(self, gh, _parent):
-        result = sync_task_issues.sync_parent(
-            "repos/o/r",
-            {"number": 6, "id": 60},
-            {"number": 1, "id": 10},
-            "epic",
-            "Phase 2",
-            True,
-            {},
-        )
+    def test_moves_phase_to_new_epic(self):
+        fake = FakeGitHub()
+        fake.add_issue(5, "Old epic")
+        fake.add_issue(6, "New epic")
+        fake.add_issue(1, "Phase 2", parent=5)
+
+        with gh_git.using(gh=fake):
+            result = sync_task_issues.sync_parent(
+                "repos/o/r",
+                {"number": 6, "id": 6000},
+                {"number": 1, "id": 1000},
+                "epic",
+                "Phase 2",
+                True,
+                {},
+            )
 
         self.assertEqual("moved", result)
-        self.assertIn("replace_parent=true", gh.call_args.args)
+        self.assertIn("replace_parent=true", fake.calls[-1])
+        self.assertEqual(6, fake.parents[1])
 
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from fake_github import FakeGitHub, OWNER, REPO, write_fixture_repo  # noqa: E402
-import project_board  # noqa: E402
 
 FEATURE_900 = "specs/900-example-feature"
 TASKS_MD = """# Tasks: Issue Tracking API
@@ -471,6 +567,9 @@ class PhaseSyncTest(unittest.TestCase):
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
         self.root = write_fixture_repo(Path(directory.name).resolve())
+        gh_git.run_git("init", "-q", cwd=self.root)
+        gh_git.run_git("remote", "add", "origin", f"https://github.com/{OWNER}/{REPO}.git",
+                       cwd=self.root)
         self.write_tasks(" ", " ", " ")
 
     def write_tasks(self, *checks, feature_path=FEATURE_900, text=None):
@@ -632,11 +731,9 @@ class PhaseSyncTest(unittest.TestCase):
             context.write_text(context_text, encoding="utf-8")
         with patch.object(sync_task_issues, "ROOT", self.root), patch.object(
             sync_task_issues.project_context, "DEFAULT_CONFIG", context
-        ), patch.object(
-            sync_task_issues, "gh", fake
-        ), patch.object(project_board.sync, "gh", fake), patch.object(
-            sync_task_issues, "origin_repo", return_value=(OWNER, REPO)
-        ), patch.object(sync_task_issues.time, "sleep"), contextlib.redirect_stdout(output):
+        ), gh_git.using(gh=fake), patch.object(
+            sync_task_issues.time, "sleep"
+        ), contextlib.redirect_stdout(output):
             try:
                 result = sync_task_issues.main(args)
             except SystemExit as error:
@@ -691,7 +788,7 @@ class PhaseSyncTest(unittest.TestCase):
         fake = FakeGitHub()
         fake.add_issue(5, "body", label="Story")
         fake.fail_on = lambda args: args[1].endswith("/issues/99")
-        with patch.object(sync_task_issues, "gh", fake):
+        with gh_git.using(gh=fake):
             issue = sync_task_issues.fetch_issue(f"repos/{OWNER}/{REPO}", 5)
             missing = sync_task_issues.fetch_issue(f"repos/{OWNER}/{REPO}", 99)
 
@@ -713,6 +810,33 @@ class PhaseSyncTest(unittest.TestCase):
     @staticmethod
     def status_labels_of(issue):
         return sorted(name for name in issue["labels"] if name.startswith("status: "))
+
+    def test_a_run_without_the_board_makes_no_board_call(self):
+        fake = self.initialized()
+
+        self.run_sync(fake, "--apply")
+
+        kinds = {call.args[:2] for call in fake.recorded_calls}
+        self.assertIn(("label", "create"), kinds)
+        self.assertIn(("issue", "create"), kinds)
+        self.assertEqual({False}, {call.board for call in fake.recorded_calls})
+
+    def test_in_a_run_with_the_board_only_the_project_graphql_calls_are_board_calls(self):
+        fake = self.initialized()
+
+        self.run_sync(fake, "--apply", *self.BOARD, skip_project=False)
+
+        board_calls = [call for call in fake.recorded_calls if call.board]
+        other_calls = [call for call in fake.recorded_calls if not call.board]
+        self.assertTrue(board_calls)
+        self.assertEqual({("api", "graphql")}, {call.args[:2] for call in board_calls})
+        board_words = ("projectV2", "ProjectV2", "projectItems", "projectId")
+        non_board_text = " ".join(" ".join(call.args) for call in other_calls)
+        for word in board_words:
+            with self.subTest(word):
+                self.assertNotIn(word, non_board_text)
+        self.assertIn(("issue", "create"), {call.args[:2] for call in other_calls})
+        self.assertIn(("label", "create"), {call.args[:2] for call in other_calls})
 
     def test_the_status_labels_are_ensured_before_the_first_phase_is_created(self):
         fake = self.initialized()
@@ -748,6 +872,17 @@ class PhaseSyncTest(unittest.TestCase):
 
         self.assertEqual("not_planned", fake.issues[7]["state_reason"])
         self.assertEqual([], self.status_labels_of(fake.issues[7]))
+
+    def test_a_failed_status_label_write_exits_with_the_command_and_its_stderr(self):
+        self.write_tasks("x", "x", "x")
+        fake = self.initialized()
+        fake.fail_on = lambda args: args[:2] == ("issue", "edit") and any(
+            arg.startswith("status: ") for arg in args
+        )
+
+        result, _ = self.run_sync(fake, "--apply")
+
+        self.assertRegex(result, r"^the status label of #\d+ failed: simulated failure$")
 
     def test_a_reopened_epic_loses_its_done_label_in_the_same_run(self):
         self.write_tasks("x", " ", "x")
@@ -1403,6 +1538,8 @@ class PhaseSyncTest(unittest.TestCase):
         self.assertIsInstance(result, str)
         self.assertIn("phase-2 (#4)", result)
         self.assertIn("never reused", result)
+        self.assertTrue(result.startswith(f"The tasks.md of {FEATURE_900} defines phase-2 (#4)"),
+                        result)
 
     def test_removed_active_phase_stops_without_changes(self):
         cases = {
@@ -1563,12 +1700,14 @@ class PhaseSyncTest(unittest.TestCase):
         self.assertEqual(1, len([i for i in fake.issues.values() if EPIC_900 in i["body"]]))
         self.assertEqual(2, len(self.phases(fake)))
 
-    @patch.object(sync_task_issues, "gh")
-    def test_load_issues_reads_state_reason(self, gh):
-        gh.return_value.stdout = ""
-        sync_task_issues.load_issues("repos/o/r")
-        self.assertIn("state_reason", gh.call_args.args[-1])
-        self.assertIn("labels", gh.call_args.args[-1])
+    def test_load_issues_reads_state_reason(self):
+        fake = FakeGitHub()
+
+        with gh_git.using(gh=fake):
+            sync_task_issues.load_issues("repos/o/r")
+
+        self.assertIn("state_reason", fake.calls[0][-1])
+        self.assertIn("labels", fake.calls[0][-1])
 
 
 class ProductionJqFilterTest(unittest.TestCase):
@@ -1584,7 +1723,7 @@ class ProductionJqFilterTest(unittest.TestCase):
         self.assertEqual([1, 2], [item["number"] for item in raw])
         self.assertIn("pull_request", raw[1])
 
-        with patch.object(sync_task_issues, "gh", fake):
+        with gh_git.using(gh=fake):
             loaded = sync_task_issues.load_issues(f"repos/{OWNER}/{REPO}")
 
         self.assertEqual([1], [issue["number"] for issue in loaded])
@@ -1594,7 +1733,7 @@ class ProductionJqFilterTest(unittest.TestCase):
         fake.add_issue(1, "An issue", author="dev", author_association="MEMBER",
                        assignees=["alice"], labels=["Epic", "bug"])
 
-        with patch.object(sync_task_issues, "gh", fake):
+        with gh_git.using(gh=fake):
             [issue] = sync_task_issues.load_issues(f"repos/{OWNER}/{REPO}")
 
         self.assertEqual("dev", issue["author"])
@@ -1611,7 +1750,7 @@ class ProductionJqFilterTest(unittest.TestCase):
         fake.add_issue(3, marker, author="app[bot]", author_association="NONE")
         fake.add_issue(4, marker, author="gone", author_association="NONE", labels=["Epic"])
 
-        with patch.object(sync_task_issues, "gh", fake):
+        with gh_git.using(gh=fake):
             loaded = sync_task_issues.load_issues(f"repos/{OWNER}/{REPO}")
 
         trusted = {issue["number"]: sync_task_issues.roadmap_issues.is_trusted_author(issue)
@@ -1627,7 +1766,7 @@ class ProductionJqFilterTest(unittest.TestCase):
         fake.comments[2] = ["first", "second"]
         api = f"repos/{OWNER}/{REPO}"
 
-        with patch.object(sync_task_issues, "gh", fake):
+        with gh_git.using(gh=fake):
             self.assertEqual(1, sync_task_issues.current_parent_number(api, {"number": 2}))
             self.assertIsNone(sync_task_issues.current_parent_number(api, {"number": 1}))
             self.assertEqual({3}, sync_task_issues.current_blocker_numbers(api, {"number": 2}))
@@ -1681,7 +1820,7 @@ class FakeGitHubStrictnessTest(unittest.TestCase):
         for number in range(1, 6):
             fake.add_issue(number, f"Issue {number}")
 
-        with patch.object(sync_task_issues, "gh", fake):
+        with gh_git.using(gh=fake):
             loaded = sync_task_issues.load_issues(self.API)
 
         self.assertEqual([1, 2, 3, 4, 5], [issue["number"] for issue in loaded])
@@ -1763,7 +1902,7 @@ class FakeGitHubStrictnessTest(unittest.TestCase):
         fake.add_issue(41, "Blocked")
         fake.blockers[41] = set(range(1, 41))
 
-        with patch.object(sync_task_issues, "gh", fake):
+        with gh_git.using(gh=fake):
             blockers = sync_task_issues.current_blocker_numbers(self.API, {"number": 41})
 
         self.assertEqual(set(range(1, 41)), blockers)

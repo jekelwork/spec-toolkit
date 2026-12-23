@@ -21,6 +21,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import blast_radius  # noqa: E402
 from blast_radius import BlastConfig, Failure  # noqa: E402
 from fake_github import FakeGitHub, is_mutating  # noqa: E402
+import gh_git  # noqa: E402
 import pr_blast_radius  # noqa: E402
 import roadmap_issues  # noqa: E402
 from pr_blast_radius import ChangedFile, FileList  # noqa: E402
@@ -810,11 +811,9 @@ class RunTestCase(unittest.TestCase):
         self.addCleanup(directory.cleanup)
         self.root = Path(directory.name)
         self.rules = make_rules_repo(self.root)
-        for patcher in (patch.object(blast_radius, "gh", self.fake),
-                        patch.dict(os.environ, {"GITHUB_REPOSITORY": "o/r",
-                                                "GITHUB_ACTIONS": "true"})):
-            patcher.start()
-            self.addCleanup(patcher.stop)
+        self.enterContext(gh_git.using(gh=self.fake))
+        self.enterContext(patch.dict(os.environ, {"GITHUB_REPOSITORY": "o/r",
+                                                  "GITHUB_ACTIONS": "true"}))
         for name in ("GITHUB_SERVER_URL", "GITHUB_RUN_ID"):  # a real run sets them
             os.environ.pop(name, None)
 
@@ -888,6 +887,26 @@ class ReadOrderTest(RunTestCase):
         self.assertTrue(out.startswith("## Blast radius: low\n"), out)
         self.assertIn(f"head={head} -->", out.rstrip("\n").split("\n")[-1])
         self.assertIn(f"rules={self.rules} ", out)
+
+    def test_the_comment_text_goes_on_standard_input_and_not_into_a_file(self):
+        self.add_pr([entry("docs/a.md")])
+        real = self.fake
+        writes = []
+
+        def spy(*args, **options):
+            if "-X" in args:
+                writes.append((args, options.get("input")))
+            return real(*args, **options)
+
+        with gh_git.using(gh=spy), patch.object(
+                tempfile, "NamedTemporaryFile", side_effect=AssertionError("no temporary file")):
+            code, _, err = self.run_main("7", "--apply")
+
+        self.assertEqual(0, code, err)
+        (args, text), = writes
+        self.assertIn("body=@-", args)
+        self.assertTrue(text.startswith("## Blast radius: low"), text)
+        self.assertEqual(text, self.fake.comments[self.PR][0]["body"])
 
     def test_a_pull_request_that_moved_while_it_was_rated_writes_nothing(self):
         self.add_pr([entry("docs/a.md")])
@@ -1245,15 +1264,15 @@ class CommentWritingTest(RunTestCase):
         self.add_pr([entry("docs/a.md")])
         real = self.fake
 
-        def without_count(*args, check=True):
-            result = real(*args, check=check)
+        def without_count(*args, **options):
+            result = real(*args, **options)
             if args[:1] == ("api",) and args[1].endswith("/pulls/7"):
                 answer = json.loads(result.stdout)
                 answer.pop("comments")
-                result.stdout = json.dumps(answer)
+                result = gh_git.Result(result.returncode, json.dumps(answer), result.stderr)
             return result
 
-        with patch.object(blast_radius, "gh", without_count):
+        with gh_git.using(gh=without_count):
             code, out, err = self.run_main("7", "--apply")
         self.assertEqual(2, code)
         self.assertTrue(err.startswith("Error:"), err)

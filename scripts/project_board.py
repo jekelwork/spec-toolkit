@@ -1,11 +1,11 @@
 """GitHub Project (v2) board helpers for issue syncs.
 
-Calls `gh` through sync-task-issues.py's helper, so tests patch `project_board.sync.gh`.
+Calls `gh` through sync-task-issues.py's helper with `board=True`, so `gh_git` gives the call the
+board credential (`BOARD_GH_TOKEN`) and no other call gets it. Tests use `gh_git.using`.
 """
 
 import importlib.util
 import json
-import os
 import re
 from pathlib import Path
 import sys
@@ -28,13 +28,6 @@ def _load_sync():
 
 
 sync = _load_sync()
-
-
-def project_gh(*args, **kwargs):
-    token = os.environ.get("BOARD_GH_TOKEN")
-    if token:
-        return sync.gh(*args, env=dict(sync.ENV, GH_TOKEN=token), **kwargs)
-    return sync.gh(*args, **kwargs)
 
 
 # gh exits non-zero and GitHub's GraphQL error text is the only signal that the item already
@@ -72,7 +65,7 @@ def project_item(owner, repo, number, project_owner, project_number):
 
 def project_item_details(owner, repo, number, project_owner, project_number):
     """Return (item id, status name or None, roadmap order or None) for the project item."""
-    result = project_gh(
+    result = sync.gh(
         "api",
         "graphql",
         "-f",
@@ -83,6 +76,7 @@ def project_item_details(owner, repo, number, project_owner, project_number):
         f"repo={repo}",
         "-F",
         f"number={number}",
+        board=True,
     )
     nodes = json.loads(result.stdout)["data"]["repository"]["issue"]["projectItems"]["nodes"]
     for node in nodes:
@@ -155,9 +149,9 @@ def find_project(owner, number):
     problems = []
     # User first: an organization lookup is unverified for a token without `read:org`.
     for kind in OWNER_KINDS:
-        result = project_gh(
+        result = sync.gh(
             "api", "graphql", "-f", f"query={project_lookup_query(kind)}",
-            "-f", f"owner={owner}", "-F", f"number={number}", check=False,
+            "-f", f"owner={owner}", "-F", f"number={number}", check=False, board=True,
         )
         body = parse_body(result.stdout)
         project = ((body.get("data") or {}).get(kind) or {}).get("projectV2")
@@ -179,9 +173,10 @@ def _sleep(seconds):
 def add_issue_to_project(owner, repo, number, project):
     """Add the issue to the Project (its id is looked up once and cached) and return the item id."""
     project_id, _ = project.project_fields()
-    issue = project_gh(
+    issue = sync.gh(
         "api", "graphql", "-f", f"query={ISSUE_ID_QUERY}",
         "-f", f"owner={owner}", "-f", f"repo={repo}", "-F", f"number={number}", check=False,
+        board=True,
     )
     body = parse_body(issue.stdout)
     found = ((body.get("data") or {}).get("repository") or {}).get("issue")
@@ -195,9 +190,10 @@ def add_issue_to_project(owner, repo, number, project):
                 )
             sys.exit(f"Issue #{number} not found in {owner}/{repo}")
         sys.exit(f"Cannot look up issue #{number} in {owner}/{repo}: {error_cause(body, issue)}")
-    added = project_gh(
+    added = sync.gh(
         "api", "graphql", "-f", f"query={ADD_ITEM_MUTATION}",
         "-f", f"projectId={project_id}", "-f", f"contentId={found['id']}", check=False,
+        board=True,
     )
     if added.returncode != 0:
         # GitHub's built-in "Auto-add sub-issues to project" workflow may have added the issue
@@ -321,10 +317,11 @@ class Project:
         `flag` is `-f` (always a string, for option ids: `-F` turns an all-digit id into an
         integer) or `-F` (typed, for the Float number: `-f` would send it as a string).
         """
-        result = project_gh(
+        result = sync.gh(
             "api", "graphql", "-f", f"query={mutation}",
             "-f", f"projectId={project_id}", "-f", f"itemId={item_id}",
             "-f", f"fieldId={field_id}", flag, f"{value_name}={value}", check=False,
+            board=True,
         )
         if result.returncode != 0:
             cause = error_cause(parse_body(result.stdout), result)
@@ -333,9 +330,10 @@ class Project:
     def remove_item(self, item_id):
         """Delete the item from the project (the issue itself is untouched)."""
         project_id, _ = self.project_fields()
-        result = project_gh(
+        result = sync.gh(
             "api", "graphql", "-f", f"query={DELETE_ITEM_MUTATION}",
             "-f", f"projectId={project_id}", "-f", f"itemId={item_id}", check=False,
+            board=True,
         )
         if result.returncode != 0:
             cause = error_cause(parse_body(result.stdout), result)

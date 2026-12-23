@@ -30,13 +30,13 @@ import json
 import os
 from pathlib import Path
 import re
-import subprocess
 import sys
 import tempfile
 import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import display_text  # noqa: E402
+import gh_git  # noqa: E402
 import pr_conventions  # noqa: E402
 import project_context  # noqa: E402
 import roadmap_issues  # noqa: E402
@@ -44,22 +44,13 @@ import github_issue_comments  # noqa: E402
 from task_line import read_task_line  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
-# The environment of every `gh` call except the board's: no BOARD_GH_TOKEN, so label and issue
-# writes run with GITHUB_TOKEN only. `project_board.project_gh` reads the board token itself.
-ENV = {
-    **{name: value for name, value in os.environ.items() if name != "BOARD_GH_TOKEN"},
-    "GH_PAGER": "cat",
-    "GH_PROMPT_DISABLED": "1",
-}
 # Changes a dry run or --check would have made; --check fails when this is not empty.
 PENDING = []
-RATE_LIMIT_RETRIES = 5
 # GitHub's issue listing can lag behind creation by a minute when several issues are created in
 # one run: wait with a capped backoff (2, 4, 8, 12, ... seconds; about a minute in total).
 VISIBILITY_ATTEMPTS = 8
 VISIBILITY_DELAY = 2
 VISIBILITY_MAX_DELAY = 12
-RATE_LIMIT_ERROR = re.compile(r"HTTP\s+429|rate limit", re.IGNORECASE)
 
 
 def dry_run(message):
@@ -67,31 +58,31 @@ def dry_run(message):
     print(f"[dry-run] {message}")
 
 
-def gh(*args, check=True, env=None):
-    for attempt in range(RATE_LIMIT_RETRIES + 1):
-        result = subprocess.run(
-            ["gh", *args],
-            cwd=ROOT,
-            capture_output=True,
-            text=True,
-            env=ENV if env is None else env,
-            stdin=subprocess.DEVNULL,
-        )
-        error_text = f"{result.stderr}\n{result.stdout}"
-        if result.returncode == 0 or not RATE_LIMIT_ERROR.search(error_text):
-            break
-        if attempt == RATE_LIMIT_RETRIES:
-            break
-        delay = 60
-        print(
-            f"GitHub rate limit response; retrying in {delay}s "
-            f"({attempt + 1}/{RATE_LIMIT_RETRIES})",
-            file=sys.stderr,
-        )
-        time.sleep(delay)
-    if check and result.returncode != 0:
-        sys.exit(f"gh {' '.join(args)} failed: {result.stderr.strip()}")
-    return result
+def gh(*args, check=True, board=False):
+    """Run `gh` through `gh_git` and exit with `gh <args> failed: <stderr>` when it fails.
+
+    `board=True` marks a board call (`gh_git` gives it the board credential). Stays a thin caller
+    until Phase 2, because `bootstrap_steps.py` still swaps this function."""
+    try:
+        return gh_git.run_gh(*args, check=check, board=board)
+    except gh_git.CommandError as error:
+        reason = error_reason(error)
+        sys.exit(f"gh {gh_git.mask_tokens(' '.join(args))} failed: {reason}")
+
+
+def error_reason(error):
+    """Why a `gh_git.CommandError` failed: the full stderr, `exit <code>` when stderr is empty,
+    or the error's own text when the program could not start or timed out."""
+    if error.returncode is None:
+        return str(error)
+    return error.stderr.strip() or f"exit {error.returncode}"
+
+
+def command_error_text(error):
+    """The exit message of a `main` for a `CommandError` it did not see the arguments of:
+    `<what or command> failed: <first stderr line or exit N>` (`gh_git` keeps the arguments out
+    of `command`, so a call says what it did with `what=`)."""
+    return str(error)
 
 
 # Also used by bootstrap_start.py, which must read the origin the way this script does.
@@ -100,13 +91,7 @@ ORIGIN_URL = re.compile(r"(?:https://github\.com/|git@github\.com:)([^/]+)/(.+?)
 
 
 def origin_repo():
-    url = subprocess.run(
-        ["git", "config", "--get", "remote.origin.url"],
-        cwd=ROOT,
-        capture_output=True,
-        text=True,
-        check=True,
-    ).stdout.strip()
+    url = gh_git.run_git("config", "--get", "remote.origin.url", cwd=ROOT).stdout.strip()
     match = ORIGIN_URL.match(url)
     if not match:
         sys.exit(f"Remote is not a GitHub URL: {project_context.mask_url_credentials(url)!r}")
@@ -865,6 +850,13 @@ def project_arguments(args):
 
 
 def main(argv=None):
+    try:
+        return run_task_sync(argv)
+    except gh_git.CommandError as error:
+        sys.exit(command_error_text(error))
+
+
+def run_task_sync(argv=None):
     parser = argparse.ArgumentParser()
     parser.add_argument(
         "--feature",
@@ -949,7 +941,7 @@ def main(argv=None):
     retired = reused_retired_phases(phase_issues, feature)
     if retired:
         sys.exit(
-            f"{feature_path}/tasks.md defines "
+            f"The tasks.md of {feature_path} defines "
             + ", ".join(f"{key} (#{issue['number']})" for key, issue in retired)
             + ", but that Phase number is retired (its issue is closed as not planned). "
             "Phase numbers are never reused: give the Phase a new number, or reopen the issue "

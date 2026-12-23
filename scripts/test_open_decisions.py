@@ -13,6 +13,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import blast_radius  # noqa: E402
 from fake_github import FakeGitHub  # noqa: E402
+import gh_git  # noqa: E402
 import open_decisions  # noqa: E402
 import start_work  # noqa: E402
 
@@ -37,8 +38,8 @@ class OpenDecisionsTest(unittest.TestCase):
         self.fake.add_issue(5, "body", title="CHORE: tidy")
         self.origin_repo = ("o", "r")
         self.origin_url = "https://github.com/o/r.git"
+        self.enterContext(gh_git.using(gh=self.fake))
         for patcher in (
-            patch.object(blast_radius, "gh", self.fake),
             patch.object(start_work, "origin_url", side_effect=lambda root: self.origin_url),
             patch.object(start_work.bootstrap, "remote_defaults",
                          side_effect=lambda root, run: self.origin_repo),

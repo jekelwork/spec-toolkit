@@ -10,7 +10,6 @@ import sys
 import tempfile
 import time
 import tomllib
-from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
@@ -21,6 +20,7 @@ from blast_radius import Citation  # noqa: E402
 import fake_github  # noqa: E402,F401
 import fake_markdown  # noqa: E402
 from fake_github import API, FakeGitHub  # noqa: E402
+import gh_git  # noqa: E402
 import roadmap_issues  # noqa: E402
 
 
@@ -441,9 +441,7 @@ class ReadItemsTest(unittest.TestCase):
         git(self.root, "commit", "-q", "-m", "init")
         git(self.root, "update-ref", "refs/remotes/origin/main", "HEAD")
         self.fake = FakeGitHub()
-        patcher = patch.object(blast_radius, "gh", self.fake)
-        patcher.start()
-        self.addCleanup(patcher.stop)
+        self.enterContext(gh_git.using(gh=self.fake))
 
     def read(self):
         items, counts = blast_radius.read_items(API, self.root)
@@ -568,12 +566,12 @@ class ReadItemsTest(unittest.TestCase):
         self.fake.linked_branches[10] = ["10-phase-1"]
         real = self.fake.__call__
 
-        def fail(*args, check=True):
+        def fail(*args, **options):
             if any("/contents/" in arg for arg in args):
-                return SimpleNamespace(returncode=1, stdout="", stderr="gh: error 4040 (HTTP 502)")
-            return real(*args, check=check)
+                return gh_git.Result(1, "", "gh: error 4040 (HTTP 502)")
+            return real(*args, **options)
 
-        with patch.object(blast_radius, "gh", fail):
+        with gh_git.using(gh=fail):
             with self.assertRaises(blast_radius.ReadError):
                 blast_radius.read_items(API, self.root)
 
@@ -604,11 +602,34 @@ class ReadItemsTest(unittest.TestCase):
 
     def test_git_ls_files_runs_once_per_read(self):
         self.fake.add_issue(1, "`scripts/a.py`", title="FIX: x")
-        real_run = blast_radius.run
-        with patch.object(blast_radius, "run", side_effect=real_run) as spy:
+        with patch.object(gh_git, "run_git", side_effect=gh_git.run_git) as spy:
             blast_radius.read_items(API, self.root)
         listings = [c for c in spy.call_args_list if "ls-files" in c.args]
         self.assertEqual(len(listings), 1)
+
+    def test_a_failed_read_is_a_read_error_naming_what_was_read(self):
+        self.fake.add_issue(1, "`scripts/a.py`", title="FIX: x")
+        self.fake.fail_on = lambda args: "issues?state=open" in " ".join(args)
+        with self.assertRaises(blast_radius.ReadError) as raised:
+            blast_radius.read_items(API, self.root)
+        self.assertEqual(str(raised.exception),
+                         "could not read the open issues: simulated failure")
+
+    def test_a_gh_that_cannot_start_is_a_read_error_naming_what_was_read(self):
+        def cannot_start(*args, **options):
+            raise gh_git.CommandError("cannot run gh: no such program", "gh api")
+
+        with gh_git.using(gh=cannot_start), self.assertRaises(blast_radius.ReadError) as raised:
+            blast_radius.read_items(API, self.root)
+        self.assertEqual(str(raised.exception),
+                         "could not read the open issues: cannot run gh: no such program")
+
+    def test_git_ls_files_decodes_its_answer_with_replacement_characters(self):
+        with patch.object(gh_git, "run_git", side_effect=gh_git.run_git) as spy:
+            blast_radius.tracked_files(self.root)
+        listing = next(call for call in spy.call_args_list if "ls-files" in call.args)
+        self.assertEqual((listing.args, listing.kwargs["errors"], listing.kwargs["cwd"]),
+                         (("ls-files", "-z"), "replace", self.root))
 
     def test_a_missing_origin_main_is_a_read_error_not_a_feature_naming_no_files(self):
         git(self.root, "update-ref", "-d", "refs/remotes/origin/main")
@@ -722,9 +743,7 @@ class CollisionsTest(unittest.TestCase):
         self.addCleanup(directory.cleanup)
         set_origin_main(self.root)
         self.fake = FakeGitHub()
-        patcher = patch.object(blast_radius, "gh", self.fake)
-        patcher.start()
-        self.addCleanup(patcher.stop)
+        self.enterContext(gh_git.using(gh=self.fake))
 
     def issue(self, number, body, title="FIX: thing"):
         self.fake.add_issue(number, body, title=title)
@@ -974,7 +993,7 @@ class CollisionsTest(unittest.TestCase):
 
     def test_git_ls_files_runs_once_with_a_draft(self):
         self.issue(1, "`scripts/a.py`")
-        with patch.object(blast_radius, "run", side_effect=blast_radius.run) as spy:
+        with patch.object(gh_git, "run_git", side_effect=gh_git.run_git) as spy:
             self.collisions("--draft", self.write_draft("`scripts/a.py`"), "--as", "55")
         self.assertEqual(sum("ls-files" in c.args for c in spy.call_args_list), 1)
 
@@ -1229,8 +1248,14 @@ class ErrorOutputTest(unittest.TestCase):
                               "directory such as specs/001-name\n")
 
     def test_a_read_error_from_gh_is_escaped_on_one_line_for_every_command(self):
-        failing = SimpleNamespace(returncode=1, stdout="", stderr="bad\nthing \x1b[31m")
-        with patch.object(blast_radius, "gh", return_value=failing):
+        failing = gh_git.Result(1, "", "bad\nthing \x1b[31m")
+
+        def fail_like_gh(*args, check=True, **options):
+            if check:
+                raise gh_git.command_failed("gh", args, None, failing)
+            return failing
+
+        with gh_git.using(gh=fail_like_gh):
             files = {"project-context.toml": CONTEXT, "a.py": "", "specs/001-x/plan.md": "# Plan\n"}
             for command, target in (("issue-block", "1"), ("plan-section", "specs/001-x")):
                 code, out, err = self.run_main(files, target, "--files", "a.py", command=command)
@@ -1313,7 +1338,7 @@ class TableRouteCommandsTest(unittest.TestCase):
         fake.add_issue(1, "`scripts/a.py:10`", title="FIX: thing")
         fake.add_issue(5, "Plan")
         out, err = io.StringIO(), io.StringIO()
-        with patch.object(blast_radius, "gh", fake), contextlib.redirect_stdout(out), \
+        with gh_git.using(gh=fake), contextlib.redirect_stdout(out), \
                 contextlib.redirect_stderr(err):
             code = blast_radius.main([command, *args], root=root)
         return code, out.getvalue(), err.getvalue()
@@ -2222,21 +2247,36 @@ def fails_to_render(text):
 
 class RenderMarkdownTest(unittest.TestCase):
     def finished(self, code, stdout="", stderr=""):
-        return subprocess.CompletedProcess([], code, stdout=stdout, stderr=stderr)
+        return gh_git.Result(code, stdout, stderr)
+
+    def gh_answering(self, answer):
+        """A `gh` runner for `gh_git.using` that records its calls and gives `answer`, which is
+        returned, or raised when it is an exception."""
+        calls = []
+
+        def gh(*args, **options):
+            calls.append((args, options))
+            if isinstance(answer, Exception):
+                raise answer
+            return answer
+
+        gh.calls = calls
+        return gh
 
     def test_the_body_goes_to_gh_on_stdin_and_the_html_comes_back(self):
-        with patch.object(blast_radius, "run", return_value=self.finished(0, "<p>x</p>")) as run:
+        gh = self.gh_answering(self.finished(0, "<p>x</p>"))
+        with gh_git.using(gh=gh):
             html = blast_radius.render_markdown("body text")
         self.assertEqual(html, "<p>x</p>")
-        command, options = run.call_args
-        self.assertEqual(command[:4], ("gh", "api", "-X", "POST"))
-        self.assertIn("/markdown", command)
-        self.assertNotIn("body text", command)
-        self.assertEqual(options["stdin_text"], "body text")
+        (args, options), = gh.calls
+        self.assertEqual(args, blast_radius.RENDER_COMMAND)
+        self.assertEqual(args[:4], ("api", "-X", "POST", "/markdown"))
+        self.assertNotIn("body text", args)
+        self.assertEqual(options["input"], "body text")
 
     def test_a_failed_gh_call_is_a_render_error_that_names_the_cause_and_the_fix(self):
         failed = self.finished(1, stderr="HTTP 401: Bad credentials\n")
-        with patch.object(blast_radius, "run", return_value=failed):
+        with gh_git.using(gh=self.gh_answering(failed)):
             with self.assertRaises(blast_radius.RenderError) as caught:
                 blast_radius.render_markdown("body")
         message = str(caught.exception)
@@ -2245,15 +2285,25 @@ class RenderMarkdownTest(unittest.TestCase):
         self.assertIn("run `gh auth login`", message)
 
     def test_a_missing_gh_is_a_render_error_that_names_the_fix(self):
-        with patch.object(blast_radius, "run", side_effect=FileNotFoundError("gh")):
+        missing = gh_git.CommandError(
+            "cannot run gh: [Errno 2] No such file or directory: 'gh'", "gh api")
+        with gh_git.using(gh=self.gh_answering(missing)):
             with self.assertRaises(blast_radius.RenderError) as caught:
                 blast_radius.render_markdown("body")
         self.assertTrue(str(caught.exception).startswith(
             "Could not render the body with GitHub's renderer: "))
         self.assertIn("Install gh", str(caught.exception))
 
+    def test_a_gh_call_that_timed_out_says_to_try_again_without_the_install_advice(self):
+        timed_out = gh_git.CommandError("gh api failed: timed out after 60s", "gh api")
+        with gh_git.using(gh=self.gh_answering(timed_out)):
+            with self.assertRaises(blast_radius.RenderError) as caught:
+                blast_radius.render_markdown("body")
+        self.assertEqual("Could not render the body with GitHub's renderer: "
+                         "gh api failed: timed out after 60s. Try again.", str(caught.exception))
+
     def test_a_failed_gh_call_with_no_message_says_there_was_no_answer(self):
-        with patch.object(blast_radius, "run", return_value=self.finished(1)):
+        with gh_git.using(gh=self.gh_answering(self.finished(1))):
             with self.assertRaises(blast_radius.RenderError) as caught:
                 blast_radius.render_markdown("body")
         self.assertIn("renderer: no answer from gh.", str(caught.exception))
@@ -2353,9 +2403,7 @@ class IssueBlockTest(unittest.TestCase):
         self.addCleanup(directory.cleanup)
         set_origin_main(self.root)
         self.fake = FakeGitHub()
-        patcher = patch.object(blast_radius, "gh", self.fake)
-        patcher.start()
-        self.addCleanup(patcher.stop)
+        self.enterContext(gh_git.using(gh=self.fake))
         renderer = patch.object(blast_radius, "render_markdown",
                                 side_effect=fake_markdown.render_markdown_offline)
         self.render = renderer.start()
@@ -2408,6 +2456,25 @@ class IssueBlockTest(unittest.TestCase):
         self.assertTrue(self.fake.issues[5]["body"].startswith("Plan\n\n## Blast radius\n"))
         self.assertTrue(self.fake.issues[5]["body"].rstrip().endswith(
             "<!-- blast-radius: route=docs profile=default compared=0 -->"))
+
+    def test_the_body_goes_on_standard_input_and_not_into_a_file(self):
+        self.issue(5, "Plan\n")
+        real = self.fake
+        writes = []
+
+        def spy(*args, **options):
+            if "-X" in args:
+                writes.append((args, options.get("input")))
+            return real(*args, **options)
+
+        with gh_git.using(gh=spy), patch.object(
+                tempfile, "NamedTemporaryFile", side_effect=AssertionError("no temporary file")):
+            code, _, err = self.run_block("--apply")
+
+        self.assertEqual(code, 0, err)
+        (args, text), = writes
+        self.assertIn("body=@-", args)
+        self.assertEqual(text, self.fake.issues[5]["body"])
 
     def test_the_write_targets_the_same_repository_path_as_the_reads(self):
         self.issue(5, "Plan\n")
@@ -3043,9 +3110,7 @@ class PlanSectionTest(unittest.TestCase):
         self.addCleanup(directory.cleanup)
         set_origin_main(self.root)
         self.fake = FakeGitHub()
-        patcher = patch.object(blast_radius, "gh", self.fake)
-        patcher.start()
-        self.addCleanup(patcher.stop)
+        self.enterContext(gh_git.using(gh=self.fake))
         self.plan_path = self.root / FEATURE / "plan.md"
 
     def run_plan(self, *args, feature=FEATURE, files=("scripts/a.py:10-20",), route="docs"):
@@ -3292,9 +3357,7 @@ class RecheckTest(unittest.TestCase):
         self.addCleanup(directory.cleanup)
         set_origin_main(self.root)
         self.fake = FakeGitHub()
-        patcher = patch.object(blast_radius, "gh", self.fake)
-        patcher.start()
-        self.addCleanup(patcher.stop)
+        self.enterContext(gh_git.using(gh=self.fake))
 
     def issue(self, number, body, title="FIX: thing", **kwargs):
         self.fake.add_issue(number, body, title=title, **kwargs)

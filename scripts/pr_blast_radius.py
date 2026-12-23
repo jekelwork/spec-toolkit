@@ -17,7 +17,6 @@ import os
 from pathlib import Path
 import re
 import sys
-import tempfile
 from typing import NamedTuple
 from urllib.parse import quote
 
@@ -26,6 +25,7 @@ sys.path.append(str(Path(__file__).resolve().parent))
 
 import blast_radius  # noqa: E402
 import display_text  # noqa: E402
+import gh_git  # noqa: E402
 import path_globs  # noqa: E402
 import pr_conventions  # noqa: E402
 
@@ -140,6 +140,7 @@ LEVEL_FILES = (
     "scripts/blast_radius.py",
     "scripts/check_roadmap_dependencies.py",
     "scripts/display_text.py",
+    "scripts/gh_git.py",
     "scripts/path_globs.py",
     "scripts/pr_conventions.py",
     "scripts/project_context.py",
@@ -389,7 +390,8 @@ class PullRequest(NamedTuple):
 
 def read_json(what, *args):
     """The JSON a `gh api` read answers; `ReadError` names `what` and never repeats the answer."""
-    text = blast_radius.gh_read(what, *args)
+    with blast_radius.as_read_error(what):
+        text = gh_git.run_gh(*args).stdout
     try:
         return json.loads(text)
     except ValueError:
@@ -767,22 +769,26 @@ def find_reports(api, number, comment_count):
 
 
 def send_comment(method, path, body):
-    """Create (POST) or change (PATCH) a comment; `-F body=@file` sends the text as a string."""
-    handle = tempfile.NamedTemporaryFile("wb", suffix=".md", delete=False)
+    """Create (POST) or change (PATCH) a comment; `-F body=@-` sends the text on standard input as
+    a string."""
     try:
-        with handle:
-            handle.write(body.encode("utf-8"))
-        result = blast_radius.gh("api", "-X", method, path, "-F", f"body=@{handle.name}",
-                                 check=False)
-    finally:
-        Path(handle.name).unlink(missing_ok=True)
+        result = gh_git.run_gh("api", "-X", method, path, "-F", "body=@-", input=body, check=False)
+    except gh_git.CommandError as error:
+        raise blast_radius.WriteError(
+            f"could not write the report comment: {blast_radius.command_failure_text(error)}"
+        ) from error
     if result.returncode != 0:
         raise blast_radius.WriteError(f"could not write the report comment: {result.stderr.strip()}")
 
 
 def delete_comment(api, comment_id):
-    result = blast_radius.gh("api", "-X", "DELETE", f"{api}/issues/comments/{comment_id}",
-                             check=False)
+    try:
+        result = gh_git.run_gh("api", "-X", "DELETE", f"{api}/issues/comments/{comment_id}",
+                               check=False)
+    except gh_git.CommandError as error:
+        raise blast_radius.WriteError(
+            f"could not delete an old report comment: {blast_radius.command_failure_text(error)}"
+        ) from error
     if result.returncode != 0:
         raise blast_radius.WriteError(
             f"could not delete an old report comment: {result.stderr.strip()}")
@@ -840,7 +846,7 @@ def repository_api():
 
 def rules_commit(root):
     """The commit of the checkout whose code and configuration rate the pull request."""
-    done = blast_radius.run("git", "rev-parse", "HEAD", cwd=root)
+    done = gh_git.run_git("rev-parse", "HEAD", cwd=root, check=False)
     commit = done.stdout.strip()
     if done.returncode != 0 or not COMMIT_ID.fullmatch(commit):
         raise blast_radius.ReadError("could not read the rules commit (git rev-parse HEAD)")

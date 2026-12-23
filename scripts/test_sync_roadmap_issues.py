@@ -14,6 +14,7 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from fake_github import FakeGitHub, OWNER, REPO  # noqa: E402
+import gh_git  # noqa: E402
 # Importing project_board registers sync_task_issues in sys.modules, which the import below relies on.
 import project_board  # noqa: E402
 import check_roadmap  # noqa: E402
@@ -548,6 +549,68 @@ class RoadmapIssueSyncTest(unittest.TestCase):
         epic = self.find(roadmap_issues.roadmap_marker("900"))
         self.assertEqual(["status: backlog"], self.status_labels_of(epic))
 
+    def test_a_failed_direct_call_exits_with_the_command_and_its_stderr(self):
+        self.fake.fail_on = lambda args: args[:2] == ("label", "list")
+
+        with self.assertRaises(SystemExit) as raised:
+            self.run_sync("--apply", "--id", "900")
+
+        self.assertEqual("gh label list failed: simulated failure", str(raised.exception.code))
+
+    def test_a_failed_close_names_the_issue_without_putting_values_in_the_command(self):
+        self.write_roadmap("")
+        self.fake.add_issue(1, f"{roadmap_issues.roadmap_marker('900')}\nbody")
+        self.fake.fail_on = lambda args: args[:3] == ("api", "-X", "PATCH") and (
+            "state=closed" in args)
+
+        with self.assertRaises(SystemExit) as raised:
+            self.run_sync("--apply")
+
+        self.assertEqual("closing #1 as not planned failed: simulated failure",
+                         str(raised.exception.code))
+
+    def test_a_failed_dependency_link_names_the_link(self):
+        self.write_roadmap(
+            roadmap_entry("900", "Planned Feature", depends="901")
+            + roadmap_entry("901", "Dependency Feature")
+        )
+        self.fake.add_issue(1, f"{roadmap_issues.roadmap_marker('900')}\nbody")
+        self.fake.add_issue(2, f"{roadmap_issues.roadmap_marker('901')}\nbody")
+        self.fake.fail_on = lambda args: args[:3] == ("api", "-X", "POST") and (
+            args[3].endswith("/dependencies/blocked_by"))
+
+        with self.assertRaises(SystemExit) as raised:
+            self.run_sync("--apply")
+
+        self.assertRegex(str(raised.exception.code),
+                         r"^the dependency link of #\d+ failed: simulated failure$")
+
+    def test_a_failed_call_without_stderr_exits_with_the_exit_code(self):
+        fake = self.fake
+
+        def silent_failure(*args, **options):
+            if args[:2] == ("label", "list"):
+                raise gh_git.CommandError("gh label list failed: exit 4", "gh label list", 4)
+            return fake(*args, **options)
+
+        self.fake = silent_failure
+        with self.assertRaises(SystemExit) as raised:
+            self.run_sync("--apply", "--id", "900")
+
+        self.assertEqual("gh label list failed: exit 4", str(raised.exception.code))
+
+    def test_the_label_edit_is_a_direct_gh_git_call_that_raises_command_error(self):
+        self.run_sync("--apply", "--id", "900")
+        issue = self.find(roadmap_issues.roadmap_marker("900"))
+        self.fake.fail_on = lambda args: args[:2] == ("issue", "edit")
+
+        with gh_git.using(gh=self.fake):
+            with self.assertRaises(gh_git.CommandError) as raised:
+                sync_roadmap_issues.update_labels(
+                    f"{OWNER}/{REPO}", issue, ["status: backlog"], ["status: planned"], True)
+
+        self.assertEqual("gh issue edit", raised.exception.command)
+
     def test_a_dry_run_prints_the_label_changes_and_writes_none(self):
         self.run_sync("--apply", "--id", "900")
         self.set_900("deferred")
@@ -577,7 +640,7 @@ class RoadmapIssueSyncTest(unittest.TestCase):
             patch.object(sync_task_issues.project_context, "DEFAULT_CONFIG", context),
             patch.object(sync_task_issues, "ROOT", self.root),
             patch.object(sync_task_issues, "origin_repo", return_value=(OWNER, REPO)),
-            patch.object(sync_task_issues, "gh", self.fake),
+            gh_git.using(gh=self.fake),
             patch.object(sync_roadmap_issues.time, "sleep", self.sleeps.append),
             contextlib.redirect_stdout(output),
         ):
@@ -1203,7 +1266,7 @@ class RoadmapIssueSyncTest(unittest.TestCase):
         with (
             patch.object(sync_task_issues, "ROOT", self.root.resolve()),
             patch.object(sync_task_issues, "origin_repo", return_value=(OWNER, REPO)),
-            patch.object(sync_task_issues, "gh", self.fake),
+            gh_git.using(gh=self.fake),
             patch.object(sync_task_issues.time, "sleep"),
             contextlib.redirect_stdout(output),
         ):
@@ -1948,30 +2011,33 @@ class RoadmapIssueSyncTest(unittest.TestCase):
         from subprocess import CompletedProcess
 
         responses = [
-            CompletedProcess(["gh"], 1, "", "HTTP 429: secondary rate limit"),
-            CompletedProcess(["gh"], 0, "ok", ""),
+            CompletedProcess(["gh"], 1, b"", b"HTTP 429: secondary rate limit"),
+            CompletedProcess(["gh"], 0, b"ok", b""),
         ]
+        spawn = unittest.mock.Mock(side_effect=responses)
+        sleeps = []
+        runner = gh_git.Runner(spawn=spawn, sleep=sleeps.append)
         stderr = io.StringIO()
-        with patch.object(sync_task_issues.subprocess, "run", side_effect=responses) as run, \
-             patch.object(sync_task_issues.time, "sleep") as sleep, \
-             contextlib.redirect_stderr(stderr):
+        with gh_git.using(gh=runner.gh), contextlib.redirect_stderr(stderr):
             result = sync_task_issues.gh("api", "repos/o/r/issues")
 
         self.assertEqual("ok", result.stdout)
-        self.assertEqual(2, run.call_count)
-        sleep.assert_called_once_with(60)
-        self.assertIn("retrying in 60s", stderr.getvalue())
+        self.assertEqual(2, spawn.call_count)
+        self.assertEqual([60], sleeps)
+        self.assertIn("waiting 60s before retry 1/5", stderr.getvalue())
 
     def test_permission_403_is_not_retried(self):
         from subprocess import CompletedProcess
 
         response = CompletedProcess(
-            ["gh"], 1, "", "HTTP 403: Resource not accessible by integration"
+            ["gh"], 1, b"", b"HTTP 403: Resource not accessible by integration"
         )
-        with patch.object(sync_task_issues.subprocess, "run", return_value=response) as run:
+        spawn = unittest.mock.Mock(return_value=response)
+        runner = gh_git.Runner(spawn=spawn, sleep=lambda seconds: None)
+        with gh_git.using(gh=runner.gh):
             result = sync_task_issues.gh("api", "repos/o/r/issues", check=False)
 
-        self.assertEqual(1, run.call_count)
+        self.assertEqual(1, spawn.call_count)
         self.assertEqual(1, result.returncode)
 
 

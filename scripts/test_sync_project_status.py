@@ -1,6 +1,7 @@
 import importlib.util
 import contextlib
 import io
+import subprocess
 import sys
 from pathlib import Path
 import unittest
@@ -9,6 +10,7 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from fake_github import FakeGitHub  # noqa: E402
+import gh_git  # noqa: E402
 
 SCRIPT_PATH = Path(__file__).with_name("sync-project-status.py")
 SPEC = importlib.util.spec_from_file_location("sync_project_status", SCRIPT_PATH)
@@ -395,16 +397,17 @@ class ProjectConfigurationTest(unittest.TestCase):
 
     def test_missing_or_invalid_context_fails_without_github_calls(self):
         for error in (FileNotFoundError("missing context"), ValueError("invalid context")):
+            fake = FakeGitHub()
             with (
                 patch.object(sync_project_status.project_context, "load_context", side_effect=error),
-                patch.object(sync_project_status.sync, "gh") as gh,
+                gh_git.using(gh=fake),
                 contextlib.redirect_stderr(io.StringIO()) as output,
             ):
                 with self.assertRaises(SystemExit) as stopped:
                     self.parse()
                 self.assertEqual(2, stopped.exception.code)
                 self.assertIn("Invalid project context TOML", output.getvalue())
-                gh.assert_not_called()
+                self.assertEqual([], fake.calls)
 
     def test_a_context_error_is_escaped_on_one_line(self):
         with (
@@ -813,14 +816,16 @@ class StatusLabelWriterTest(unittest.TestCase):
 
     def write(self, current, desired, apply=True):
         output = io.StringIO()
+        fake = FakeGitHub()
+        fake.add_issue(7, "body")
         with (
-            patch.object(sync_project_status.sync, "gh") as gh,
+            gh_git.using(gh=fake),
             contextlib.redirect_stdout(output),
         ):
             changed = sync_project_status.write_status_labels(
                 "example-org/example", 7, current, desired, apply
             )
-        return changed, [call.args for call in gh.call_args_list], output.getvalue()
+        return changed, list(fake.calls), output.getvalue()
 
     def test_it_adds_the_derived_label_and_removes_the_other_status_labels(self):
         changed, calls, output = self.write(
@@ -959,6 +964,7 @@ class StatusSyncModesTest(unittest.TestCase):
 
         def record_gh(*args, **kwargs):
             events.append(("gh", args))
+            return gh_git.Result(0, "", "")
 
         def project_item(owner, repo, number, project_owner, project_number):
             if board_failure is not None:
@@ -974,7 +980,7 @@ class StatusSyncModesTest(unittest.TestCase):
                 sync_project_status, "api_collection",
                 side_effect=[[{"name": name} for name in branches], []],
             ),
-            patch.object(sync_project_status.sync, "gh", side_effect=record_gh),
+            gh_git.using(gh=record_gh),
             patch.object(
                 sync_project_status.project_board, "project_item", side_effect=project_item
             ) as project_item_call,
@@ -1243,31 +1249,39 @@ class BoardTokenRoutingTest(unittest.TestCase):
             spec.loader.exec_module(module)
             return module
 
-    def environments_of_gh_calls(self, module, function, *args):
+    EMPTY_PROJECT_ITEMS = '{"data": {"repository": {"issue": {"projectItems": {"nodes": []}}}}}'
+
+    def environments_of_gh_calls(self, function, *args):
+        """The environments the real `gh_git` runner gave the `gh` calls `function` made, with a
+        stub in place of the process start."""
         seen = []
 
-        def fake_run(command, **keywords):
-            seen.append(keywords["env"])
-            return type("Result", (), {"returncode": 0, "stdout": "{}", "stderr": ""})()
+        def spawn(argv, *, cwd, env, input, timeout):
+            seen.append(env)
+            return subprocess.CompletedProcess(argv, 0, self.EMPTY_PROJECT_ITEMS.encode(), b"")
 
+        runner = gh_git.Runner(spawn=spawn, sleep=lambda seconds: None)
         with (
-            patch.dict("os.environ", {"BOARD_GH_TOKEN": self.BOARD_TOKEN}),
-            patch.object(module.subprocess, "run", side_effect=fake_run),
+            patch.dict("os.environ", {"GH_TOKEN": self.ACTIONS_TOKEN,
+                                      "BOARD_GH_TOKEN": self.BOARD_TOKEN}),
+            gh_git.using(gh=runner.gh),
         ):
             function(*args)
         return seen
 
-    def test_sync_env_does_not_carry_the_board_token(self):
+    def test_gh_calls_of_the_sync_do_not_carry_the_board_token(self):
         module = self.load_sync_with_tokens()
 
-        self.assertNotIn("BOARD_GH_TOKEN", module.ENV.keys())
-        self.assertEqual(self.ACTIONS_TOKEN, module.ENV["GH_TOKEN"])
+        environments = self.environments_of_gh_calls(module.gh, "api", "user")
+
+        self.assertEqual(self.ACTIONS_TOKEN, environments[0]["GH_TOKEN"])
+        self.assertNotIn("BOARD_GH_TOKEN", environments[0].keys())
 
     def test_label_and_issue_writes_run_with_the_actions_token_only(self):
         module = self.load_sync_with_tokens()
 
         environments = self.environments_of_gh_calls(
-            module, module.gh, "issue", "edit", "1", "--add-label", "status: done"
+            module.gh, "issue", "edit", "1", "--add-label", "status: done"
         )
 
         for env in environments:
@@ -1279,7 +1293,8 @@ class BoardTokenRoutingTest(unittest.TestCase):
 
         with patch.object(sync_project_status.project_board, "sync", module):
             environments = self.environments_of_gh_calls(
-                module, sync_project_status.project_board.project_gh, "api", "graphql"
+                sync_project_status.project_board.project_item_details,
+                "example-org", "example", 7, "example-org", 42,
             )
 
         self.assertEqual(self.BOARD_TOKEN, environments[0]["GH_TOKEN"])
@@ -1289,15 +1304,17 @@ class BoardTokenRoutingTest(unittest.TestCase):
         module = self.load_sync_with_tokens()
         calls = []
 
-        def fake_run(command, **keywords):
-            calls.append((command, keywords["env"]))
-            stdout = "[]" if command[1:3] == ["label", "list"] else ""
-            return type("Result", (), {"returncode": 0, "stdout": stdout, "stderr": ""})()
+        def spawn(argv, *, cwd, env, input, timeout):
+            calls.append((argv, env))
+            stdout = b"[]" if argv[1:3] == ["label", "list"] else b""
+            return subprocess.CompletedProcess(argv, 0, stdout, b"")
 
+        runner = gh_git.Runner(spawn=spawn, sleep=lambda seconds: None)
         with (
-            patch.dict("os.environ", {"BOARD_GH_TOKEN": self.BOARD_TOKEN}),
+            patch.dict("os.environ", {"GH_TOKEN": self.ACTIONS_TOKEN,
+                                      "BOARD_GH_TOKEN": self.BOARD_TOKEN}),
             patch.object(sync_project_status, "sync", module),
-            patch.object(module.subprocess, "run", side_effect=fake_run),
+            gh_git.using(gh=runner.gh),
             contextlib.redirect_stdout(io.StringIO()),
         ):
             sync_project_status.write_status_labels(
@@ -1316,6 +1333,83 @@ class BoardTokenRoutingTest(unittest.TestCase):
                 self.assertNotIn("BOARD_GH_TOKEN", env.keys())
 
 
+class DirectGhCallsTest(unittest.TestCase):
+    """The script calls `gh_git.run_gh` itself: a failed call raises the module's `CommandError`, and
+    `main` turns it into the exit message."""
+
+    def test_a_failed_label_listing_raises_command_error_with_the_fakes_calls_recorded(self):
+        fake = FakeGitHub()
+        fake.unauthenticated = True
+
+        with gh_git.using(gh=fake):
+            with self.assertRaises(gh_git.CommandError) as raised:
+                sync_project_status.ensure_status_labels("o/r", True)
+
+        self.assertEqual("gh label list", raised.exception.command)
+        self.assertEqual([("label", "list")], [call.args[:2] for call in fake.recorded_calls])
+        self.assertEqual({False}, {call.board for call in fake.recorded_calls})
+
+    def test_a_failed_api_read_raises_command_error(self):
+        fake = FakeGitHub()
+        fake.fail_on = lambda args: args[0] == "api"
+
+        with gh_git.using(gh=fake):
+            with self.assertRaises(gh_git.CommandError):
+                sync_project_status.api_json("repos/o/r/branches")
+
+    def test_a_failed_label_edit_raises_command_error(self):
+        fake = FakeGitHub()
+        fake.add_issue(7, "body")
+        fake.fail_on = lambda args: args[:2] == ("issue", "edit")
+
+        with gh_git.using(gh=fake):
+            with self.assertRaises(gh_git.CommandError):
+                sync_project_status.write_status_labels(
+                    "o/r", 7, ["status: planned"], "status: done", True)
+
+    def run_main(self, fake, *argv):
+        stderr = io.StringIO()
+        with (
+            patch.object(sys, "argv", ["sync-project-status.py", *argv]),
+            patch.object(sync_project_status.sync, "origin_repo", return_value=("o", "r")),
+            gh_git.using(gh=fake),
+            contextlib.redirect_stdout(io.StringIO()),
+            contextlib.redirect_stderr(stderr),
+        ):
+            try:
+                sync_project_status.main()
+            except SystemExit as stopped:
+                return stopped.code
+        return 0
+
+    def test_main_exits_with_the_command_and_its_stderr_when_a_call_fails(self):
+        fake = FakeGitHub()
+        fake.unauthenticated = True
+
+        code = self.run_main(fake, "--all", "--labels-only", "--apply")
+
+        self.assertEqual("gh label list failed: To get started with GitHub CLI, please run:  "
+                         "gh auth login", code)
+
+    def test_main_exits_with_the_exit_code_when_stderr_is_empty(self):
+        def silent_failure(*args, **options):
+            raise gh_git.CommandError("gh label list failed: exit 4", "gh label list", 4)
+
+        code = self.run_main(silent_failure, "--all", "--labels-only", "--apply")
+
+        self.assertEqual("gh label list failed: exit 4", code)
+
+    def test_main_succeeds_and_records_only_non_board_calls_for_labels(self):
+        fake = FakeGitHub()
+        fake.add_issue(1, "body")
+
+        code = self.run_main(fake, "--all", "--labels-only", "--apply")
+
+        self.assertEqual(0, code)
+        self.assertTrue(fake.recorded_calls)
+        self.assertEqual({False}, {call.board for call in fake.recorded_calls})
+
+
 class EnsureStatusLabelsTest(unittest.TestCase):
     """`ensure_status_labels` creates the missing status labels before any issue is written."""
 
@@ -1324,7 +1418,7 @@ class EnsureStatusLabelsTest(unittest.TestCase):
     def ensure(self, fake, apply=True):
         output = io.StringIO()
         with (
-            patch.object(sync_project_status.sync, "gh", fake),
+            gh_git.using(gh=fake),
             contextlib.redirect_stdout(output),
         ):
             sync_project_status.ensure_status_labels(self.REPOSITORY, apply)
@@ -1413,9 +1507,9 @@ class EnsureStatusLabelsTest(unittest.TestCase):
 
     def test_an_unreadable_label_listing_stops_with_a_clear_message(self):
         def garbled(*args, **keywords):
-            return type("Result", (), {"returncode": 0, "stdout": "not json", "stderr": ""})()
+            return gh_git.Result(0, "not json", "")
 
-        with patch.object(sync_project_status.sync, "gh", garbled):
+        with gh_git.using(gh=garbled):
             with self.assertRaisesRegex(SystemExit, "Could not parse the GitHub label list"):
                 sync_project_status.ensure_status_labels(self.REPOSITORY, True)
 
@@ -1434,13 +1528,13 @@ class EnsureStatusLabelsTest(unittest.TestCase):
         fake = FakeGitHub()
         real_call = fake.__call__
 
-        def lose_the_race(*args, check=True):
+        def lose_the_race(*args, **options):
             if args[:2] == ("label", "create"):
                 fake.repo_labels[args[2]] = self.label(args[2])  # created by a parallel run
-            return real_call(*args, check=check)
+            return real_call(*args, **options)
 
         with (
-            patch.object(sync_project_status.sync, "gh", lose_the_race),
+            gh_git.using(gh=lose_the_race),
             contextlib.redirect_stdout(io.StringIO()) as output,
         ):
             sync_project_status.ensure_status_labels(self.REPOSITORY, True)

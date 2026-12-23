@@ -298,6 +298,64 @@ python3 -m unittest scripts.test_autonomy
 `check` exits `0` allowed, `1` ask, `2` could not decide (callers treat it as ask); `status` exits
 `0`, or `2` when it could not decide. With no setting every answer is ask.
 
+## gh_git.py
+
+The one module that starts `gh` and `git`. A script that needs either imports it and never starts
+the program itself.
+
+```python
+import gh_git
+
+gh_git.run_gh("issue", "list", "--repo", repo, "--json", "number,title", json=True,
+              what="the issue list")
+gh_git.run_git("rev-parse", "HEAD", cwd=root)
+```
+
+Both return a `Result(returncode, stdout, stderr)`, or raise one `CommandError` (it has `command`,
+`returncode`, `stdout` and `stderr`). The message reads `<what or command> failed: <first line of
+stderr, or exit N>`. When the program does not start the message is `cannot run gh: ...`, and a
+timeout gives `<what or command> failed: timed out after Ns`. Tokens,
+token-shaped strings and credentials in a URL are masked in every message. Options of `gh_git.run_gh`:
+
+- `check=False`: return a failed `Result` instead of raising.
+- `json=True`: return the parsed JSON (needs `check=True`).
+- `what="closing #5 as not planned"`: names the call in the failure message. The command name never
+  holds values, so say what the call did in plain words.
+- `input="text"`: the text goes to standard input, never the command line.
+- `retry=False`: no rate-limit retry. Otherwise a rate-limited call waits 60 seconds and repeats,
+  at most 5 times, except `issue create`, `pr create` and anything with `--project`,
+  `--add-project` or `--remove-project`.
+- `board=True`: only for `api graphql` and `project` calls; it uses `BOARD_GH_TOKEN` when set.
+  Only this module reads that variable.
+- `cwd=` and `timeout=`.
+
+`gh_git.run_git` needs `cwd=` and takes `check`, `input`, `isolated`, `binary` and `errors`
+(`errors="replace"` for output that may not be UTF-8).
+
+Tests never start the real `gh`. The module is in test mode when `unittest` is loaded or
+`GH_GIT_TEST=1`, and then a real `gh` call fails with `cannot run gh: test mode refuses the real
+gh`. Swap in the in-memory fake from `fake_github.py` instead:
+
+```python
+with gh_git.using(gh=FakeGitHub()):
+    ...
+```
+
+`git` keeps running for real, against a temporary repository. A call that holds a token value is
+refused.
+
+`scripts/test_gh_git_guard.py` fails when any other script starts `gh` or `git` (a list or call
+whose first element is `"gh"` or `"git"`, `shell=True`, `os.system`), names `BOARD_GH_TOKEN`,
+swaps the runner, or imports `unittest`. Its `NOT_YET_MOVED` list holds the scripts that still do
+and are skipped; the list only shrinks, and the guard fails when a listed script no longer needs it.
+Its `SELF_CONTAINED` list names, for good, the scripts the agent hooks run as a single file (today
+`autonomy.py`): the guard skips only their `git` hits, and fails when one imports anything outside
+the standard library or no longer starts `git`.
+
+```bash
+python3 -m unittest scripts/test_gh_git.py scripts/test_gh_git_guard.py
+```
+
 ## blast_radius.py
 
 Shows which open work touches the same files, so you can decide whether to start in parallel. It
@@ -1045,7 +1103,7 @@ python3 scripts/sync-roadmap-issues.py --apply-if-synced   # what a push to main
 - `--apply-if-synced` applies only when a trusted roadmap Epic marker already exists; otherwise it prints that the first roadmap sync is a manual, reviewed step and stays a dry run. The workflow passes it on pushes to the default branch unless the repository variable `ROADMAP_SYNC_AUTO_APPLY` is `false` in any case; any value other than `true` or `false` fails the push run.
 - Each created issue is fetched by number right after creation (the listing can lag) and merged into the reloaded list, so the run does not depend on the listing. As a fallback the script waits for the listing with a capped backoff of about a minute (2, 4, 8, then 12 seconds); `sync-task-issues.py` waits the same way. If they still are not visible it exits saying they exist and a rerun finishes the links.
 - `--skip-project` skips Project updates. Otherwise the script uses `github_project.owner` and `github_project.number` from [`project-context.toml`](../project-context.toml), adds roadmapped Epics, planning issues and the provisional Phase 1, sets the Epic's one-based `Roadmap order` field, and sets Phase 1 to `Planned` when its status is unset or `Backlog`. `--project-owner` and `--project-number` override the corresponding settings. A missing field is reported without failing the sync. Adding an issue to the board is idempotent: when GitHub answers that the content already exists in the project (its built-in "Auto-add sub-issues to project" workflow adds sub-issues once their Epic is on the board), the existing item is used. The sync looks it up again a few times; if it is still not visible it stops with `... is already in project ..., but it is not visible yet; rerun the sync`, so rerun it. Any other refusal fails with GitHub's message.
-- GitHub rate-limit 403/429 responses are retried with a 60-second pause; other 403 errors fail immediately. Issue creations are spaced briefly to avoid secondary limits.
+- GitHub rate-limit responses are retried by [`gh_git.py`](#gh_gitpy) with a 60-second pause, at most 5 times; other errors fail immediately. Issue creations are spaced briefly to avoid secondary limits.
 
 Status labels: an applying run first creates the missing `status: ...` labels (a dry run previews them). A new Epic and the provisional Phase 1 are created with `status: planned` (an Epic of a `needs-info` entry with `status: backlog`; Planning issues get none). The Epics and Phases the run closes, reopens or retires, and the Epics whose `needs-info` label it changes, get their status label reconciled in the same run, after those changes and before the board part, so a failing board call leaves the labels written. `sync-task-issues.py` does the same for new Phases and for the Phases and Epic it closes, reopens or retires, also with `--skip-project`; its `--check` counts the label changes as pending.
 
@@ -1194,7 +1252,7 @@ From roadmap entry to synchronized Phase issues, with 008 as the example:
 
 ## test_sync_task_issues.py and test_sync_roadmap_issues.py
 
-Unit tests for both synchronization scripts. They replace `gh` with the in-memory fake in `fake_github.py`, so they never call GitHub, and use temporary fixture roadmaps with made-up IDs, so they do not depend on the live roadmap:
+Unit tests for both synchronization scripts. They install the in-memory fake in `fake_github.py` with `gh_git.using(gh=FakeGitHub(...))`, so they never call GitHub, and use temporary fixture roadmaps with made-up IDs, so they do not depend on the live roadmap:
 
 ```bash
 python3 -m unittest scripts/test_sync_task_issues.py scripts/test_sync_roadmap_issues.py
