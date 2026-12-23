@@ -6833,7 +6833,7 @@ class AgentsChoiceTest(unittest.TestCase):
     CONFIG = ("git", "config", "--local", "agent-setup.tools")
     SYNC = ("python3", "scripts/agent_setup.py", "sync")
     CHOSEN = "Coding agents: claude, copilot (saved in git config agent-setup.tools)."
-    RERUN = ("Run npm run setup-agents again whenever you change coding agents, to generate "
+    RERUN = ("Run pnpm run setup-agents again whenever you change coding agents, to generate "
              "the files for the new ones.")
 
     @staticmethod

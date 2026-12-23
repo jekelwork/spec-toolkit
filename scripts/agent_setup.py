@@ -34,7 +34,7 @@ Subcommands:
       (and .codex/ when empty) and creates folders only for the selected tools.
 
   setup
-      Interactive (npm run setup-agents): asks which coding agents you use (numbers or names),
+      Interactive (pnpm run setup-agents): asks which coding agents you use (numbers or names),
       shows the current choice as the default (Enter keeps it; all tools when none is set), saves
       it with `git config --local agent-setup.tools` and runs sync for those tools. It refuses
       without a terminal; use `git config agent-setup.tools <tools>` and `sync` there. A plain
@@ -741,11 +741,11 @@ def run_sync(root, tools=None):
 MENU = (("copilot", "GitHub Copilot"), ("claude", "Claude Code"), ("codex", "Codex"))
 ALL_TOOLS_HINT = (
     "Generated sub-agents for all tools (Claude Code, GitHub Copilot, Codex). "
-    "Optional: run npm run setup-agents to keep only the ones you use; "
+    "Optional: run pnpm run setup-agents to keep only the ones you use; "
     "run it again whenever you change coding agents."
 )
 RERUN_HINT = (
-    "Run npm run setup-agents again whenever you change coding agents, "
+    "Run pnpm run setup-agents again whenever you change coding agents, "
     "to generate the files for the new ones."
 )
 
