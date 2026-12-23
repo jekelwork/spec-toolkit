@@ -140,9 +140,9 @@ After bootstrap, replace this README with your project's own.
 - [Bootstrap guide](docs/bootstrap.md): every step, flag and troubleshooting tip
 - [Local setup and Git hooks](docs/local-setup.md), including Windows and troubleshooting
 - [Coding agents and Spec Kit](docs/coding-agents.md): shared skills, sub-agents, models and versions
-- [Small change or new feature?](docs/spec-workflow.md#small-change-or-new-feature): when a typed
-  issue is enough and when to add a roadmap entry
-- [Spec-driven workflow](docs/spec-workflow.md): the step order, hooks and Phase issues
+- [Spec-driven workflow](docs/spec-workflow.md):
+  [which path to take](docs/spec-workflow.md#small-change-or-new-feature), the step order, hooks and
+  Phase issues
 - [Branch conventions, CI and rulesets](docs/ci-and-conventions.md)
 - [Roadmap format](docs/roadmap-format.md) and [review and approvals](docs/review-and-approvals.md)
 - [Agent instructions](AGENTS.md) and [sub-agents](docs/sub-agents.md)
