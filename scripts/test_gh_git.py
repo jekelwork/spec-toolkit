@@ -6,6 +6,7 @@ waits. Token-shaped values are built at run time and are made up.
 
 import contextlib
 import io
+import json
 import os
 from pathlib import Path
 import subprocess
@@ -17,7 +18,6 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-import bootstrap_github  # noqa: E402
 import fake_github  # noqa: E402
 import gh_git  # noqa: E402
 
@@ -1065,7 +1065,7 @@ class FakeGitHubRepositorySettingsTests(unittest.TestCase):
     def test_a_label_that_already_exists_raises_the_bootstrap_error_text(self):
         self.fake.set_label("epic", "000000", "old")
 
-        with self.assertRaises(bootstrap_github.CommandError) as caught:
+        with self.assertRaises(gh_git.CommandError) as caught:
             self.fake(BOOTSTRAP_LABEL_CREATE)
 
         self.assertEqual(str(caught.exception), "label already exists (HTTP 422)")
@@ -1165,6 +1165,168 @@ class FakeGitHubRepositorySettingsTests(unittest.TestCase):
     def test_an_argv_command_the_fake_does_not_know_raises_assertion_error(self):
         with self.assertRaises(AssertionError):
             self.fake(["gh", "frobnicate", "everything"])
+
+
+SETTINGS_RULESETS = "repos/acme/widgets/rulesets"
+FORK_APPROVAL = "repos/acme/widgets/actions/permissions/fork-pr-contributor-approval"
+
+
+def graphql_body(query, **variables):
+    """The standard input of a `gh api graphql --input -` call."""
+    return json.dumps({"query": query, "variables": variables})
+
+
+class FakeGitHubBootstrapCommandsTests(unittest.TestCase):
+    """Every `gh` command `bootstrap_github` uses, sent through `gh_git.using`."""
+
+    def setUp(self):
+        self.fake = fake_github.FakeGitHub()
+        self.enterContext(gh_git.using(gh=self.fake))
+
+    def test_repo_view_without_a_filter_names_the_settings_repository(self):
+        answer = gh_git.run_gh("repo", "view", "--json", "nameWithOwner", json=True,
+                               cwd="/example/repo")
+
+        self.assertEqual(answer, {"nameWithOwner": "acme/widgets"})
+        self.assertEqual(self.fake.cwds, {("gh", "repo", "view"): "/example/repo"})
+
+    def test_label_create_list_and_edit_of_the_settings_repository(self):
+        gh_git.run_gh("label", "create", "Epic", "--repo", "acme/widgets", "--color", "6A0DAD",
+                      "--description", "Roadmap entry")
+        gh_git.run_gh("label", "edit", "Epic", "--name", "Epic", "--repo", "acme/widgets",
+                      "--color", "000000", "--description", "Changed")
+
+        labels = gh_git.run_gh("label", "list", "--repo", "acme/widgets", "--limit", "500",
+                               "--json", "name,color,description", json=True)
+
+        self.assertEqual(labels, [{"name": "Epic", "color": "000000", "description": "Changed"}])
+        self.assertEqual(self.fake.area_log, ["Labels", "Labels"])
+
+    def test_an_existing_label_fails_with_the_text_of_gh_on_stderr(self):
+        self.fake.set_label("Epic", "000000", "old")
+
+        with self.assertRaises(gh_git.CommandError) as caught:
+            gh_git.run_gh("label", "create", "Epic", "--repo", "acme/widgets", "--color",
+                          "6A0DAD", "--description", "new")
+
+        self.assertEqual(caught.exception.stderr, "label already exists (HTTP 422)")
+        self.assertEqual(str(caught.exception),
+                         "gh label create failed: label already exists (HTTP 422)")
+
+    def test_secret_and_variable_names_are_listed(self):
+        self.fake.secrets = ["PROJECT_BOARD_TOKEN"]
+        self.fake.variables = ["PHASE_SYNC_AUTO_APPLY"]
+
+        secrets = gh_git.run_gh("secret", "list", "--repo", "acme/widgets", "--json", "name",
+                                json=True)
+        variables = gh_git.run_gh("variable", "list", "--repo", "acme/widgets", "--json", "name",
+                                  json=True)
+
+        self.assertEqual(secrets, [{"name": "PROJECT_BOARD_TOKEN"}])
+        self.assertEqual(variables, [{"name": "PHASE_SYNC_AUTO_APPLY"}])
+
+    def test_organization_secrets_and_variables_are_listed(self):
+        self.fake.org_secrets = ["ORG_SECRET"]
+
+        secrets = gh_git.run_gh(
+            "api", "repos/acme/widgets/actions/organization-secrets?per_page=100", json=True)
+        variables = gh_git.run_gh(
+            "api", "repos/acme/widgets/actions/organization-variables?per_page=100", json=True)
+
+        self.assertEqual(secrets["secrets"], [{"name": "ORG_SECRET"}])
+        self.assertEqual(variables["variables"], [])
+
+    def test_the_owner_kind_comes_as_plain_text(self):
+        result = gh_git.run_gh("api", "users/acme", "--jq", ".type")
+
+        self.assertEqual(result.stdout, "Organization\n")
+
+    def test_a_ruleset_is_written_from_standard_input_then_listed_and_read(self):
+        ruleset = {"name": "Default branch protection", "rules": []}
+
+        gh_git.run_gh("api", "-X", "POST", SETTINGS_RULESETS, "--input", "-",
+                      input=json.dumps(ruleset))
+        gh_git.run_gh("api", "-X", "PUT", f"{SETTINGS_RULESETS}/11", "--input", "-",
+                      input=json.dumps({**ruleset, "enforcement": "active"}))
+        listed = gh_git.run_gh(
+            "api", f"{SETTINGS_RULESETS}?includes_parents=false&per_page=100", json=True)
+        read = gh_git.run_gh("api", f"{SETTINGS_RULESETS}/11", json=True)
+
+        self.assertEqual([entry["id"] for entry in listed], [11])
+        self.assertEqual(read["enforcement"], "active")
+        self.assertEqual(self.fake.area_log, ["Ruleset", "Ruleset"])
+        self.assertEqual(self.fake.writes[0],
+                         ["gh", "api", "-X", "POST", SETTINGS_RULESETS, "--input", "-"])
+
+    def test_visibility_and_the_fork_approval_policy_are_read_and_written(self):
+        private = gh_git.run_gh("api", "repos/acme/widgets", "--jq", ".private", json=True)
+        written = gh_git.run_gh(
+            "api", "-X", "PUT", FORK_APPROVAL, "--input", "-",
+            input=json.dumps({"approval_policy": "first_time_contributors"}))
+        read = gh_git.run_gh("api", FORK_APPROVAL, json=True)
+
+        self.assertIs(private, False)
+        self.assertEqual(written.stdout, "")  # GitHub answers 204 with no body
+        self.assertEqual(read, {"approval_policy": "first_time_contributors"})
+        self.assertEqual(self.fake.area_log, ["Actions"])
+
+    def test_a_graphql_request_on_standard_input_is_answered_and_areas_told_apart(self):
+        board = gh_git.run_gh(
+            "api", "graphql", "--input", "-", json=True,
+            input=graphql_body("query { repositoryOwner(login: $login) { projectV2 } }",
+                               login="acme", number=3))
+        gh_git.run_gh("api", "graphql", "--input", "-",
+                      input=graphql_body("mutation { deleteProjectV2View }",
+                                         input={"viewId": "V_Epics"}))
+
+        self.assertEqual(board["data"]["repositoryOwner"]["projectV2"]["id"], "PVT_1")
+        self.assertEqual(self.fake.area_log, ["Views"])
+
+    def test_a_view_is_created_from_standard_input(self):
+        view = {"name": "Mine", "layout": "board", "filter": "label:Epic"}
+
+        gh_git.run_gh("api", "-X", "POST", "orgs/acme/projectsV2/3/views", "--input", "-",
+                      input=json.dumps(view))
+
+        self.assertEqual(self.fake.view_requests, [("orgs/acme/projectsV2/3/views", view)])
+
+    def test_a_settings_call_is_recorded_as_the_argv_the_bootstrap_sends(self):
+        gh_git.run_gh("secret", "list", "--repo", "acme/widgets", "--json", "name")
+
+        self.assertEqual(self.fake.calls,
+                         [["gh", "secret", "list", "--repo", "acme/widgets", "--json", "name"]])
+        self.assertEqual(self.fake.recorded_calls, [fake_github.Call(
+            ("secret", "list", "--repo", "acme/widgets", "--json", "name"), False)])
+
+    def test_a_settings_command_the_fake_does_not_know_raises_assertion_error(self):
+        for args in (("api", "repos/acme/widgets/topics"),
+                     ("api", "-X", "DELETE", "repos/acme/widgets/topics"),
+                     ("api", "users/acme/keys"),
+                     ("secret", "set", "X", "--repo", "acme/widgets")):
+            with self.subTest(args=args):
+                with self.assertRaises(AssertionError):
+                    gh_git.run_gh(*args)
+
+    def test_an_api_write_outside_repositories_users_and_organizations_has_no_plan_area(self):
+        with self.assertRaises(AssertionError):
+            gh_git.run_gh("api", "-X", "POST", "gists", "--input", "-", input="{}")
+
+        self.assertEqual(self.fake.area_log, [])
+
+    def test_a_stand_in_run_can_answer_the_calls_made_through_gh_git(self):
+        seen = []
+
+        def stand_in(argv, cwd=None):
+            seen.append((argv, cwd))
+            return '{"nameWithOwner": "example/name"}'
+
+        with gh_git.using(gh=fake_github.ForwardingFakeGitHub(stand_in)):
+            answer = gh_git.run_gh("repo", "view", "--json", "nameWithOwner", json=True,
+                                   cwd="/example/repo")
+
+        self.assertEqual(answer, {"nameWithOwner": "example/name"})
+        self.assertEqual(seen, [(["gh", "repo", "view", "--json", "nameWithOwner"],
+                                 "/example/repo")])
 
 
 class ModuleFunctionTests(unittest.TestCase):

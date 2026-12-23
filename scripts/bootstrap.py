@@ -23,10 +23,8 @@ import bootstrap_github
 import bootstrap_start
 import bootstrap_steps
 import display_text
+import gh_git
 import project_context
-# Re-exported: callers and tests use bootstrap.CommandError; it is defined in bootstrap_github
-# because bootstrap imports that module (defining it here would be a circular import).
-from bootstrap_github import CommandError  # noqa: F401
 
 
 ROOT = project_context.ROOT
@@ -61,10 +59,12 @@ def run_command(argv, cwd=None):
     try:
         result = subprocess.run(argv, cwd=cwd, capture_output=True, text=True, check=False)
     except OSError as error:
-        raise CommandError(f"cannot run {argv[0]}: {error}") from error
+        raise bootstrap_github.runner_command_error(
+            argv, f"cannot run {argv[0]}: {error}") from error
     if result.returncode != 0:
-        raise CommandError(result.stderr.strip() or f"{' '.join(argv[:3])} failed",
-                           stdout=result.stdout, returncode=result.returncode)
+        raise bootstrap_github.runner_command_error(
+            argv, result.stderr.strip() or f"{' '.join(argv[:3])} failed",
+            result.returncode, result.stdout, result.stderr)
     return result.stdout
 
 
@@ -224,7 +224,7 @@ def remote_defaults(root, run):
     """(owner, repository) of `origin`, None when it is not a GitHub remote or cannot be read."""
     try:
         return parse_remote(run(["git", "remote", "get-url", "origin"], cwd=root))
-    except CommandError:
+    except gh_git.CommandError:
         return None
 
 
@@ -234,7 +234,7 @@ def push_remote_defaults(root, run):
     listing that cannot be read, or is empty, is one unknown remote: `[None]`."""
     try:
         lines = run(["git", "remote", "get-url", "--push", "--all", "origin"], cwd=root)
-    except CommandError:
+    except gh_git.CommandError:
         return [None]
     urls = [line for line in lines.splitlines() if line.strip()]
     return [parse_remote(url) for url in urls] or [None]
@@ -536,7 +536,7 @@ def _execute(args, root, run, is_tty, prompt, run_captured):
             )
         if args.command == "github":
             return bootstrap_github.run_github(
-                args, Path(root), run, lambda: remote_defaults(Path(root), run)
+                args, Path(root), lambda: remote_defaults(Path(root), run)
             )
         if args.command == "start":
             return bootstrap_start.main(
@@ -551,7 +551,7 @@ def _execute(args, root, run, is_tty, prompt, run_captured):
     except KeyboardInterrupt:
         print("Interrupted.", file=sys.stderr)
         return 130
-    except (CommandError, OSError, ValueError) as error:
+    except (gh_git.CommandError, OSError, ValueError) as error:
         # init's messages quote the user's values: they stay on one line
         shown = display_text.error_text(error, single_line=args.command == "init")
         print(f"bootstrap {args.command} failed: {shown}", file=sys.stderr)

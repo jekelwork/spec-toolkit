@@ -93,7 +93,6 @@ message-opening	scripts/bootstrap.py	init.resolve: f'{label} is required: pass {
 message-opening	scripts/bootstrap.py	init: f'{error} (board #{number} was created; rerun with --project-number {number})'
 message-opening	scripts/bootstrap.py	init: f'{target} already exists; use --force to overwrite it'
 message-opening	scripts/bootstrap.py	insert_board_section: CANNOT_ADD_BOARD_MESSAGE
-message-opening	scripts/bootstrap.py	run_command: result.stderr.strip() or f"{' '.join(argv[:3])} failed"
 message-opening	scripts/bootstrap.py	validate: flag
 message-opening	scripts/bootstrap_github.py	plan_fork_approval.write: f'{error}; {FORK_APPROVAL_HINT}'
 message-opening	scripts/bootstrap_github.py	plan_ruleset.write: f'{error}; {denied_hint(error)}'
@@ -140,7 +139,6 @@ message-opening	scripts/bootstrap_start.py	read_review_notes: f'{NOTES_FILE} is 
 message-opening	scripts/bootstrap_start.py	read_review_notes: f'{NOTES_FILE} is longer than {NOTES_LIMIT} characters'
 message-opening	scripts/bootstrap_start.py	read_review_notes: f'{NOTES_FILE} is missing at the repository root ({top})'
 message-opening	scripts/bootstrap_start.py	read_review_notes: f'{NOTES_FILE} is not a regular file'
-message-opening	scripts/bootstrap_start.py	run_timed: done.stderr.strip() or f"{' '.join(argv[:3])} failed"
 message-opening	scripts/bootstrap_start.py	run_timed: f'{argv[0]} did not answer within {timeout} seconds'
 message-opening	scripts/bootstrap_steps.py	_board_context: ctx.error or 'project-context.toml is not readable'
 message-opening	scripts/bootstrap_steps.py	detect_github_settings: ctx.error or 'project-context.toml is not readable'

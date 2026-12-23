@@ -12,8 +12,8 @@ per-step work plugs in through `ACTIONS`: one object per confirmable step with t
 - `commit_files(env, step)`: the paths the step will commit, hashed into the digest;
 - `perform(env, step, candidate)`: the confirmed action; raises `StepFailed` to stop.
 
-Every `gh` and `git` call goes through the injected `run`, and no write command runs before a
-confirmation: previews and digests only read.
+The `gh` and `git` calls made here go through the injected `run`, and those of `bootstrap_github`
+through `gh_git`. No write command runs before a confirmation: previews and digests only read.
 """
 
 import argparse
@@ -40,6 +40,7 @@ import bootstrap_check
 import bootstrap_github
 import bootstrap_steps
 import display_text
+import gh_git
 import project_board
 import project_context
 import roadmap_issues
@@ -234,7 +235,7 @@ class Env:
 
     def repo(self):
         if self._repo is None:
-            self._repo = bootstrap_github.repository_name(self.run, self.root, self.remote_default)
+            self._repo = bootstrap_github.repository_name(self.root, self.remote_default)
         return self._repo
 
 
@@ -324,8 +325,8 @@ def _tip(env, branch, strict=False):
     try:
         return env.run(["gh", "api", f"repos/{env.repo()}/branches/{quote(branch, safe='/')}",
                         "--jq", ".commit.sha"]).strip() or NONE
-    except bootstrap_github.CommandError as error:
-        if strict and "HTTP 404" not in str(error):
+    except gh_git.CommandError as error:
+        if strict and "HTTP 404" not in error.stderr:
             raise RefUnreadable(f"cannot read the tip of {branch} ({error})") from error
         return NONE
 
@@ -352,7 +353,7 @@ def read_refs(env, default_branch, step_id=None, candidate=None, strict=False):
                 ["gh", "pr", "list", "--repo", env.repo(), "--head", branch, "--state", "open",
                  "--json", "headRefOid"]))
             pr_head = listing[0]["headRefOid"] if listing else NONE
-        except (bootstrap_github.CommandError, ValueError, KeyError, TypeError,
+        except (gh_git.CommandError, ValueError, KeyError, TypeError,
                 IndexError) as error:
             if strict:
                 raise RefUnreadable(
@@ -456,7 +457,7 @@ def _perform(env, step, candidate):
     except StepFailed as error:
         env.err(error.text())
         return error.code
-    except bootstrap_github.CommandError as error:
+    except gh_git.CommandError as error:
         env.err(_shown(f"{step['id']} failed: {error}"))
         return EXIT_ERROR
     env.out(f"Done: {step['id']}: {(result or 'done').rstrip('.')}.")
@@ -704,7 +705,7 @@ def _apply_agents(env, tools):
         env.run(["git", "config", "--local", "agent-setup.tools", ",".join(tools)],
                 cwd=env.root)
         env.run(["python3", "scripts/agent_setup.py", "sync"], cwd=env.root)
-    except bootstrap_github.CommandError as error:
+    except gh_git.CommandError as error:
         # agent_setup.py prints its errors on stdout, which the CommandError message lacks
         detail = [_printable(line) for line in
                   [str(error), *_lines(getattr(error, "stdout", None) or "")]]
@@ -995,7 +996,7 @@ class BootstrapIssueAction(StepAction):
                 env.run(["git", "fetch", "origin", branch], cwd=env.root)
             env.progress(f"Checking out {_printable(branch)}…")
             env.run(["git", "switch", branch], cwd=env.root)
-        except bootstrap_github.CommandError as error:
+        except gh_git.CommandError as error:
             raise StepFailed(f"{ISSUE_STEP} failed: {error}", EXIT_ERROR) from error
         return f"Checked out {_printable(branch)}"
 
@@ -1042,7 +1043,7 @@ def _owner_type(env, owner):
     """`Organization`, `User` or None (unknown) for `owner`, read once per owner and run, so
     the project_context preview and the first sync's dry run share one read (data-model.md)."""
     if (env.session.get(OWNER_TYPE, (None,))[0] or "").lower() != owner.lower():
-        env.session[OWNER_TYPE] = (owner, bootstrap_github.read_owner_type(owner, env.run))
+        env.session[OWNER_TYPE] = (owner, bootstrap_github.read_owner_type(owner))
     return env.session[OWNER_TYPE][1]
 
 
@@ -1320,7 +1321,7 @@ class GitHubSettingsAction(StepAction):
         try:
             remote = bootstrap_steps.read_file(
                 env.run, env.repo(), default, bootstrap_steps.CONTEXT_FILE, raw=True)
-        except bootstrap_github.CommandError as error:
+        except gh_git.CommandError as error:
             raise StepFailed(f"{GITHUB_SETTINGS} failed: cannot read {bootstrap_steps.CONTEXT_FILE}"
                              f" on {default}: {error}", EXIT_ERROR) from error
         path = Path(env.root) / bootstrap_steps.CONTEXT_FILE
@@ -1337,7 +1338,7 @@ class GitHubSettingsAction(StepAction):
         lines, plans = [], []
         arguments = argparse.Namespace(check=False, apply=apply, allow_weaken=False)
         code = bootstrap_github.run_github(
-            arguments, env.root, env.run, env.remote_default,
+            arguments, env.root, env.remote_default,
             out=lambda text="": lines.append(str(text)), hint=False,  # `run_github` escapes
             plan_out=plans.append)
         return code, lines, plans[0]
@@ -1350,7 +1351,7 @@ class GitHubSettingsAction(StepAction):
     def preview(self, env, step, candidate=None):
         try:
             _, lines, plan = self._github(env, apply=False)
-        except (ValueError, bootstrap_github.CommandError) as error:
+        except (ValueError, gh_git.CommandError) as error:
             raise StepFailed(f"{GITHUB_SETTINGS} failed: {error}", EXIT_ERROR) from error
         # the number of planned changes, which `perform` announces: from the plan that produced
         # these lines, because a warning or note line can look like a change line
@@ -1486,7 +1487,7 @@ def read_review_notes(env):
     reason (never the content). Reads only; nothing is changed."""
     try:
         top = Path(_read(env, ["git", "rev-parse", "--show-toplevel"]))
-    except bootstrap_github.CommandError as error:
+    except gh_git.CommandError as error:
         raise ValueError(f"the repository root could not be found ({error})") from error
     path = top / NOTES_FILE
     try:  # one open, no check-then-read: a link swapped in meanwhile is refused too
@@ -1526,7 +1527,7 @@ def read_review_notes(env):
     _refuse_publishing_risks(text)
     try:
         env.run(["git", "check-ignore", "-q", NOTES_FILE], cwd=top)
-    except bootstrap_github.CommandError as error:
+    except gh_git.CommandError as error:
         raise ValueError(f"Git does not ignore {NOTES_FILE}; add the line {NOTES_IGNORE_ENTRY} "
                          "to .gitignore so it is never committed") from error
     return ReviewNotes(path, text, raw)
@@ -1593,7 +1594,7 @@ class PullRequestAction(StepAction):
             status = env.run(["git", "status", "--porcelain", "-z", "--untracked-files=all"],
                              cwd=env.root)
             return status, _read(env, ["git", "branch", "--show-current"])
-        except bootstrap_github.CommandError as error:
+        except gh_git.CommandError as error:
             raise StepFailed(f"{PULL_REQUEST} failed: cannot read the working tree state ({error})",
                              EXIT_ERROR) from error
 
@@ -1671,7 +1672,7 @@ class PullRequestAction(StepAction):
         try:
             listing = env.run(["git", "diff", "--name-only", "-z", f"{plan['default_tip']}...HEAD"],
                               cwd=env.root)
-        except bootstrap_github.CommandError as error:
+        except gh_git.CommandError as error:
             raise StepFailed(f"{PULL_REQUEST} failed: cannot list the files ({error}); "
                              "run `git fetch origin` and start again", EXIT_ERROR) from error
         return sorted({path for path in listing.split("\0") if path} | set(plan["own"]))
@@ -1771,7 +1772,7 @@ class PullRequestAction(StepAction):
                      "--base", env.default_branch, "--title", COMMIT_MESSAGE,
                      "--body", body], cwd=env.root)
                 done.append("opened")
-        except bootstrap_github.CommandError as error:
+        except gh_git.CommandError as error:
             earlier = (f" (already {' and '.join(done)}; rerunning start does the rest)"
                        if done else "")
             raise StepFailed(f"{PULL_REQUEST} failed: {error}{earlier}", EXIT_ERROR) from error
@@ -1830,7 +1831,7 @@ def origin_mismatch(env, step_id, mismatch):
     title for the second case, with `{origin}` and `{target}`."""
     try:
         reason = bootstrap_steps.origin_url_stop(env.run, env.root, env.repo(), mismatch)
-    except bootstrap_github.CommandError as error:
+    except gh_git.CommandError as error:
         raise StepFailed(f"{step_id} failed: cannot read the origin remote ({error})",
                          EXIT_ERROR) from error
     return reason  # the title is escaped where it is printed
@@ -1850,11 +1851,12 @@ def run_timed(argv, cwd=None, timeout=None):
     except subprocess.TimeoutExpired as error:
         raise TimeoutError(f"{argv[0]} did not answer within {timeout} seconds") from error
     except OSError as error:
-        raise bootstrap_github.CommandError(f"cannot run {argv[0]}: {error}") from error
+        raise bootstrap_github.runner_command_error(
+            argv, f"cannot run {argv[0]}: {error}") from error
     if done.returncode != 0:
-        raise bootstrap_github.CommandError(
-            done.stderr.strip() or f"{' '.join(argv[:3])} failed",
-            stdout=done.stdout, returncode=done.returncode)
+        raise bootstrap_github.runner_command_error(
+            argv, done.stderr.strip() or f"{' '.join(argv[:3])} failed",
+            done.returncode, done.stdout, done.stderr)
     return done.stdout
 
 
@@ -1863,7 +1865,8 @@ def run_captured(argv, cwd=None):
     try:
         done = subprocess.run(argv, cwd=cwd, capture_output=True, text=True, check=False)
     except OSError as error:
-        raise bootstrap_github.CommandError(f"cannot run {argv[0]}: {error}") from error
+        raise bootstrap_github.runner_command_error(
+            argv, f"cannot run {argv[0]}: {error}") from error
     return SimpleNamespace(returncode=done.returncode, stdout=done.stdout, stderr=done.stderr)
 
 
@@ -1933,7 +1936,7 @@ class FirstSyncAction(StepAction):
                               "--", *bootstrap_steps.SYNC_INPUT_PATHS], cwd=env.root)
         except RefUnreadable as error:
             raise StepFailed(f"{FIRST_SYNC} failed: {error}", EXIT_ERROR) from error
-        except bootstrap_github.CommandError as error:
+        except gh_git.CommandError as error:
             raise StepFailed(f"{FIRST_SYNC} failed: cannot read the working tree state ({error})",
                              EXIT_ERROR) from error
         if tip == NONE:
@@ -1982,12 +1985,12 @@ class FirstSyncAction(StepAction):
                 try:
                     done = SimpleNamespace(returncode=0, stdout=env.run(argv, cwd=env.root),
                                            stderr="")
-                except bootstrap_github.CommandError as error:
+                except gh_git.CommandError as error:
                     done = SimpleNamespace(returncode=error.returncode, stdout=error.stdout,
                                            stderr=str(error))
             else:
                 done = env.run_captured(argv, cwd=env.root)
-        except bootstrap_github.CommandError as error:  # the command could not be started
+        except gh_git.CommandError as error:  # the command could not be started
             done = SimpleNamespace(returncode=None, stdout="", stderr=str(error))
         return (done.returncode, _lines(done.stdout or ""), _lines(done.stderr or ""), argv, note)
 
@@ -2010,7 +2013,7 @@ class FirstSyncAction(StepAction):
             if self.stop(env, step) is not None:
                 return
             code, stdout, stderr, _, _ = self._dry_run(env)
-        except (StepFailed, bootstrap_github.CommandError, ValueError):
+        except (StepFailed, gh_git.CommandError, ValueError):
             return
         if code == 0:
             return
@@ -2126,14 +2129,14 @@ class FirstSyncAction(StepAction):
         try:  # nothing is dispatched yet: a plain failure
             login = env.run(["gh", "api", "user", "--jq", ".login"]).strip()
             known = self._run_ids(env, repo, login)
-        except (bootstrap_github.CommandError, ValueError, KeyError, TypeError) as error:
+        except (gh_git.CommandError, ValueError, KeyError, TypeError) as error:
             raise StepFailed(f"{FIRST_SYNC} failed: {display_text.inline(error)}",
                              EXIT_ERROR) from error
         env.progress("Starting the sync workflow on GitHub…")
         try:
             env.run(["gh", "workflow", "run", SYNC_WORKFLOW, "--repo", repo, "-f", "apply=true"],
                     cwd=env.root)
-        except bootstrap_github.CommandError as error:
+        except gh_git.CommandError as error:
             raise StepFailed(f"{FIRST_SYNC} failed: {display_text.inline(error)}",
                              EXIT_ERROR) from error
         env.progress(f"Waiting for GitHub to start the run (up to {RUN_WAIT} s)…")
@@ -2143,7 +2146,7 @@ class FirstSyncAction(StepAction):
             env.err("Interrupted: the apply was dispatched; do not rerun start until it "
                     f"finishes. Find the run with `{_runs_hint(repo)}`.")
             raise
-        except (bootstrap_github.CommandError, ValueError, KeyError, TypeError) as error:
+        except (gh_git.CommandError, ValueError, KeyError, TypeError) as error:
             raise StepFailed(
                 f"{FIRST_SYNC} failed: the apply was dispatched; do not rerun start until it "
                 f"finishes ({display_text.inline(error)}); find the run with `{_runs_hint(repo)}`",
@@ -2154,7 +2157,7 @@ class FirstSyncAction(StepAction):
             env.err("Interrupted: the run continues on GitHub. Follow it with "
                     f"`{_follow_hint(repo, run_id)}`.")
             raise
-        except (bootstrap_github.CommandError, ValueError, KeyError, TypeError,
+        except (gh_git.CommandError, ValueError, KeyError, TypeError,
                 AttributeError) as error:
             raise StepFailed(
                 f"{FIRST_SYNC} failed: run {run_id} did not succeed or could not be watched "

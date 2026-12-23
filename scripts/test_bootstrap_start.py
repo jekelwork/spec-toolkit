@@ -26,6 +26,7 @@ import bootstrap  # noqa: E402
 import bootstrap_github  # noqa: E402
 from display_text_testing import raw_unsafe  # noqa: E402
 import fake_github  # noqa: E402
+import gh_git  # noqa: E402
 import project_board  # noqa: E402
 import project_context  # noqa: E402
 import bootstrap_start  # noqa: E402
@@ -128,7 +129,7 @@ class FakeRun:
                 return answer(argv) if callable(answer) else answer
         if argv[:2] == ("git", "hash-object"):
             return f"hash-of-{argv[2]}\n"
-        raise bootstrap_github.CommandError(f"unanswered command {argv}", returncode=1)
+        raise fake_github.scripted_command_error(f"unanswered command {argv}", returncode=1)
 
     def writes(self):
         return [call for call in self.calls
@@ -165,12 +166,26 @@ class StubAction(bootstrap_start.StepAction):
         return self.result
 
 
+env_runs = []  # the `run` of each env `make_env` built, newest last
+
+
+def answer_from_newest_env(argv, cwd=None):
+    """Answer a `gh` call that goes through `gh_git` with the newest env's `run`."""
+    run = env_runs[-1] if env_runs else FakeRun()
+    return run(argv, cwd=cwd) if cwd else run(argv)
+
+
+def setUpModule():
+    unittest.enterModuleContext(fake_github.gh_answered_by(answer_from_newest_env))
+
+
 def make_env(root=None, run=None, actions=None, is_tty=False, prompt=None, reports=None,
              remote_default=lambda: ("acme", "widgets"), init=bootstrap.init,
              validate_context=bootstrap.validate, toml_string=bootstrap.toml_string,
              push_remote_default=None, flush_input=lambda: None):
     out, err = io.StringIO(), io.StringIO()
     run = run or FakeRun()
+    env_runs.append(run)
     queue = list(reports or [])
 
     progress = []
@@ -343,7 +358,7 @@ class DigestTest(unittest.TestCase):
             ("git", "branch", "--show-current"): f"{branch}\n",
             ("gh", "pr", "list"): "[]",
             ("gh", "api", f"repos/acme/widgets/branches/{branch}"):
-                bootstrap_github.CommandError("HTTP 404: Not Found", returncode=1),
+                fake_github.scripted_command_error("HTTP 404: Not Found", returncode=1),
         })
 
         self.assertEqual(
@@ -1543,7 +1558,8 @@ class BootstrapIssueActionTest(unittest.TestCase):
 
         code, env, _, calls = self.preview_then_confirm([], run)
 
-        detected = bootstrap_github.repository_name(run, env.root, env.remote_default)
+        with fake_github.gh_answered_by(run):
+            detected = bootstrap_github.repository_name(env.root, env.remote_default)
         self.assertEqual(0, code)
         created, developed = self.writes(calls)
         for call in (created, developed):
@@ -1599,7 +1615,7 @@ class BootstrapIssueActionTest(unittest.TestCase):
         self.assertTrue(lines[at + 2].startswith("Will "), lines[at + 2])
 
     def test_a_failed_develop_after_create_exits_two_and_never_creates_a_second_issue(self):
-        run = self.run_for(extra={("gh", "issue", "develop"): bootstrap_github.CommandError(
+        run = self.run_for(extra={("gh", "issue", "develop"): fake_github.scripted_command_error(
             "boom", returncode=1)})
 
         code, env, _, calls = self.preview_then_confirm([], run)
@@ -1731,7 +1747,7 @@ class BootstrapIssueActionTest(unittest.TestCase):
     def test_a_failed_checkout_exits_two_with_gits_message_and_never_stashes(self):
         message = "error: Your local changes would be overwritten by checkout"
         run = self.run_for(local=("main", "7-chore-bootstrap"), extra={
-            ("git", "switch"): bootstrap_github.CommandError(message, returncode=1)})
+            ("git", "switch"): fake_github.scripted_command_error(message, returncode=1)})
         candidate = {"number": 7, "title": "Bootstrap", "branch": "7-chore-bootstrap"}
 
         code, env, _, calls = self.preview_then_confirm([candidate], run)
@@ -1742,7 +1758,7 @@ class BootstrapIssueActionTest(unittest.TestCase):
 
     def test_a_failed_fetch_exits_two_and_does_not_check_out(self):
         run = self.run_for(local=("main",), extra={
-            ("git", "fetch"): bootstrap_github.CommandError("fatal: no such ref", returncode=1)})
+            ("git", "fetch"): fake_github.scripted_command_error("fatal: no such ref", returncode=1)})
         candidate = {"number": 7, "title": "Bootstrap", "branch": "7-chore-bootstrap"}
 
         code, env, _, calls = self.preview_then_confirm([candidate], run)
@@ -2040,7 +2056,7 @@ class ProjectContextActionTest(unittest.TestCase):
 
     def test_a_terminal_asks_for_an_owner_it_cannot_derive_and_names_the_project_after_the_folder(
             self):
-        run = self.run_for({("git", "remote", "get-url"): bootstrap_github.CommandError(
+        run = self.run_for({("git", "remote", "get-url"): fake_github.scripted_command_error(
             "no remote", returncode=2)})
         prompt = prompter("y", "acme", "3", "1", "y")
 
@@ -2408,7 +2424,7 @@ class ProjectContextActionTest(unittest.TestCase):
                                  "non-negative" in problems(env) + output(env))
 
     def test_a_terminal_without_a_remote_asks_again_after_an_empty_owner(self):
-        run = self.run_for({("git", "remote", "get-url"): bootstrap_github.CommandError(
+        run = self.run_for({("git", "remote", "get-url"): fake_github.scripted_command_error(
             "no remote", returncode=2)})
         prompt = prompter("y", "", "acme", "3", "1", "y")
 
@@ -2685,7 +2701,7 @@ class ProjectContextActionTest(unittest.TestCase):
         self.assertFalse(self.target.exists())
 
     def test_a_terminal_asks_again_after_an_owner_with_a_control_character(self):
-        run = self.run_for({("git", "remote", "get-url"): bootstrap_github.CommandError(
+        run = self.run_for({("git", "remote", "get-url"): fake_github.scripted_command_error(
             "no remote", returncode=2)})
         prompt = prompter("y", "bad\x85value", "acme", "", "", "y")
 
@@ -2825,32 +2841,40 @@ class SettingsRun:
 
     `deny` makes the ruleset write fail with that text and counts each attempt; `default_context`
     is the default branch's project-context.toml (None: not there); `fail` maps an argv prefix to
-    the error text a read of it raises.
+    the error text a read of it raises. The failures are set on `github`, which also answers the
+    calls made through `gh_git`.
     """
 
     def __init__(self, github, deny=None, default_context=None, fail=None):
         self.github, self.deny, self.default_context = github, deny, default_context
         self.fail = fail or {}
         self.calls, self.ruleset_attempts = [], 0
+        github.fail_settings_call(self._refuses_ruleset_write, deny)
+        for prefix, text in self.fail.items():
+            github.fail_settings_call(
+                lambda argv, body, prefix=prefix: tuple(argv[:len(prefix)]) == prefix, text)
+
+    def _refuses_ruleset_write(self, argv, body):
+        """Whether this is a ruleset write to refuse; every attempt at one is counted."""
+        if argv[2:4] != ["-X", "POST"] or "/rulesets" not in argv[4]:
+            return False
+        self.ruleset_attempts += 1
+        return bool(self.deny)
 
     def __call__(self, argv, cwd=None):
         argv = list(argv)
         self.calls.append(tuple(argv))
-        for prefix, text in self.fail.items():
+        for prefix, text in self.fail.items():  # the reads that go through the env's `run`
             if tuple(argv[:len(prefix)]) == prefix:
-                raise bootstrap_github.CommandError(text)
+                raise fake_github.scripted_command_error(text)
         if argv[:2] == ["gh", "api"] and any("/contents/" in part for part in argv):
             if self.default_context is None:
-                raise bootstrap_github.CommandError("gh: Not Found (HTTP 404)")
+                raise fake_github.scripted_command_error("gh: Not Found (HTTP 404)")
             return self.default_context
         if argv[0] == "git":
             return "head000\n" if argv[1:3] == ["rev-parse", "HEAD"] else "main\n"
         if argv[:2] == ["gh", "api"] and "/branches/" in argv[2]:
             return "tip000\n"
-        if argv[:2] == ["gh", "api"] and argv[2:4] == ["-X", "POST"] and "/rulesets" in argv[4]:
-            self.ruleset_attempts += 1
-            if self.deny:
-                raise bootstrap_github.CommandError(self.deny)
         return self.github(argv, cwd=cwd)
 
 
@@ -2876,7 +2900,8 @@ class GitHubSettingsActionTest(unittest.TestCase):
         env = make_env(
             root=self.root, run=run or self.run, reports=reports,
             actions={GITHUB_SETTINGS: bootstrap_start.ACTIONS[GITHUB_SETTINGS]}, **kwargs)
-        return bootstrap_start.run_start(env, args), env
+        with fake_github.gh_answered_by(self.github):
+            return bootstrap_start.run_start(env, args), env
 
     def preview(self, **kwargs):
         code, env = self.start(arguments(no_input=True), **kwargs)
@@ -2890,7 +2915,7 @@ class GitHubSettingsActionTest(unittest.TestCase):
     def github_output(self):
         """What `bootstrap.py github` prints for the same state, and nothing else."""
         text = io.StringIO()
-        with contextlib.redirect_stdout(text):
+        with contextlib.redirect_stdout(text), fake_github.gh_answered_by(self.github):
             bootstrap.main(["github"], root=self.root, run=self.github, is_tty=False)
         return text.getvalue()
 
@@ -2917,7 +2942,8 @@ class GitHubSettingsActionTest(unittest.TestCase):
         env = make_env(root=self.root, run=self.run)
         action = bootstrap_start.ACTIONS[GITHUB_SETTINGS]
 
-        lines = action.preview(env, step(GITHUB_SETTINGS))
+        with fake_github.gh_answered_by(self.github):
+            lines = action.preview(env, step(GITHUB_SETTINGS))
 
         self.assertNotEqual("", lines[-1])
         self.assertFalse(any("run with --apply" in line for line in lines))
@@ -2930,7 +2956,8 @@ class GitHubSettingsActionTest(unittest.TestCase):
         self.assertNotIn("Command:", output(env))
 
     def test_a_preview_with_nothing_to_change_has_no_manual_step_either(self):
-        with contextlib.redirect_stdout(io.StringIO()):
+        with contextlib.redirect_stdout(io.StringIO()), \
+                fake_github.gh_answered_by(self.github):
             bootstrap.main(["github", "--apply"], root=self.root, run=self.github, is_tty=False)
 
         _, env = self.preview()
@@ -3220,7 +3247,7 @@ class GitHubSettingsActionTest(unittest.TestCase):
             digest, first = self.preview()
 
         self.assertEqual(1, spy.call_count)
-        reads = [c for c in self.run.calls if c[:3] == ("gh", "label", "list")]
+        reads = [c for c in self.github.calls if c[:3] == ["gh", "label", "list"]]
         self.assertEqual(1, len(reads))
         shown = len([line for line in output(first).splitlines()
                      if line.split(":")[0] in bootstrap_github.AREAS])
@@ -3313,14 +3340,16 @@ class GitHubSettingsActionTest(unittest.TestCase):
                 env = make_env(root=self.root, run=self.run)
                 env.session[GITHUB_SETTINGS] = count
 
-                action.perform(env, step(GITHUB_SETTINGS))
+                with fake_github.gh_answered_by(self.github):
+                    action.perform(env, step(GITHUB_SETTINGS))
 
                 self.assertEqual(expected, progress(env))
 
     def test_progress_has_no_count_when_the_plan_is_not_known(self):
         env = make_env(root=self.root, run=self.run)  # perform without a preview in this run
 
-        bootstrap_start.ACTIONS[GITHUB_SETTINGS].perform(env, step(GITHUB_SETTINGS))
+        with fake_github.gh_answered_by(self.github):
+            bootstrap_start.ACTIONS[GITHUB_SETTINGS].perform(env, step(GITHUB_SETTINGS))
 
         self.assertEqual(["Applying GitHub settings…"], progress(env))
 
@@ -3406,6 +3435,25 @@ class GitHubSettingsActionTest(unittest.TestCase):
                                 problems(env))
                 self.assertNotIn("bootstrap start failed", problems(env))
                 self.assertNotIn("confirm:", output(env))
+
+    def test_a_read_that_fails_while_the_settings_are_applied_stops_as_a_failed_step(self):
+        digest, _ = self.preview()
+        label_reads = []
+
+        def is_applys_read(argv, body):
+            if argv[1:3] != ["label", "list"]:
+                return False
+            label_reads.append(argv)
+            return len(label_reads) == 2  # the digest's preview reads first, then the apply
+
+        self.github.fail_settings_call(is_applys_read, "gh: network down")
+
+        code, env = self.confirm(digest)
+
+        self.assertEqual(2, code)
+        self.assertIn("github_settings failed: gh label list failed: gh: network down",
+                      problems(env))
+        self.assertEqual([], self.github.writes)
 
     def test_the_allowlist_takes_the_graphql_input_form_only_when_bodies_are_checked(self):
         call = ("gh", "api", "graphql", "--input", "body.json")
@@ -3595,7 +3643,7 @@ class PullRequestRun(FakeRun):
             ("git", "status", "--porcelain"): status,
             ("gh", "pr", "list"): pulls,
             ("gh", "api", branch_url): branch_tip + "\n" if branch_tip else
-            bootstrap_github.CommandError("HTTP 404", returncode=1),
+            fake_github.scripted_command_error("HTTP 404", returncode=1),
             ("git", "diff", "--name-only"): diff,
             ("git", "add"): "", ("git", "commit"): "", ("git", "push"): "",
             ("gh", "pr", "create"): "https://github.com/acme/widgets/pull/9\n",
@@ -3732,7 +3780,8 @@ class PullRequestActionTest(unittest.TestCase):
 
         _, env, calls = self.confirmed(run)
 
-        detected = bootstrap_github.repository_name(run, env.root, env.remote_default)
+        with fake_github.gh_answered_by(run):
+            detected = bootstrap_github.repository_name(env.root, env.remote_default)
         opened = self.writes(calls)[-1]
         self.assertEqual(detected, opened[opened.index("--repo") + 1])
 
@@ -3838,7 +3887,7 @@ class PullRequestActionTest(unittest.TestCase):
 
     def test_a_failing_origin_read_through_the_real_wiring_stops_as_not_github(self):
         run = PullRequestRun(status=self.OWN, extra={
-            ("git", "remote", "get-url", "origin"): bootstrap_github.CommandError(
+            ("git", "remote", "get-url", "origin"): fake_github.scripted_command_error(
                 "no origin", returncode=2)})
 
         code, env = self.start(arguments(no_input=True), run,
@@ -4076,7 +4125,7 @@ class PullRequestActionTest(unittest.TestCase):
     def test_a_rerun_after_a_later_failure_just_commits(self):
         self.constitution(self.COMMENT + "\n\n# C\n")
         run = PullRequestRun(status=self.OWN, extra={
-            ("git", "push"): bootstrap_github.CommandError("rejected", returncode=1)})
+            ("git", "push"): fake_github.scripted_command_error("rejected", returncode=1)})
         code, _, _ = self.confirmed(run)
         self.assertEqual(2, code)
         self.assertEqual("# C\n", self.constitution_text())
@@ -4243,7 +4292,7 @@ class PullRequestActionTest(unittest.TestCase):
 
     def test_a_failing_diff_exits_two_with_the_step_prefix_and_writes_nothing(self):
         run = PullRequestRun(status=self.OWN, extra={
-            ("git", "diff", "--name-only"): bootstrap_github.CommandError("bad", returncode=1)})
+            ("git", "diff", "--name-only"): fake_github.scripted_command_error("bad", returncode=1)})
 
         self.failing_preview(run, "cannot list the files (bad)")
 
@@ -4257,20 +4306,20 @@ class PullRequestActionTest(unittest.TestCase):
     def test_an_unreadable_default_tip_exits_two_and_lists_no_files(self):
         run = PullRequestRun(status=self.OWN, extra={
             ("gh", "api", "repos/acme/widgets/branches/main"):
-                bootstrap_github.CommandError("HTTP 502", returncode=1)})
+                fake_github.scripted_command_error("HTTP 502", returncode=1)})
 
         self.failing_preview(run, "cannot read the tip of main")
 
     def test_an_unreadable_pull_request_list_exits_two_and_writes_nothing(self):
         run = PullRequestRun(status=self.OWN, extra={
-            ("gh", "pr", "list"): bootstrap_github.CommandError("rate limit", returncode=1)})
+            ("gh", "pr", "list"): fake_github.scripted_command_error("rate limit", returncode=1)})
 
         self.failing_preview(run, "cannot read the open pull requests")
 
     def test_an_unreadable_branch_tip_exits_two_but_a_404_means_not_pushed(self):
         url = ("gh", "api", f"repos/acme/widgets/branches/{BRANCH}")
         run = PullRequestRun(status=self.OWN, extra={
-            url: bootstrap_github.CommandError("HTTP 500", returncode=1)})
+            url: fake_github.scripted_command_error("HTTP 500", returncode=1)})
 
         self.failing_preview(run, f"cannot read the tip of {BRANCH}")
         digest, env = self.preview(PullRequestRun(status=self.OWN))  # the 404 of the default fake
@@ -4405,7 +4454,7 @@ class PullRequestActionTest(unittest.TestCase):
         for command in (("git", "status", "--porcelain"), ("git", "branch", "--show-current")):
             with self.subTest(command=command):
                 run = PullRequestRun(status=self.OWN, extra={
-                    command: bootstrap_github.CommandError("no git", returncode=1)})
+                    command: fake_github.scripted_command_error("no git", returncode=1)})
 
                 code, env = self.start(arguments(no_input=True), run)
 
@@ -4415,7 +4464,7 @@ class PullRequestActionTest(unittest.TestCase):
 
     def test_a_default_tip_missing_from_the_clone_asks_for_a_fetch(self):
         run = PullRequestRun(status=self.OWN, extra={
-            ("git", "diff", "--name-only"): bootstrap_github.CommandError("bad object",
+            ("git", "diff", "--name-only"): fake_github.scripted_command_error("bad object",
                                                                          returncode=128)})
 
         self.failing_preview(run, "cannot list the files (bad object); "
@@ -4430,7 +4479,7 @@ class PullRequestActionTest(unittest.TestCase):
 
     def test_a_failed_open_after_commit_and_push_says_what_is_already_done(self):
         run = PullRequestRun(status=self.OWN, extra={
-            ("gh", "pr", "create"): bootstrap_github.CommandError("boom", returncode=1)})
+            ("gh", "pr", "create"): fake_github.scripted_command_error("boom", returncode=1)})
 
         code, env, calls = self.confirmed(run)
 
@@ -4482,7 +4531,7 @@ class PullRequestActionTest(unittest.TestCase):
 
     def test_a_failed_push_exits_two_names_the_step_and_opens_nothing(self):
         run = PullRequestRun(status=self.OWN, extra={
-            ("git", "push"): bootstrap_github.CommandError("boom", returncode=1)})
+            ("git", "push"): fake_github.scripted_command_error("boom", returncode=1)})
 
         code, env, calls = self.confirmed(run)
 
@@ -4562,7 +4611,7 @@ class ReviewNotesTest(unittest.TestCase):
 
     def run_for(self, status=OWN, ignored=True, extra_status=None, **options):
         extra = {("git", "rev-parse", "--show-toplevel"): f"{self.top}\n",
-                 ("git", "check-ignore"): "" if ignored else bootstrap_github.CommandError(
+                 ("git", "check-ignore"): "" if ignored else fake_github.scripted_command_error(
                      "not ignored", returncode=1)}
         if extra_status is not None:
             extra[("git", "status", "--porcelain")] = extra_status
@@ -5011,7 +5060,7 @@ class SyncRun(FakeRun):
         """The runner that keeps stderr (`Env.run_captured`): returncode, stdout, stderr."""
         try:
             return SimpleNamespace(returncode=0, stdout=self(argv, cwd), stderr=self.stderr)
-        except bootstrap_github.CommandError as error:
+        except gh_git.CommandError as error:
             return SimpleNamespace(returncode=error.returncode, stdout=error.stdout,
                                    stderr=str(error))
 
@@ -5190,7 +5239,7 @@ class FirstSyncActionTest(unittest.TestCase):
         for error in ("HTTP 500", "HTTP 404"):
             with self.subTest(error=error):
                 run = SyncRun(extra={("gh", "api", "repos/acme/widgets/branches/main"):
-                                     bootstrap_github.CommandError(error, returncode=1)})
+                                     fake_github.scripted_command_error(error, returncode=1)})
 
                 code, env = self.start(arguments(no_input=True), run)
 
@@ -5200,7 +5249,7 @@ class FirstSyncActionTest(unittest.TestCase):
 
     def test_a_failing_status_read_exits_two(self):
         run = SyncRun(extra={("git", "status", "--porcelain"):
-                             bootstrap_github.CommandError("no git", returncode=1)})
+                             fake_github.scripted_command_error("no git", returncode=1)})
 
         code, env = self.start(arguments(no_input=True), run)
 
@@ -5245,7 +5294,7 @@ class FirstSyncActionTest(unittest.TestCase):
         self.assertEqual(1, len(starts))
 
     def failing(self, stdout, stderr="", code=1):
-        return SyncRun(extra={SYNC_ARGV: bootstrap_github.CommandError(
+        return SyncRun(extra={SYNC_ARGV: fake_github.scripted_command_error(
             stderr, stdout=stdout, returncode=code)})
 
     def test_blocked_entries_offer_no_apply_and_say_to_fix_the_entries(self):
@@ -5484,7 +5533,7 @@ class FirstSyncActionTest(unittest.TestCase):
                 self.assertNotIn("succeeded", output(env))
 
     def test_an_unreadable_view_fails_the_step_like_a_failed_watch(self):
-        for name, answer in (("a failing gh", bootstrap_github.CommandError("HTTP 502",
+        for name, answer in (("a failing gh", fake_github.scripted_command_error("HTTP 502",
                                                                           returncode=1)),
                              ("not json", "oops"), ("a list", "[]")):
             with self.subTest(name=name):
@@ -5542,7 +5591,8 @@ class FirstSyncActionTest(unittest.TestCase):
 
         _, env, calls = self.confirmed(run)
 
-        detected = bootstrap_github.repository_name(run, env.root, env.remote_default)
+        with fake_github.gh_answered_by(run):
+            detected = bootstrap_github.repository_name(env.root, env.remote_default)
         dispatched = next(call for call in calls if call[:3] == ("gh", "workflow", "run"))
         self.assertEqual(detected, dispatched[dispatched.index("--repo") + 1])
 
@@ -5617,10 +5667,10 @@ class FirstSyncActionTest(unittest.TestCase):
                     1, len([c for c in run.calls if c[:3] == ("gh", "workflow", "run")]))
 
     def fail_gh(self):
-        raise bootstrap_github.CommandError("HTTP 502", returncode=1)
+        raise fake_github.scripted_command_error("HTTP 502", returncode=1)
 
     def test_a_failure_before_the_dispatch_says_nothing_was_dispatched(self):
-        run = SyncRun(extra={("gh", "run", "list"): bootstrap_github.CommandError(
+        run = SyncRun(extra={("gh", "run", "list"): fake_github.scripted_command_error(
             "HTTP 502", returncode=1)})
 
         code, env, calls = self.confirmed(run)
@@ -5631,7 +5681,7 @@ class FirstSyncActionTest(unittest.TestCase):
         self.assertEqual([], [c for c in calls if c[:3] == ("gh", "workflow", "run")])
 
     def test_a_line_feed_in_a_gh_error_does_not_start_a_new_output_line(self):
-        run = SyncRun(extra={("gh", "run", "list"): bootstrap_github.CommandError(
+        run = SyncRun(extra={("gh", "run", "list"): fake_github.scripted_command_error(
             "HTTP 502\nApplied 3 change(s).", returncode=1)})
 
         code, env, _ = self.confirmed(run)
@@ -5642,7 +5692,7 @@ class FirstSyncActionTest(unittest.TestCase):
 
     def test_a_line_feed_in_the_run_conclusion_stays_on_the_failure_line(self):
         run = SyncRun(runs=[self.appeared()], extra={
-            ("gh", "run", "view"): bootstrap_github.CommandError("boom\nApplied 3 change(s).",
+            ("gh", "run", "view"): fake_github.scripted_command_error("boom\nApplied 3 change(s).",
                                                                  returncode=1)})
 
         code, env, _ = self.confirmed(run)
@@ -5654,7 +5704,7 @@ class FirstSyncActionTest(unittest.TestCase):
 
     def test_a_failed_sync_run_exits_two_names_the_run_and_how_to_follow_it(self):
         run = SyncRun(runs=[self.appeared()], extra={
-            ("gh", "run", "view"): bootstrap_github.CommandError("exit 1\x1b[2J", returncode=1)})
+            ("gh", "run", "view"): fake_github.scripted_command_error("exit 1\x1b[2J", returncode=1)})
 
         code, env, _ = self.confirmed(run)
 
@@ -5693,7 +5743,7 @@ class FirstSyncActionTest(unittest.TestCase):
 
     def test_a_failed_dispatch_exits_two_and_looks_for_no_run_afterwards(self):
         run = SyncRun(runs=[self.appeared()], extra={
-            ("gh", "workflow", "run"): bootstrap_github.CommandError("HTTP 403", returncode=1)})
+            ("gh", "workflow", "run"): fake_github.scripted_command_error("HTTP 403", returncode=1)})
 
         code, env, calls = self.confirmed(run)
 
@@ -5839,7 +5889,7 @@ class FirstSyncActionTest(unittest.TestCase):
         self.assertEqual(3, code)
 
     def test_an_unreadable_board_credential_is_said_in_the_preview(self):
-        run = SyncRun(extra={("gh", "secret", "list"): bootstrap_github.CommandError(
+        run = SyncRun(extra={("gh", "secret", "list"): fake_github.scripted_command_error(
             "HTTP 403\x1b[2J", returncode=1)})
 
         _, env = self.preview(run)
@@ -5852,7 +5902,7 @@ class FirstSyncActionTest(unittest.TestCase):
     def test_without_a_board_the_dry_run_skips_the_board_and_reads_no_credential_or_owner(self):
         (self.root / "project-context.toml").write_text(
             '[project]\nname = "Example"\n\n[review]\nrequired_approvals = 0\n')
-        run = SyncRun(extra={("gh", "secret", "list"): bootstrap_github.CommandError(
+        run = SyncRun(extra={("gh", "secret", "list"): fake_github.scripted_command_error(
             "HTTP 403", returncode=1)})
 
         _, env = self.preview(run)
@@ -5899,7 +5949,7 @@ class FirstSyncActionTest(unittest.TestCase):
     ORIGIN = ("git", "config", "--get", "remote.origin.url")
 
     def test_explain_runs_only_for_a_todo_step(self):
-        run = SyncRun(extra={SYNC_ARGV: bootstrap_github.CommandError(
+        run = SyncRun(extra={SYNC_ARGV: fake_github.scripted_command_error(
             "", stdout="dry run output\n", returncode=1)})
 
         code, env = self.start(arguments(no_input=True), run, performable=False,
@@ -5911,7 +5961,7 @@ class FirstSyncActionTest(unittest.TestCase):
 
     def test_a_failing_read_inside_explain_keeps_the_exit_code_and_the_message(self):
         run = SyncRun(extra={("gh", "api", "repos/acme/widgets/branches/main"):
-                             bootstrap_github.CommandError("HTTP 500", returncode=1)})
+                             fake_github.scripted_command_error("HTTP 500", returncode=1)})
 
         code, env = self.start(arguments(no_input=True), run, performable=False)
 
@@ -5997,7 +6047,7 @@ class FirstSyncActionTest(unittest.TestCase):
                                  bootstrap_start.ORIGIN_URL.match(suggested).groups())
 
     def test_an_unreadable_origin_stays_exit_two(self):
-        run = SyncRun(extra={self.ORIGIN: bootstrap_github.CommandError("no", returncode=1)})
+        run = SyncRun(extra={self.ORIGIN: fake_github.scripted_command_error("no", returncode=1)})
 
         code, env = self.start(arguments(no_input=True), run)
 
@@ -6152,7 +6202,7 @@ class FirstSyncRealReportTest(unittest.TestCase):
         return bootstrap_start.run_start(env, arguments(no_input=True)), env
 
     def failing(self, stdout, stderr="", code=1):
-        return SyncRun(extra={SYNC_ARGV: bootstrap_github.CommandError(
+        return SyncRun(extra={SYNC_ARGV: fake_github.scripted_command_error(
             stderr, stdout=stdout, returncode=code)})
 
     def test_blocked_entries_are_printed_in_full_before_the_stop_message(self):
@@ -6957,7 +7007,7 @@ class AgentsChoiceTest(unittest.TestCase):
         self.assertIn("Done: pull_request", output(env))
 
     def test_a_failing_sync_exits_two_with_its_message_and_shows_no_preview(self):
-        run = FakeRun({self.CONFIG: "", self.SYNC: bootstrap_github.CommandError(
+        run = FakeRun({self.CONFIG: "", self.SYNC: fake_github.scripted_command_error(
             "sync broke", returncode=1)})
 
         code, env, _ = self.start(run=run, agents="claude", no_input=True)
@@ -6968,7 +7018,7 @@ class AgentsChoiceTest(unittest.TestCase):
         self.assertNotIn("Coding agents:", output(env))
 
     def test_a_failing_sync_reports_what_it_printed_on_stdout(self):
-        run = FakeRun({self.CONFIG: "", self.SYNC: bootstrap_github.CommandError(
+        run = FakeRun({self.CONFIG: "", self.SYNC: fake_github.scripted_command_error(
             "python3 scripts/agent_setup.py failed",
             stdout="::error::agent-definitions/x.md is broken\x1b[2J", returncode=1)})
 
@@ -6995,7 +7045,7 @@ class AgentsChoiceTest(unittest.TestCase):
         self.assertIn("--confirm takes", problems(env))
 
     def test_a_failing_save_exits_two_and_does_not_sync(self):
-        run = FakeRun({self.CONFIG: bootstrap_github.CommandError("no config", returncode=1)})
+        run = FakeRun({self.CONFIG: fake_github.scripted_command_error("no config", returncode=1)})
 
         code, env, _ = self.start(run=run, agents="claude", no_input=True)
 
@@ -7301,7 +7351,7 @@ class FirstSyncSummaryTest(unittest.TestCase):
         self.assertEqual(1, len([c for c in run.calls if c[:3] == ("gh", "workflow", "run")]))
 
     def test_a_failing_dry_run_prints_in_full_and_offers_no_apply(self):
-        run = SyncRun(extra={SYNC_ARGV: bootstrap_github.CommandError(
+        run = SyncRun(extra={SYNC_ARGV: fake_github.scripted_command_error(
             "gh: boom", stdout=three_entries(), returncode=3)})
 
         code, env = self.helper.start(arguments(no_input=True), run)
@@ -7332,7 +7382,7 @@ class RunTimedTest(unittest.TestCase):
         self.assertLess(time.monotonic() - started, 3)
 
     def test_a_failing_call_raises_a_command_error_with_its_code_and_output(self):
-        with self.assertRaises(bootstrap_github.CommandError) as raised:
+        with self.assertRaises(gh_git.CommandError) as raised:
             bootstrap_start.run_timed(self.python(
                 "import sys; print('out'); sys.stderr.write('bad'); sys.exit(3)"), timeout=10)
 
@@ -7341,7 +7391,7 @@ class RunTimedTest(unittest.TestCase):
         self.assertEqual("out\n", raised.exception.stdout)
 
     def test_a_missing_binary_raises_a_command_error(self):
-        with self.assertRaises(bootstrap_github.CommandError) as raised:
+        with self.assertRaises(gh_git.CommandError) as raised:
             bootstrap_start.run_timed(["definitely-not-a-binary-xyz"], timeout=10)
 
         self.assertIn("definitely-not-a-binary-xyz", str(raised.exception))
@@ -7530,7 +7580,7 @@ class SharedEscapingTest(unittest.TestCase):
     def test_a_failed_command_is_shown_escaped_once(self):
         for raw, shown in zip(UNSAFE, UNSAFE_SHOWN):
             with self.subTest(raw=raw):
-                stub = StubAction(fail=bootstrap_github.CommandError(f"gh said {raw}", returncode=1))
+                stub = StubAction(fail=fake_github.scripted_command_error(f"gh said {raw}", returncode=1))
                 env = make_env(actions={"pull_request": stub})
 
                 code = bootstrap_start._perform(env, step(), None)

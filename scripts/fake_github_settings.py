@@ -1,7 +1,7 @@
 """The repository settings and board half of `fake_github.FakeGitHub`: labels, rulesets, the Actions
 fork-approval policy, secrets and variables, and the project board, as the bootstrap reads and
-writes them. It answers the bootstrap's `run(argv, cwd=None)` calls with `gh`'s output text and
-fails with `gh`'s error texts.
+writes them. It answers the bootstrap's calls, sent as `run(argv, cwd=None)` or through
+`gh_git.run_gh`, with `gh`'s output text and fails with `gh`'s error texts.
 
 Only for tests; import `FakeGitHub` and these helpers from `fake_github`.
 """
@@ -10,6 +10,7 @@ import json
 from pathlib import Path
 
 import bootstrap_github
+import gh_git
 
 # The repository the `run(argv)` answers belong to; its board is owned by `acme`.
 SETTINGS_REPO = "acme/widgets"
@@ -55,7 +56,8 @@ def graphql_is_mutation(body):
 
 def graphql_request_document(argv, body):
     """What a `gh api graphql` argv asks: its request body with `--input`, else its `query=`
-    field in the same shape, else None."""
+    field in the same shape, else None. A query read from standard input (`-F query=@-`) is not
+    read: the value stays `@-`."""
     if has_input(argv):
         return body
     query = next((arg for arg in argv if arg.startswith("query=")), None)
@@ -64,11 +66,12 @@ def graphql_request_document(argv, body):
     return {"query": query.removeprefix("query=")}
 
 
-def scripted_gh_error(stderr_text):
-    """The error of a failed `gh` call whose stderr text a test or a constant chose. Raising
-    through this lower-case factory passes the message-opening rule of
-    `check_discoverable_code.py`, which wants a literal message in a raised error class."""
-    return bootstrap_github.CommandError(stderr_text)
+def scripted_command_error(stderr_text, *, stdout="", returncode=1):
+    """The error of a failed `gh` (or stand-in `git`) call whose stderr text a test or a constant
+    chose; a `returncode` of None means the program never ran. Raising through this lower-case
+    factory passes the message-opening rule of `check_discoverable_code.py`, which wants a
+    literal message in a raised error class."""
+    return gh_git.CommandError(stderr_text, "gh", returncode, stdout, stderr_text)
 
 
 class FakeRepositorySettings:
@@ -166,6 +169,44 @@ class FakeRepositorySettings:
                 "sortByFields": {"totalCount": sorts}, "groupByFields": {"totalCount": groups},
                 "verticalGroupByFields": {"totalCount": vertical}}
 
+    def serves_settings_call(self, args):
+        """Whether a `gh` call is one for the settings repository `acme/widgets`: it names that
+        repository or its owner's account, or is a form only the bootstrap sends."""
+        if tuple(args[:2]) in (("secret", "list"), ("variable", "list")):
+            return True
+        if tuple(args) == ("repo", "view", "--json", "nameWithOwner"):
+            return True
+        if tuple(args[:2]) == ("api", "graphql"):
+            return "--input" in args
+        repository_path = f"repos/{SETTINGS_REPO}"
+        return any(argument == SETTINGS_REPO
+                   or argument.startswith((repository_path, "users/", "orgs/"))
+                   for argument in args)
+
+    def _answer_settings(self, argv, check):
+        """The answer of `answer_settings_call` as a `gh` result; a `gh` that never ran stays an
+        error, as with the real module."""
+        try:
+            output = self.answer_settings_call(argv, self.body(argv, self._input), self._cwd)
+        except gh_git.CommandError as error:
+            if error.returncode is None:
+                raise
+            return self._result(error.returncode, error.stdout, error.stderr, check=check,
+                                args=tuple(argv[1:]))
+        return self._result(stdout=output)
+
+    def fail_settings_call(self, matching, stderr_text):
+        """From now on, fail every settings call for which `matching(argv, body)` is true with
+        exit 1 and `stderr_text` on stderr."""
+        answer = self.answer_settings_call
+
+        def fail_or_answer(argv, body, cwd):
+            if matching(argv, body):
+                raise scripted_command_error(stderr_text)
+            return answer(argv, body, cwd)
+
+        self.answer_settings_call = fail_or_answer
+
     def add_builtin_fields(self):
         """The built-in fields a board has besides Status and Roadmap order."""
         for name in ("Assignees", "Sub-issues progress", "Parent issue", "Linked pull requests"):
@@ -220,7 +261,8 @@ class FakeRepositorySettings:
 
     @staticmethod
     def write_area(argv, body):
-        """The plan area (apply order) a write belongs to."""
+        """The plan area (apply order) a write belongs to; an `api` write outside `repos/`,
+        `users/` and `orgs/` is one the bootstrap never makes."""
         args = argv[1:]
         if args[:1] == ["label"]:
             return "Labels"
@@ -228,6 +270,8 @@ class FakeRepositorySettings:
             document = str(graphql_request_document(argv, body))
             return "Views" if "deleteProjectV2View" in document else "Board"
         path = next((arg for arg in args[1:] if arg.startswith(("repos/", "users/", "orgs/"))), "")
+        if not path:
+            raise AssertionError(f"unexpected write {argv}")
         if "/views" in path:
             return "Views"
         return "Actions" if "fork-pr-contributor-approval" in path else "Ruleset"
@@ -253,6 +297,11 @@ class FakeRepositorySettings:
         self.calls.append(argv)
         self.record_request(argv, body, cwd)
         self.record_write(argv, body)
+        return self.answer_settings_call(argv, body, cwd)
+
+    def answer_settings_call(self, argv, body, cwd):
+        """`gh`'s output for a call already recorded, whichever way it came in; a write is
+        applied. Tests override this to change or refuse an answer."""
         program, *args = argv
         if program != "gh":
             raise AssertionError(f"unexpected command {argv}")
@@ -262,7 +311,7 @@ class FakeRepositorySettings:
             return json.dumps(list(self.repo_labels.values()))
         if args[:2] == ["label", "create"]:
             if self.find_label(args[2]):
-                raise bootstrap_github.CommandError("label already exists (HTTP 422)")
+                raise scripted_command_error("label already exists (HTTP 422)")
             self.set_label(args[2], args[args.index("--color") + 1],
                            args[args.index("--description") + 1])
             return ""
@@ -286,7 +335,7 @@ class FakeRepositorySettings:
     def graphql(self, query, variables):
         """Answer a GraphQL query or mutation about the board."""
         if self.fail_mutation and self.fail_mutation in query:
-            raise bootstrap_github.CommandError(
+            raise scripted_command_error(
                 "Your token has not been granted the required scopes to execute this query.")
         if "createProjectV2Field" in query:
             data = variables["input"]
@@ -301,7 +350,7 @@ class FakeRepositorySettings:
             data = variables["input"]
             names = [o["name"].casefold() for o in data["singleSelectOptions"]]
             if len(names) != len(set(names)):
-                raise bootstrap_github.CommandError(
+                raise scripted_command_error(
                     "Validation failed: option names must be unique")
             field = next(f for f in self.board["fields"] if f["id"] == data["fieldId"])
             field["options"] = [
@@ -313,7 +362,7 @@ class FakeRepositorySettings:
         if "deleteProjectV2View" in query:
             view_id = variables["input"]["viewId"]
             if not any(v["id"] == view_id for v in self.board["views"]):
-                raise bootstrap_github.CommandError("Could not resolve to a ProjectV2View")
+                raise scripted_command_error("Could not resolve to a ProjectV2View")
             self.board["views"] = [v for v in self.board["views"] if v["id"] != view_id]
             self.deleted_views.append(view_id)
             self.view_events.append(("delete", view_id.removeprefix("V_")))
@@ -324,7 +373,7 @@ class FakeRepositorySettings:
         if "workflows(" in query:
             self.workflow_requests.append((query, variables))
             if self.workflow_error:
-                raise scripted_gh_error(self.workflow_error)
+                raise scripted_command_error(self.workflow_error)
             if self.workflow_raw is not None:
                 return self.workflow_raw
             # the query's `... on ProjectV2Owner` fragment matches only users and organizations
@@ -338,7 +387,7 @@ class FakeRepositorySettings:
         if variables["login"] != "acme":
             return json.dumps({"data": {"repositoryOwner": None}})
         if self.board is None:
-            raise bootstrap_github.CommandError(
+            raise scripted_command_error(
                 "Could not resolve to a ProjectV2 with the number 3.")
         self.board_reads += 1
         views = {} if self.views_missing else {"views": {"nodes": self.board["views"]}}
@@ -355,16 +404,16 @@ class FakeRepositorySettings:
         """POST users|orgs/<owner>/projectsV2/<number>/views: the path must match the owner type."""
         kind = "users" if self.owner_type == "User" else "orgs"
         if path != f"{kind}/acme/projectsV2/3/views":
-            raise bootstrap_github.CommandError(f"gh: Not Found (HTTP 404): {path}")
+            raise scripted_command_error(f"gh: Not Found (HTTP 404): {path}")
         if self.view_create_error and self.view_create_only in (None, body["name"]):
-            raise scripted_gh_error(self.view_create_error)
+            raise scripted_command_error(self.view_create_error)
         self.view_requests.append((path, body))
         self.view_events.append(("create", body["name"]))
         known = {f["databaseId"] for f in self.board["fields"]}
         listed = [*body.get("visible_fields", []), *body.get("group_by", []),
                   *body.get("vertical_group_by", []), *(s[0] for s in body.get("sort_by", []))]
         if any(field_id not in known for field_id in listed):
-            raise bootstrap_github.CommandError("gh: Validation Failed: unknown field (HTTP 422)")
+            raise scripted_command_error("gh: Validation Failed: unknown field (HTTP 422)")
         self.board["views"].append(self.view(
             body["name"], f"{body['layout'].upper()}_LAYOUT", body.get("filter"),
             sorts=len(body.get("sort_by", [])), groups=len(body.get("group_by", [])),
@@ -385,21 +434,23 @@ class FakeRepositorySettings:
             return self.org_listing("variables", self.org_variables)
         if route.startswith("users/") and "--jq" in argv:  # the owner kind: `gh api users/<owner>`
             if self.owner_type_error:
-                raise bootstrap_github.CommandError("gh: Not Found (HTTP 404)")
+                raise scripted_command_error("gh: Not Found (HTTP 404)")
             return f"{self.owner_type}\n"
         if route == f"repos/{SETTINGS_REPO}":
             return "true" if self.private else "false"
         if route.endswith("/actions/permissions/fork-pr-contributor-approval"):
             if self.private:
-                raise scripted_gh_error(self.PRIVATE_ERROR)
+                raise scripted_command_error(self.PRIVATE_ERROR)
             if self.fork_approval_error and (method != "GET" or self.fork_approval_error[1]):
-                raise scripted_gh_error(self.fork_approval_error[0])
+                raise scripted_command_error(self.fork_approval_error[0])
             if method == "GET":
                 return json.dumps({"approval_policy": self.fork_approval})
             self.fork_approval = body["approval_policy"]
             return ""
+        if "/rulesets" not in route:
+            raise AssertionError(f"unexpected command {argv}")
         if method != "GET" and self.forbid_ruleset_writes:
-            raise bootstrap_github.CommandError(
+            raise scripted_command_error(
                 "gh: Resource not accessible by personal access token (HTTP 403)")
         if method == "GET" and route.endswith("/rulesets"):
             listed = list(self.rulesets)
@@ -413,7 +464,7 @@ class FakeRepositorySettings:
             return json.dumps({**self.READ_ONLY, **found})
         unknown = set(body) - self.WRITABLE
         if unknown:
-            raise bootstrap_github.CommandError(
+            raise scripted_command_error(
                 f"Invalid request: unknown properties {sorted(unknown)} (HTTP 422)")
         if method == "POST":
             self.rulesets.append({"id": 11, **body})
@@ -425,5 +476,5 @@ class FakeRepositorySettings:
     def org_listing(self, key, names):
         """An organization's secrets or variables listing."""
         if self.org_error:
-            raise bootstrap_github.CommandError("gh: Not Found (HTTP 404)")
+            raise scripted_command_error("gh: Not Found (HTTP 404)")
         return json.dumps({"total_count": len(names), key: [{"name": n} for n in names]})

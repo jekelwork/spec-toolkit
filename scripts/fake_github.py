@@ -25,7 +25,7 @@ from urllib.parse import unquote
 # The bootstrap tests import the helpers from here.
 from fake_github_settings import (  # noqa: F401
     PILOT_WORKFLOWS, SETTINGS_REPO, FakeRepositorySettings, graphql_is_mutation, has_field,
-    has_input, rest_methods)
+    has_input, rest_methods, scripted_command_error)
 import gh_git
 
 # This module is only for tests: whoever imports it puts `gh_git` in test mode, so the real `gh`
@@ -98,6 +98,7 @@ class FakeGitHub(FakeRepositorySettings):
                  status_options=None):
         super().__init__(owner_type=owner_type, board=board, status_options=status_options)
         self._input = None
+        self._cwd = None
         self.issues = {}
         self.comments = {}
         self.parents = {}
@@ -107,8 +108,7 @@ class FakeGitHub(FakeRepositorySettings):
         # Check runs by commit SHA: [{"name", "status", "conclusion"}].
         self.check_runs = {}
         self.branches = []
-        # The calls in `calls` (set up by `FakeRepositorySettings`) as `Call(args, board)`: the
-        # arguments and the board mark, never the environment.
+        # `calls` (see `FakeRepositorySettings`) as `Call(args, board)`, never the environment.
         self.recorded_calls = []
         # Rate-limit answers still to give (see `answer_rate_limit`) and the waits made for them.
         self.rate_limited_answers = 0
@@ -246,6 +246,7 @@ class FakeGitHub(FakeRepositorySettings):
         return next(issue for issue in self.issues.values() if issue["id"] == int(issue_id))
 
     def mutations(self):
+        assert all(isinstance(call, tuple) for call in self.calls), "Settings calls: use writes"
         return [call for call in self.calls if is_mutating(call)]
 
     def created(self):
@@ -263,18 +264,23 @@ class FakeGitHub(FakeRepositorySettings):
         also the text of a `-F key=@-` field.
 
         Called with one argv list, `fake(argv, cwd=None)`, it is the bootstrap's `run` instead:
-        see `answer_run_argv`."""
+        see `answer_run_argv`.
+
+        One fake answers for one repository: `o/r` for the issue syncs, or the settings
+        repository `acme/widgets` for the bootstrap (see `serves_settings_call`), whose calls are
+        recorded in `calls` as the argv list `["gh", ...]`."""
         if args and isinstance(args[0], (list, tuple)):
             argv, *positional_cwd = args
             return self.answer_run_argv(argv, positional_cwd[0] if positional_cwd else cwd)
         gh_git.refuse_unsafe_call(args, what, board, input)
         self._input = input
+        self._cwd = cwd
         argv = ["gh", *args]
         body = self.body(argv, input)
         self.record_request(argv, body, cwd, timeout)
         if json and not check:
             raise ValueError("gh(json=True) needs check=True")
-        self.calls.append(tuple(args))
+        self.calls.append(argv if self.serves_settings_call(args) else tuple(args))
         self.recorded_calls.append(Call(tuple(args), board))
         self.record_write(argv, body)
         if self.before_call:
@@ -312,6 +318,8 @@ class FakeGitHub(FakeRepositorySettings):
         if self.fail_on and self.fail_on(args):
             return self._result(1, stderr="simulated failure", check=check, args=args)
         self._check = check
+        if self.serves_settings_call(args):
+            return self._answer_settings(["gh", *args], check)
         handler = self._dispatch(list(args))
         if handler is None:
             raise AssertionError(f"Unexpected gh call: {args}")
@@ -764,3 +772,28 @@ class FakeGitHub(FakeRepositorySettings):
                 issue["state_reason"] = None
             return self._emit(args, self.raw_issue(issue))
         return None
+
+
+class ForwardingFakeGitHub(FakeGitHub):
+    """Answers every `gh_git` call with a test's stand-in `run(argv, cwd=None)`, so a stand-in
+    that scripts a bootstrap read also answers the calls made through `gh_git`. A request body on
+    standard input is not passed on."""
+
+    def __init__(self, run_stand_in):
+        super().__init__()
+        self.run_stand_in = run_stand_in
+
+    def serves_settings_call(self, args):
+        return True
+
+    def answer_settings_call(self, argv, body, cwd):
+        if cwd is None:
+            return self.run_stand_in(argv)
+        return self.run_stand_in(argv, cwd=cwd)
+
+
+def gh_answered_by(run):
+    """`gh_git.using` for a test whose `run` answers `gh`: a `FakeGitHub` answers itself, any
+    other stand-in `run(argv, cwd=None)` answers through a `ForwardingFakeGitHub`."""
+    fake = run if isinstance(run, FakeGitHub) else ForwardingFakeGitHub(run)
+    return gh_git.using(gh=fake)

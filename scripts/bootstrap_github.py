@@ -3,8 +3,8 @@
 It manages labels, the Projects v2 board (Status options, `Roadmap order`, repository link), the
 default-branch ruleset and the board's `Epics` and `Phases` views (created when missing, never
 changed; GitHub's untouched default view is deleted once only toolkit views are left), and only
-reports on secrets and variables. Every `gh` call goes through the injected `run`, so tests never
-reach GitHub.
+reports on secrets and variables. Every `gh` call goes through `gh_git.run_gh`, so tests never
+reach GitHub; a failed one raises `gh_git.CommandError`.
 """
 
 import copy
@@ -12,25 +12,24 @@ import json
 import os
 import re
 import shlex
-import tempfile
 import urllib.parse
 from typing import NamedTuple
 
 import display_text
+import gh_git
 import project_context
 
 
-class CommandError(Exception):
-    """An external command (git, gh) failed or is not installed.
-
-    `stdout` and `returncode` keep what the command printed and how it exited (None when it
-    never ran); the message stays the stderr text.
-    """
-
-    def __init__(self, message="", stdout="", returncode=None):
-        super().__init__(message)
-        self.stdout = stdout
-        self.returncode = returncode
+def runner_command_error(argv, message, returncode=None, stdout="", stderr=""):
+    """The `gh_git.CommandError` of a command the bootstrap's own runners started: `message` is
+    the whole text, the streams are masked, and `command` names the program and its
+    subcommand (for `python3`, the script)."""
+    if argv[0] == "gh" or argv[0] == "git":
+        command = gh_git.command_name(argv[0], argv[1:])
+    else:
+        command = gh_git.mask_tokens(" ".join(os.path.basename(word) for word in argv[:2]))
+    return gh_git.CommandError(gh_git.mask_tokens(message), command, returncode,
+                               gh_git.mask_tokens(stdout), gh_git.mask_tokens(stderr))
 
 
 # (name, color, description): the labels the sync scripts apply; test_bootstrap_github fails when a
@@ -222,49 +221,46 @@ def ascii_lowercase(name):
 
 
 
-def gh_json(run, argv, body=None, cwd=None):
-    """Run gh, optionally sending a JSON body from a temporary file, and parse the JSON reply."""
-    path = None
-    if body is not None:
-        handle, path = tempfile.mkstemp(prefix="bootstrap-github-", suffix=".json")
-        with os.fdopen(handle, "w", encoding="utf-8") as file:
-            json.dump(body, file)
-        argv = [*argv, "--input", path]
-    try:
-        output = run(argv, cwd=cwd) if cwd else run(argv)
-    finally:
-        if path:
-            os.unlink(path)
-    try:
-        return json.loads(output) if output.strip() else {}
-    except ValueError as error:
-        raise ValueError(
-            f"unexpected output from {' '.join(argv[:3])}: {display_text.quoted_line(output.strip()[:80])}"
-        ) from error
+def graphql_request(query, variables):
+    """The standard input of a `gh api graphql --input -` call."""
+    return json.dumps({"query": query, "variables": variables})
 
 
-def graphql(run, query, variables):
-    return gh_json(run, ["gh", "api", "graphql"], {"query": query, "variables": variables})
+def read_graphql(query, variables):
+    """The parsed reply of a GraphQL query."""
+    return gh_git.run_gh("api", "graphql", "--input", "-",
+                         input=graphql_request(query, variables), json=True)
+
+
+def write_graphql(query, variables):
+    """Send a GraphQL mutation; its reply is not read."""
+    gh_git.run_gh("api", "graphql", "--input", "-", input=graphql_request(query, variables))
+
+
+def send_api_body(method, path, body):
+    """Send a JSON body to a REST path; the reply, which GitHub may leave empty, is not read."""
+    gh_git.run_gh("api", "-X", method, path, "--input", "-", input=json.dumps(body))
 
 
 def is_denied(error):
-    return "HTTP 403" in str(error) or "HTTP 404" in str(error)
+    """Whether `gh` was refused with a 403 or 404, read from all of its stderr."""
+    return "HTTP 403" in error.stderr or "HTTP 404" in error.stderr
 
 
 def denied_hint(error):
     """Why a ruleset call was refused: the plan does not support rulesets, else missing rights."""
-    text = str(error)
-    if "Upgrade to GitHub Pro" in text or "make this repository public" in text:
+    if ("Upgrade to GitHub Pro" in error.stderr
+            or "make this repository public" in error.stderr):
         return PLAN_HINT
     return ADMIN_HINT
 
 
-def repository_name(run, root, remote_default):
+def repository_name(root, remote_default):
     """owner/name from `gh repo view` run in the repository root, else from the origin remote."""
     try:
-        return gh_json(run, ["gh", "repo", "view", "--json", "nameWithOwner"], cwd=root)[
-            "nameWithOwner"]
-    except (CommandError, ValueError, KeyError):
+        return gh_git.run_gh("repo", "view", "--json", "nameWithOwner", cwd=root,
+                             json=True)["nameWithOwner"]
+    except (gh_git.CommandError, ValueError, KeyError):
         remote = remote_default()
         if remote:
             return "/".join(remote)
@@ -274,29 +270,29 @@ def repository_name(run, root, remote_default):
         ) from None
 
 
-def plan_labels(repo, run):
+def plan_labels(repo):
     plan = Plan()
     existing = {
         label["name"].casefold(): label  # GitHub label names are case-insensitive
-        for label in gh_json(run, ["gh", "label", "list", "--repo", repo, "--limit", "500",
-                                    "--json", "name,color,description"])
+        for label in gh_git.run_gh("label", "list", "--repo", repo, "--limit", "500",
+                                   "--json", "name,color,description", json=True)
     }
     for name, color, description in LABELS:
         current = existing.get(name.casefold())
         if current is None:
-            text, argv = f"create {name}", ["gh", "label", "create", name]
+            text, args = f"create {name}", ["label", "create", name]
         elif current["name"] != name:
             text = f"rename {current['name']} → {name}"
-            argv = ["gh", "label", "edit", current["name"]]
+            args = ["label", "edit", current["name"]]
         elif (current["color"].lower() != color.lower()
               or (current.get("description") or "") != description):
-            text, argv = f"update {name}", ["gh", "label", "edit", name]
+            text, args = f"update {name}", ["label", "edit", name]
         else:
             continue
-        if argv[2] == "edit":
-            argv += ["--name", name]
-        argv += ["--repo", repo, "--color", color, "--description", description]
-        plan.add("Labels", text, lambda argv=argv: run(argv))
+        if args[1] == "edit":
+            args += ["--name", name]
+        args += ["--repo", repo, "--color", color, "--description", description]
+        plan.add("Labels", text, lambda args=args: gh_git.run_gh(*args))
     return plan
 
 
@@ -305,12 +301,12 @@ def option_input(option):
             "description": option.get("description") or ""}
 
 
-def load_board(owner, number, name, run):
+def load_board(owner, number, name):
     """(project, owner type): the board with its fields and views, and `User` or `Organization`."""
     try:
-        data = graphql(run, BOARD_QUERY, {"login": owner, "number": number})
-    except CommandError as error:
-        if "Could not resolve" not in str(error):
+        data = read_graphql(BOARD_QUERY, {"login": owner, "number": number})
+    except gh_git.CommandError as error:
+        if "Could not resolve" not in error.stderr:
             raise ValueError(f"cannot read the board: {error}{scope_hint(error)}") from error
         data = {}
     repository_owner = (data.get("data") or {}).get("repositoryOwner") or {}
@@ -330,7 +326,7 @@ def load_board(owner, number, name, run):
     return project, repository_owner.get("__typename")
 
 
-def load_board_workflows(run, owner, number):
+def load_board_workflows(owner, number):
     """{name: True|False|None|WORKFLOW_NOT_LISTED} for the board workflows the toolkit needs.
 
     None means unknown. "Auto-add to project" alone can be WORKFLOW_NOT_LISTED: the read worked,
@@ -338,7 +334,7 @@ def load_board_workflows(run, owner, number):
     """
     result = dict.fromkeys(BOARD_WORKFLOWS)
     try:
-        data = graphql(run, BOARD_WORKFLOWS_QUERY, {"login": owner, "number": number})
+        data = read_graphql(BOARD_WORKFLOWS_QUERY, {"login": owner, "number": number})
         project = ((data.get("data") or {}).get("repositoryOwner") or {}).get("projectV2")
         workflows = (project or {}).get("workflows")
         if workflows is None:
@@ -353,17 +349,20 @@ def load_board_workflows(run, owner, number):
                 result[node["name"]] = node["enabled"]
         if AUTO_ADD_WORKFLOW not in listed:
             result[AUTO_ADD_WORKFLOW] = WORKFLOW_NOT_LISTED
-    except (CommandError, ValueError, AttributeError, TypeError):
+    except (gh_git.CommandError, ValueError, AttributeError, TypeError):
         # D6: any error, including a malformed node, makes the whole result None on purpose.
         return dict.fromkeys(BOARD_WORKFLOWS)
     return result
 
 
 def scope_hint(error):
-    return " (run `gh auth refresh -s project`)" if "scope" in str(error) else ""
+    """The hint for a missing token scope, read from all of `gh`'s stderr (or, for a
+    `ValueError` that wraps a failed call, from its message)."""
+    text = error.stderr if isinstance(error, gh_git.CommandError) else str(error)
+    return " (run `gh auth refresh -s project`)" if "scope" in text else ""
 
 
-def plan_status_options(status, plan, run):
+def plan_status_options(status, plan):
     """Keep every option (and id); rename case variants and Todo; append what is missing."""
     options = status["options"]
     used = set()
@@ -400,7 +399,7 @@ def plan_status_options(status, plan, run):
             )
         plan.notes.append(f"Status option {option['name']} is not managed and stays as it is")
     if changed:
-        plan.actions.append(("Board", lambda: graphql(run, UPDATE_FIELD, {"input": {
+        plan.actions.append(("Board", lambda: write_graphql(UPDATE_FIELD, {"input": {
             "fieldId": status["id"],
             "singleSelectOptions": managed + [option_input(o) for o in unmanaged]}})))
 
@@ -433,7 +432,7 @@ def view_body(spec, field_ids, notes):
     return body
 
 
-def plan_views(project, owner_type, owner, number, name, run):
+def plan_views(project, owner_type, owner, number, name):
     """The `Views` area: create the missing toolkit views, then delete GitHub's default view.
 
     A view counts as present by its name alone (ignoring case) and is never changed. The default
@@ -459,7 +458,7 @@ def plan_views(project, owner_type, owner, number, name, run):
     def read_field_ids():
         # The Board area may have created Status or Roadmap order in this apply: read them again.
         if not field_ids:
-            fields = load_board(owner, number, name, run)[0]["fields"]["nodes"]
+            fields = load_board(owner, number, name)[0]["fields"]["nodes"]
             field_ids.update({f["name"]: f["databaseId"] for f in fields
                               if f and f.get("name") and f.get("databaseId") is not None})
 
@@ -470,7 +469,7 @@ def plan_views(project, owner_type, owner, number, name, run):
         path = f"{'users' if owner_type == 'User' else 'orgs'}/{owner}/projectsV2/{number}/views"
         read_field_ids()
         notes = Notes([DRAG_NOTE] if drag and spec.name == "Epics" else [])
-        gh_json(run, ["gh", "api", "-X", "POST", path], body=view_body(spec, field_ids, notes))
+        send_api_body("POST", path, view_body(spec, field_ids, notes))
         return notes
 
     for spec in missing:
@@ -478,21 +477,21 @@ def plan_views(project, owner_type, owner, number, name, run):
                  lambda spec=spec: create(spec))
     if delete:
         plan.add("Views", f"delete GitHub's default view {DEFAULT_VIEW_NAME}",
-                 lambda: graphql(run, DELETE_VIEW, {"input": {"viewId": default["id"]}}))
+                 lambda: write_graphql(DELETE_VIEW, {"input": {"viewId": default["id"]}}))
     return plan
 
 
-def plan_board(repo, owner, number, name, run):
-    project, owner_type = load_board(owner, number, name, run)
+def plan_board(repo, owner, number, name):
+    project, owner_type = load_board(owner, number, name)
     plan = Plan()
     fields = {f["name"]: f for f in project["fields"]["nodes"] if f and f.get("name")}
     status = fields.get("Status")
     if status and status.get("options") is not None:
-        plan_status_options(status, plan, run)
+        plan_status_options(status, plan)
     else:
         plan.add("Board", "create field Status with the options "
                  + ", ".join(option for option, _ in STATUS_OPTIONS),
-                 lambda: graphql(run, CREATE_FIELD, {"input": {
+                 lambda: write_graphql(CREATE_FIELD, {"input": {
                      "projectId": project["id"], "dataType": "SINGLE_SELECT", "name": "Status",
                      "singleSelectOptions": [{"name": n, "color": c, "description": ""}
                                              for n, c in STATUS_OPTIONS]}}))
@@ -504,18 +503,18 @@ def plan_board(repo, owner, number, name, run):
         )
     if order is None:
         plan.add("Board", f"create field {ORDER_FIELD}",
-                 lambda: graphql(run, CREATE_FIELD, {"input": {
+                 lambda: write_graphql(CREATE_FIELD, {"input": {
                      "projectId": project["id"], "dataType": "NUMBER", "name": ORDER_FIELD}}))
     linked = {node["nameWithOwner"].casefold() for node in project["repositories"]["nodes"]}
     if repo.casefold() not in linked:
         def link():
             repo_owner, repo_name = repo.split("/", 1)
-            data = graphql(run, REPOSITORY_ID_QUERY, {"owner": repo_owner, "name": repo_name})
-            graphql(run, LINK_REPOSITORY, {"input": {
+            data = read_graphql(REPOSITORY_ID_QUERY, {"owner": repo_owner, "name": repo_name})
+            write_graphql(LINK_REPOSITORY, {"input": {
                 "projectId": project["id"], "repositoryId": data["data"]["repository"]["id"]}})
 
         plan.add("Board", f"link to {repo}", link)
-    plan.extend(plan_views(project, owner_type, owner, number, name, run))
+    plan.extend(plan_views(project, owner_type, owner, number, name))
     plan.owner_type = owner_type
     return plan, project["url"]
 
@@ -631,19 +630,19 @@ def ruleset_body(ruleset):
     return {key: ruleset[key] for key in keys if key in ruleset}
 
 
-def plan_ruleset(repo, approvals, run, allow_weaken=False):
+def plan_ruleset(repo, approvals, allow_weaken=False):
     plan = Plan()
     try:
         # Only the repository's own rulesets: an organization ruleset of the same name is not ours.
-        listed = gh_json(
-            run, ["gh", "api", f"repos/{repo}/rulesets?includes_parents=false&per_page=100"])
+        listed = gh_git.run_gh(
+            "api", f"repos/{repo}/rulesets?includes_parents=false&per_page=100", json=True)
         found = next((r for r in listed if r.get("name") == RULESET_NAME
                       and r.get("source_type", "Repository") == "Repository"), None)
         current = None
         if found:
-            current = gh_json(run, ["gh", "api", f"repos/{repo}/rulesets/{found['id']}"])
-    except CommandError as error:
-        if "HTTP 404" in str(error):
+            current = gh_git.run_gh("api", f"repos/{repo}/rulesets/{found['id']}", json=True)
+    except gh_git.CommandError as error:
+        if "HTTP 404" in error.stderr:
             raise ValueError(
                 f"repository or ruleset not found ({error}); check `gh repo view`") from error
         if is_denied(error):
@@ -666,8 +665,8 @@ def plan_ruleset(repo, approvals, run, allow_weaken=False):
 
     def write():
         try:
-            gh_json(run, ["gh", "api", "-X", method, path], body)
-        except CommandError as error:
+            send_api_body(method, path, body)
+        except gh_git.CommandError as error:
             if is_denied(error):
                 raise ValueError(f"{error}; {denied_hint(error)}") from error
             raise
@@ -703,7 +702,7 @@ FORK_APPROVAL_PRIVATE_NOTE = (
 )
 
 
-def plan_fork_approval(repo, run):
+def plan_fork_approval(repo):
     """Require approval before workflows run for fork pull requests from any outside contributor.
 
     The PR workflows run the PR's code on `pull_request`; GitHub's default only asks for first-time
@@ -713,13 +712,13 @@ def plan_fork_approval(repo, run):
     """
     plan = Plan()
     path = f"repos/{repo}/{FORK_APPROVAL_PATH}"
-    if gh_json(run, ["gh", "api", f"repos/{repo}", "--jq", ".private"]) is True:
+    if gh_git.run_gh("api", f"repos/{repo}", "--jq", ".private", json=True) is True:
         plan.notes.append(FORK_APPROVAL_PRIVATE_NOTE)
         return plan
     try:
-        current = gh_json(run, ["gh", "api", path]).get("approval_policy")
-    except CommandError as error:
-        if "not allowed for private repositories" in str(error):
+        current = gh_git.run_gh("api", path, json=True).get("approval_policy")
+    except gh_git.CommandError as error:
+        if "not allowed for private repositories" in error.stderr:
             plan.notes.append(FORK_APPROVAL_PRIVATE_NOTE)
             return plan
         if is_denied(error):
@@ -738,8 +737,8 @@ def plan_fork_approval(repo, run):
 
     def write():
         try:
-            gh_json(run, ["gh", "api", "-X", "PUT", path], {"approval_policy": FORK_APPROVAL_WANTED})
-        except CommandError as error:
+            send_api_body("PUT", path, {"approval_policy": FORK_APPROVAL_WANTED})
+        except gh_git.CommandError as error:
             if is_denied(error):
                 raise ValueError(f"{error}; {FORK_APPROVAL_HINT}") from error
             raise
@@ -748,26 +747,27 @@ def plan_fork_approval(repo, run):
     return plan
 
 
-def organization_names(repo, kind, run):
+def organization_names(repo, kind):
     """Names of organization-level secrets or variables the repository can use; None on failure."""
     try:
-        data = gh_json(run, ["gh", "api", f"repos/{repo}/actions/organization-{kind}?per_page=100"])
+        data = gh_git.run_gh("api", f"repos/{repo}/actions/organization-{kind}?per_page=100",
+                             json=True)
         return {item["name"] for item in data.get(kind, [])}
-    except (CommandError, ValueError, KeyError, TypeError, AttributeError):
+    except (gh_git.CommandError, ValueError, KeyError, TypeError, AttributeError):
         return None
 
 
 OWNER_LOGIN = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})")
 
 
-def read_owner_type(owner, run):
+def read_owner_type(owner):
     """`Organization` or `User` for a login (data-model.md "Owner kind"); None when unknown,
     and for anything that is not a GitHub login, without calling gh."""
     if not OWNER_LOGIN.fullmatch(owner or ""):
         return None
     try:
-        kind = run(["gh", "api", f"users/{owner}", "--jq", ".type"]).strip()
-    except CommandError:
+        kind = gh_git.run_gh("api", f"users/{owner}", "--jq", ".type").stdout.strip()
+    except gh_git.CommandError:
         return None
     return kind if kind in ("Organization", "User") else None
 
@@ -806,23 +806,23 @@ def credential_advice(kind, app, names, owner_type, repo, project_name):
     return None
 
 
-def report_credentials(repo, run, owner_type=None, project_name=""):
+def report_credentials(repo, owner_type=None, project_name=""):
     """Information and warnings only; nothing here is a change and values are never read.
 
     `owner_type` (`Organization`, `User` or None when unknown) adds the one owner-aware line."""
     lines = []
-    found = read_credential_secrets(repo, run)
+    found = read_credential_secrets(repo)
     organization_unchecked = found.error is None and not found.organization_checked
     variables = None
     try:
-        repository = {n["name"] for n in gh_json(
-            run, ["gh", "variable", "list", "--repo", repo, "--json", "name"])}
-    except (CommandError, ValueError) as error:
+        repository = {n["name"] for n in gh_git.run_gh(
+            "variable", "list", "--repo", repo, "--json", "name", json=True)}
+    except (gh_git.CommandError, ValueError) as error:
         lines.append(f"Warning: cannot read variable names ({error})")
     except (KeyError, TypeError):
         lines.append("Warning: cannot read variable names (the variable list could not be read)")
     else:
-        organization = organization_names(repo, "variables", run)
+        organization = organization_names(repo, "variables")
         organization_unchecked = organization_unchecked or organization is None
         variables = repository | (organization or set())
     if found.error:
@@ -874,16 +874,16 @@ class CredentialSecrets(NamedTuple):
     organization_checked: bool  # False when organization-level secrets were not read (or not tried)
 
 
-def read_credential_secrets(repo, run):
+def read_credential_secrets(repo):
     """The one read of the repository and organization secret names, as structured data."""
     try:
-        repository = {n["name"] for n in gh_json(
-            run, ["gh", "secret", "list", "--repo", repo, "--json", "name"])}
-    except (CommandError, ValueError) as error:
+        repository = {n["name"] for n in gh_git.run_gh(
+            "secret", "list", "--repo", repo, "--json", "name", json=True)}
+    except (gh_git.CommandError, ValueError) as error:
         return CredentialSecrets((), str(error), False)
     except (KeyError, TypeError):
         return CredentialSecrets((), "the secret list could not be read", False)
-    organization = organization_names(repo, "secrets", run)
+    organization = organization_names(repo, "secrets")
     wanted = (*APP_SECRETS, TOKEN_SECRET)
     present = repository | (organization or set())
     return CredentialSecrets(tuple(name for name in wanted if name in present), None,
@@ -902,7 +902,7 @@ def apply_plan(plan):
                 if isinstance(result, Notes):  # an action reports notes by returning Notes
                     plan.after_notes += result
                     collected += result
-        except (CommandError, ValueError) as error:
+        except (gh_git.CommandError, ValueError) as error:
             done = ", ".join(applied) or "nothing"
             hint = scope_hint(error) if area in ("Board", "Views") else ""
             notes = "." + "".join(f" Note: {note}" for note in collected) if collected else ""
@@ -915,22 +915,21 @@ def apply_plan(plan):
             applied.append(area)
 
 
-def plan_settings(repo, context, run, allow_weaken=False, with_board=True):
+def plan_settings(repo, context, allow_weaken=False, with_board=True):
     """Plan labels, board, views, ruleset and fork approval; return (plan, board url). Reads only.
 
     `with_board=False` (`--check --no-board`) makes no board call; the board url is then None.
     A context without a `[github_project]` section has no board: no board call either."""
     project_context.validate_repository_owner(context, repo.split("/", 1)[0])
     board = context.get("github_project")
-    plan = plan_labels(repo, run)
+    plan = plan_labels(repo)
     board_url = None
     if with_board and board is not None:
         board_plan, board_url = plan_board(
-            repo, board["owner"], board["number"], context["project"]["name"], run)
+            repo, board["owner"], board["number"], context["project"]["name"])
         plan.extend(board_plan)
-    plan.extend(plan_ruleset(repo, project_context.required_approvals(context), run,
-                             allow_weaken))
-    plan.extend(plan_fork_approval(repo, run))
+    plan.extend(plan_ruleset(repo, project_context.required_approvals(context), allow_weaken))
+    plan.extend(plan_fork_approval(repo))
     return plan, board_url
 
 
@@ -954,7 +953,7 @@ def auto_add_line(workflows, board_url):
             "issues are added only when they are next updated.")
 
 
-def run_github(args, root, run, remote_default, out=print, hint=True, plan_out=None):
+def run_github(args, root, remote_default, out=print, hint=True, plan_out=None):
     """Return the exit code: 0 clean or applied, 1 drift under --check (errors raise ValueError).
 
     `hint=False` leaves out the "run with --apply" advice of a preview, for a caller that applies
@@ -976,10 +975,10 @@ def run_github(args, root, run, remote_default, out=print, hint=True, plan_out=N
     if not path.exists():
         raise ValueError(project_context.missing_context_message(path))
     context = project_context.load_context(path)
-    repo = repository_name(run, root, remote_default)
+    repo = repository_name(root, remote_default)
     board_off = "github_project" not in context
     no_board = getattr(args, "no_board", False) and args.check
-    plan, board_url = plan_settings(repo, context, run, getattr(args, "allow_weaken", False),
+    plan, board_url = plan_settings(repo, context, getattr(args, "allow_weaken", False),
                                     with_board=not no_board)
     if plan_out is not None:
         plan_out(plan)
@@ -1015,9 +1014,9 @@ def run_github(args, root, run, remote_default, out=print, hint=True, plan_out=N
         if args.check or (not plan.lines and not args.apply):
             emit(manual)
         board = context["github_project"]
-        emit(auto_add_line(load_board_workflows(run, board["owner"], board["number"]), board_url))
-        owner_type = plan.owner_type or read_owner_type(repo.split("/", 1)[0], run)
-        for line in report_credentials(repo, run, owner_type, context["project"]["name"]):
+        emit(auto_add_line(load_board_workflows(board["owner"], board["number"]), board_url))
+        owner_type = plan.owner_type or read_owner_type(repo.split("/", 1)[0])
+        for line in report_credentials(repo, owner_type, context["project"]["name"]):
             emit(line)
 
     if args.check:
