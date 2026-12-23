@@ -38,7 +38,7 @@ class LefthookConfigTest(unittest.TestCase):
     def test_the_pre_commit_prettier_glob_covers_yaml_and_json(self):
         self.assertRegex(self.text, r"glob: '\*\.\{yml,yaml,json\}'")
 
-    @unittest.skipUnless(LEFTHOOK_SCHEMA.exists(), "lefthook is not installed (run npm ci)")
+    @unittest.skipUnless(LEFTHOOK_SCHEMA.exists(), "lefthook is not installed (run pnpm install)")
     def test_installed_lefthook_knows_the_setting(self):
         # An older lefthook ignores unknown keys silently, so the hooks would fail open again.
         self.assertIn("assert_lefthook_installed", schema_keys(LEFTHOOK_SCHEMA))
@@ -70,9 +70,22 @@ class YamlAndJsonFormatCheckTest(unittest.TestCase):
         self.assertIn("\n    name: YAML and JSON format\n", text)
         job = re.split(r"\n  [a-z-]+:\n", text.split("\n    name: YAML and JSON format\n")[1])[0]
         self.assertIn("permissions:\n      contents: read", job)
-        self.assertIn("npm ci --ignore-scripts", job)
-        self.assertIn("npx --no-install prettier --check", job)
+        self.assertIn("pnpm install --frozen-lockfile --ignore-scripts", job)
+        self.assertIn("pnpm exec prettier --check", job)
         self.assertIn("git ls-files -z '*.yml' '*.yaml' '*.json'", job)
+
+    def test_the_format_job_takes_the_pnpm_version_from_package_json(self):
+        text = (ROOT / ".github" / "workflows" / "toolkit.yml").read_text(encoding="utf-8")
+        job = re.split(r"\n  [a-z-]+:\n", text.split("\n    name: YAML and JSON format\n")[1])[0]
+        setup = re.search(r"- uses: pnpm/action-setup@([0-9a-f]+) # v\S+\n((?:        .*\n)*)", job)
+        self.assertIsNotNone(setup, "the format job sets up pnpm with pnpm/action-setup")
+        self.assertEqual(40, len(setup.group(1)), "pnpm/action-setup is pinned to a full commit SHA")
+        self.assertNotIn("version:", setup.group(2),
+                         "pnpm/action-setup reads the version from packageManager in package.json")
+
+    def test_the_pre_commit_hook_runs_prettier_without_pnpm_on_the_path(self):
+        text = (ROOT / "lefthook.yml").read_text(encoding="utf-8")
+        self.assertIn("run: node_modules/.bin/prettier --log-level warn --write {staged_files}", text)
 
 
 if __name__ == "__main__":

@@ -908,7 +908,7 @@ class StartWorkTest(unittest.TestCase):
         self.assertNotIn("worktree", err.split("Already done")[1].split("Still to do")[0])
         todo = err.split("Still to do")[1]
         for command in ("gh issue develop 5", "git worktree add", "blast_radius.py recheck --issue 5",
-                        "gh issue edit 5", "npm ci"):
+                        "gh issue edit 5", "pnpm install --frozen-lockfile"):
             self.assertIn(command, todo)
         self.assertFalse(self.worktree(number).exists())
 
@@ -923,12 +923,12 @@ class StartWorkTest(unittest.TestCase):
         self.assertIn("gh issue edit 5", todo)
         self.assertNotIn("gh issue develop", todo)
 
-    def test_a_failed_npm_ci_exits_2_with_its_message_and_what_was_done(self):
+    def test_a_failed_pnpm_install_exits_2_with_its_message_and_what_was_done(self):
         number = self.typed()
-        self.install.side_effect = subprocess.SubprocessError("npm ci failed in /w: boom")
+        self.install.side_effect = subprocess.SubprocessError("pnpm install failed in /w: boom")
         code, _, err = self.run_command(number)
         self.assertEqual(2, code)
-        self.assertIn("Error: npm ci failed in /w: boom", err)
+        self.assertIn("Error: pnpm install failed in /w: boom", err)
         self.assertIn(f"assigned #{number} to you", err.split("Already done")[1])
 
     def test_a_git_that_cannot_start_exits_2_with_its_message(self):
@@ -1119,7 +1119,7 @@ class StartWorkTest(unittest.TestCase):
         self.make_worktree()
         number = self.typed()
         out, _ = self.assertStarted(number, "--here")
-        self.assertIn("npx --no-install lefthook install", out)
+        self.assertIn("pnpm exec lefthook install", out)
 
     def test_no_hint_when_a_new_worktree_gets_its_own_install(self):
         self.make_worktree()
@@ -1265,22 +1265,38 @@ class RulesTest(unittest.TestCase):
 
 
 class InstallDependenciesTest(unittest.TestCase):
-    """`npm ci` is not `gh` or `git`, so `start_work.py` starts it through `subprocess`."""
+    """`pnpm install` is not `gh` or `git`, so `start_work.py` starts it through `subprocess`."""
 
-    def test_it_runs_npm_ci_in_the_folder(self):
+    def test_it_runs_pnpm_install_with_the_locked_versions_in_the_folder(self):
         done = subprocess.CompletedProcess([], 0, "", "")
         with patch.object(start_work.subprocess, "run", return_value=done) as run:
             start_work.install_dependencies(Path("/work/tree"))
-        self.assertEqual(["npm", "ci"], run.call_args.args[0])
+        self.assertEqual(["pnpm", "install", "--frozen-lockfile"], run.call_args.args[0])
         self.assertEqual(Path("/work/tree"), run.call_args.kwargs["cwd"])
         self.assertIs(False, run.call_args.kwargs["check"])
 
-    def test_a_failed_npm_ci_raises_with_the_folder_and_its_message(self):
-        failed = subprocess.CompletedProcess([], 1, "", "npm ERR! boom\n")
+    def test_a_failed_pnpm_install_raises_with_the_folder_and_its_message(self):
+        failed = subprocess.CompletedProcess([], 1, "", "ERR_PNPM boom\n")
         with patch.object(start_work.subprocess, "run", return_value=failed):
             with self.assertRaises(subprocess.SubprocessError) as raised:
                 start_work.install_dependencies(Path("/work/tree"))
-        self.assertEqual("npm ci failed in /work/tree: npm ERR! boom", str(raised.exception))
+        self.assertEqual("pnpm install failed in /work/tree: ERR_PNPM boom", str(raised.exception))
+
+    def test_a_failed_pnpm_install_that_writes_only_to_stdout_shows_that(self):
+        failed = subprocess.CompletedProcess([], 1, "ERR_PNPM_OUTDATED_LOCKFILE\n", "")
+        with patch.object(start_work.subprocess, "run", return_value=failed):
+            with self.assertRaises(subprocess.SubprocessError) as raised:
+                start_work.install_dependencies(Path("/work/tree"))
+        self.assertEqual("pnpm install failed in /work/tree: ERR_PNPM_OUTDATED_LOCKFILE",
+                         str(raised.exception))
+
+    def test_a_missing_pnpm_says_how_to_install_it(self):
+        missing = FileNotFoundError(2, "No such file or directory", "pnpm")
+        with patch.object(start_work.subprocess, "run", side_effect=missing):
+            with self.assertRaises(subprocess.SubprocessError) as raised:
+                start_work.install_dependencies(Path("/work/tree"))
+        self.assertEqual("pnpm is not installed. Install it (https://pnpm.io/installation), then run "
+                         "`pnpm install` in /work/tree.", str(raised.exception))
 
 
 if __name__ == "__main__":
