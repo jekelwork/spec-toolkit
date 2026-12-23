@@ -85,7 +85,11 @@ class YamlAndJsonFormatCheckTest(unittest.TestCase):
 
     def test_the_pre_commit_hook_runs_prettier_without_pnpm_on_the_path(self):
         text = (ROOT / "lefthook.yml").read_text(encoding="utf-8")
-        self.assertIn("run: node_modules/.bin/prettier --log-level warn --write {staged_files}", text)
+        self.assertIn("node_modules/.bin/prettier --log-level warn --write {staged_files}", text)
+
+    def test_the_pre_commit_hook_says_to_run_pnpm_install_when_prettier_is_missing(self):
+        text = (ROOT / "lefthook.yml").read_text(encoding="utf-8")
+        self.assertIn("Prettier is not installed in this checkout: run pnpm install here.", text)
 
 
 if __name__ == "__main__":

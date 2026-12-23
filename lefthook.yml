@@ -13,7 +13,10 @@ pre-commit:
       # staged file while the hook runs, so only the staged content is formatted and re-staged.
       glob: '*.{yml,yaml,json}'
       # Prettier from node_modules, so the hook does not need pnpm on the PATH Git clients give hooks.
-      run: node_modules/.bin/prettier --log-level warn --write {staged_files}
+      run: >-
+        if [ ! -x node_modules/.bin/prettier ]; then
+        echo "Prettier is not installed in this checkout: run pnpm install here." >&2; exit 1; fi;
+        node_modules/.bin/prettier --log-level warn --write {staged_files}
       stage_fixed: true
     secrets:
       # Reads the staged content from the Git index, not the files on disk.
