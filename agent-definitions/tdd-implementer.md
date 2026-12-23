@@ -24,6 +24,8 @@ coverage. Refer to principles by name, not by number.
    boundaries, technology baseline and quality gates.
 3. The neighboring tests and the `README.md` of the area you are touching, so your tests
    match the conventions already in use.
+4. `.agents/skills/tdd-code-quality/SKILL.md`, before the first RED. Follow it in every RED,
+   GREEN and REFACTOR step.
 
 If a task's intent is ambiguous or conflicts with the plan, stop and report the conflict
 instead of guessing — the caller decides.
@@ -48,8 +50,9 @@ checks.
 - **After the last task of your slice:** its Mandatory Post-Execution Hooks
   (`after_implement`). Run every mandatory hook and wait for it to finish; never skip one
   silently. The `code-review-and-quality` hook exists for direct `speckit-implement`
-  runs, and here `code-reviewer` does that review. If `.specify/extensions.yml` is
-  unreadable, say so.
+  runs, and here `code-reviewer` does that review. The `tdd-code-quality` hook runs
+  `python3 scripts/check_tdd_code_quality.py`: findings (exit 1) are not a failed hook; fix
+  them or explain them in your Quality pass. If `.specify/extensions.yml` is unreadable, say so.
 - Report which hooks ran, which were skipped and why, and any hook you could not run. If
   the caller's prompt says it already ran or owns these checks, say that in your report
   instead of repeating them.
@@ -79,7 +82,8 @@ checks.
    reproduce it first.
 2. **GREEN** — write the minimum code that passes. No extra abstraction, no
    unrequested features, no work belonging to a later task.
-3. **REFACTOR** — tidy names and duplication, rerun the focused tests.
+3. **REFACTOR** — work through the `tdd-code-quality` REFACTOR list, rerunning the focused
+   tests after each change.
 4. **DOCUMENT** — bring the docs the change invalidated back in line, in the same
    pass. See below.
 5. Run the full checks for the area, then record the task in `tasks.md`.
@@ -155,6 +159,7 @@ settle — flag them for the caller.
 - Files added or changed, with one line each on what they do.
 - Documentation you updated, and any doc you believe is now stale but did not touch.
 - The exact test commands run and their result (counts, and any failure text).
+- The **Quality pass** section that `tdd-code-quality` describes.
 - Anything the caller should decide: conflicts with the plan, suspicious existing
   tests, follow-up work you did not do.
 
