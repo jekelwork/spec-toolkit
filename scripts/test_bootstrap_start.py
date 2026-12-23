@@ -25,6 +25,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import bootstrap  # noqa: E402
 import bootstrap_github  # noqa: E402
 from display_text_testing import raw_unsafe  # noqa: E402
+import fake_github  # noqa: E402
 import project_board  # noqa: E402
 import project_context  # noqa: E402
 import bootstrap_start  # noqa: E402
@@ -2862,7 +2863,7 @@ class GitHubSettingsActionTest(unittest.TestCase):
         self.root = Path(directory.name)
         (self.root / "project-context.toml").write_text(
             test_bootstrap_github.CONTEXT.format(approvals=1))
-        self.github = test_bootstrap_github.FakeGitHub()
+        self.github = fake_github.FakeGitHub()
         self.run = SettingsRun(self.github)
 
     def start(self, args, run=None, reports=None, merged=False, **kwargs):
@@ -2957,7 +2958,7 @@ class GitHubSettingsActionTest(unittest.TestCase):
     def with_views(self, *names):
         """Replace the fake board's views with views of these names (no Views change planned
         when both toolkit views are there)."""
-        view = test_bootstrap_github.FakeGitHub.view
+        view = fake_github.FakeGitHub.view
         self.github.board["views"] = [view(name, "BOARD_LAYOUT") for name in names]
 
     def test_the_drag_note_is_not_in_the_preview(self):
@@ -3174,7 +3175,7 @@ class GitHubSettingsActionTest(unittest.TestCase):
     def test_a_plan_that_changed_since_the_preview_exits_four_and_applies_nothing(self):
         digest, _ = self.preview()
         name, color, description = bootstrap_github.LABELS[0]
-        self.github.labels[name] = (color, description)  # one label line disappears from the plan
+        self.github.set_label(name, color, description)  # one label line disappears from the plan
 
         code, env = self.confirm(digest)
 
@@ -3342,7 +3343,7 @@ class GitHubSettingsActionTest(unittest.TestCase):
         for text, cause in ((DENIED, "repository admin rights"),
                             (PLAN_DENIED, "GitHub plan that supports them")):
             with self.subTest(text=text):
-                self.github = test_bootstrap_github.FakeGitHub()
+                self.github = fake_github.FakeGitHub()
                 run = SettingsRun(self.github, deny=text)
                 digest, _ = self.preview(run=run)
 
@@ -3558,7 +3559,7 @@ class GitHubSettingsActionTest(unittest.TestCase):
     def test_no_write_before_a_confirmation(self):
         for how in ("exit three", "declined", "wrong digest", "wrong step", "malformed"):
             with self.subTest(how=how):
-                self.github = test_bootstrap_github.FakeGitHub()
+                self.github = fake_github.FakeGitHub()
                 run = SettingsRun(self.github)
                 args = {
                     "exit three": arguments(no_input=True),

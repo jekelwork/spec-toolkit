@@ -33,8 +33,8 @@ class _LazyModule:
 
 
 test_bootstrap_start = _LazyModule()
-from test_bootstrap_github import (  # noqa: E402
-    FakeGitHub, has_field, has_input, is_mutation, rest_methods)
+from fake_github import (  # noqa: E402
+    FakeGitHub, graphql_is_mutation, has_field, has_input, rest_methods)
 
 
 class FakeRun:
@@ -940,7 +940,7 @@ def is_read(argv, body=None):
             return False
         if has_input(argv):
             # a REST body makes the call a POST without -X
-            return argv[:3] == ["gh", "api", "graphql"] and not is_mutation(body)
+            return argv[:3] == ["gh", "api", "graphql"] and not graphql_is_mutation(body)
         if any(method.upper() != "GET" for method in rest_methods(argv)):
             return False
     return True

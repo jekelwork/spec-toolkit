@@ -17,6 +17,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+import bootstrap_github  # noqa: E402
 import fake_github  # noqa: E402
 import gh_git  # noqa: E402
 
@@ -1027,6 +1028,143 @@ class FakeGitHubAsGhRunnerTests(unittest.TestCase):
             self.fake("label", "list")
 
         self.assertEqual(self.fake.calls, [("label", "list")])
+
+
+BOOTSTRAP_LABEL_CREATE = ["gh", "label", "create", "Epic", "--repo", "acme/widgets",
+                          "--color", "6A0DAD", "--description", "Roadmap entry"]
+
+
+class FakeGitHubRepositorySettingsTests(unittest.TestCase):
+    """The fake as the `run(argv, cwd=None)` the bootstrap still calls."""
+
+    def setUp(self):
+        self.fake = fake_github.FakeGitHub()
+
+    def write_body_file(self, text):
+        handle, path = tempfile.mkstemp(suffix=".json")
+        self.addCleanup(os.remove, path)
+        with os.fdopen(handle, "w", encoding="utf-8") as stream:
+            stream.write(text)
+        return path
+
+    def test_fake_answers_an_argv_list_with_the_output_text_of_gh(self):
+        answer = self.fake(["gh", "repo", "view", "--json", "nameWithOwner"])
+
+        self.assertEqual(answer, '{"nameWithOwner": "acme/widgets"}')
+        self.assertEqual(self.fake.calls, [["gh", "repo", "view", "--json", "nameWithOwner"]])
+
+    def test_a_label_created_by_the_bootstrap_is_listed_through_using(self):
+        self.fake(BOOTSTRAP_LABEL_CREATE)
+
+        with gh_git.using(gh=self.fake):
+            labels = gh_git.run_gh(*LABEL_LIST, json=True)
+
+        self.assertEqual(labels, [
+            {"name": "Epic", "color": "6A0DAD", "description": "Roadmap entry"}])
+
+    def test_a_label_that_already_exists_raises_the_bootstrap_error_text(self):
+        self.fake.set_label("epic", "000000", "old")
+
+        with self.assertRaises(bootstrap_github.CommandError) as caught:
+            self.fake(BOOTSTRAP_LABEL_CREATE)
+
+        self.assertEqual(str(caught.exception), "label already exists (HTTP 422)")
+
+    def test_writes_and_their_plan_area_are_recorded_but_reads_are_not(self):
+        self.fake(["gh", "label", "list", "--json", "name,color,description"])
+        self.fake(BOOTSTRAP_LABEL_CREATE)
+
+        self.assertEqual(self.fake.writes, [BOOTSTRAP_LABEL_CREATE])
+        self.assertEqual(self.fake.area_log, ["Labels"])
+
+    def test_owner_type_board_and_status_options_are_constructor_settings(self):
+        fake = fake_github.FakeGitHub(owner_type="User", status_options=["Planned"])
+
+        status = fake.board["fields"][1]
+
+        self.assertEqual(fake.owner_type, "User")
+        self.assertEqual([option["name"] for option in status["options"]], ["Planned"])
+        self.assertIsNone(fake_github.FakeGitHub(board=False).board)
+
+    def test_the_request_body_is_read_from_the_input_file_before_it_disappears(self):
+        path = self.write_body_file('{"approval_policy": "first_time_contributors"}')
+        argv = ["gh", "api", "-X", "PUT",
+                "repos/acme/widgets/actions/permissions/fork-pr-contributor-approval",
+                "--input", path]
+
+        self.fake(argv)
+
+        self.assertEqual(self.fake.request_bodies,
+                         [(argv, {"approval_policy": "first_time_contributors"})])
+        self.assertEqual(self.fake.fork_approval, "first_time_contributors")
+
+    def test_the_working_directory_of_an_argv_call_is_recorded(self):
+        self.fake(["gh", "repo", "view", "--json", "nameWithOwner"], cwd="/example/repo")
+
+        self.assertEqual(self.fake.cwds, {("gh", "repo", "view"): "/example/repo"})
+
+    def test_the_working_directory_and_timeout_through_using_are_recorded(self):
+        with gh_git.using(gh=self.fake):
+            gh_git.run_gh("repo", "view", "--json", "url", "--jq", ".url", cwd="/example/repo",
+                          timeout=5)
+
+        self.assertEqual(self.fake.cwds, {("gh", "repo", "view"): "/example/repo"})
+        self.assertEqual(self.fake.timeouts, {("gh", "repo", "view"): 5})
+
+    def test_a_request_body_on_standard_input_is_recorded_through_using(self):
+        args = ("api", "repos/o/r/rulesets", "--input", "-")
+        self.fake.fail_on = lambda call: True
+
+        with gh_git.using(gh=self.fake):
+            gh_git.run_gh(*args, input='{"name": "x"}', check=False)
+
+        self.assertEqual(self.fake.request_bodies, [(["gh", *args], {"name": "x"})])
+
+    def test_a_write_through_using_is_recorded_with_its_plan_area(self):
+        args = ("label", "create", "Epic", "--color", "6A0DAD")
+
+        with gh_git.using(gh=self.fake):
+            gh_git.run_gh(*LABEL_LIST)
+            gh_git.run_gh(*args)
+
+        self.assertEqual(self.fake.writes, [["gh", *args]])
+        self.assertEqual(self.fake.area_log, ["Labels"])
+
+    def test_a_graphql_query_in_a_field_is_not_recorded_as_a_write(self):
+        query = ("api", "graphql", "-f", "query=query { viewer { login } }")
+        mutation = ("api", "graphql", "-f", "query=mutation { x }")
+        self.fake.fail_on = lambda call: True
+
+        with gh_git.using(gh=self.fake):
+            gh_git.run_gh(*query, check=False)
+            gh_git.run_gh(*mutation, check=False)
+
+        self.assertEqual(self.fake.writes, [["gh", *mutation]])
+        self.assertEqual(self.fake.area_log, ["Board"])
+
+    def test_a_request_body_that_is_not_json_is_kept_as_its_text(self):
+        args = ("api", "graphql", "--input", "-")
+        self.fake.fail_on = lambda call: True
+
+        with gh_git.using(gh=self.fake):
+            result = gh_git.run_gh(*args, input="not json", check=False)
+
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(self.fake.request_bodies, [(["gh", *args], "not json")])
+
+    def test_a_request_body_flag_without_input_records_no_body(self):
+        args = ("api", "repos/o/r/rulesets", "--input", "-")
+        self.fake.fail_on = lambda call: True
+
+        with gh_git.using(gh=self.fake):
+            result = gh_git.run_gh(*args, check=False)
+
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(self.fake.request_bodies, [])
+
+    def test_an_argv_command_the_fake_does_not_know_raises_assertion_error(self):
+        with self.assertRaises(AssertionError):
+            self.fake(["gh", "frobnicate", "everything"])
 
 
 class ModuleFunctionTests(unittest.TestCase):

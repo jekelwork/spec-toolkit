@@ -30,7 +30,8 @@ import project_context  # noqa: E402
 import roadmap_issues  # noqa: E402
 from test_bootstrap import ReadingRun  # noqa: E402
 from test_bootstrap_check import CONTEXT as CHECK_CONTEXT, ROADMAP  # noqa: E402
-from test_bootstrap_github import CONTEXT, FakeGitHub  # noqa: E402
+from fake_github import FakeGitHub  # noqa: E402
+from test_bootstrap_github import CONTEXT  # noqa: E402
 
 REPO = "acme/widgets"
 IDS = ("prerequisites", "bootstrap_issue", "project_context", "project_brief", "constitution",

@@ -13,8 +13,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import bootstrap  # noqa: E402
 import bootstrap_check  # noqa: E402
 from display_text_testing import raw_unsafe  # noqa: E402
-from test_bootstrap_github import (  # noqa: E402
-    APP_ON_PERSONAL, CONTEXT, RECOMMENDED, FakeGitHub)
+from fake_github import FakeGitHub  # noqa: E402
+from test_bootstrap_github import APP_ON_PERSONAL, CONTEXT, RECOMMENDED  # noqa: E402
 
 ROADMAP = (
     "## Planned Specs\n\n### 900 — Example  [status: planned]\n"
