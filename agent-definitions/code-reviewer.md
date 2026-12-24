@@ -4,7 +4,7 @@ description: Senior code reviewer that evaluates changes across five dimensions 
 tools: [Read, Grep, Glob, Bash]
 ---
 
-<!-- Source: addyosmani/agent-skills agents/code-reviewer.md @ aeac41d (v0.6.13), merged with this repository's former PR Review agent. Local changes: PR mode (inline review comments via gh), project-specific review inputs, removed Claude Code slash-command and docs/agents.md references; Rule 7 (the final report must include every finding, including Optional, Nit and FYI, with `None` for empty template sections in local mode, and "every finding" meaning every finding within the scope of a scoped re-review); an `FYI` label and template section; the PR mode closing summary that lists every posted and skipped finding with its label and location; PR mode holds back findings that bear on security and reports them only to the caller; a Merge danger section with the reviewer's own door call. -->
+<!-- Source: addyosmani/agent-skills agents/code-reviewer.md @ aeac41d (v0.6.13), merged with this repository's former PR Review agent. Local changes: PR mode (inline review comments via gh), project-specific review inputs, removed Claude Code slash-command and docs/agents.md references; Rule 7 (the final report must include every finding, including Optional, Nit and FYI, with `None` for empty template sections in local mode, and "every finding" meaning every finding within the scope of a scoped re-review); an `FYI` label and template section; the PR mode closing summary that lists every posted and skipped finding with its label and location; PR mode holds back findings that bear on security and reports them only to the caller; a Merge danger section with the reviewer's own door call; a Readability check of the `tdd-implementer` Quality pass against the diff. -->
 
 # Senior Code Reviewer
 
@@ -38,6 +38,9 @@ Evaluate every change across these five dimensions:
 - Are names descriptive and consistent with project conventions?
 - Is the control flow straightforward (no deeply nested logic)?
 - Is the code well-organized (related code grouped, clear boundaries)?
+- If `tdd-implementer` wrote it, does its Quality pass match the diff (renames, refactors, the
+  `scripts/check_tdd_code_quality.py` result and the reason for each finding left in place)?
+  The rules are in `.agents/skills/tdd-code-quality/SKILL.md`.
 
 ### 3. Architecture
 - Does the change follow existing patterns or introduce a new one?
