@@ -28,7 +28,9 @@ enforcement boundary", which matches the spec's "stops mistakes, not a deliberat
 **Still to verify during implementation** (results in the Phase 2 pull request): the exact tool
 names and exit codes together with deny JSON per agent, as test fixtures from real sessions; a real
 Codex run (the results below for Codex come from its documentation), including whether Codex marks
-a sub-agent's call; and how `report_progress` appears in the cloud agent.
+a sub-agent's call; how `report_progress` appears in the cloud agent; and the hook process's
+working directory in Codex and Copilot (if it is not reliably the project, the generated hook sets
+it where the hook format allows, as Copilot's `cwd` does, or the docs name it as a known limit).
 
 **Verified on 2026-12-23** (spec-and-plan update, SPEC #392), by Claude Code 2.1.356 and Copilot CLI
 1.0.109 runs and Codex's documentation:
@@ -65,8 +67,11 @@ Sources: Claude Code hooks reference (code.claude.com/docs/en/hooks), Codex hook
 `agent_setup.py sync` with no machine-specific value in it:
 `command -v python3 >/dev/null || { printf '<deny>'; echo '<reason>' >&2; exit <code>; }; python3 -I -c "<loader>" <agent>`.
 Before looking up `python3`, the shell guard narrows `PATH` to its absolute entries outside the
-project, found by walking up from the hook's working directory to the first `.git`, so an
-interpreter inside the project (an activated `.venv`, for example) never stands in for the loader.
+project, so an interpreter inside the project (an activated `.venv`, for example) never stands in
+for the loader. It finds the project by walking up to the first `.git` from `$CLAUDE_PROJECT_DIR`
+when set (the same start as step 2), else from the hook's working directory; with no `.git` found
+it keeps only the absolute entries, and the loader then denies at step 2. Entries and the root are
+compared as physical paths (`pwd -P`), ignoring letter case where the file system does.
 The shell guard denies when `python3` is missing, with the reason on standard error as well,
 because Claude Code reads it there on exit 2. The loader:
 
