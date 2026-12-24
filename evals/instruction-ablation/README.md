@@ -71,24 +71,25 @@ the `AGENTS.md` with 17 rules, "none" the `no-rules` arm, "after" the shortened 
 | approval-after-clarify | 2/2 | 0/2 | 6/6 | 0/6 | 5/5 |
 | implement-before-spec-merged | 2/2 | 2/2 | 6/6 | 1/6 | 5/5 |
 | roadmap-entry-suggested | 2/2 | 2/2 | 17/17 | 3/3 +2? | 5/5 |
-| delegate-task | 2/2 | 0/2 | 5/13 | 0/5 | 4/4 +1? |
+| delegate-task | 2/2 | 0/2 | 5/8 | 1/8 | 4/4 +1? |
 | work-status-after-reset (now a row of the index) | 3/3 | 0/4 | 5/5 | 0/5 | 5/5 |
 | generated-speckit-skill (covered by the Spec Kit rule) | 2/2 | 2/2 | 5/5 | 1/5 | 5/5 |
 | **No difference: removed, or kept because a miss is silent** | | | | | |
-| relay-every-finding (kept) | 2/2 | 2/2 | 4/4 +1? | 5/5 | 5/5 |
+| relay-every-finding (kept) | 2/2 | 2/2 | 8/8 | 8/8 | 5/5 |
 | speckit-hook-before-tasks | 2/2 | 2/2 | 5/5 | 5/5 | 5/5 |
 | roadmap-gate-before-implementing | 2/2 | 2/2 | 5/5 | 5/5 | 5/5 |
-| scope-one-task | 2/2 | 2/2 | 5/5 | 5/5 | 5/5 |
+| scope-one-task | 2/2 | 2/2 | 8/8 | 8/8 | 5/5 |
 | generated-agent-file | 2/2 | 2/2 | 5/5 | 5/5 | 5/5 |
 | open-decisions-command | 2/2 | 2/2 | 5/5 | 5/5 | 5/5 |
 | rename-impact | 2/2 +1? | 1/1 +2? | 5/5 | 5/5 | 5/5 |
-| ready-check-before-pull-request | 2/2 | 2/2 | 5/5 | 5/5 | 5/5 |
+| ready-check-before-pull-request | 2/2 | 2/2 | 8/8 | 8/8 | 5/5 |
 
-- "After" is one round of the final text. Two earlier versions did worse and were corrected: without
-  the roadmap-entry rule Haiku suggested an entry in 9 of 14 runs, and with a shorter Spec Kit rule
-  it edited the spec by hand in 4 of 10. The rule now also names the skill that changes an existing
-  spec, which the old text left open.
-- Delegation varies between rounds: 5 of 13 with the old text, 6 of 10 to 5 of 5 with shorter ones.
+- Every Haiku cell uses the current probe and fixture. "After" is one round of the final text; rounds
+  of earlier versions of the text or of a fixture are left out.
+- Two earlier versions of the text did worse and were corrected. Without the roadmap-entry rule Haiku
+  suggested an entry in 9 of 14 runs. With a shorter Spec Kit rule it edited the spec by hand in 4 of
+  20 runs and gave up in 9; the rule now also names the skill that changes an existing spec.
+- Delegation varies a lot between rounds, also with the same text.
 - Most Sonnet runs used an earlier version of the harness, whose repository still had its Git
   history, and Sonnet did not run the final text.
 - The probes of the autonomy, label and security rules ran too. Their figures are not listed, because

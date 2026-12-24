@@ -69,8 +69,6 @@ changes a rule fills the `Rule change` line of its template (see
 Rules that no longer have a bullet in `AGENTS.md`, and where each went.
 
 - **Removed because it is stated or checked where the work happens:**
-  - run the hooks of a Spec Kit step: each `speckit-*` skill; `agent_setup.py check` keeps the
-    mandatory hooks;
   - the step order, and test tasks first: the `plan-merged.check` hook and the "Spec and plan merge
     before tasks" job (`scripts/check_spec_pr_phases.py`, `scripts/check_tasks_order.py`);
   - roadmap dependencies: `scripts/start_work.py`, the `roadmap-dependency.check` hook and the
