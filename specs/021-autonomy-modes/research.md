@@ -65,7 +65,9 @@ Sources: Claude Code hooks reference (code.claude.com/docs/en/hooks), Codex hook
 
 **Decision**: Each hook runs a small fixed **loader**, written into the hook file by
 `agent_setup.py sync` with no machine-specific value in it:
-`command -v python3 >/dev/null || { printf '<deny>'; echo '<reason>' >&2; exit <code>; }; python3 -I -c "<loader>" <agent>`.
+`command -v python3 >/dev/null || { printf '<deny>'; echo '<reason>' >&2; exit <code>; }; python3 -I -S -c "<loader>" <agent>`.
+`-S` also skips the `site` module, so no `.pth` file or `sitecustomize` runs before the loader;
+the loader and the hook modules need only the standard library.
 Before looking up `python3`, the shell guard narrows `PATH` to its absolute entries outside the
 project, so an interpreter inside the project (an activated `.venv`, for example) never stands in
 for the loader. It finds the project by walking up to the first `.git` from `$CLAUDE_PROJECT_DIR`
@@ -147,8 +149,9 @@ A temporary `git worktree` per call: slow and leaves state behind.
 
 **Known limit** (documented): a deliberate rewrite of `refs/remotes/origin/<default>` is the kind
 of bypass the guard does not claim to stop; the hooks ask before `git update-ref`,
-`git symbolic-ref`, `git remote` changes and `git fetch` with an explicit refspec into
-`refs/remotes`. Deleting the remote-tracking ref (`git branch -dr`) makes the answer "could not
+`git symbolic-ref`, `git remote` changes, `git fetch` or `git pull` with an explicit refspec or
+`--refmap` into `refs/remotes`, and `git fast-import`. Deleting the remote-tracking ref
+(`git branch -dr`) makes the answer "could not
 decide", never a higher mode, and `git replace` has no effect on the read (step 4). Direct file
 writes to the ref store are blocked (FR-014); Git commands that move refs ask. A clone
 without the ref (some CI checkouts) denies every call the hook sees, with the fix as the reason;
@@ -177,7 +180,9 @@ and re-implements Git's parser.
 ## R4. Which commands the hooks recognise
 
 **Decision**: The hook gets the shell command text and splits it into simple commands on `;`,
-`&&`, `||`, `|`, newlines and `$(...)`/backticks with `shlex`. Each simple command is classified:
+`&&`, `||`, `|`, newlines and `$(...)`/backticks with its own one-pass splitter (not `shlex`, which
+misses `$(...)` inside quotes and heredocs and slows down on long words). Each simple command is
+classified:
 
 - **commit**: `git commit`, `git commit-tree`, `git merge`, `git rebase`, `git cherry-pick`,
   `git am`, `git revert`, `git pull` (they create commits);
@@ -228,8 +233,13 @@ and push, `create_pull_request` counts as pull request, and merge-like names cou
 agent uses a catch-all matcher and the script filters, so a tool the matcher list forgot is still seen.
 
 File-edit tools and shell writes are checked against the local control list after resolving each
-target with `realpath`, so an absolute path, a `..` path or a symlink cannot avoid it. Git aliases
-and gh aliases are covered because defining one is a `git config` write or a `gh alias set`.
+target with `realpath`, so an absolute path, a `..` path or a symlink cannot avoid it.
+Defining a Git
+or gh alias is a `git config` write or a `gh alias set`; an existing Git alias is read with
+`git config alias.<name>` and classified by what it expands to, and a gh top-level command the hook
+does not know asks. A command that gets no class but whose words, option values or input texts
+mention `git` or `gh` asks (the backstop); printing and reader programs (`echo`, `printf`, `cat`,
+`grep` and the like) with plain words are exempt.
 
 **Rationale**: Security review H4 and M5. Parsing every form is impossible, so the rule is: when
 unsure, ask.
@@ -267,8 +277,8 @@ implementation profile), so `code-reviewer` states `auditor_needed` in the count
 
 ## R7. Control files and the import closure
 
-**Decision**: Two lists: `LOCAL_CONTROL_PATHS` in the hook modules and `CONTROL_FILES` in
-`scripts/autonomy.py`.
+**Decision**: Two lists, both in the hook module `scripts/autonomy_controls.py`, listed in
+`HOOK_MODULES` (`autonomy.py` has no room left under 023's 800-line limit):
 
 - `LOCAL_CONTROL_PATHS`, used only by the hooks (FR-014): what the agent or its harness loads, or
   the guard reads, on this machine. The Git config files of R3 including the common `config` of

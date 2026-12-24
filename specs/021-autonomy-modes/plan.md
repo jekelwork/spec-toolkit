@@ -87,7 +87,14 @@ specs/021-autonomy-modes/
 scripts/
 ├── autonomy.py                  # new: status, check; starts can-merge (Phase 3)
 ├── autonomy_merge.py            # new (Phase 3): record-review, can-merge, audit
-├── autonomy_hooks.py            # new (Phase 2): hook; more hook modules by concept as needed
+├── autonomy_hooks.py            # new (Phase 2): hook entry
+├── autonomy_shell_words.py      # new (Phase 2): one-pass shell splitter
+├── autonomy_shell_variables.py  # new (Phase 2): variables that carry git text
+├── autonomy_command_classes.py  # new (Phase 2): command classes (wrappers, gh, curl)
+├── autonomy_git_classes.py      # new (Phase 2): git command classes
+├── autonomy_tool_classes.py     # new (Phase 2): tool-call classes (shell, MCP, edits)
+├── autonomy_controls.py         # new (Phase 2): local controls and control files
+├── autonomy_hook_command.py     # new (Phase 2): shell guard and loader text
 ├── test_autonomy.py             # new (Phase 1)
 ├── test_autonomy_hooks.py       # new (Phase 2)
 ├── test_autonomy_merge.py       # new (Phase 3)
@@ -153,7 +160,7 @@ Irreversible failure in reach: leak-to-template — a published file names this 
 - Escalated: shared contract changes; needs a `critical-review` review of this plan before the branch starts.
 - Files: `scripts/autonomy.py`, `scripts/test_autonomy.py`, `scripts/agent_setup.py`, `scripts/test_agent_setup.py`, `scripts/project_context.py`, `scripts/test_project_context.py`, `scripts/fake_github.py`, `scripts/README.md`, `scripts/export_toolkit.py`, `scripts/toolkit-export.toml`, `scripts/test_export_toolkit.py`, `.claude/settings.json`, `agent-definitions/code-reviewer.md`, `./AGENTS.md`, `.agents/skills/start-work/SKILL.md`, `.agents/skills/open-pull-request/SKILL.md`, `.specify/memory/constitution.md`, `docs/rule-map.md`, `docs/autonomy-modes.md`, `./project-context.toml`, `./project-context.example.toml`
 - Route: github-write · profile: critical-review
-- Overlaps: #45 changes the same file `scripts/README.md`: fine in parallel, expect merge conflicts; #221 changes the same file `scripts/README.md`: fine in parallel, expect merge conflicts; #349 changes the same file `scripts/agent_setup.py`: fine in parallel, expect merge conflicts; specs/022-one-command-module-for-gh-and-git changes the same file `scripts/autonomy.py`: fine in parallel, expect merge conflicts; specs/023-discoverable-code-checks-and-refactor changes the same file `scripts/agent_setup.py`: fine in parallel, expect merge conflicts
+- Overlaps: #45 changes the same file `scripts/README.md`: fine in parallel, expect merge conflicts; #221 changes the same file `scripts/README.md`: fine in parallel, expect merge conflicts; #396 changes the same file `./AGENTS.md`: fine in parallel, expect merge conflicts; #397 changes the same file `scripts/autonomy.py`: fine in parallel, expect merge conflicts; specs/022-one-command-module-for-gh-and-git changes the same file `scripts/autonomy.py`: fine in parallel, expect merge conflicts; specs/023-discoverable-code-checks-and-refactor changes the same file `scripts/agent_setup.py`: fine in parallel, expect merge conflicts
 - Compared: 13 issues and 5 features in progress (7 name no files; skipped 0 from outside contributors)
 
 <!-- blast-radius: route=github-write profile=critical-review compared=18 -->
