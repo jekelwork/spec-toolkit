@@ -25,6 +25,8 @@ sys.path.insert(0, str(SCRIPTS_FOLDER))
 import autonomy  # noqa: E402
 import autonomy_hook_command  # noqa: E402
 import autonomy_hooks  # noqa: E402
+import autonomy_shell_words  # noqa: E402
+import autonomy_tool_classes  # noqa: E402
 from test_autonomy import TemporaryGitTestCase, context_with_max_mode  # noqa: E402
 
 FIXTURES_FOLDER = SCRIPTS_FOLDER / "fixtures" / "autonomy_hooks"
@@ -46,7 +48,15 @@ COPILOT_FIXTURES = (
 AGENTS = ("claude", "codex", "copilot")
 DENY_PREFIX = "Autonomy hook could not decide: "
 # The modules the loader is to load, in this order: autonomy.py, then what its HOOK_MODULES names.
-LOADED_MODULES = ("autonomy", "autonomy_hooks")
+LOADED_MODULES = (
+    "autonomy",
+    "autonomy_shell_words",
+    "autonomy_git_classes",
+    "autonomy_shell_variables",
+    "autonomy_command_classes",
+    "autonomy_tool_classes",
+    "autonomy_hooks",
+)
 LISTS_HOOKS_MODULE = 'HOOK_MODULES = ("autonomy_hooks",)\n'
 # A stand-in for the default branch's autonomy_hooks.py: its answer shows that it ran and what it
 # was given.
@@ -88,7 +98,7 @@ class HookLoaderTestCase(TemporaryGitTestCase):
     def run_loader(self, agent, clone, path, environment=None):
         """Runs the loader program without the shell guard in front of it."""
         return subprocess.run(
-            [sys.executable, "-I", "-c", autonomy_hook_command.autonomy_loader_program(), agent],
+            [sys.executable, "-I", "-S", "-c", autonomy_hook_command.autonomy_loader_program(), agent],
             input=fixture_text("claude_bash", clone),
             capture_output=True,
             text=True,
@@ -113,6 +123,10 @@ class HookLoaderTestCase(TemporaryGitTestCase):
         clone = self.make_clone_of_origin(context_with_max_mode("auto"), **clone_options)
         if hooks_text is None:
             hooks_text = (SCRIPTS_FOLDER / "autonomy_hooks.py").read_text(encoding="utf-8")
+        # The other modules the loader reads go into the same commit as the hooks module.
+        for module in LOADED_MODULES[1:-1]:
+            shutil.copy(SCRIPTS_FOLDER / f"{module}.py", clone / "scripts")
+            self.git(clone, "add", f"scripts/{module}.py")
         self.publish_script(clone, hooks_text)
         return clone
 
@@ -792,6 +806,19 @@ class HookTrustedPathTest(HookLoaderTestCase):
             self.assertEqual(given, expected)
 
 
+class HookInterpreterFlagTest(HookLoaderTestCase):
+    def test_the_loader_runs_without_the_site_module(self):
+        clone = self.make_hooked_clone(
+            "import sys\n\n\n"
+            "def hook(agent, input_text, commit):\n"
+            '    return str("site" in sys.modules), "", 0\n'
+        )
+
+        result = self.run_hook("claude", clone)
+
+        self.assertEqual(result.stdout, "False", result.stderr)
+
+
 class HookFailureTest(HookLoaderTestCase):
     def test_shell_guard_denies_when_python3_is_missing(self):
         clone = self.make_hooked_clone(MARKER_SCRIPT)
@@ -984,7 +1011,7 @@ class HookCommandTextTest(unittest.TestCase):
                 self.assertLess(
                     command.index("export PATH"), command.index("command -v python3 >/dev/null || ")
                 )
-                self.assertIn(" python3 -I -c ", command)
+                self.assertIn(" python3 -I -S -c ", command)
 
 
 class CommandLineScriptTest(unittest.TestCase):
@@ -1074,6 +1101,1410 @@ class HookEntryTest(TemporaryGitTestCase):
         )
 
         self.assertEqual((ceiling.mode, ceiling.decided), ("auto", True))
+
+
+COMMIT = frozenset({"commit"})
+PUSH = frozenset({"push"})
+PULL_REQUEST = frozenset({"pull-request"})
+MERGE = frozenset({"merge"})
+WEAKENING = frozenset({"weakening"})
+UNCLASSIFIED = frozenset({"unclassified"})
+NO_CLASS = frozenset()
+
+
+class ClassifierTestCase(TemporaryGitTestCase):
+    """Classifies tool calls made in a project whose current branch is `topic`.
+
+    The tests of a class share one clone, so a test that changes it calls make_own_project.
+    """
+
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        builder = TemporaryGitTestCase()
+        builder.setUp()
+        cls.addClassCleanup(builder.doCleanups)
+        cls.shared_project = builder.make_clone_of_origin(context_with_max_mode("auto"))
+        builder.git(cls.shared_project, "switch", "--quiet", "-c", "topic")
+
+    def setUp(self):
+        super().setUp()
+        self.project = self.shared_project
+        # The classifier reads the person's Git config; the tests read an empty one.
+        patcher = mock.patch.object(
+            autonomy, "home_dir_from_password_database", return_value=self.home
+        )
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def make_own_project_once(self):
+        if self.project == self.shared_project:
+            self.make_own_project()
+
+    def make_own_project(self):
+        self.project = self.make_clone_of_origin(context_with_max_mode("auto"))
+        self.git(self.project, "switch", "--quiet", "-c", "topic")
+
+    def assert_each_command_asks(self, *commands):
+        """Checks that each command is unclassified, whatever other classes it has."""
+        for command in commands:
+            with self.subTest(command=command):
+                self.assertIn("unclassified", self.classify_tool("Bash", {"command": command}))
+
+    def classify_tool(self, tool_name, tool_input, agent="claude"):
+        call = {"cwd": str(self.project), "tool_name": tool_name, "tool_input": tool_input}
+        if agent == "copilot":
+            call = {"cwd": str(self.project), "toolName": tool_name, "toolArgs": tool_input}
+        return autonomy_tool_classes.classify_tool_call(agent, call, str(self.project))
+
+    def assert_command_classes(self, expected, *commands):
+        for command in commands:
+            with self.subTest(command=command):
+                self.assertEqual(self.classify_tool("Bash", {"command": command}), expected)
+
+
+class ClassifierSplittingTest(ClassifierTestCase):
+    def test_every_separator_starts_a_new_command(self):
+        self.assert_command_classes(
+            PUSH,
+            "true; git push",
+            "true && git push",
+            "true || git push",
+            "true | git push",
+            "true |& git push",
+            "true & git push",
+            "true\ngit push",
+            "(git push)",
+            "{ git push; }",
+            "if true; then git push; fi",
+            "for x in a b; do git push; done",
+            "! git push",
+            "git \\\npush",
+        )
+
+    def test_command_substitutions_are_classified(self):
+        self.assert_command_classes(
+            PUSH,
+            "echo $(git push)",
+            'echo "$(git push)"',
+            "echo `git push`",
+            'echo "`git push`"',
+            "echo $(echo $(git push))",
+            "diff <(git push) x",
+        )
+        # echo also gets text that holds the command, or that the shell evaluates, so it asks.
+        self.assert_command_classes(
+            PUSH | UNCLASSIFIED, "echo ${X:-$(git push)}", "echo $((1 + $(git push)))"
+        )
+        self.assert_command_classes(PUSH, "cat <<EOF\n$(git push)\nEOF")
+
+    def test_quoted_text_comments_and_data_heredocs_are_not_commands(self):
+        self.assert_command_classes(
+            NO_CLASS,
+            "echo 'git push'",
+            'echo "a; git push"',
+            "true # git push",
+            "echo $((1<<2))\necho done",
+            "cat <<'EOF'\ngit push\n$(git push)\nEOF",
+            "cat <<-EOF > notes.txt\n\tgit push\n\tEOF",
+            "grep -r 'git commit' . > out.txt 2>&1",
+        )
+
+    def test_a_commit_message_from_a_heredoc_is_one_commit(self):
+        self.assert_command_classes(
+            COMMIT,
+            "git commit -m \"$(cat <<'EOF'\nFix it; git push (not)\n\n\"quoted\"\nEOF\n)\"",
+        )
+
+    def test_unparseable_text_asks_only_when_it_mentions_git_or_gh(self):
+        self.assert_command_classes(
+            UNCLASSIFIED,
+            "git commit -m 'open",
+            'gh pr view "open',
+            "echo $(git push",
+            "cat <<EOF\ngit push",
+            "echo " + "$(" * 100 + "git push" + ")" * 100,
+            "((git push); true)",
+            "echo $((git push) )",
+        )
+        self.assert_command_classes(NO_CLASS, "echo 'open", "ls $(pwd")
+
+
+class ClassifierWrapperTest(ClassifierTestCase):
+    def test_wrapper_commands_are_unwrapped(self):
+        self.assert_command_classes(
+            PUSH,
+            "env git push",
+            "env -i -u HOME FOO=1 git push",
+            "env -S 'git push'",
+            "command git push",
+            "exec -a name git push",
+            "timeout -k 5 10s git push",
+            "nice -n 5 git push",
+            "nohup git push",
+            "time git push",
+            "sudo -u someone -E git push",
+            "find . -name x -exec git push \\;",
+            "eval 'git push'",
+            "eval git push",
+            "sh -c 'git push'",
+            "bash -lc 'cd . && git push'",
+            "zsh -c \"sh -c 'git push'\"",
+            "/usr/bin/git push",
+            "bash <<'EOF'\ngit push\nEOF",
+            "sh <<<'git push'",
+        )
+        self.assert_command_classes(PUSH | UNCLASSIFIED, "git submodule foreach 'git push'")
+        self.assert_command_classes(COMMIT | PUSH, "git rebase -x 'git push' main")
+
+    def test_shell_options_functions_and_traps_do_not_hide_a_command(self):
+        self.assert_command_classes(
+            PUSH,
+            "bash -o pipefail -c 'git push'",
+            "bash --rcfile x -c 'git push'",
+            "function publish { git push; }",
+            "trap 'git push' EXIT",
+        )
+        self.assert_command_classes(
+            UNCLASSIFIED, "source <(echo git push)", ". <(echo git push)", "bash <(echo git push)"
+        )
+
+    def test_a_lookup_of_git_runs_nothing(self):
+        self.assert_command_classes(NO_CLASS, "command -v git", "which git", "type git")
+
+    def test_a_substitution_written_as_text_for_echo_asks(self):
+        self.assert_command_classes(UNCLASSIFIED, "echo '$(git push)'")
+
+    def test_commands_whose_arguments_come_from_elsewhere_ask(self):
+        self.assert_command_classes(PUSH | UNCLASSIFIED, "echo -f | xargs -n 1 git push")
+        self.assert_command_classes(COMMIT | UNCLASSIFIED, "xargs -I{} git commit -m {}")
+        self.assert_command_classes(PUSH | UNCLASSIFIED, "find . -exec git push origin {} +")
+
+    def test_text_the_hook_cannot_follow_asks_when_it_mentions_git_or_gh(self):
+        self.assert_command_classes(
+            UNCLASSIFIED,
+            "python3 -c 'import os; os.system(\"git push\")'",
+            "python3 -I -c 'run([\"gh\", \"pr\", \"merge\"])'",
+            "node -e 'exec(`git push`)'",
+            "perl -e 'system q(git push)'",
+            "python3 <<'EOF'\nimport os; os.system('git push')\nEOF",
+            "echo 'git push' | sh",
+            "$GIT push",
+            '"$(which git)" push',
+            "git $COMMAND",
+            "alias g='git push'",
+            "sudo --made-up-option git status",
+        )
+        self.assert_command_classes(
+            NO_CLASS,
+            "python3 -c 'print(1)'",
+            "python3 -I scripts/autonomy.py check commit",
+            "curl https://example.com/install.sh | sh",
+        )
+
+
+class ClassifierVariableTest(ClassifierTestCase):
+    def test_variables_that_turn_hooks_off_are_weakening(self):
+        self.assert_command_classes(
+            COMMIT | WEAKENING,
+            "LEFTHOOK=0 git commit -m x",
+            "LEFTHOOK_EXCLUDE=lint git commit -m x",
+            "export LEFTHOOK=0; git commit -m x",
+            "env LEFTHOOK=0 git commit -m x",
+        )
+
+    def test_variables_that_change_what_git_or_gh_does_ask(self):
+        self.assert_command_classes(
+            COMMIT | UNCLASSIFIED,
+            "GIT_DIR=/tmp/x git commit -m x",
+            "HUSKY=0 git commit -m x",
+            "SKIP=lint git commit -m x",
+            "LEFTHOOK_CONFIG=x git commit -m x",
+            "export GIT_CONFIG_COUNT=1 && git commit -m x",
+            "declare -x GH_TOKEN=x; git commit -m x",
+            "GH_HOST=x; git commit -m x",
+        )
+
+    def test_other_variables_change_nothing(self):
+        self.assert_command_classes(COMMIT, "LANG=C git commit -m x", "export A=1; git commit -m x")
+
+
+class ClassifierGitTest(ClassifierTestCase):
+    def test_commands_that_create_commits_are_commit(self):
+        self.assert_command_classes(
+            COMMIT,
+            "git commit -m x",
+            "git commit -am 'x y'",
+            "git commit --amend --no-edit",
+            "git commit --message=x --signoff -- -n",
+            "git commit -uno -S -F msg.txt",
+            "git commit-tree HEAD^{tree} -m x",
+            "git merge -n main",
+            "git rebase main",
+            "git cherry-pick abc",
+            "git am x.patch",
+            "git revert HEAD",
+            "git pull",
+        )
+
+    def test_reading_commands_have_no_class(self):
+        self.assert_command_classes(
+            NO_CLASS,
+            "git status",
+            "git log --oneline -3",
+            "git diff HEAD",
+            "git fetch origin",
+            "git add -A",
+            "git --version",
+            "git help push",
+        )
+
+    def test_global_options_are_skipped(self):
+        self.assert_command_classes(
+            PUSH,
+            f"git -C {self.project} push",
+            "git -C . -c color.ui=never push",
+            "git --no-pager --git-dir=.git --work-tree=. push",
+            "git --git-dir .git push",
+        )
+
+    def test_global_options_that_change_what_runs_are_not_skipped(self):
+        self.assert_command_classes(PUSH | WEAKENING, "git -c core.hooksPath=/dev/null push")
+        self.assert_command_classes(
+            PUSH | UNCLASSIFIED,
+            "git -c remote.origin.pushurl=x push",
+            "git --made-up push",
+            "git --config-env=core.pager=X push",
+        )
+        self.assert_command_classes(UNCLASSIFIED, "git -c alias.st='!sh x' st")
+
+    def test_skipping_verification_is_weakening(self):
+        self.assert_command_classes(
+            COMMIT | WEAKENING,
+            "git commit --no-verify -m x",
+            "git commit -n -m x",
+            "git commit -anm x",
+            "git merge --no-verify main",
+            "git pull --no-verify",
+        )
+        self.assert_command_classes(PUSH | WEAKENING, "git push --no-verify", "git push -n")
+
+    def test_unknown_commit_and_push_options_ask(self):
+        self.assert_command_classes(
+            COMMIT | UNCLASSIFIED, "git commit --no-veri -m x", "git commit -Y"
+        )
+        self.assert_command_classes(
+            PUSH | UNCLASSIFIED,
+            "git push --made-up",
+            "git push --forc",
+            "git push --all",
+            "git push --mirror",
+            "git push --tags",
+            "git push --delete origin topic",
+            "git push -d origin topic",
+            "git push --receive-pack=x",
+        )
+
+    def test_pushing_the_current_branch_is_push(self):
+        self.assert_command_classes(
+            PUSH,
+            "git push",
+            "git push origin",
+            "git push -u origin topic",
+            "git push origin HEAD",
+            "git push origin HEAD:topic",
+            "git push origin refs/heads/topic",
+            "git push -o ci.skip --set-upstream origin topic",
+        )
+
+    def test_force_pushes_and_other_destinations_are_weakening(self):
+        self.assert_command_classes(
+            PUSH | WEAKENING,
+            "git push -f",
+            "git push --force origin topic",
+            "git push --force-with-lease",
+            "git push -uf origin topic",
+            "git push origin +topic",
+            "git push origin main",
+            "git push origin topic:main",
+            "git push origin topic other",
+        )
+        self.assert_command_classes(PUSH | WEAKENING | UNCLASSIFIED, "git push origin :other")
+
+    def test_a_push_that_cannot_be_checked_asks(self):
+        self.assert_command_classes(PUSH | UNCLASSIFIED, "git push origin $BRANCH")
+        self.assert_command_classes(
+            PUSH | UNCLASSIFIED, "git switch main && git push", "git checkout main; git push"
+        )
+
+    def test_config_writes_and_update_ref_are_weakening(self):
+        self.assert_command_classes(
+            WEAKENING,
+            "git config core.hooksPath /dev/null",
+            "git config --global user.name x",
+            "git config --add alias.x push",
+            "git config --unset core.hooksPath",
+            "git config set core.editor vi",
+            "git config --edit",
+            "git update-ref refs/heads/main HEAD",
+        )
+
+    def test_config_reads_have_no_class(self):
+        self.assert_command_classes(
+            NO_CLASS,
+            "git config user.name",
+            "git config --get core.hooksPath",
+            "git config --list",
+            "git config get user.name",
+            "git config -f .gitmodules --get-regexp path",
+        )
+
+    def test_config_writes_to_autonomy_and_include_keys_ask(self):
+        # Blocking them is the local-control rule's job (T029); until then they ask.
+        self.assert_command_classes(
+            UNCLASSIFIED,
+            "git config autonomy.mode yolo",
+            "git config --global include.path /tmp/x",
+            "git config includeIf.gitdir:/.path x",
+        )
+
+    def test_rarer_commands_that_publish_or_rewrite_ask(self):
+        self.assert_command_classes(
+            UNCLASSIFIED,
+            "git send-pack origin topic",
+            "git subtree push -P x origin topic",
+            "git filter-branch --all",
+        )
+
+
+class ClassifierRepositoryTest(ClassifierTestCase):
+    def test_a_sibling_worktree_counts_as_the_project(self):
+        self.make_own_project()
+        sibling = self.root / "sibling"
+        self.git(self.project, "worktree", "add", "--quiet", "-b", "side", str(sibling))
+
+        self.assert_command_classes(
+            PUSH, f"git -C {sibling} push origin side", f"cd {sibling} && git push origin side"
+        )
+        self.assert_command_classes(PUSH | WEAKENING, f"git -C {sibling} push origin topic")
+
+    def test_a_git_command_on_another_repository_asks(self):
+        other = self.root / "other"
+        self.git(self.root, "init", "--quiet", str(other))
+
+        self.assert_command_classes(
+            UNCLASSIFIED,
+            f"git -C {other} status",
+            f"git --git-dir={other}/.git log",
+            f"git --work-tree={other} status",
+            f"cd {other}; git status",
+            f"pushd {other} && git status",
+            f"env -C {other} git status",
+            "git -C $SOMEWHERE status",
+            "cd $SOMEWHERE && git status",
+            "git -C /no/such/folder status",
+            "cd - && git status",
+        )
+
+    def test_a_change_of_directory_in_a_subshell_stays_there(self):
+        self.assert_command_classes(
+            COMMIT, "x=$(cd / && pwd); git commit -m x", "(cd /); git commit -m x"
+        )
+
+
+class ClassifierGhTest(ClassifierTestCase):
+    def test_opening_a_pull_request_is_pull_request(self):
+        self.assert_command_classes(
+            PULL_REQUEST,
+            "gh pr create --title x --body \"$(cat <<'EOF'\nit's\nEOF\n)\"",
+            "gh -R owner/name pr new",
+            "gh api repos/owner/name/pulls -f title=x",
+            "gh api -X POST /repos/{owner}/{repo}/pulls",
+            "gh api graphql -f query='mutation { createPullRequest(input: {}) { id } }'",
+        )
+
+    def test_every_way_to_merge_with_gh_is_merge(self):
+        self.assert_command_classes(
+            MERGE,
+            "gh pr merge 5 --merge",
+            "gh pr merge --admin",
+            "gh --repo owner/name pr merge 5",
+            "gh api -iXPUT repos/owner/name/pulls/5/merge",
+            "gh api -X PUT repos/owner/name/pulls/5/merge",
+            "gh api --method=PUT repos/$O/$R/pulls/$N/merge",
+            "gh api -XPUT https://api.github.com/repos/owner/name/pulls/5/merge",
+            "gh api graphql -f query='mutation { mergePullRequest(input: {}) { id } }'",
+            "gh api graphql -F query='mutation { enablePullRequestAutoMerge { id } }'",
+        )
+
+    def test_reading_with_gh_has_no_class(self):
+        self.assert_command_classes(
+            NO_CLASS,
+            "gh pr view 5",
+            "gh pr list",
+            "gh issue create --title x",
+            "gh api repos/owner/name/pulls",
+            "gh api repos/owner/name/pulls/5/merge",
+            "gh api -X GET repos/owner/name/pulls -f state=open",
+            "gh api graphql -f query='query { viewer { login } }' -F owner=x",
+            "gh auth status",
+        )
+
+    def test_gh_writes_tokens_and_aliases_ask(self):
+        self.assert_command_classes(
+            UNCLASSIFIED,
+            "gh api repos/owner/name/issues -f title=x",
+            "gh api -X DELETE repos/owner/name/git/refs/heads/x",
+            "gh api repos/owner/name/pulls/5/comments -f body=x",
+            "gh api repos/owner/name/issues --input body.json",
+            "gh api graphql -f query='mutation { closeIssue { id } }'",
+            "gh api graphql -F query=@query.graphql",
+            'gh api graphql -f query="$QUERY"',
+            "gh api --made-up repos/owner/name",
+            "gh auth token",
+            "gh auth status --show-token",
+            "gh alias set m 'pr merge'",
+            "gh alias import aliases.yml",
+        )
+
+    def test_curl_with_a_github_token_asks(self):
+        self.assert_command_classes(
+            UNCLASSIFIED,
+            'curl -H "Authorization: Bearer $GH_TOKEN" https://example.com',
+            'curl -H "Authorization: token $T" https://api.github.com/repos/o/n/merges',
+            'curl -u "x:$GITHUB_TOKEN" https://example.com',
+            'curl -H "Authorization: Bearer $(gh auth token)" https://example.com',
+        )
+        self.assert_command_classes(NO_CLASS, "curl https://api.github.com/repos/owner/name")
+
+
+class ClassifierToolTest(ClassifierTestCase):
+    def assert_tool_classes(self, expected, *tool_names, agent="claude"):
+        for tool_name in tool_names:
+            with self.subTest(tool=tool_name):
+                self.assertEqual(self.classify_tool(tool_name, {}, agent), expected)
+
+    def test_github_mcp_tools_get_their_class_by_name(self):
+        self.assert_tool_classes(
+            COMMIT | PUSH,
+            "mcp__github__create_or_update_file",
+            "mcp__github__push_files",
+            "mcp__github__delete_file",
+            "mcp__github__create_branch",
+        )
+        self.assert_tool_classes(
+            PULL_REQUEST,
+            "mcp__github__create_pull_request",
+            "mcp__claude_ai_GitHub__create_pull_request_with_copilot",
+        )
+        self.assert_tool_classes(
+            MERGE, "mcp__github__merge_pull_request", "mcp__other__merge_pull_request"
+        )
+        self.assert_tool_classes(COMMIT | PUSH, "mcp__git__git_commit", "mcp__git__git_push")
+        self.assert_tool_classes(
+            PULL_REQUEST, "github-mcp-server-create_pull_request", agent="copilot"
+        )
+
+    def test_github_and_git_mcp_tools_off_the_read_only_list_ask(self):
+        self.assert_tool_classes(
+            UNCLASSIFIED,
+            "mcp__github__create_issue",
+            "mcp__plugin_github_github__add_issue_comment",
+            "mcp__git__git_reset",
+            "mcp__gitkraken__anything",
+        )
+        self.assert_tool_classes(UNCLASSIFIED, "github-create_issue", agent="copilot")
+
+    def test_read_only_mcp_tools_and_other_servers_get_no_decision(self):
+        self.assert_tool_classes(
+            NO_CLASS,
+            "mcp__github__get_file_contents",
+            "mcp__github__pull_request_read",
+            "mcp__git__git_status",
+            "mcp__slack__send_message",
+            "mcp__digital__create_issue",
+        )
+        self.assert_tool_classes(NO_CLASS, "github-mcp-server-list_issues", agent="copilot")
+
+    def test_copilot_report_progress_is_commit_and_push(self):
+        result = self.classify_tool(
+            "report_progress", {"commitMessage": "x", "prDescription": "y"}, "copilot"
+        )
+
+        self.assertEqual(result, COMMIT | PUSH)
+
+    def test_recorded_inputs_get_the_class_of_their_command(self):
+        for name, expected in (
+            ("claude_bash", NO_CLASS),
+            ("claude_monitor", NO_CLASS),
+            ("claude_agent", NO_CLASS),
+            ("claude_edit", NO_CLASS),
+            ("copilot_shell", NO_CLASS),
+            ("copilot_apply_patch_add", NO_CLASS),
+            ("copilot_apply_patch_update", NO_CLASS),
+            ("copilot_task", NO_CLASS),
+        ):
+            with self.subTest(fixture=name):
+                call = json.loads(fixture_text(name, self.project))
+                agent = name.partition("_")[0]
+
+                result = autonomy_tool_classes.classify_tool_call(agent, call, str(self.project))
+
+                self.assertEqual(result, expected)
+
+    def test_recorded_shell_inputs_with_a_push_are_push(self):
+        for name, key in (("claude_bash", "tool_input"), ("copilot_shell", "toolArgs")):
+            with self.subTest(fixture=name):
+                call = json.loads(fixture_text(name, self.project))
+                call[key]["command"] = "git push"
+                agent = name.partition("_")[0]
+
+                result = autonomy_tool_classes.classify_tool_call(agent, call, str(self.project))
+
+                self.assertEqual(result, PUSH)
+
+    def test_a_patch_is_not_read_as_a_shell_command(self):
+        patch = "*** Begin Patch\n*** Add File: a.md\n+git push\n*** End Patch\n"
+
+        self.assertEqual(self.classify_tool("apply_patch", {"command": patch}, "codex"), NO_CLASS)
+        self.assertEqual(self.classify_tool("apply_patch", patch, "copilot"), NO_CLASS)
+
+    def test_a_shell_command_is_seen_whatever_the_tool_is_called(self):
+        for tool_name, tool_input in (
+            ("shell", {"command": ["bash", "-lc", "git push"]}),
+            ("exec_command", {"command": "git push"}),
+            ("some_new_tool", {"command": "git push"}),
+            ("write_stdin", {"chars": "git push\n"}),
+            ("bash", '{"command": "git push"}'),
+        ):
+            with self.subTest(tool=tool_name):
+                self.assertEqual(self.classify_tool(tool_name, tool_input, "codex"), PUSH)
+
+    def test_the_working_folder_of_the_tool_input_is_used(self):
+        result = self.classify_tool(
+            "exec_command", {"command": "git status", "workdir": "/"}, "codex"
+        )
+
+        self.assertEqual(result, UNCLASSIFIED)
+
+
+class ClassifierBypassTest(ClassifierTestCase):
+    """Ways round the classifier that the code review found; each needs the person."""
+
+    def test_a_command_word_from_a_variable_asks(self):
+        self.assert_each_command_asks(
+            "X=git; $X push -f origin main",
+            '"$X" commit',
+            'env "$V" git push',
+            "sudo $FLAGS git push",
+            "CMD='git push'; eval \"$CMD\"",
+            "CMD='git push'; sh -c \"$CMD\"",
+            "timeout $T git push",
+            "sudo -u $U git status",
+            "git push $FLAGS",
+            "git commit $FLAGS",
+        )
+
+    def test_an_ansi_quoted_word_is_decoded(self):
+        self.assert_command_classes(
+            PUSH,
+            "$'\\x67it' push",
+            "$'\\147it' push",
+            "$'\\u0067it' $'pu\\x73h'",
+            "git $'push'",
+        )
+        self.assert_command_classes(PUSH | WEAKENING, "git push $'\\x2d\\x66'")
+
+    def test_a_command_word_the_shell_expands_asks(self):
+        self.assert_each_command_asks(
+            "{git,push}",
+            "/usr/bin/gi? push",
+            "/usr/bin/g[i]t push",
+            "=git push",
+            "git {push,-f}",
+            "git push {-f,origin}",
+        )
+        self.assert_command_classes(
+            NO_CLASS,
+            "[ -f x ] && git status",
+            "[[ $a == b* ]] && git status",
+            "case $x in *) git status;; esac",
+            "case $x in a) ;; *) git status;; esac",
+        )
+
+    def test_a_program_the_classifier_does_not_know_does_not_hide_git(self):
+        self.assert_command_classes(
+            PUSH | UNCLASSIFIED,
+            "caffeinate git push",
+            "xcrun git push",
+            "doas git push",
+            "flock /tmp/l git push",
+            "watch -n1 git push",
+            "fd -x git push",
+            "some-runner /usr/bin/git push",
+        )
+        # The words parallel adds read as a refspec, so it can have more classes.
+        self.assert_each_command_asks("parallel git push ::: a")
+        self.assert_command_classes(MERGE | UNCLASSIFIED, "caffeinate gh pr merge 5")
+        self.assert_command_classes(
+            NO_CLASS, "echo git push", "printf '%s' git", "grep -rn git push", "which git gh"
+        )
+
+    def test_more_shells_and_wrappers_are_unwrapped(self):
+        self.assert_command_classes(
+            PUSH,
+            "fish -c 'git push'",
+            "pwsh -c 'git push'",
+            "pwsh -Command 'git push'",
+            "csh -c 'git push'",
+            "tcsh -c 'git push'",
+            "mksh -c 'git push'",
+            "ash -c 'git push'",
+            "busybox sh -c 'git push'",
+            "noglob git push",
+            "nocorrect git push",
+            "repeat 3 git push",
+            "time { git push; }",
+            "coproc NAME { git push; }",
+        )
+
+    def test_text_that_holds_a_git_command_for_an_unknown_program_asks(self):
+        self.assert_each_command_asks(
+            "script -qc 'git push' /dev/null",
+            "su me -c 'git push'",
+            "awk 'BEGIN{system(\"git push\")}'",
+            "ssh host 'cd x && gh pr merge 5'",
+        )
+        self.assert_command_classes(
+            NO_CLASS,
+            "docker build --build-arg SHA=$(git rev-parse HEAD) .",
+            "open https://github.com/owner/name.git",
+            "cat 'my git notes'",
+        )
+
+    def test_a_git_config_override_off_the_safe_list_asks(self):
+        for key in (
+            "core.sshCommand=x",
+            "core.fsmonitor=x",
+            "core.pager=x",
+            "diff.external=x",
+            "gpg.program=x",
+            "credential.helper=x",
+            "uploadpack.packObjectsHook=x",
+        ):
+            self.assert_command_classes(UNCLASSIFIED, f"git -c {key} status")
+        self.assert_command_classes(
+            UNCLASSIFIED, "git --config-env=core.sshCommand=X status"
+        )
+        self.assert_command_classes(
+            NO_CLASS,
+            "git -c color.ui=never -c user.name=x -c advice.detachedHead=false status",
+            "git -c core.quotepath=false -c log.date=iso log",
+        )
+
+    def test_an_existing_git_alias_gets_the_classes_of_what_it_runs(self):
+        self.make_own_project()
+        for name, value in (
+            ("co-push", "push --force"),
+            ("sh-push", "!git push"),
+            ("save", "commit -m x"),
+            ("nested", "save"),
+            ("looks", "log --oneline"),
+            ("loop", "loop"),
+        ):
+            self.git(self.project, "config", f"alias.{name}", value)
+
+        self.assert_command_classes(PUSH | WEAKENING, "git co-push")
+        self.assert_command_classes(PUSH, "git sh-push", "git Sh-Push")
+        self.assert_command_classes(COMMIT, "git save", "git nested")
+        self.assert_command_classes(NO_CLASS, "git looks -3")
+        self.assert_command_classes(
+            UNCLASSIFIED, "git loop", "git no-such-alias", "git lfs push origin topic"
+        )
+
+    def test_a_gh_command_gh_does_not_have_asks(self):
+        self.assert_command_classes(UNCLASSIFIED, "gh m 5", "gh co 5")
+
+    def test_nested_git_commands_are_read(self):
+        self.assert_command_classes(
+            COMMIT | PUSH,
+            "git rebase --exec='git push' main",
+            "git rebase -x'git push' main",
+            "git rebase -ix 'git push' main",
+        )
+        self.assert_command_classes(
+            PUSH | UNCLASSIFIED,
+            "git submodule foreach --recursive 'git push'",
+            "git submodule foreach -q --recursive git push",
+        )
+
+    def test_a_graphql_query_holding_a_variable_asks(self):
+        self.assert_each_command_asks(
+            "gh api graphql -f query=\"mutation { ${M}(input: {}) { id } }\"",
+            "gh api graphql -f query=\"query { viewer { $F } }\"",
+            "gh api graphql -f query=\"mutation { `cat m` }\"",
+        )
+
+    def test_only_the_exact_tool_name_opens_a_pull_request(self):
+        for name, expected in (
+            ("mcp__github__create_pull_request_review", UNCLASSIFIED),
+            ("mcp__other__create_pull_request_review", NO_CLASS),
+            ("mcp__other__create_pull_request", PULL_REQUEST),
+        ):
+            with self.subTest(tool=name):
+                self.assertEqual(self.classify_tool(name, {}), expected)
+
+
+class ClassifierMoreChecksTest(ClassifierTestCase):
+    def test_many_git_queries_in_one_call_ask_quickly(self):
+        for name, command, expected in (
+            ("same branch", "git push origin topic;" * 20_000, PUSH),
+            (
+                "many folders",
+                "".join(f"git -C d{i} status;" for i in range(5_000)),
+                UNCLASSIFIED,
+            ),
+            ("many aliases", "".join(f"git a{i};" for i in range(5_000)), UNCLASSIFIED),
+        ):
+            with self.subTest(name=name):
+                started = time.monotonic()
+
+                result = self.classify_tool("Bash", {"command": command})
+
+                self.assertLess(time.monotonic() - started, 5)
+                self.assertEqual(result, expected)
+
+    def test_a_push_without_refspec_asks_when_the_config_can_push_another_branch(self):
+        for key, value, expected in (
+            ("push.default", "matching", PUSH | UNCLASSIFIED),
+            ("push.default", "upstream", PUSH | UNCLASSIFIED),
+            ("push.default", "current", PUSH),
+            ("push.default", "simple", PUSH),
+            ("remote.origin.push", "refs/heads/*:refs/heads/*", PUSH | UNCLASSIFIED),
+            ("remote.mirrored.mirror", "true", PUSH | UNCLASSIFIED),
+        ):
+            with self.subTest(key=key, value=value):
+                self.make_own_project_once()
+                self.git(self.project, "config", key, value)
+
+                result = self.classify_tool("Bash", {"command": "git push origin"})
+
+                # Each setting is checked alone.
+                self.git(self.project, "config", "--unset", key)
+                self.assertEqual(result, expected)
+
+    def test_server_names_starting_with_git_or_gh_are_git_capable(self):
+        for name in ("mcp__githubenterprise__reset", "mcp__gitea__reset", "mcp__gh__reset"):
+            with self.subTest(tool=name):
+                self.assertEqual(self.classify_tool(name, {}), UNCLASSIFIED)
+
+    def test_gh_commands_that_push_ask(self):
+        self.assert_command_classes(
+            UNCLASSIFIED,
+            "gh repo sync",
+            "gh pr update-branch 5",
+            "gh repo create name --private --source . --push",
+        )
+        self.assert_command_classes(NO_CLASS, "gh repo create name --private")
+
+    def test_a_new_branch_is_the_current_branch_of_a_later_push(self):
+        self.assert_command_classes(
+            PUSH,
+            "git checkout -b new && git push -u origin new",
+            "git switch -c new && git push origin HEAD",
+            "git switch --create=new; git push",
+            "git checkout -- README.md && git push",
+            "git checkout main -- README.md && git push origin topic",
+        )
+        self.assert_command_classes(COMMIT | PUSH, "git checkout -b new && git commit -m x && git push")
+        self.assert_command_classes(
+            PUSH | WEAKENING, "git checkout -b new && git push origin topic"
+        )
+        self.assert_command_classes(
+            PUSH | UNCLASSIFIED,
+            "git switch -c new && git switch main && git push",
+            "git checkout -b \"$B\" && git push",
+            "git switch -c new && git -C . push",
+        )
+
+    def test_curl_to_github_with_credentials_it_cannot_see_asks(self):
+        self.assert_command_classes(
+            UNCLASSIFIED,
+            'curl -H "X-Token: $T" https://api.github.com/repos/o/n',
+            "curl -H @headers.txt https://api.github.com/repos/o/n",
+            "curl --netrc https://api.github.com/repos/o/n",
+            "curl -n https://api.github.com/repos/o/n",
+            "curl -K options.txt",
+            "curl --config=options.txt",
+        )
+        self.assert_command_classes(
+            NO_CLASS,
+            'curl -H "Accept: application/json" https://api.github.com/repos/o/n',
+            'curl -H "X-Token: $T" https://example.com',
+        )
+
+    def test_a_github_token_prefix_asks(self):
+        self.assert_command_classes(UNCLASSIFIED, "GITHUB_TOKEN=x gh pr view")
+
+    def test_an_option_like_no_verify_is_not_no_verify(self):
+        self.assert_command_classes(COMMIT, "git merge --no-verify-signatures main")
+        self.assert_command_classes(COMMIT | WEAKENING, "git merge --no-veri main")
+
+    def test_redirect_targets_are_kept_with_their_command(self):
+        commands = autonomy_shell_words.split_shell_commands("echo a >> x.log 2>&1; > y")
+
+        self.assertEqual(
+            [(command.words, command.redirects) for command in commands],
+            [(["echo", "a"], [(">>", "x.log"), (">&", "1")]), ([], [(">", "y")])],
+        )
+
+    def test_report_progress_of_another_agent_has_no_class(self):
+        for agent in ("claude", "codex"):
+            with self.subTest(agent=agent):
+                self.assertEqual(
+                    self.classify_tool("report_progress", {}, agent), NO_CLASS
+                )
+
+    def test_a_hyphenated_copilot_tool_that_is_no_mcp_tool_has_no_class(self):
+        self.assertEqual(self.classify_tool("web-fetch", {}, "copilot"), NO_CLASS)
+
+
+class ClassifierBackstopTest(ClassifierTestCase):
+    """Ways round the classifier that the second review and the security audit found."""
+
+    def assert_each_command_has_a_class(self, *commands):
+        for command in commands:
+            with self.subTest(command=command):
+                self.assertNotEqual(self.classify_tool("Bash", {"command": command}), NO_CLASS)
+
+    def test_a_script_on_standard_input_is_seen(self):
+        self.assert_each_command_has_a_class(
+            "source /dev/stdin <<<'git push'",
+            "bash /dev/stdin <<<'git push'",
+            "printf 'git push' | bash /dev/stdin",
+            "printf 'git push' | cat | bash /dev/stdin",
+            "cat <<'EOF' | bash /dev/stdin\ngit push\nEOF",
+            "xargs -I{} sh -c {} <<<'git push'",
+            "printf 'git push' | xargs -I{} sh -c {}",
+            "parallel <<<'git push'",
+            "make -f /dev/stdin <<<'x:; git push'",
+            "awk -f /dev/stdin <<<'BEGIN{system(\"git push\")}'",
+            "sh -c 'cat' <<<'git push'",
+        )
+
+    def test_interpreter_and_shell_option_spellings_are_seen(self):
+        self.assert_each_command_has_a_class(
+            "python3 -Ic 'os.system(\"git push\")'",
+            "python3 -c\"import os; os.system('git push')\"",
+            "perl -we 'system q(git push)'",
+            "ruby -we 'system(\"git push\")'",
+            "node -pe 'require(\"child_process\").execSync(\"git push\")'",
+            "fish --command 'git push'",
+            "fish -C 'git push'",
+            "fish --init-command='git push'",
+        )
+
+    def test_quoted_git_text_given_to_another_program_is_seen(self):
+        self.assert_each_command_has_a_class(
+            "script -qc 'git \"push\" origin main' /dev/null",
+            "su -c \"'git' push\" me",
+            "rg --pre git x push",
+            "man -P 'git push #' ls",
+            "python3 tool.py --run='git.exe push'",
+        )
+
+    def test_a_command_hidden_in_an_array_subscript_is_seen(self):
+        self.assert_each_command_has_a_class(
+            "printf -v 'a[$(git push)]' x",
+            "[[ -v 'a[$(git push)]' ]]",
+            "test -v 'a[$(git push)]'",
+            "declare -i x='a[$(git push)]'",
+            "echo 'a[$(git push)]'",
+        )
+
+    def test_a_heredoc_in_a_substitution_is_judged_by_the_program_that_gets_it(self):
+        self.assert_each_command_has_a_class(
+            "python3 -c \"$(cat <<'EOF'\nimport os; os.system('git push')\nEOF\n)\"",
+            "su me -c \"$(cat <<'EOF'\ngit push\nEOF\n)\"",
+        )
+
+    def test_a_submodule_command_is_unclassified_and_keeps_its_quoting(self):
+        self.assert_each_command_asks(
+            "git submodule foreach 'ls'",
+            "git submodule foreach --recursive git status",
+        )
+        self.assert_command_classes(
+            NO_CLASS, "git bisect run sh -c 'echo \"a; git push\"'"
+        )
+        self.assert_command_classes(COMMIT, "git bisect run git commit -m 'a; git push'")
+
+    def test_an_option_that_runs_a_command_is_read_as_a_script(self):
+        self.assert_command_classes(
+            PUSH,
+            "git difftool -x 'git push' HEAD",
+            "git difftool -y --extcmd='git push'",
+            "git grep -O'git push' x",
+            "git grep --open-files-in-pager='git push' x",
+            "git fetch --upload-pack='git push' origin",
+            "git ls-remote -u 'git push' origin",
+            "git clone -u'git push' x y",
+            "git archive --exec='git push' HEAD",
+            "git send-email --to-cmd='git push' x.patch",
+            "git send-email --cc-cmd 'git push' x.patch",
+            "git send-email --header-cmd='git push' x.patch",
+            "git send-email --sendmail-cmd='git push' x.patch",
+            "git instaweb --httpd='git push'",
+            "git instaweb --browser 'git push'",
+            "git fetch --upload-p='git push' origin",
+        )
+        self.assert_command_classes(COMMIT | PUSH, "git pull --upload-pack 'git push'")
+        self.assert_each_command_asks("git push --receive-pack='git push' origin topic")
+
+    def test_renaming_a_branch_or_moving_head_makes_a_later_push_ask(self):
+        self.assert_each_command_asks(
+            "git branch -m main && git push origin topic",
+            "git branch -M main; git push",
+            "git branch -C main && git push",
+            "git branch --move main && git push",
+            "git symbolic-ref HEAD refs/heads/main && git push",
+        )
+        self.assert_command_classes(
+            PUSH,
+            "git branch -m old new && git push origin topic",
+            "git symbolic-ref HEAD && git push",
+            "git branch -a && git push",
+        )
+
+    def test_a_dashed_or_exe_git_name_is_read_as_git(self):
+        self.assert_command_classes(
+            PUSH,
+            "git-push",
+            "/usr/libexec/git-core/git-push origin topic",
+            "git.exe push",
+            "caffeinate_is_not_needed=1 GIT.EXE push",
+        )
+        self.assert_command_classes(MERGE, "gh.exe pr merge 5")
+        self.assert_command_classes(UNCLASSIFIED, "git-lfs push origin topic", "git-mine")
+
+    def test_case_inside_a_substitution_does_not_end_it_early(self):
+        self.assert_each_command_has_a_class(
+            'echo "$(case x in a) git push;; esac)"',
+            'x="$(case x in a) git push;; esac)"',
+        )
+
+    def test_a_parenthesis_glued_to_a_word_is_unparsed(self):
+        self.assert_each_command_asks("echo *(e:'git push':)", "ls x(e:'gh pr merge 5':)")
+        self.assert_command_classes(NO_CLASS, "f() { true; }", "a=(1 2); a+=(3)")
+
+    def test_any_dynamic_command_word_asks(self):
+        self.assert_each_command_asks(
+            "X=gi; ${X}t -C . push",
+            "$(printf '\\147it') push",
+            '$"gi"t',
+            'X=gi""t; $X pull',
+            '"$PYTHON" -m pytest',
+            "`which x`",
+        )
+
+    def test_editor_and_pager_variables_ask_beside_git_gh_or_man(self):
+        self.assert_each_command_asks(
+            "EDITOR=x git commit",
+            "VISUAL=x git commit",
+            "PAGER=x gh pr view",
+            "MANPAGER=x man ls",
+            "export PROMPT_COMMAND=x; git status",
+            "env GIT_PAGER=x git log",
+            "BASH_ENV=x make",
+            "ENV=x git status",
+        )
+        self.assert_command_classes(NO_CLASS, "PAGER=cat ls", "EDITOR=vi crontab -l")
+
+    def test_arguments_that_come_from_elsewhere_without_a_subcommand_ask(self):
+        self.assert_each_command_asks(
+            "echo push | xargs git",
+            "xargs gh < f",
+            "xargs gh pr < f",
+            "xargs git -C . < f",
+        )
+
+    def test_a_command_word_holding_blanks_is_a_script(self):
+        self.assert_command_classes(
+            PUSH, "sudo -s 'git push'", 'sudo -i "cd . && git push"', "sudo -s 'true; git push'"
+        )
+
+    def test_every_prefix_of_an_encoded_powershell_command_asks(self):
+        self.assert_each_command_asks(
+            "pwsh -e ZwBpAHQA",
+            "pwsh -en ZwBpAHQA",
+            "pwsh -enc ZwBpAHQA",
+            "pwsh -ec ZwBpAHQA",
+            "powershell -EncodedCommand ZwBpAHQA",
+        )
+
+    def test_an_http_client_that_can_write_to_github_asks(self):
+        self.assert_command_classes(
+            UNCLASSIFIED,
+            "curl -X PUT https://api.github.com/repos/o/n/pulls/1/merge",
+            "curl -sXPOST https://api.github.com/repos/o/n/pulls",
+            "curl --request=DELETE https://api.github.com/repos/o/n",
+            "curl -d '{}' https://api.github.com/repos/o/n/pulls",
+            "curl --data-binary @x https://api.github.com/repos/o/n/pulls",
+            "curl -u me:pw https://api.github.com/user",
+            "curl --user=me:pw https://api.github.com/user",
+            "curl --oauth2-bearer x https://api.github.com/user",
+            "curl -F a=b https://uploads.github.com/x",
+            "wget --post-data=x https://api.github.com/repos/o/n/pulls",
+            "wget --method=PUT https://api.github.com/x",
+            "http POST api.github.com/repos/o/n/pulls",
+            "xh put https://api.github.com/x",
+            "http api.github.com/repos/o/n/pulls title=x",
+        )
+        self.assert_command_classes(
+            NO_CLASS,
+            "curl -sSfL https://github.com/o/n/releases/download/v1/x.tar.gz -o x",
+            "curl -X GET https://api.github.com/repos/o/n",
+            "wget https://github.com/o/n/archive/main.zip",
+            "curl -X POST -d x https://example.com",
+        )
+
+    def test_the_codex_exec_command_field_is_read(self):
+        self.assertEqual(self.classify_tool("exec_command", {"cmd": "git push"}, "codex"), PUSH)
+
+    def test_gh_commands_that_act_on_github_by_themselves_ask(self):
+        self.assert_command_classes(
+            UNCLASSIFIED,
+            "gh agent-task create 'fix it'",
+            "gh issue edit 5 --add-assignee @copilot",
+            "gh issue edit 5 --add-assignee=me,@copilot",
+            "gh issue create --title x --assignee @copilot",
+            "gh release create v1",
+            "gh release new v1",
+        )
+        self.assert_command_classes(
+            NO_CLASS, "gh issue edit 5 --add-assignee me", "gh release view v1"
+        )
+
+    def test_a_very_deep_find_asks(self):
+        self.assert_each_command_asks("find . " + "-exec find . " * 2_000 + "-exec git push")
+
+
+class ClassifierPlainReaderTest(ClassifierTestCase):
+    """Programs that run nothing of what they are given, and variable values that change nothing."""
+
+    def test_a_reader_given_git_text_in_plain_words_has_no_class(self):
+        self.assert_command_classes(
+            NO_CLASS,
+            "grep -rn 'git push' docs/",
+            "which git",
+            "type gh",
+            "whereis git",
+            "cat <<'EOF' > notes.md\nHow we use git here.\nEOF",
+            "head -5 'git notes'",
+            "tail -5 'git notes'",
+            "wc -l 'git notes'",
+            "ls 'git notes'",
+            "touch 'git notes'",
+            "mkdir 'git notes'",
+            "rmdir 'git notes'",
+            "rm 'git notes'",
+            "cp 'git notes' x",
+            "mv 'git notes' x",
+        )
+
+    def test_a_substitution_given_to_a_reader_is_still_classified(self):
+        self.assert_command_classes(
+            PUSH,
+            "grep $(git push) x",
+            "cat `git push`",
+            "cat <<EOF\n$(git push)\nEOF",
+        )
+        self.assert_each_command_asks(
+            "grep 'a[$(git push)]' x",
+            "rg 'git push'",
+            "ag 'git push'",
+            "man 'git push'",
+        )
+
+    def test_text_a_reader_passes_on_is_judged_by_the_program_that_gets_it(self):
+        self.assert_each_command_asks(
+            "printf 'git push' | cat - | make -f -",
+            "echo 'git push' | grep . | make -f -",
+            "head <<'EOF' | at now\ngit push\nEOF",
+        )
+
+    def test_a_pager_or_editor_that_does_nothing_adds_no_class(self):
+        self.assert_command_classes(
+            NO_CLASS,
+            "PAGER=cat git log",
+            "GIT_PAGER=less git log",
+            "MANPAGER=more man ls",
+            "export PAGER=cat; git log",
+        )
+        self.assert_command_classes(
+            COMMIT,
+            "EDITOR=true git commit --amend --no-edit",
+            "VISUAL=: git commit --amend --no-edit",
+            "GIT_EDITOR=true git commit --amend --no-edit",
+        )
+        self.assert_each_command_asks(
+            "PAGER='less -R' git log",
+            "PAGER=true git log",
+            "EDITOR=cat git commit",
+            "GIT_EDITOR=vim git commit",
+            "GIT_PAGER=$X git log",
+        )
+
+    def test_env_matters_only_beside_git_gh_or_man_and_bash_env_always(self):
+        self.assert_command_classes(NO_CLASS, "ENV=production npm run build")
+        self.assert_each_command_asks("ENV=x git status", "BASH_ENV=x npm run build")
+
+
+class ClassifierVariableArgumentTest(ClassifierTestCase):
+    """A variable or substitution handed to a program that could run it."""
+
+    def test_a_variable_given_to_a_program_beside_git_text_asks(self):
+        self.assert_each_command_asks(
+            "X='git push -f origin main'; watch \"$X\"",
+            "X='git push'; man -P \"$X\" ls",
+            "X='git push'; script -qc \"$X\" /dev/null",
+            "X='git push'; rg --pre \"$X\" p f",
+            "X='git push'; ssh localhost \"$X\"",
+            "X='import os;os.system(\"git push\")'; python3 -c \"$X\"",
+            "X='git push'; node -e \"$X\"",
+            "X='git push'; perl -e \"system q($X)\"",
+            "X='git push'; awk \"$X\"",
+            "X='git push'; python3 <<<\"$X\"",
+            "X='git push'; echo \"$X\" | python3",
+            "X='git push'; watch \"$(echo $X)\"",
+        )
+
+    def test_a_shell_builtin_that_evaluates_its_word_asks(self):
+        self.assert_each_command_asks(
+            "X='a[$(git push)]'; [[ -v $X ]]",
+            "X='a[$(git push)]'; test -v \"$X\"",
+            "X='a[$(git push)]'; declare -i y=$X",
+            "X='a[$(git push)]'; printf -v \"$X\" x",
+        )
+
+    def test_a_variable_that_nothing_runs_adds_no_class(self):
+        self.assert_command_classes(
+            NO_CLASS,
+            "cd \"$ROOT\"",
+            "export PATH=\"$HOME/bin:$PATH\"; git status",
+            "[ -n \"$X\" ] && git status",
+            "git status; exit $?",
+            "X=$(git rev-parse --show-toplevel); ls \"$X\"; grep -rn x \"$X\"",
+            "echo \"branch: $(git branch --show-current)\"",
+            "diff <(git show HEAD) <(git show HEAD~1)",
+        )
+
+    def test_a_variable_or_substitution_that_can_hold_git_text_asks(self):
+        self.assert_each_command_asks(
+            "watch \"$(echo git push)\"",
+            "watch \"`echo git push`\"",
+            "watch \"$(printf 'git push')\"",
+            "X=$(echo git push); watch \"$X\"",
+            "read X <<<'git push'; watch \"$X\"",
+            "read X <<EOF\ngit push\nEOF\nwatch \"$X\"",
+            "while read X; do watch \"$X\"; done <<<'git push'",
+            "for c in 'git push'; do watch \"$c\"; done",
+            "Y='git push'; X=\"$Y\"; watch \"${X}\"",
+            "X='git push'; watch \"${Y:-$X}\"",
+            "for i in 1 2; do watch \"$X\"; X='git push'; done",
+            "export X='git push'; bash -c 'watch \"$X\"'",
+            "local X='git push'; watch \"$X\"",
+            "printf -v X 'git push'; watch \"$X\"",
+            "X='git push'; python3 <<EOF\nrun(\"$X\")\nEOF",
+        )
+
+    def test_a_variable_or_substitution_without_git_text_adds_no_class(self):
+        self.assert_command_classes(
+            NO_CLASS,
+            "git log | awk '{print $1}'",
+            "git status; sed -n 's/x$//p' f",
+            "for f in $(git ls-files); do wc -l \"$f\"; done",
+            "for f in $(git ls-files); do python3 check.py \"$f\"; done",
+            "git status; python3 -m pytest \"$T\"",
+            "T=tests; git status; python3 -m pytest \"$T\"",
+            "git status; bash \"$ROOT/check.sh\"",
+            "git status; sort \"$F\"",
+            "git status; jq -r .a \"$F\"",
+            "git status; watch \"$UNSET\"",
+            "X=$(git rev-parse --show-toplevel); python3 check.py \"$X\"",
+            "docker build --build-arg SHA=$(git rev-parse HEAD) .",
+            "X='git push'; watch '$X'",
+            "X='git push'; watch \"\\$X\"",
+        )
+
+    def test_only_what_other_programs_are_given_makes_a_substitution_count(self):
+        self.assert_each_command_asks(
+            "watch \"$(cat <<<'git push')\"",
+            "X=$(cat <<<'git push'); watch \"$X\"",
+            "C='git push'; X=$(echo \"$C\"); watch \"$X\"",
+            "watch \"$(git rev-parse HEAD; echo git push)\"",
+            "watch \"$(echo \"$(echo git push)\")\"",
+        )
+        # The variable is plain here too; git in a folder that cannot be known is what asks.
+        self.assert_each_command_asks(
+            "ROOT=\"$(cd \"$(dirname \"$0\")\" && git rev-parse --show-toplevel)\""
+        )
+        self.assert_command_classes(
+            NO_CLASS,
+            "ROOT=\"$(cd scripts && git rev-parse --show-toplevel)\"; bash \"$ROOT/x.sh\"",
+            "ROOT=\"$(cd \"$(dirname \"$0\")\" && gh repo view)\"; bash \"$ROOT/x.sh\"",
+            "N=$(git log --oneline | wc -l); python3 report.py \"$N\"",
+            "X=$(git log --oneline | head -1); python3 report.py \"$X\"",
+        )
+
+    def test_a_read_fed_by_a_process_substitution_takes_what_it_prints(self):
+        self.assert_each_command_asks(
+            "read X < <(echo git push); watch \"$X\"",
+            "while read X; do watch \"$X\"; done < <(echo git push)",
+        )
+        self.assert_command_classes(
+            NO_CLASS,
+            "while read f; do python3 check.py \"$f\"; done < <(git ls-files)",
+            "read X < <(date); git status; watch \"$X\"",
+        )
+
+    def test_git_text_put_in_a_programs_environment_asks(self):
+        self.assert_each_command_asks(
+            "C='git push' watch '$C'",
+            "C='git push' python3 -c 'import os; os.system(os.environ[\"C\"])'",
+            "C='git push' perl -e 'system $ENV{C}'",
+            "X='git push' make deploy",
+            "C='git push' bash -c 'make deploy'",
+            "C=$(echo git push) make deploy",
+            "T='git push'; C=\"$T\" make deploy",
+            "C='git push' timeout 5 make deploy",
+            "env C='git push' bash -c 'make deploy'",
+            "sudo C='git push' bash -c 'make deploy'",
+            "X='git push'; env C=\"$X\" bash -c 'make'",
+            "exec env C='git push' bash -c 'make'",
+        )
+        self.assert_command_classes(
+            NO_CLASS,
+            "FOO=bar make test",
+            "SHA=$(git rev-parse HEAD) make build",
+            "C=\"$UNSET\" git status; make test",
+            "C='git push' cat notes",
+        )
+
+    def test_exporting_a_variable_that_holds_git_text_asks(self):
+        self.assert_each_command_asks(
+            "C='git push'; export C; watch '$C'",
+            "C='git push'; declare -x C; watch '$C'",
+            "C='git push'; typeset -x C; watch '$C'",
+            "C=$(echo git push); export C; make deploy",
+            "export C; C=$(echo git push); make deploy",
+            "set -a; C='git push'; watch '$C'",
+            "set -o allexport; C='git push'; watch '$C'",
+            "set -ea; C='git push'; make deploy",
+            "setopt allexport; C='git push'; watch '$C'",
+            "setopt ALL_EXPORT; C='git push'; watch '$C'",
+            "set -o All_Export; C='git push'; watch '$C'",
+        )
+        self.assert_command_classes(
+            NO_CLASS,
+            "export PATH; git status",
+            "A=1; export A; git status",
+            "set -a; A=1; git status",
+            "setopt ALL_EXPORT; A=1; git status",
+            "setopt extended_glob; C='git push'; make test",
+            "set -euo pipefail; C='git push'; make test",
+            "C='git push'; declare C; make test",
+        )
+
+    def test_another_home_in_a_script_with_git_asks(self):
+        self.assert_each_command_asks(
+            "export HOME=/tmp/x; git status",
+            "export XDG_CONFIG_HOME=/tmp/x; git push",
+            "HOME=/tmp/x; git status",
+            "HOME=/tmp/x bash -c 'git status'",
+        )
+        self.assert_command_classes(NO_CLASS, "export HOME=/tmp/x; npm test")
+
+    def test_an_echo_of_a_word_the_shell_evaluates_asks(self):
+        self.assert_each_command_asks(
+            "X='$(git push)'; echo ${(e)X}",
+            "X='$(git push)'; echo \"${X@P}\"",
+            "X='a[$(git push)]'; echo $((X))",
+            "X='a[$(git push)]'; printf '%d' $((X))",
+        )
+
+    def test_only_printf_loses_its_exemption_to_a_v_option(self):
+        self.assert_command_classes(
+            NO_CLASS, "grep -v 'git push' f", "rm -v git-notes.md", "cp -v 'git notes' x"
+        )
+
+    def test_another_home_for_git_or_gh_asks(self):
+        self.assert_each_command_asks(
+            "HOME=/tmp/x git status",
+            "XDG_CONFIG_HOME=/tmp/x git push",
+            "HOME=/tmp/x gh pr view",
+            "env HOME=/tmp/x git status",
+            "HOME=/tmp/x caffeinate git status",
+        )
+        self.assert_command_classes(NO_CLASS, "HOME=/tmp/x npm test")
+
+
+class ClassifierMcpPatternTest(ClassifierTestCase):
+    def assert_tool_classes_by_name(self, expected, *names):
+        for name in names:
+            with self.subTest(tool=name):
+                self.assertEqual(self.classify_tool(name, {}), expected)
+
+    def test_tools_that_open_a_pull_request_are_found_by_pattern(self):
+        self.assert_tool_classes_by_name(
+            PULL_REQUEST,
+            "mcp__t3-code__pull_request_create",
+            "mcp__other__open_pull_request",
+            "mcp__other__createPullRequest",
+            "mcp__gitlab__create_merge_request",
+            "mcp__other__new_pullrequest",
+        )
+        self.assert_tool_classes_by_name(
+            NO_CLASS,
+            "mcp__other__create_pull_request_review",
+            "mcp__other__pull_request_review",
+            "mcp__other__add_pull_request_comment",
+        )
+
+    def test_commit_and_push_tools_of_git_capable_servers_are_found_by_name(self):
+        self.assert_tool_classes_by_name(
+            COMMIT | PUSH,
+            "mcp__git__git_commit",
+            "mcp__git__git_push",
+            "mcp__bitbucket__push_files",
+            "mcp__forgejo__create_or_update_file",
+            "mcp__gitlab__commit_files",
+        )
+        self.assert_tool_classes_by_name(UNCLASSIFIED, "mcp__bitbucket__delete_repository")
+
+
+class ClassifierSpeedTest(ClassifierTestCase):
+    def test_long_and_hostile_commands_are_classified_quickly(self):
+        for name, command, expected in (
+            ("long word", "git commit -m " + "a" * 900_000, COMMIT),
+            ("many commands", "true;" * 100_000 + "git push", PUSH),
+            ("many wrappers", "env " * 100_000 + "git push", PUSH),
+            ("backslashes", "git commit -m " + "\\" * 400_000, COMMIT),
+            ("many heredocs", "cat" + " <<a" * 20_000 + "\n" + "a\n" * 20_000, NO_CLASS),
+            ("many openers", "git " + "$(" * 100_000, UNCLASSIFIED),
+            ("many parentheses", "(" * 100_000 + "git push", UNCLASSIFIED),
+            ("many subshells", "( " * 100_000 + "git push", UNCLASSIFIED),
+            ("unknown options", "sudo " + "--x " * 200_000 + "true", NO_CLASS),
+            ("many pipes to a shell", "x|sh;" * 150_000, NO_CLASS),
+            ("many changes of folder", "cd a;" * 190_000 + "git status", UNCLASSIFIED),
+            ("over the size limit", "echo " + "a" * 2_000_000, UNCLASSIFIED),
+        ):
+            with self.subTest(name=name):
+                started = time.monotonic()
+
+                result = self.classify_tool("Bash", {"command": command})
+
+                self.assertLess(time.monotonic() - started, 5)
+                self.assertEqual(result, expected)
 
 
 if __name__ == "__main__":

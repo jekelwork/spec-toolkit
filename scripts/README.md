@@ -303,8 +303,18 @@ python3 -m unittest scripts.test_autonomy scripts.test_autonomy_hooks
 default branch's copy of `autonomy.py` and of the modules its `HOOK_MODULES` names, all from one
 commit, and calls `hook()` in `autonomy_hooks.py`. It denies on any failure, and one deadline
 covers the whole call. A hook module can import only the standard library, `autonomy` and the
-modules listed before it, and starts Git only through `autonomy.run_git`. `sync` does not write
-hook files yet, and `hook()` classifies no call yet.
+modules listed before it, and starts Git only through `autonomy.run_git`.
+
+`classify_tool_call()` in `autonomy_tool_classes.py` gives a tool call its classes (commit, push,
+pull request, merge, weakening, unclassified; 021 research R4). `autonomy_command_classes.py` does
+it for shell command text, which `autonomy_shell_words.py` splits into commands, and
+`autonomy_git_classes.py` for `git` commands, reading the person's aliases and push settings.
+A program other than `git` and `gh` that gets no class but is given a git or gh command in text
+is unclassified. Exempt are the plain words of `echo`, `printf` and of programs that only read or
+move files, such as `cat`, `grep` and `ls`. A program that could run what a variable or
+substitution holds is unclassified too, when the script itself can have put git or gh text there,
+and so is passing such text on through the environment (`autonomy_shell_variables.py`).
+`hook()` does not use the classes yet, and `sync` does not write hook files yet.
 
 ## gh_git.py
 

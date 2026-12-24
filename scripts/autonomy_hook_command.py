@@ -369,7 +369,7 @@ def autonomy_hook_command(agent, deadline_seconds=AUTONOMY_LOADER_DEADLINE_SECON
     script = (
         f'start="{start}"\n{AUTONOMY_SHELL_PATH_GUARD}'
         f"command -v python3 >/dev/null || {missing}; "
-        f"cd /; python3 -I -c {shlex.quote(loader)} {agent}; "
+        f"cd /; python3 -I -S -c {shlex.quote(loader)} {agent}; "
         f"code=$?; {loader_answered} || {failed}; exit $code"
     )
     return f"/bin/sh -c {shlex.quote(script)}"
