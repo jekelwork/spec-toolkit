@@ -335,6 +335,11 @@ class RepositoryStartTestCase(unittest.TestCase):
         self.assertEqual([], [call for call in self.github.gh_calls()
                               if not is_read_only(("gh", *call))])
 
+    def assertNothingWritten(self, before):
+        """The repository is as in the snapshot `before`, and every `gh` call was a read."""
+        self.assertEqual(before, self.repository.snapshot())
+        self.assertOnlyReadCalls()
+
     def stand_in_python(self, *, stdout="", stderr="", returncode=0):
         """Answer the toolkit's own `python3` scripts, which the temporary repository has not."""
         def run(argv, **_options):
@@ -1442,11 +1447,11 @@ class ArgumentsTest(NoCommandStartTestCase):
         self.assertEqual(2, bootstrap_start.run_cli(env, ["--confirm", "bare"]))
 
 
-class TerminalChoiceTest(StartTestCase):
+class TerminalChoiceTest(RepositoryStartTestCase):
     def test_a_terminal_asks_which_of_several_candidates_to_use(self):
         issue = step("bootstrap_issue", details={"candidates": CANDIDATES})
         stub = StubAction()
-        env = make_env(reports=[report(issue), report(issue), ALL_DONE],
+        env = self.env(reports=[report(issue), report(issue), ALL_DONE],
                        actions={"bootstrap_issue": stub}, is_tty=True,
                        prompt=prompter("#8", "y"))
 
@@ -1464,7 +1469,7 @@ class TerminalChoiceTest(StartTestCase):
             return answers(text)
 
         issue = step("bootstrap_issue", details={"candidates": CANDIDATES})
-        env = make_env(reports=[report(issue), report(issue), ALL_DONE],
+        env = self.env(reports=[report(issue), report(issue), ALL_DONE],
                        actions={"bootstrap_issue": StubAction()}, is_tty=True, prompt=asking,
                        flush_input=lambda: events.append("flush"))
 
@@ -1479,7 +1484,7 @@ class TerminalChoiceTest(StartTestCase):
         grown = [CANDIDATES[0], {**CANDIDATES[1], "branch": "8-chore-bootstrap"}]
         after = step("bootstrap_issue", details={"candidates": grown})
         stub = StubAction()
-        env = make_env(reports=[report(before), report(after)],
+        env = self.env(reports=[report(before), report(after)],
                        actions={"bootstrap_issue": stub}, is_tty=True, prompt=prompter("8", "y"))
 
         code = bootstrap_start.run_start(env, arguments())
@@ -1492,7 +1497,7 @@ class TerminalChoiceTest(StartTestCase):
         before = step("bootstrap_issue", details={"candidates": CANDIDATES})
         after = step("bootstrap_issue", details={"candidates": CANDIDATES[:1]})
         stub = StubAction()
-        env = make_env(reports=[report(before), report(after)],
+        env = self.env(reports=[report(before), report(after)],
                        actions={"bootstrap_issue": stub}, is_tty=True, prompt=prompter("8", "y"))
 
         self.assertEqual(4, bootstrap_start.run_start(env, arguments()))
@@ -1502,7 +1507,7 @@ class TerminalChoiceTest(StartTestCase):
         before = step("bootstrap_issue", details={"candidates": []})
         after = step("bootstrap_issue", details={"candidates": CANDIDATES[:1]})
         stub = StubAction()
-        env = make_env(reports=[report(before), report(after)],
+        env = self.env(reports=[report(before), report(after)],
                        actions={"bootstrap_issue": stub}, is_tty=True, prompt=prompter("y"))
 
         code = bootstrap_start.run_start(env, arguments())
@@ -1514,7 +1519,7 @@ class TerminalChoiceTest(StartTestCase):
         hostile = [{"number": 7, "title": "A\nconfirm: x\x1b[2J", "branch": None},
                    {"number": 8, "title": "B", "branch": None}]
         issue = step("bootstrap_issue", details={"candidates": hostile})
-        env = make_env(reports=[report(issue)], actions={"bootstrap_issue": StubAction()},
+        env = self.env(reports=[report(issue)], actions={"bootstrap_issue": StubAction()},
                        is_tty=True, prompt=prompter("99"))
 
         bootstrap_start.run_start(env, arguments())
@@ -1529,7 +1534,7 @@ class TerminalChoiceTest(StartTestCase):
                         "command": "git status\x1b[2J\nconfirm: z"}
 
         issue = step("bootstrap_issue", details={"candidates": []})
-        env = make_env(reports=[report(issue)], actions={"bootstrap_issue": Stopping()})
+        env = self.env(reports=[report(issue)], actions={"bootstrap_issue": Stopping()})
 
         code = bootstrap_start.run_start(env, arguments(no_input=True))
 
@@ -1540,7 +1545,7 @@ class TerminalChoiceTest(StartTestCase):
     def test_an_answer_that_is_not_a_candidate_changes_nothing(self):
         issue = step("bootstrap_issue", details={"candidates": CANDIDATES})
         stub = StubAction()
-        env = make_env(reports=[report(issue)], actions={"bootstrap_issue": stub},
+        env = self.env(reports=[report(issue)], actions={"bootstrap_issue": stub},
                        is_tty=True, prompt=prompter("99"))
 
         code = bootstrap_start.run_start(env, arguments())
@@ -1549,56 +1554,66 @@ class TerminalChoiceTest(StartTestCase):
         self.assertEqual([], stub.performed)
 
 
-class BootstrapIssueActionTest(StartTestCase):
-    """The real `bootstrap_issue` action (research D3), over a fake git and gh."""
+class BootstrapIssueActionTest(RepositoryStartTestCase):
+    """The real `bootstrap_issue` action (research D3), over a real repository with a bare
+    `origin` that stands for the branches on GitHub."""
 
-    ISSUE_URL = "https://github.com/acme/widgets/issues/12\n"
+    WITH_ORIGIN = True
 
-    def run_for(self, local=("main",), status="", extra=None):
-        answers = {
-            ("git", "status", "--porcelain"): status,
-            ("git", "branch", "--format=%(refname:short)"): "\n".join(local) + "\n",
-            ("gh", "issue", "create"): self.ISSUE_URL,
-            ("gh", "issue", "develop"): "",
-            ("git", "fetch"): "",
-            ("git", "switch"): "",
-        }
-        answers.update(extra or {})
-        return FakeRun(answers)
-
-    def env(self, candidates, run, reports=None, **kwargs):
+    def env(self, candidates, reports=None, **kwargs):
         target = step("bootstrap_issue", details={"candidates": candidates})
-        return make_env(
-            run=run, reports=reports or [report(target), ALL_DONE],
-            actions={ISSUE_STEP: bootstrap_start.ACTIONS[ISSUE_STEP]}, **kwargs), target
+        return super().env(
+            reports=reports or [report(target), ALL_DONE],
+            actions={ISSUE_STEP: bootstrap_start.ACTIONS[ISSUE_STEP]}, **kwargs)
 
-    def preview_then_confirm(self, candidates, run, issue=None):
+    def preview_then_confirm(self, candidates, issue=None):
         """The exit-3 run, then `--confirm` with the digest it printed; the confirm run."""
-        first, _ = self.env(candidates, run)
+        first = self.env(candidates)
         self.assertEqual(3, bootstrap_start.run_start(first, arguments(no_input=True,
                                                                        issue=issue)))
         shown = re.search(r"confirm: bootstrap_issue@([0-9a-f]{12})", output(first)).group(1)
-        before = len(run.calls)
-        second, _ = self.env(candidates, run)
+        second = self.env(candidates)
         code = bootstrap_start.run_start(second, arguments(
             confirm=f"bootstrap_issue@{shown}", issue=issue, no_input=True))
-        return code, second, first, run.calls[before:]
+        return code, second, first
 
-    def writes(self, calls):
-        return [call for call in calls if call[:2] in (
-            ("gh", "issue"), ("git", "switch"), ("git", "fetch"), ("git", "stash"))]
+    def issue_calls(self):
+        """The `gh issue` calls, which are the action's only GitHub writes."""
+        return self.github.gh_calls("issue")
+
+    def current_branch(self):
+        return self.repository.git("branch", "--show-current")
+
+    def local_branches(self):
+        return self.repository.git("branch", "--format=%(refname:short)").split()
+
+    def add_branch_on_github(self, name):
+        """A branch that only `origin` has: no local or remote-tracking ref."""
+        self.repository.git("branch", name, "main", cwd=self.repository.origin)
+
+    def commit_files(self, *paths):
+        for path in paths:
+            self.repository.write(path, "committed\n")
+        self.repository.commit("files")
+
+    def make_checkout_conflict(self, branch):
+        """`branch` commits another ROADMAP.md than the uncommitted one in the working tree."""
+        self.commit_files("ROADMAP.md")
+        self.repository.git("switch", "-c", branch)
+        self.repository.write("ROADMAP.md", "on the branch\n")
+        self.repository.commit("roadmap on the branch")
+        self.repository.git("switch", "main")
+        self.repository.write("ROADMAP.md", "local edit\n")
 
     def test_the_action_is_registered(self):
         self.assertIsInstance(bootstrap_start.ACTIONS[ISSUE_STEP], bootstrap_start.StepAction)
 
     def test_no_candidate_creates_a_neutral_issue_then_develops_its_branch(self):
-        run = self.run_for()
-
-        code, env, first, calls = self.preview_then_confirm([], run)
+        code, env, first = self.preview_then_confirm([])
 
         self.assertEqual(0, code)
-        created, developed = self.writes(calls)
-        self.assertEqual(("gh", "issue", "create"), created[:3])
+        created, developed = self.issue_calls()
+        self.assertEqual(("issue", "create"), created[:2])
         title = created[created.index("--title") + 1]
         body = created[created.index("--body") + 1]
         self.assertEqual("CHORE: bootstrap the project", title)  # the title docs/bootstrap.md uses
@@ -1606,36 +1621,30 @@ class BootstrapIssueActionTest(StartTestCase):
         for text in (title, body):  # neutral: nothing names the repository or its people
             for word in ("acme", "widgets"):
                 self.assertNotIn(word, text.lower())
-        self.assertEqual(("gh", "issue", "develop", "12", "--base", "main", "--name",
+        self.assertEqual(("issue", "develop", "12", "--base", "main", "--name",
                           "12-chore-bootstrap", "--checkout", "--repo", "acme/widgets"),
                          developed)
+        self.assertEqual("12-chore-bootstrap", self.current_branch())
 
     def test_the_branch_is_developed_from_the_default_branch_the_report_names(self):
-        run = self.run_for(local=("develop",))
+        self.repository.git("branch", "-m", "develop")
+        self.github.branch_tips["develop"] = "tip000"
         target = step("bootstrap_issue", details={"candidates": []})
         reports = [report(target, default_branch="develop"), ALL_DONE]
 
-        def env_for():
-            return make_env(run=run, reports=list(reports),
-                            actions={ISSUE_STEP: bootstrap_start.ACTIONS[ISSUE_STEP]})
-
-        first = env_for()
+        first = self.env([], reports=list(reports))
         self.assertEqual(3, bootstrap_start.run_start(first, arguments(no_input=True)))
         shown = re.search(r"confirm: bootstrap_issue@([0-9a-f]{12})", output(first)).group(1)
-        before = len(run.calls)
-        second = env_for()
+        second = self.env([], reports=list(reports))
         code = bootstrap_start.run_start(
             second, arguments(confirm=f"bootstrap_issue@{shown}", no_input=True))
 
         self.assertEqual(0, code, problems(second))
-        (developed,) = [call for call in run.calls[before:] if call[:3] == (
-            "gh", "issue", "develop")]
+        (developed,) = self.github.gh_calls("issue", "develop")
         self.assertEqual("develop", developed[developed.index("--base") + 1])
 
     def test_progress_names_the_issue_and_the_branch(self):
-        run = self.run_for()
-
-        code, env, first, _ = self.preview_then_confirm([], run)
+        code, env, first = self.preview_then_confirm([])
 
         self.assertEqual(0, code)
         self.assertEqual(["Creating the bootstrap issue…",
@@ -1644,24 +1653,21 @@ class BootstrapIssueActionTest(StartTestCase):
         self.assertEqual(["Reading the repository and GitHub state…"], progress(first))
 
     def test_progress_names_the_checkout_of_a_candidates_branch(self):
-        run = self.run_for(local=("main",))
+        self.add_branch_on_github("7-x")
         candidates = [{"number": 7, "title": "CHORE: bootstrap the project", "branch": "7-x"}]
 
-        code, env, _, _ = self.preview_then_confirm(candidates, run)
+        code, env, _ = self.preview_then_confirm(candidates)
 
         self.assertEqual(0, code)
         self.assertEqual(["Fetching 7-x…", "Checking out 7-x…"],
                          [line for line in progress(env) if not line.startswith("Reading ")])
 
     def test_the_issue_is_written_to_the_repository_that_detection_reads(self):
-        run = self.run_for()
+        code, env, _ = self.preview_then_confirm([])
 
-        code, env, _, calls = self.preview_then_confirm([], run)
-
-        with fake_github.gh_answered_by(run):
-            detected = bootstrap_github.repository_name(env.root, env.remote_default)
+        detected = bootstrap_github.repository_name(env.root, env.remote_default)
         self.assertEqual(0, code)
-        created, developed = self.writes(calls)
+        created, developed = self.issue_calls()
         for call in (created, developed):
             self.assertEqual(detected, call[call.index("--repo") + 1])
 
@@ -1669,8 +1675,8 @@ class BootstrapIssueActionTest(StartTestCase):
         for flags in ({"no_input": True},
                       {"no_input": True, "confirm": "bootstrap_issue@000000000000"}):
             with self.subTest(flags=flags):
-                run = self.run_for()
-                env, _ = self.env([], run, remote_default=lambda: ("other", "fork"))
+                env = self.env([], remote_default=lambda: ("other", "fork"))
+                before = self.repository.snapshot()
 
                 code = bootstrap_start.run_start(env, arguments(**flags))
 
@@ -1678,35 +1684,35 @@ class BootstrapIssueActionTest(StartTestCase):
                 self.assertIn("Stopped at bootstrap_issue: git would use other/fork but gh "
                               "would use acme/widgets", output(env))
                 self.assertIn("gh repo set-default other/fork", output(env))
-                self.assertEqual([], self.writes(run.calls))
+                self.assertNothingWritten(before)
 
     def test_an_origin_that_is_not_a_github_remote_stops_before_any_write(self):
-        run = self.run_for()
-        env, _ = self.env([], run, remote_default=lambda: None)
+        env = self.env([], remote_default=lambda: None)
+        before = self.repository.snapshot()
 
         code = bootstrap_start.run_start(env, arguments(no_input=True))
 
         self.assertEqual(1, code)
         self.assertIn("the origin remote is not a GitHub repository", output(env))
-        self.assertEqual([], self.writes(run.calls))
+        self.assertNothingWritten(before)
 
     def test_the_preview_names_the_repository_and_the_digest_binds_it(self):
-        first, _ = self.env([], self.run_for())
+        first = self.env([])
         bootstrap_start.run_start(first, arguments(no_input=True))
         shown = re.search(r"confirm: bootstrap_issue@([0-9a-f]{12})", output(first)).group(1)
         self.assertIn("Repository: acme/widgets", output(first))
-        moved = self.run_for(extra={("gh", "repo", "view"): '{"nameWithOwner": "other/fork"}',
-                                    ("gh", "api", "repos/other/fork/branches/main"): "tip000\n"})
-        second, _ = self.env([], moved, remote_default=lambda: ("other", "fork"))
+        self.github.repository_name = "other/fork"  # the same branch tips, another repository
+        second = self.env([], remote_default=lambda: ("other", "fork"))
+        before = self.repository.snapshot()
 
         code = bootstrap_start.run_start(
             second, arguments(confirm=f"bootstrap_issue@{shown}", no_input=True))
 
         self.assertEqual(4, code)
-        self.assertEqual([], self.writes(moved.calls))
+        self.assertNothingWritten(before)
 
     def test_the_repository_line_is_followed_by_a_blank_line(self):
-        env, _ = self.env([], self.run_for())
+        env = self.env([])
         bootstrap_start.run_start(env, arguments(no_input=True))
 
         lines = output(env).splitlines()
@@ -1715,61 +1721,62 @@ class BootstrapIssueActionTest(StartTestCase):
         self.assertTrue(lines[at + 2].startswith("Will "), lines[at + 2])
 
     def test_a_failed_develop_after_create_exits_two_and_never_creates_a_second_issue(self):
-        run = self.run_for(extra={("gh", "issue", "develop"): fake_github.scripted_command_error(
-            "boom", returncode=1)})
+        self.github.fail_settings_call(
+            lambda argv, body: argv[1:3] == ["issue", "develop"], "boom")
 
-        code, env, _, calls = self.preview_then_confirm([], run)
+        code, env, _ = self.preview_then_confirm([])
 
         self.assertEqual(2, code)
         self.assertIn("bootstrap_issue failed: gh issue develop failed: boom", problems(env))
-        self.assertEqual(1, len([c for c in calls if c[:3] == ("gh", "issue", "create")]))
+        self.assertEqual(1, len(self.github.gh_calls("issue", "create")))
 
     def test_carried_over_files_that_change_after_the_preview_exit_four_with_no_writes(self):
         candidate = {"number": 7, "title": "Bootstrap", "branch": "7-chore-bootstrap"}
-        run = self.run_for(local=("main", "7-chore-bootstrap"), status=" M ROADMAP.md\0")
-        first, _ = self.env([candidate], run)
+        self.commit_files("ROADMAP.md", "project-context.toml")
+        self.repository.git("branch", "7-chore-bootstrap")
+        self.repository.write("ROADMAP.md", "edited\n")
+        first = self.env([candidate])
         bootstrap_start.run_start(first, arguments(no_input=True))
         shown = re.search(r"confirm: bootstrap_issue@([0-9a-f]{12})", output(first)).group(1)
         self.assertIn("ROADMAP.md", output(first))
-        run.answers[("git", "status", "--porcelain")] = " M ROADMAP.md\0 M project-context.toml\0"
-        before = len(run.calls)
-        second, _ = self.env([candidate], run)
+        self.repository.write("project-context.toml", "edited\n")
+        second = self.env([candidate])
+        before = self.repository.snapshot()
 
         code = bootstrap_start.run_start(second, arguments(
             confirm=f"bootstrap_issue@{shown}", no_input=True))
 
         self.assertEqual(4, code)
-        self.assertEqual([], self.writes(run.calls[before:]))
+        self.assertNothingWritten(before)
 
     def test_a_failed_checkout_shows_every_line_git_printed(self):
-        run = self.run_for(local=("main", "7-chore-bootstrap"), extra={
-            ("git", "switch"): fake_github.scripted_command_error(
-                "error: local changes would be overwritten:\n\tROADMAP.md\nAborting")})
+        self.make_checkout_conflict("7-chore-bootstrap")
         candidate = {"number": 7, "title": "Bootstrap", "branch": "7-chore-bootstrap"}
 
-        code, env, _, _ = self.preview_then_confirm([candidate], run)
+        code, env, _ = self.preview_then_confirm([candidate])
 
         self.assertEqual(2, code)
-        self.assertIn("would be overwritten:\n\\tROADMAP.md\nAborting", problems(env))
+        self.assertIn("would be overwritten by checkout:\n\\tROADMAP.md\n"
+                      "Please commit your changes or stash them before you switch branches.\n"
+                      "Aborting", problems(env))
 
     def test_a_failed_develop_shows_every_line_gh_printed(self):
-        run = self.run_for(extra={("gh", "issue", "develop"): fake_github.scripted_command_error(
-            "failed to run git: fatal:\nthe branch is checked out elsewhere")})
+        self.github.fail_settings_call(
+            lambda argv, body: argv[1:3] == ["issue", "develop"],
+            "failed to run git: fatal:\nthe branch is checked out elsewhere")
         candidate = {"number": 7, "title": "Bootstrap", "branch": None}
 
-        code, env, _, _ = self.preview_then_confirm([candidate], run)
+        code, env, _ = self.preview_then_confirm([candidate])
 
         self.assertEqual(2, code)
         self.assertIn("the branch is checked out elsewhere", problems(env))
 
     def test_the_preview_names_the_fetch_only_for_a_branch_that_is_not_local(self):
         candidate = {"number": 7, "title": "Bootstrap", "branch": "7-chore-bootstrap"}
-        remote_only = self.run_for(local=("main",))
-        local = self.run_for(local=("main", "7-chore-bootstrap"))
-        first, _ = self.env([candidate], remote_only)
-        second, _ = self.env([candidate], local)
+        first, second = self.env([candidate]), self.env([candidate])
 
         bootstrap_start.run_start(first, arguments(no_input=True))
+        self.repository.git("branch", "7-chore-bootstrap")
         bootstrap_start.run_start(second, arguments(no_input=True))
 
         self.assertIn("git fetch origin 7-chore-bootstrap", output(first))
@@ -1777,7 +1784,8 @@ class BootstrapIssueActionTest(StartTestCase):
 
     def test_the_preview_names_git_switch_never_git_checkout(self):
         candidate = {"number": 7, "title": "Bootstrap", "branch": "7-chore-bootstrap"}
-        env, _ = self.env([candidate], self.run_for(local=("main", "7-chore-bootstrap")))
+        self.repository.git("branch", "7-chore-bootstrap")
+        env = self.env([candidate])
 
         bootstrap_start.run_start(env, arguments(no_input=True))
 
@@ -1785,50 +1793,57 @@ class BootstrapIssueActionTest(StartTestCase):
         self.assertNotIn("git checkout", output(env))
 
     def test_an_issue_without_a_branch_is_only_developed(self):
-        run = self.run_for()
         candidate = {"number": 7, "title": "Bootstrap", "branch": None}
 
-        code, _, _, calls = self.preview_then_confirm([candidate], run)
+        code, _, _ = self.preview_then_confirm([candidate])
 
         self.assertEqual(0, code)
-        self.assertEqual([("gh", "issue", "develop", "7", "--base", "main", "--name",
+        self.assertEqual([("issue", "develop", "7", "--base", "main", "--name",
                            "7-chore-bootstrap", "--checkout", "--repo", "acme/widgets")],
-                         self.writes(calls))
+                         self.issue_calls())
+        self.assertEqual("7-chore-bootstrap", self.current_branch())
 
     def test_an_existing_local_branch_is_checked_out_without_a_fetch(self):
-        run = self.run_for(local=("main", "7-chore-bootstrap"))
+        self.repository.git("branch", "7-chore-bootstrap")  # origin has none: a fetch would fail
         candidate = {"number": 7, "title": "Bootstrap", "branch": "7-chore-bootstrap"}
 
-        code, _, _, calls = self.preview_then_confirm([candidate], run)
+        code, env, _ = self.preview_then_confirm([candidate])
 
         self.assertEqual(0, code)
-        self.assertEqual([("git", "switch", "7-chore-bootstrap")], self.writes(calls))
+        self.assertEqual(["Checking out 7-chore-bootstrap…"],
+                         [line for line in progress(env) if not line.startswith("Reading ")])
+        self.assertEqual("7-chore-bootstrap", self.current_branch())
+        self.assertEqual([], self.issue_calls())
 
     def test_a_branch_only_on_github_is_fetched_then_checked_out(self):
-        run = self.run_for(local=("main",))
+        self.add_branch_on_github("7-chore-bootstrap")
         candidate = {"number": 7, "title": "Bootstrap", "branch": "7-chore-bootstrap"}
 
-        code, _, _, calls = self.preview_then_confirm([candidate], run)
+        code, _, _ = self.preview_then_confirm([candidate])
 
         self.assertEqual(0, code)
-        self.assertEqual([("git", "fetch", "origin", "7-chore-bootstrap"),
-                          ("git", "switch", "7-chore-bootstrap")], self.writes(calls))
+        self.assertEqual("7-chore-bootstrap", self.current_branch())
+        self.assertEqual("origin/7-chore-bootstrap",
+                         self.repository.git("rev-parse", "--abbrev-ref", "@{upstream}"))
+        self.assertEqual([], self.issue_calls())
 
     def test_the_chosen_candidate_of_several_is_the_one_acted_on(self):
-        run = self.run_for(local=("main", "7-chore-bootstrap"))
+        self.repository.git("branch", "7-chore-bootstrap")
 
-        code, _, _, calls = self.preview_then_confirm(CANDIDATES, run, issue=8)
+        code, _, _ = self.preview_then_confirm(CANDIDATES, issue=8)
 
         self.assertEqual(0, code)
-        self.assertEqual([("gh", "issue", "develop", "8", "--base", "main", "--name",
+        self.assertEqual([("issue", "develop", "8", "--base", "main", "--name",
                            "8-chore-bootstrap", "--checkout", "--repo", "acme/widgets")],
-                         self.writes(calls))
+                         self.issue_calls())
+        self.assertEqual("8-chore-bootstrap", self.current_branch())
 
     def test_the_preview_names_untracked_files_as_carried_over_and_not_committed(self):
         candidate = {"number": 7, "title": "Bootstrap", "branch": "7-chore-bootstrap"}
-        run = self.run_for(local=("main", "7-chore-bootstrap"),
-                           status="?? notes/a.md\0?? scratch.txt\0?? project-context.toml\0")
-        first, _ = self.env([candidate], run)
+        self.repository.git("branch", "7-chore-bootstrap")
+        for path in ("notes/a.md", "scratch.txt", "project-context.toml"):
+            self.repository.write(path, "new\n")
+        first = self.env([candidate])
 
         bootstrap_start.run_start(first, arguments(no_input=True))
 
@@ -1837,14 +1852,14 @@ class BootstrapIssueActionTest(StartTestCase):
 
     def test_the_preview_warns_about_carried_over_files_only_when_there_are_some(self):
         candidate = {"number": 7, "title": "Bootstrap", "branch": "7-chore-bootstrap"}
-        dirty = self.run_for(local=("main", "7-chore-bootstrap"),
-                             status=" M ROADMAP.md\0?? project-context.toml\0")
-        clean = self.run_for(local=("main", "7-chore-bootstrap"))
-        first, _ = self.env([candidate], dirty)
-        second, _ = self.env([candidate], clean)
+        self.commit_files("ROADMAP.md")
+        self.repository.git("branch", "7-chore-bootstrap")
+        first, second = self.env([candidate]), self.env([candidate])
 
-        bootstrap_start.run_start(first, arguments(no_input=True))
         bootstrap_start.run_start(second, arguments(no_input=True))
+        self.repository.write("ROADMAP.md", "edited\n")
+        self.repository.write("project-context.toml", "new\n")
+        bootstrap_start.run_start(first, arguments(no_input=True))
 
         self.assertIn("ROADMAP.md", output(first))
         self.assertIn("project-context.toml", output(first))
@@ -1853,12 +1868,13 @@ class BootstrapIssueActionTest(StartTestCase):
         self.assertNotIn("carried over", output(second).lower())
 
     def test_the_preview_says_what_will_be_done(self):
+        self.repository.git("branch", "7-chore-bootstrap")
         for candidates, words in (
                 ([], ("create", "CHORE:", "bootstrap marker", "develop")),
                 ([{"number": 7, "title": "T", "branch": None}], ("develop", "7-chore-bootstrap")),
                 ([{"number": 7, "title": "T", "branch": "7-chore-bootstrap"}], ("check out",))):
             with self.subTest(candidates=len(candidates), words=words):
-                env, _ = self.env(candidates, self.run_for(local=("main", "7-chore-bootstrap")))
+                env = self.env(candidates)
 
                 bootstrap_start.run_start(env, arguments(no_input=True))
 
@@ -1866,48 +1882,50 @@ class BootstrapIssueActionTest(StartTestCase):
                     self.assertIn(word.lower(), output(env).lower())
 
     def test_a_failed_checkout_exits_two_with_gits_message_and_never_stashes(self):
-        message = "error: Your local changes would be overwritten by checkout"
-        run = self.run_for(local=("main", "7-chore-bootstrap"), extra={
-            ("git", "switch"): fake_github.scripted_command_error(message, returncode=1)})
+        self.make_checkout_conflict("7-chore-bootstrap")
         candidate = {"number": 7, "title": "Bootstrap", "branch": "7-chore-bootstrap"}
 
-        code, env, _, calls = self.preview_then_confirm([candidate], run)
+        code, env, _ = self.preview_then_confirm([candidate])
 
         self.assertEqual(2, code)
-        self.assertIn(f"bootstrap_issue failed: git switch failed: {message}", problems(env))
-        self.assertEqual([], [call for call in calls if call[:2] == ("git", "stash")])
+        self.assertIn("bootstrap_issue failed: git switch failed: error: Your local changes to "
+                      "the following files would be overwritten by checkout", problems(env))
+        self.assertEqual("", self.repository.git("stash", "list"))
+        self.assertEqual("main", self.current_branch())
+        self.assertEqual("local edit\n", (self.repository.root / "ROADMAP.md").read_text())
 
     def test_a_failed_fetch_exits_two_and_does_not_check_out(self):
-        run = self.run_for(local=("main",), extra={
-            ("git", "fetch"): fake_github.scripted_command_error("fatal: no such ref", returncode=1)})
         candidate = {"number": 7, "title": "Bootstrap", "branch": "7-chore-bootstrap"}
 
-        code, env, _, calls = self.preview_then_confirm([candidate], run)
+        code, env, _ = self.preview_then_confirm([candidate])  # origin has no such branch
 
         self.assertEqual(2, code)
-        self.assertIn("bootstrap_issue failed: git fetch failed: fatal: no such ref", problems(env))
-        self.assertEqual([], [call for call in calls if call[:2] == ("git", "switch")])
+        self.assertIn("bootstrap_issue failed: git fetch failed: fatal: couldn't find remote ref "
+                      "7-chore-bootstrap", problems(env))
+        self.assertEqual("main", self.current_branch())
+        self.assertEqual(["main"], self.local_branches())
 
     def test_an_issue_url_without_a_number_stops_before_developing(self):
-        run = self.run_for(extra={("gh", "issue", "create"): "created\n"})
+        self.github.issue_create_reply = "created\n"
 
-        code, env, _, calls = self.preview_then_confirm([], run)
+        code, env, _ = self.preview_then_confirm([])
 
         self.assertEqual(2, code)
         self.assertIn("issue number", problems(env))
         self.assertIn("bootstrap_issue failed:", problems(env))
         self.assertIn("probably created", problems(env))
         self.assertIn("finds it by its marker", problems(env))
-        self.assertEqual([], [call for call in calls if call[:3] == ("gh", "issue", "develop")])
+        self.assertEqual([], self.github.gh_calls("issue", "develop"))
 
     def test_nothing_is_written_before_a_confirmation(self):
         candidate = {"number": 7, "title": "Bootstrap", "branch": "7-chore-bootstrap"}
+        self.commit_files("ROADMAP.md")
+        self.repository.write("ROADMAP.md", "edited\n")
+        before = self.repository.snapshot()
         for candidates in ([], [candidate]):
             for how in ("exit three", "declined", "wrong digest", "wrong step", "malformed"):
                 with self.subTest(candidates=len(candidates), how=how):
-                    run = self.run_for(status=" M ROADMAP.md\0")
-                    env, _ = self.env(candidates, run, is_tty=how == "declined",
-                                      prompt=prompter("n"))
+                    env = self.env(candidates, is_tty=how == "declined", prompt=prompter("n"))
                     args = {
                         "exit three": arguments(no_input=True),
                         "declined": arguments(),
@@ -1919,7 +1937,7 @@ class BootstrapIssueActionTest(StartTestCase):
 
                     self.assertNotEqual(0, bootstrap_start.run_start(env, args))
 
-                    self.assertEqual([], [call for call in run.calls if not is_read_only(call)])
+                    self.assertNothingWritten(before)
 
 
 PROJECT_CONTEXT = "project_context"
@@ -1927,25 +1945,22 @@ WARNING = "this plan has no rulesets for private repositories"
 FLAGS = dict(required_approvals=1, project_number=3)
 
 
-class ProjectContextActionTest(StartTestCase):
+class ProjectContextActionTest(RepositoryStartTestCase):
     """The real `project_context` action (research D13, D14), over a temporary repository."""
 
     def setUp(self):
-        directory = tempfile.TemporaryDirectory()
-        self.addCleanup(directory.cleanup)
-        self.root = Path(directory.name)
+        super().setUp()
+        self.root = self.repository.root
         self.target = self.root / "project-context.toml"
 
-    def run_for(self, extra=None):
-        answers = {
-            ("git", "remote", "get-url"): "https://github.com/acme/widgets.git\n",
-            ("gh", "project", "create"): '{"number": 5}',
-        }
-        answers.update(extra or {})
-        return FakeRun(answers)
+    @contextlib.contextmanager
+    def no_command_allowed(self):
+        """Fail on any `git` run inside the block, and on any `gh` call recorded by its end."""
+        with mock.patch.object(gh_git, "run_git", side_effect=AssertionError("unexpected git")):
+            yield
+        self.assertEqual([], self.github.gh_calls())
 
-    def env(self, run=None, state="todo", performable=True, warning=WARNING, scope=None,
-            **kwargs):
+    def env(self, state="todo", performable=True, warning=WARNING, scope=None, **kwargs):
         """`scope` is the report's `prerequisites` `details.project_scope` (none: no such step)."""
         target = step(PROJECT_CONTEXT, state, performable, details={"ruleset_warning": warning},
                       action={"text": "Fix the file.", "command": None, "doc": "docs/x"})
@@ -1954,22 +1969,21 @@ class ProjectContextActionTest(StartTestCase):
         # a terminal run reads the report once more, after the yes
         reports = ([report(*before, target), report(*before, target), ALL_DONE]
                    if kwargs.get("is_tty") else [report(*before, target), ALL_DONE])
-        return make_env(
-            root=self.root, run=run or self.run_for(), reports=reports,
+        return super().env(
+            reports=reports,
             actions={PROJECT_CONTEXT: bootstrap_start.ACTIONS[PROJECT_CONTEXT]}, **kwargs)
 
     def start(self, args, **kwargs):
         env = self.env(**kwargs)
         return bootstrap_start.run_start(env, args), env
 
-    def preview_then_confirm(self, flags, run=None):
-        run = run or self.run_for()
-        code, first = self.start(arguments(no_input=True, **flags), run=run)
+    def preview_then_confirm(self, flags):
+        code, first = self.start(arguments(no_input=True, **flags))
         self.assertEqual(3, code)
         shown = re.search(r"confirm: project_context@([0-9a-f]{12})", output(first)).group(1)
         code, second = self.start(arguments(
-            confirm=f"project_context@{shown}", no_input=True, **flags), run=run)
-        return code, second, first, run
+            confirm=f"project_context@{shown}", no_input=True, **flags))
+        return code, second, first
 
     def test_the_exit_three_command_carries_the_init_flags_and_the_digest(self):
         code, first = self.start(arguments(no_input=True, **FLAGS))
@@ -1989,29 +2003,26 @@ class ProjectContextActionTest(StartTestCase):
         for argv in (["--no-input", "--description", "x"], ["--description"],
                      ["--description=x", "--no-input"],
                      ["--no-input", "--project-number", "3", "--description", "x"]):
-            with self.subTest(argv=argv):
-                run = self.run_for()
-                env = self.env(run=run)
+            with self.subTest(argv=argv), self.no_command_allowed():
+                env = self.env(run=refuse_command)
 
                 code = bootstrap_start.run_cli(env, argv)
 
                 self.assertEqual(2, code)
                 self.assertEqual(self.STOP, problems(env).strip())
                 self.assertEqual("", output(env))
-                self.assertEqual([], run.calls)
                 self.assertFalse(self.target.exists())
 
     def test_the_removed_description_flag_ends_a_guided_run_with_the_closing_line(self):
-        run = self.run_for()
-        env = self.env(run=run)
+        with self.no_command_allowed():
+            env = self.env(run=refuse_command)
 
-        code = bootstrap_start.run_cli(env, ["--guided", "--description", "x"])
+            code = bootstrap_start.run_cli(env, ["--guided", "--description", "x"])
 
         self.assertEqual(2, code)
         self.assertEqual(self.STOP, problems(env).strip())
         self.assertEqual("Go back to your coding agent and tell it what happened.",
                          output(env).strip())
-        self.assertEqual([], run.calls)
 
     def test_start_help_does_not_list_the_removed_description_flag(self):
         self.assertNotIn("--description", bootstrap_start.build_parser().format_help())
@@ -2047,11 +2058,10 @@ class ProjectContextActionTest(StartTestCase):
     ]
     NEW_BOARD = dict(required_approvals=1, create_board=True)
 
-    def owner_run(self, kind="User"):
-        return self.run_for({("gh", "api", "users/acme"): f"{kind}\n"})
-
     def test_a_personal_account_with_a_new_board_gets_the_note_before_the_confirmation(self):
-        _, env = self.start(arguments(no_input=True, **self.NEW_BOARD), run=self.owner_run())
+        self.github.owner_type = "User"
+
+        _, env = self.start(arguments(no_input=True, **self.NEW_BOARD))
 
         lines = output(env).splitlines()
         first = lines.index(self.OWNER_NOTE[0])
@@ -2060,47 +2070,48 @@ class ProjectContextActionTest(StartTestCase):
                                     if line.startswith("confirm: project_context@")))
 
     def test_no_note_for_an_organization_an_existing_board_or_an_unknown_owner(self):
-        cases = {"organization": (self.owner_run("Organization"), self.NEW_BOARD),
-                 "existing board": (self.owner_run(), FLAGS),
-                 "unknown owner": (self.run_for(), self.NEW_BOARD)}
-        for name, (run, flags) in cases.items():
+        cases = {"organization": ("Organization", False, self.NEW_BOARD),
+                 "existing board": ("User", False, FLAGS),
+                 "unknown owner": ("User", True, self.NEW_BOARD)}
+        for name, (kind, unreadable, flags) in cases.items():
             with self.subTest(name):
-                code, env = self.start(arguments(no_input=True, **flags), run=run)
+                self.github.owner_type, self.github.owner_type_error = kind, unreadable
+
+                code, env = self.start(arguments(no_input=True, **flags))
 
                 self.assertEqual(3, code)
                 self.assertNotIn("personal account", output(env))
 
     def test_the_owner_kind_is_not_read_for_an_existing_board(self):
-        run = self.owner_run()
+        self.github.owner_type = "User"
 
-        self.start(arguments(no_input=True, **FLAGS), run=run)
+        self.start(arguments(no_input=True, **FLAGS))
 
-        self.assertEqual([], [call for call in run.calls if call[:3] == ("gh", "api", "users/acme")])
+        self.assertEqual([], self.github.gh_calls("api", "users/acme"))
 
     def test_the_owner_kind_is_read_once_per_run(self):
-        run = self.owner_run()
+        self.github.owner_type = "User"
 
-        self.start(arguments(no_input=True, **self.NEW_BOARD), run=run)
+        self.start(arguments(no_input=True, **self.NEW_BOARD))
 
-        self.assertEqual(1, len([call for call in run.calls
-                                 if call[:3] == ("gh", "api", "users/acme")]))
+        self.assertEqual(1, len(self.github.gh_calls("api", "users/acme")))
 
     def test_the_owner_kind_cache_ignores_the_case_of_the_owner(self):
-        run = self.run_for({("gh", "api", "users/Acme"): "User\n",
-                            ("gh", "api", "users/acme"): "User\n"})
-        env = make_env(root=self.root, run=run)
+        self.github.owner_type = "User"
+        env = self.env()
 
         first = bootstrap_start._owner_type(env, "Acme")
         second = bootstrap_start._owner_type(env, "acme")
 
         self.assertEqual(("User", "User"), (first, second))
-        self.assertEqual(1, len([call for call in run.calls if call[:2] == ("gh", "api")
-                                 and call[2].lower() == "users/acme"]))
+        self.assertEqual(1, len([call for call in self.github.gh_calls("api")
+                                 if call[1].lower() == "users/acme"]))
 
     def test_the_note_is_not_part_of_the_digest(self):
-        _, with_note = self.start(arguments(no_input=True, **self.NEW_BOARD), run=self.owner_run())
-        _, without = self.start(arguments(no_input=True, **self.NEW_BOARD),
-                                run=self.owner_run("Organization"))
+        self.github.owner_type = "User"
+        _, with_note = self.start(arguments(no_input=True, **self.NEW_BOARD))
+        self.github.owner_type = "Organization"
+        _, without = self.start(arguments(no_input=True, **self.NEW_BOARD))
 
         def digest(env):
             return re.search(r"confirm: project_context@([0-9a-f]{12})", output(env)).group(1)
@@ -2109,14 +2120,17 @@ class ProjectContextActionTest(StartTestCase):
         self.assertEqual(digest(without), digest(with_note))
 
     def test_a_confirmation_whose_owner_kind_changed_is_not_a_digest_mismatch(self):
-        _, first = self.start(arguments(no_input=True, **self.NEW_BOARD), run=self.owner_run())
+        self.github.owner_type = "User"
+        _, first = self.start(arguments(no_input=True, **self.NEW_BOARD))
         shown = re.search(r"confirm: project_context@([0-9a-f]{12})", output(first)).group(1)
 
-        for run in (self.run_for(), self.owner_run("Organization")):
-            with self.subTest():
+        for unreadable in (True, False):
+            with self.subTest(unreadable=unreadable):
+                self.github.owner_type = "Organization"
+                self.github.owner_type_error = unreadable
                 self.target.unlink(missing_ok=True)
                 code, env = self.start(arguments(
-                    confirm=f"project_context@{shown}", no_input=True, **self.NEW_BOARD), run=run)
+                    confirm=f"project_context@{shown}", no_input=True, **self.NEW_BOARD))
 
                 self.assertEqual(0, code, problems(env))
 
@@ -2133,9 +2147,8 @@ class ProjectContextActionTest(StartTestCase):
         every_name = {"--required-approvals", "--owner", "--project-number", "--create-board"}
         for given, remote_known, expected in cases:
             with self.subTest(given=given, remote_known=remote_known):
-                run = self.run_for()
                 kwargs = {} if remote_known else {"remote_default": lambda: None}
-                code, env = self.start(arguments(no_input=True, **given), run=run, **kwargs)
+                code, env = self.start(arguments(no_input=True, **given), **kwargs)
 
                 self.assertEqual(1, code)
                 needs = next(line for line in output(env).splitlines()
@@ -2144,7 +2157,7 @@ class ProjectContextActionTest(StartTestCase):
                 self.assertEqual("", problems(env))
                 self.assertNotIn("confirm:", output(env))
                 self.assertFalse(self.target.exists())
-                self.assertEqual([], [c for c in run.calls if not is_read_only(c)])
+                self.assertOnlyReadCalls()
 
     def test_a_terminal_with_no_input_never_prompts_and_stops_with_exit_one_for_missing_flags(
             self):
@@ -2164,24 +2177,19 @@ class ProjectContextActionTest(StartTestCase):
         self.assertFalse(self.target.exists())
 
     def test_an_owner_that_cannot_be_derived_is_a_missing_flag_without_a_terminal(self):
-        run = self.run_for()
-
-        code, env = self.start(arguments(no_input=True, **FLAGS), run=run,
-                               remote_default=lambda: None)
+        code, env = self.start(arguments(no_input=True, **FLAGS), remote_default=lambda: None)
 
         self.assertEqual(1, code)
         self.assertIn("--owner", output(env))
         self.assertNotIn("confirm:", output(env))
         self.assertFalse(self.target.exists())
-        self.assertEqual([], [c for c in run.calls if not is_read_only(c)])
+        self.assertOnlyReadCalls()
 
     def test_a_terminal_asks_for_an_owner_it_cannot_derive_and_names_the_project_after_the_folder(
             self):
-        run = self.run_for({("git", "remote", "get-url"): fake_github.scripted_command_error(
-            "no remote", returncode=2)})
         prompt = prompter("y", "acme", "3", "1", "y")
 
-        code, _ = self.start(arguments(), run=run, is_tty=True, prompt=prompt,
+        code, _ = self.start(arguments(), is_tty=True, prompt=prompt,
                              remote_default=lambda: None)
 
         self.assertEqual(0, code)
@@ -2210,16 +2218,14 @@ class ProjectContextActionTest(StartTestCase):
                          "board.")
 
     def test_a_missing_project_scope_stops_a_new_board_before_any_board_call(self):
-        run = self.run_for()
-
         code, env = self.start(arguments(no_input=True, required_approvals=0, create_board=True),
-                               run=run, scope="missing")
+                               scope="missing")
 
         self.assertEqual(1, code)
         self.assertIn(self.SCOPE_STOP, output(env))
         self.assertIn(self.SCOPE_STOP_FLAG_HINT, output(env))
         self.assertIn("gh auth refresh -s project", output(env))
-        self.assertNotIn(("gh", "project", "create"), [call[:3] for call in run.calls])
+        self.assertEqual([], self.github.gh_calls("project", "create"))
         self.assertFalse(self.target.exists())
 
     def test_a_missing_project_scope_stops_an_existing_board_and_writes_no_file(self):
@@ -2403,20 +2409,20 @@ class ProjectContextActionTest(StartTestCase):
 
     def test_confirm_without_a_board_flag_writes_a_file_with_no_board_and_calls_no_board_command(
             self):
-        code, env, _, run = self.preview_then_confirm(dict(required_approvals=1))
+        code, env, _ = self.preview_then_confirm(dict(required_approvals=1))
 
         self.assertEqual(0, code, problems(env))
         context = project_context.load_context(self.target)
         self.assertEqual({"project", "review"}, set(context))
-        self.assertEqual([], [c for c in run.calls if c[:2] == ("gh", "project")])
+        self.assertEqual([], self.github.gh_calls("project"))
 
     def test_the_personal_account_note_never_shows_with_the_board_off(self):
-        run = self.owner_run("User")
+        self.github.owner_type = "User"
 
-        _, env = self.start(arguments(no_input=True, required_approvals=1), run=run)
+        _, env = self.start(arguments(no_input=True, required_approvals=1))
 
         self.assertNotIn("personal account", output(env))
-        self.assertEqual([], [c for c in run.calls if c[:3] == ("gh", "api", "users/acme")])
+        self.assertEqual([], self.github.gh_calls("api", "users/acme"))
 
     def test_the_validation_preview_builds_no_github_project_table_with_the_board_off(self):
         contexts = []
@@ -2438,7 +2444,7 @@ class ProjectContextActionTest(StartTestCase):
         self.assertNotIn("warning", output(env).lower())
 
     def test_the_digest_from_exit_three_is_accepted_and_the_file_is_written(self):
-        code, env, _, run = self.preview_then_confirm(FLAGS)
+        code, env, _ = self.preview_then_confirm(FLAGS)
 
         self.assertEqual(0, code)
         self.assertEqual(f"Done: project_context: Wrote {self.target}.",
@@ -2452,20 +2458,19 @@ class ProjectContextActionTest(StartTestCase):
     def test_a_created_board_number_is_written(self):
         flags = dict(required_approvals=0, create_board=True)
 
-        code, _, _, run = self.preview_then_confirm(flags)
+        code, _, _ = self.preview_then_confirm(flags)
 
         self.assertEqual(0, code)
         self.assertEqual(5, project_context.load_context(self.target)["github_project"]["number"])
-        self.assertEqual(1, len([c for c in run.calls if c[:3] == ("gh", "project", "create")]))
+        self.assertEqual(1, len(self.github.gh_calls("project", "create")))
 
     def test_changed_flag_values_between_preview_and_confirmation_exit_four(self):
-        run = self.run_for()
-        _, first = self.start(arguments(no_input=True, **FLAGS), run=run)
+        _, first = self.start(arguments(no_input=True, **FLAGS))
         shown = re.search(r"confirm: project_context@([0-9a-f]{12})", output(first)).group(1)
         changed = dict(FLAGS, required_approvals=2)
 
         code, _ = self.start(arguments(confirm=f"project_context@{shown}", no_input=True,
-                                       **changed), run=run)
+                                       **changed))
 
         self.assertEqual(4, code)
         self.assertFalse(self.target.exists())
@@ -2545,11 +2550,9 @@ class ProjectContextActionTest(StartTestCase):
                                  "non-negative" in problems(env) + output(env))
 
     def test_a_terminal_without_a_remote_asks_again_after_an_empty_owner(self):
-        run = self.run_for({("git", "remote", "get-url"): fake_github.scripted_command_error(
-            "no remote", returncode=2)})
         prompt = prompter("y", "", "acme", "3", "1", "y")
 
-        code, env = self.start(arguments(), run=run, is_tty=True, prompt=prompt,
+        code, env = self.start(arguments(), is_tty=True, prompt=prompt,
                                remote_default=lambda: None)
 
         self.assertEqual(0, code)
@@ -2590,14 +2593,13 @@ class ProjectContextActionTest(StartTestCase):
         fake = "confirm: project_context@000000000000"
         name = f'A "q" \\ {fake} ä日'  # single line: control characters are rejected
         flags = dict(FLAGS, name=name)
-        run = self.run_for()
-        code, first = self.start(arguments(no_input=True, **flags), run=run)
+        code, first = self.start(arguments(no_input=True, **flags))
         self.assertEqual(3, code)
         shown = re.search(r"^confirm: project_context@([0-9a-f]{12})$", output(first),
                           re.MULTILINE).group(1)
 
         confirmed, _ = self.start(arguments(confirm=f"project_context@{shown}", no_input=True,
-                                            **flags), run=run)
+                                            **flags))
 
         self.assertEqual(0, confirmed)
         lines = output(first).split("\n")
@@ -2626,17 +2628,15 @@ class ProjectContextActionTest(StartTestCase):
             for label, extra in (("preview", {}),
                                  ("confirmation", {"confirm": "project_context@0123456789ab"})):
                 with self.subTest(character=repr(character), run=label):
-                    run = self.run_for()
                     flags = dict(FLAGS, name=f"a{character}b")
 
-                    code, env = self.start(
-                        arguments(no_input=True, **flags, **extra), run=run)
+                    code, env = self.start(arguments(no_input=True, **flags, **extra))
 
                     self.assertEqual(2, code)
                     self.assertIn("--name", problems(env))
                     self.assertNotIn("confirm:", output(env))
                     self.assertFalse(self.target.exists())
-                    self.assertEqual([], [c for c in run.calls if not is_read_only(c)])
+                    self.assertOnlyReadCalls()
 
     def test_an_invalid_value_with_a_flag_missing_is_one_more_decision_never_echoed(self):
         for flag, key in (("--name", "name"), ("--owner", "owner")):
@@ -2677,10 +2677,7 @@ class ProjectContextActionTest(StartTestCase):
                     flags = {"project_number": 3}
                     missing = "--owner"
                     kwargs = {"remote_default": lambda: None}
-                run = self.run_for()
-
-                code, env = self.start(arguments(no_input=True, **flags, **bad), run=run,
-                                       **kwargs)
+                code, env = self.start(arguments(no_input=True, **flags, **bad), **kwargs)
 
                 lines = output(env).splitlines()
                 shown = output(env) + problems(env)
@@ -2698,7 +2695,7 @@ class ProjectContextActionTest(StartTestCase):
                 self.assertIsNone(re.search(r"[\x00-\x09\x0b-\x1f\x7f-\x9f\u2028\u2029"
                                             r"\u202a-\u202e\u2066-\u2069]", shown))
                 self.assertFalse(self.target.exists())
-                self.assertEqual([], [c for c in run.calls if not is_read_only(c)])
+                self.assertOnlyReadCalls()
 
     def test_reason_uses_the_requirement_the_error_carries(self):
         error = project_context.InvalidValue("--name", "'a'", "must be one line")
@@ -2798,15 +2795,13 @@ class ProjectContextActionTest(StartTestCase):
                 ("empty owner", dict(FLAGS, owner=""), "--owner"),
                 ("zero board", dict(FLAGS, project_number=0), "--project-number")):
             with self.subTest(label):
-                run = self.run_for()
-
-                code, env = self.start(arguments(no_input=True, **flags), run=run)
+                code, env = self.start(arguments(no_input=True, **flags))
 
                 self.assertEqual(2, code)
                 self.assertIn(expected, problems(env))
                 self.assertNotIn("confirm:", output(env))
                 self.assertFalse(self.target.exists())
-                self.assertEqual([], [c for c in run.calls if not is_read_only(c)])
+                self.assertOnlyReadCalls()
 
     def test_an_invalid_value_also_stops_a_confirmation_and_a_terminal_flag(self):
         flags = dict(FLAGS, required_approvals=-1)
@@ -2822,11 +2817,9 @@ class ProjectContextActionTest(StartTestCase):
         self.assertFalse(self.target.exists())
 
     def test_a_terminal_asks_again_after_an_owner_with_a_control_character(self):
-        run = self.run_for({("git", "remote", "get-url"): fake_github.scripted_command_error(
-            "no remote", returncode=2)})
         prompt = prompter("y", "bad\x85value", "acme", "", "", "y")
 
-        code, env = self.start(arguments(), run=run, is_tty=True, prompt=prompt,
+        code, env = self.start(arguments(), is_tty=True, prompt=prompt,
                                remote_default=lambda: None)
 
         self.assertEqual(0, code)
@@ -2929,10 +2922,10 @@ class ProjectContextActionTest(StartTestCase):
                 self.assertFalse(self.target.exists())
 
     def test_nothing_is_written_before_a_confirmation(self):
+        before = self.repository.snapshot()
         for how in ("exit three", "declined", "wrong digest", "wrong step", "malformed",
                     "missing flags"):
             with self.subTest(how=how):
-                run = self.run_for()
                 args = {
                     "exit three": arguments(no_input=True, **FLAGS),
                     "declined": arguments(**FLAGS),
@@ -2943,12 +2936,11 @@ class ProjectContextActionTest(StartTestCase):
                     "missing flags": arguments(no_input=True),
                 }[how]
 
-                code, _ = self.start(args, run=run, is_tty=how == "declined",
-                                     prompt=prompter("n"))
+                code, _ = self.start(args, is_tty=how == "declined", prompt=prompter("n"))
 
                 self.assertNotEqual(0, code)
                 self.assertFalse(self.target.exists())
-                self.assertEqual([], [c for c in run.calls if not is_read_only(c)])
+                self.assertNothingWritten(before)
 
 
 GITHUB_SETTINGS = "github_settings"
@@ -6912,12 +6904,12 @@ class ReportExitTest(RepositoryStartTestCase):
             re.search(r"confirm: \S+", output(without)).group(0))  # the digest is unchanged
 
 
-class FencedPreviewTest(StartTestCase):
+class FencedPreviewTest(RepositoryStartTestCase):
     """FR-011: under `--no-input` each preview is fenced, the digest covers the unfenced block."""
 
     def run_preview(self, lines=("Will do the thing.",), step_dict=OFFER, **overrides):
         stub = StubAction(lines=lines)
-        env = make_env(reports=[report(step_dict)], actions={step_dict["id"]: stub})
+        env = self.env(reports=[report(step_dict)], actions={step_dict["id"]: stub})
         values = {"no_input": True}
         values.update(overrides)
         code = bootstrap_start.run_start(env, arguments(**values))
@@ -6958,7 +6950,7 @@ class FencedPreviewTest(StartTestCase):
     def test_each_candidate_block_has_its_own_fences(self):
         issue = step("bootstrap_issue", details={"candidates": CANDIDATES})
         stub = StubAction(lines=("with ``` inside",))
-        env = make_env(reports=[report(issue)], actions={ISSUE_STEP: stub})
+        env = self.env(reports=[report(issue)], actions={ISSUE_STEP: stub})
 
         code = bootstrap_start.run_start(env, arguments(no_input=True))
 
@@ -6975,19 +6967,19 @@ class FencedPreviewTest(StartTestCase):
 
     def test_the_digest_is_the_same_with_and_without_no_input(self):
         _, _, fenced_lines = self.run_preview(lines=("a ``` b",))
-        terminal = make_env(reports=[report(OFFER)], is_tty=True, prompt=prompter("n"),
+        terminal = self.env(reports=[report(OFFER)], is_tty=True, prompt=prompter("n"),
                             actions={"pull_request": StubAction(lines=("a ``` b",))})
         bootstrap_start.run_start(terminal, arguments(no_input=False))
 
         confirm = [line for line in fenced_lines if line.startswith("confirm: ")]
         self.assertEqual(confirm, [line for line in output(terminal).split("\n")
                                    if line.startswith("confirm: ")])
-        unfenced = digest_of(make_env(actions={"pull_request": StubAction(lines=("a ``` b",))}),
+        unfenced = digest_of(self.env(actions={"pull_request": StubAction(lines=("a ``` b",))}),
                              OFFER)
         self.assertEqual([f"confirm: pull_request@{unfenced}"], confirm)
 
     def test_a_terminal_run_without_no_input_is_not_fenced(self):
-        terminal = make_env(reports=[report(OFFER)], is_tty=True, prompt=prompter("n"),
+        terminal = self.env(reports=[report(OFFER)], is_tty=True, prompt=prompter("n"),
                             actions={"pull_request": StubAction()})
 
         bootstrap_start.run_start(terminal, arguments(no_input=False))

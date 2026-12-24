@@ -19,15 +19,18 @@ import gh_git
 
 REPOSITORY = fake_github.SETTINGS_REPO
 SYNC_RUN_URL = f"https://github.com/{REPOSITORY}/actions/runs/4242"
-_BRANCH_ROUTE = f"repos/{REPOSITORY}/branches/"
 
 
 class StartGitHub(fake_github.FakeGitHub):
     """The `gh` fake of `acme/widgets` with what `start` reads and writes besides the settings:
-    branch tips, open pull requests, the bootstrap issue and the sync workflow's runs."""
+    branch tips, open pull requests, the bootstrap issue, a new board and the sync workflow's
+    runs."""
 
     def __init__(self):
         super().__init__()
+        self.repository_name = REPOSITORY  # what `gh repo view` answers, with the same branches
+        self.issue_create_reply = None  # `gh issue create`'s output instead of the issue's URL
+        self.next_project_number = 5
         self.branch_tips = {}  # branch name -> commit SHA on GitHub; a branch not listed is a 404
         self.open_pr_heads = {}  # branch name -> head SHA of its open pull request
         self.next_issue_number = 12
@@ -41,11 +44,21 @@ class StartGitHub(fake_github.FakeGitHub):
         calls = (tuple(call[1:]) if call[0] == "gh" else tuple(call) for call in self.calls)
         return [call for call in calls if call[:len(prefix)] == prefix]
 
+    def serves_settings_call(self, args):
+        route = f"repos/{self.repository_name}/"
+        return (any(argument.startswith(route) for argument in args)
+                or super().serves_settings_call(args))
+
     def answer_settings_call(self, argv, body, cwd):
         """`gh`'s output for the calls of `start`; every other call is the settings fake's."""
         args = argv[1:]
-        if args[:1] == ["api"] and args[1].startswith(_BRANCH_ROUTE):
-            return self._branch_tip(unquote(args[1].removeprefix(_BRANCH_ROUTE)))
+        branch_route = f"repos/{self.repository_name}/branches/"
+        if args[:2] == ["repo", "view"]:
+            return json.dumps({"nameWithOwner": self.repository_name})
+        if args[:1] == ["api"] and args[1].startswith(branch_route):
+            return self._branch_tip(unquote(args[1].removeprefix(branch_route)))
+        if args[:2] == ["project", "create"]:
+            return json.dumps({"number": self.next_project_number})
         if args[:2] == ["pr", "list"]:
             head = self.open_pr_heads.get(args[args.index("--head") + 1])
             return json.dumps([{"headRefOid": head}] if head else [])
@@ -72,6 +85,8 @@ class StartGitHub(fake_github.FakeGitHub):
         return f"{self.branch_tips[branch]}\n"
 
     def _create_issue(self, args):
+        if self.issue_create_reply is not None:
+            return self.issue_create_reply
         number = self.next_issue_number
         self.next_issue_number += 1
         self.add_issue(number, args[args.index("--body") + 1],
