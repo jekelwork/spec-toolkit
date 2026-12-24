@@ -15,8 +15,12 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import bootstrap  # noqa: E402
 import bootstrap_github  # noqa: E402
 from display_text_testing import raw_unsafe  # noqa: E402
+import fake_github  # noqa: E402
+from fake_github import (  # noqa: E402
+    PILOT_WORKFLOWS, SETTINGS_REPO, FakeGitHub, gh_answered_by, rest_methods)
+import gh_git  # noqa: E402
 
-REPO = "acme/widgets"
+REPO = SETTINGS_REPO
 CONTEXT = """\
 [project]
 name = "widgets"
@@ -31,350 +35,6 @@ required_approvals = {approvals}
 """
 
 
-# The workflows a brand-new board returns, as recorded: every one starts enabled, and
-# "Auto-add to project" is not in the list.
-PILOT_WORKFLOWS = (
-    "Auto-add sub-issues to project", "Auto-close issue", "Item added to project",
-    "Item closed", "Pull request linked to issue", "Pull request merged",
-)
-
-
-def rest_methods(argv):
-    """Every HTTP method a `gh api` argv names, in any spelling (-X, -XPOST, --method[=])."""
-    methods = []
-    for index, arg in enumerate(argv):
-        if arg in ("-X", "--method"):
-            methods.append(argv[index + 1] if index + 1 < len(argv) else "")
-        elif arg.startswith("--method="):
-            methods.append(arg[len("--method="):])
-        elif arg.startswith("-X"):
-            methods.append(arg[2:])
-    return methods
-
-
-def has_input(argv):
-    """True when a `gh api` argv sends a body file (--input f or --input=f)."""
-    return any(arg == "--input" or arg.startswith("--input=") for arg in argv)
-
-
-def has_field(argv):
-    """True when a `gh api` argv sends fields (-f/-F, attached -fa=b, --field[=], --raw-field[=])."""
-    return any(arg in ("-f", "-F", "--field", "--raw-field")
-               or arg.startswith(("--field=", "--raw-field="))
-               or (arg[:2] in ("-f", "-F") and not arg.startswith("--"))
-               for arg in argv)
-
-
-def is_mutation(body):
-    """True for a GraphQL body with a mutation; an unreadable body counts as one."""
-    return not isinstance(body, dict) or "mutation" in str(body.get("query", ""))
-
-
-class FakeGitHub:
-    """Stands in for gh: keeps repository state, records every call, applies writes to the state."""
-
-    def __init__(self, owner_type="Organization", board=True, status_options=None):
-        self.calls = []
-        self.writes = []
-        self.labels = {}
-        self.owner_type = owner_type
-        self.owner_type_error = False  # True: `gh api users/<owner>` fails
-        self.secrets = []
-        self.variables = []
-        self.rulesets = []
-        self.forbid_ruleset_writes = False
-        self.fork_approval = "all_external_contributors"
-        self.fork_approval_error = None
-        self.private = False
-        self.org_rulesets = [{"id": 99, "name": bootstrap_github.RULESET_NAME,
-                              "source_type": "Organization", "source": "acme", "rules": []}]
-        self.org_secrets = []
-        self.org_variables = []
-        self.org_error = False
-        self.fail_mutation = None
-        self.cwds = {}
-        self.next_option = 0
-        self.workflows = [{"name": name, "enabled": True}
-                          for name in (*PILOT_WORKFLOWS, "Auto-add to project")]
-        self.workflow_error = None
-        self.workflow_raw = None
-        self.workflow_requests = []
-        self.next_database_id = 100
-        self.area_log = []  # the plan area of every write, in call order
-        self.views_missing = False  # True: the board reply has no `views` at all
-        self.board_reads = 0  # how many times the board (fields and views) was read
-        self.view_events = []  # ("create", name) and ("delete", name), in call order
-        self.view_requests = []  # (path, body) of every REST view create, in order
-        self.deleted_views = []  # the id of every view deleted through GraphQL
-        self.view_create_error = None  # a message that makes every view create fail ...
-        self.view_create_only = None  # ... or only the create of the view with this name
-        self.board = None
-        if board:
-            options = status_options
-            if options is None:
-                options = ["Todo", "In Progress", "Done"]
-            self.board = {
-                "id": "PVT_1",
-                "url": "https://github.com/orgs/acme/projects/3",
-                "repositories": [],
-                "fields": [
-                    {"id": "F_TITLE", "databaseId": self.database_id(), "name": "Title",
-                     "dataType": "TITLE"},
-                    {
-                        "id": "F_STATUS",
-                        "databaseId": self.database_id(),
-                        "name": "Status",
-                        "dataType": "SINGLE_SELECT",
-                        "options": [self.option(name) for name in options],
-                    },
-                ],
-                # The toolkit's views, Epics first: a board whose views are all set up, so the
-                # tests that do not look at views see no `Views` change. A test about views
-                # replaces this list (a fresh board has only the module's `default_view`).
-                "views": [self.view("Epics", "BOARD_LAYOUT", "label:Epic", sorts=1, vertical=1),
-                          self.view("Phases", "TABLE_LAYOUT", "label:Story", groups=1)],
-            }
-
-    def option(self, name, color="GRAY", description=""):
-        self.next_option += 1
-        return {"id": f"opt{self.next_option}", "name": name, "color": color,
-                "description": description}
-
-    def database_id(self):
-        self.next_database_id += 1
-        return self.next_database_id
-
-    @staticmethod
-    def view(name, layout="TABLE_LAYOUT", filter=None, sorts=0, groups=0, vertical=0):
-        """A view as the board query returns it (the counts stand for the three field lists)."""
-        return {"id": f"V_{name}", "name": name, "layout": layout, "filter": filter,
-                "sortByFields": {"totalCount": sorts}, "groupByFields": {"totalCount": groups},
-                "verticalGroupByFields": {"totalCount": vertical}}
-
-    def add_builtin_fields(self):
-        """The built-in fields a board has besides Status and Roadmap order."""
-        for name in ("Assignees", "Sub-issues progress", "Parent issue", "Linked pull requests"):
-            self.board["fields"].append({"id": f"F_{name}", "databaseId": self.database_id(),
-                                         "name": name, "dataType": "OTHER"})
-
-    def field_id(self, name):
-        return next(f["databaseId"] for f in self.board["fields"] if f["name"] == name)
-
-    def find_label(self, name):
-        return next((key for key in self.labels if key.casefold() == name.casefold()), None)
-
-    @staticmethod
-    def body(argv):
-        if "--input" in argv:
-            return json.loads(Path(argv[argv.index("--input") + 1]).read_text())
-        return None
-
-    @staticmethod
-    def is_write(argv, body):
-        if argv[:3] in (["gh", "label", "create"], ["gh", "label", "edit"]):
-            return True
-        if argv[:3] == ["gh", "api", "graphql"]:
-            return is_mutation(body)
-        if argv[:2] != ["gh", "api"]:
-            return False
-        if has_input(argv):
-            return True  # a REST body makes the call a POST without -X
-        methods = rest_methods(argv)
-        if any(method.upper() != "GET" for method in methods):
-            return True
-        return has_field(argv) and not methods  # fields make gh api a POST unless GET is explicit
-
-    @staticmethod
-    def write_area(argv, body):
-        """The plan area (apply order) a write belongs to."""
-        if argv[:2] == ["gh", "label"]:
-            return "Labels"
-        if argv[:3] == ["gh", "api", "graphql"]:
-            return "Views" if "deleteProjectV2View" in body["query"] else "Board"
-        path = next(arg for arg in argv[2:] if arg.startswith(("repos/", "users/", "orgs/")))
-        if "/views" in path:
-            return "Views"
-        return "Actions" if "fork-pr-contributor-approval" in path else "Ruleset"
-
-    def __call__(self, argv, cwd=None):
-        argv = list(argv)
-        body = self.body(argv)  # read before the temp file disappears
-        self.calls.append(argv)
-        self.cwds[tuple(argv[:3])] = cwd
-        if self.is_write(argv, body):
-            self.writes.append(argv)
-            self.area_log.append(self.write_area(argv, body))
-        if argv[:3] == ["gh", "repo", "view"]:
-            return json.dumps({"nameWithOwner": REPO})
-        if argv[:3] == ["gh", "label", "list"]:
-            return json.dumps([{"name": n, "color": c, "description": d}
-                               for n, (c, d) in self.labels.items()])
-        if argv[:3] == ["gh", "label", "create"]:
-            if self.find_label(argv[3]):
-                raise bootstrap.CommandError("label already exists (HTTP 422)")
-            self.labels[argv[3]] = (argv[argv.index("--color") + 1],
-                                    argv[argv.index("--description") + 1])
-            return ""
-        if argv[:3] == ["gh", "label", "edit"]:
-            key = self.find_label(argv[3])
-            del self.labels[key]
-            name = argv[argv.index("--name") + 1] if "--name" in argv else key
-            self.labels[name] = (argv[argv.index("--color") + 1],
-                                 argv[argv.index("--description") + 1])
-            return ""
-        if argv[:3] == ["gh", "secret", "list"]:
-            return json.dumps([{"name": name} for name in self.secrets])
-        if argv[:3] == ["gh", "variable", "list"]:
-            return json.dumps([{"name": name} for name in self.variables])
-        if argv[:3] == ["gh", "api", "graphql"]:
-            return self.graphql(body["query"], body["variables"])
-        if argv[:2] == ["gh", "api"]:
-            return self.rest(argv, body)
-        raise AssertionError(f"unexpected command {argv}")
-
-    def graphql(self, query, variables):
-        if self.fail_mutation and self.fail_mutation in query:
-            raise bootstrap.CommandError(
-                "Your token has not been granted the required scopes to execute this query.")
-        if "createProjectV2Field" in query:
-            data = variables["input"]
-            field = {"id": f"F_{data['name']}", "databaseId": self.database_id(),
-                     "name": data["name"], "dataType": data["dataType"]}
-            if data["dataType"] == "SINGLE_SELECT":
-                field["options"] = [self.option(o["name"], o["color"], o["description"])
-                                    for o in data["singleSelectOptions"]]
-            self.board["fields"].append(field)
-            return "{}"
-        if "updateProjectV2Field" in query:
-            data = variables["input"]
-            names = [o["name"].casefold() for o in data["singleSelectOptions"]]
-            if len(names) != len(set(names)):
-                raise bootstrap.CommandError("Validation failed: option names must be unique")
-            field = next(f for f in self.board["fields"] if f["id"] == data["fieldId"])
-            field["options"] = [
-                {"id": o.get("id") or self.option(o["name"])["id"], "name": o["name"],
-                 "color": o["color"], "description": o["description"]}
-                for o in data["singleSelectOptions"]
-            ]
-            return "{}"
-        if "deleteProjectV2View" in query:
-            view_id = variables["input"]["viewId"]
-            if not any(v["id"] == view_id for v in self.board["views"]):
-                raise bootstrap.CommandError("Could not resolve to a ProjectV2View")
-            self.board["views"] = [v for v in self.board["views"] if v["id"] != view_id]
-            self.deleted_views.append(view_id)
-            self.view_events.append(("delete", view_id.removeprefix("V_")))
-            return "{}"
-        if "linkProjectV2ToRepository" in query:
-            self.board["repositories"].append({"nameWithOwner": REPO})
-            return "{}"
-        if "workflows(" in query:
-            self.workflow_requests.append((query, variables))
-            if self.workflow_error:
-                raise bootstrap.CommandError(self.workflow_error)
-            if self.workflow_raw is not None:
-                return self.workflow_raw
-            # the query's `... on ProjectV2Owner` fragment matches only users and organizations
-            if (variables["login"] != "acme" or self.board is None
-                    or self.owner_type not in ("User", "Organization")):
-                return json.dumps({"data": {"repositoryOwner": {}}})
-            return json.dumps({"data": {"repositoryOwner": {"projectV2": {
-                "workflows": {"nodes": self.workflows}}}}})
-        if "repository(owner" in query:
-            return json.dumps({"data": {"repository": {"id": "R_1"}}})
-        if variables["login"] != "acme":
-            return json.dumps({"data": {"repositoryOwner": None}})
-        if self.board is None:
-            raise bootstrap.CommandError("Could not resolve to a ProjectV2 with the number 3.")
-        self.board_reads += 1
-        views = {} if self.views_missing else {"views": {"nodes": self.board["views"]}}
-        project = {
-            "id": self.board["id"], "url": self.board["url"],
-            "repositories": {"nodes": self.board["repositories"]},
-            "fields": {"nodes": self.board["fields"]},
-            **views,
-        }
-        return json.dumps({"data": {"repositoryOwner": {
-            "__typename": self.owner_type, "projectV2": project}}})
-
-    READ_ONLY = {"node_id": "RRS_x", "_links": {}, "source_type": "Repository", "source": REPO,
-                 "current_user_can_bypass": "never", "created_at": "t0", "updated_at": "t1"}
-    PRIVATE_ERROR = "gh: Fork PR approval is not allowed for private repositories. (Validation Failed)"
-    WRITABLE = {"name", "target", "enforcement", "conditions", "rules", "bypass_actors"}
-
-    def create_view(self, path, body):
-        """POST users|orgs/<owner>/projectsV2/<number>/views: the path must match the owner type."""
-        kind = "users" if self.owner_type == "User" else "orgs"
-        if path != f"{kind}/acme/projectsV2/3/views":
-            raise bootstrap.CommandError(f"gh: Not Found (HTTP 404): {path}")
-        if self.view_create_error and self.view_create_only in (None, body["name"]):
-            raise bootstrap.CommandError(self.view_create_error)
-        self.view_requests.append((path, body))
-        self.view_events.append(("create", body["name"]))
-        known = {f["databaseId"] for f in self.board["fields"]}
-        listed = [*body.get("visible_fields", []), *body.get("group_by", []),
-                  *body.get("vertical_group_by", []), *(s[0] for s in body.get("sort_by", []))]
-        if any(field_id not in known for field_id in listed):
-            raise bootstrap.CommandError("gh: Validation Failed: unknown field (HTTP 422)")
-        self.board["views"].append(self.view(
-            body["name"], f"{body['layout'].upper()}_LAYOUT", body.get("filter"),
-            sorts=len(body.get("sort_by", [])), groups=len(body.get("group_by", [])),
-            vertical=len(body.get("vertical_group_by", []))))
-        return json.dumps({"id": 7, "name": body["name"]})
-
-    def rest(self, argv, body):
-        path = next(arg for arg in argv[2:] if arg.startswith(("repos/", "users/", "orgs/")))
-        route = path.split("?")[0]
-        method = argv[argv.index("-X") + 1] if "-X" in argv else "GET"
-        if route.endswith("/views"):
-            assert method == "POST", argv
-            return self.create_view(route, body)
-        if route.endswith("/actions/organization-secrets"):
-            return self.org_listing("secrets", self.org_secrets)
-        if route.endswith("/actions/organization-variables"):
-            return self.org_listing("variables", self.org_variables)
-        if route.startswith("users/") and "--jq" in argv:  # the owner kind: `gh api users/<owner>`
-            if self.owner_type_error:
-                raise bootstrap.CommandError("gh: Not Found (HTTP 404)")
-            return f"{self.owner_type}\n"
-        if route == f"repos/{REPO}":
-            return "true" if self.private else "false"
-        if route.endswith("/actions/permissions/fork-pr-contributor-approval"):
-            if self.private:
-                raise bootstrap.CommandError(self.PRIVATE_ERROR)
-            if self.fork_approval_error and (method != "GET" or self.fork_approval_error[1]):
-                raise bootstrap.CommandError(self.fork_approval_error[0])
-            if method == "GET":
-                return json.dumps({"approval_policy": self.fork_approval})
-            self.fork_approval = body["approval_policy"]
-            return ""
-        if method != "GET" and self.forbid_ruleset_writes:
-            raise bootstrap.CommandError("gh: Resource not accessible by personal access token (HTTP 403)")
-        if method == "GET" and route.endswith("/rulesets"):
-            listed = list(self.rulesets)
-            if "includes_parents=false" not in path:
-                listed += self.org_rulesets
-            return json.dumps([{"id": r["id"], "name": r["name"],
-                                "source_type": r.get("source_type", "Repository")} for r in listed])
-        if method == "GET":
-            found = next(r for r in self.rulesets + self.org_rulesets if route.endswith(f"/{r['id']}"))
-            return json.dumps({**self.READ_ONLY, **found})
-        unknown = set(body) - self.WRITABLE
-        if unknown:
-            raise bootstrap.CommandError(f"Invalid request: unknown properties {sorted(unknown)} (HTTP 422)")
-        if method == "POST":
-            self.rulesets.append({"id": 11, **body})
-        else:
-            index = next(i for i, r in enumerate(self.rulesets) if route.endswith(f"/{r['id']}"))
-            self.rulesets[index] = {"id": self.rulesets[index]["id"], **body}
-        return "{}"
-
-    def org_listing(self, key, names):
-        if self.org_error:
-            raise bootstrap.CommandError("gh: Not Found (HTTP 404)")
-        return json.dumps({"total_count": len(names), key: [{"name": n} for n in names]})
-
-
 class GitHubTestCase(unittest.TestCase):
     def setUp(self):
         directory = tempfile.TemporaryDirectory()
@@ -387,7 +47,8 @@ class GitHubTestCase(unittest.TestCase):
 
     def github(self, run, *args):
         out, err = io.StringIO(), io.StringIO()
-        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err), \
+                gh_answered_by(run):
             code = bootstrap.main(["github", *args], root=self.root, run=run, is_tty=False)
         return code, out.getvalue(), err.getvalue()
 
@@ -527,7 +188,7 @@ class ModesTest(GitHubTestCase):
         self.assertEqual(code, 2)
         self.assertIn("Applied completely: Labels", err)
         self.assertIn("failed: Board", err)
-        self.assertEqual(len(run.labels), len(bootstrap_github.LABELS))
+        self.assertEqual(len(run.repo_labels), len(bootstrap_github.LABELS))
         self.assertEqual(run.rulesets, [])
 
     def test_missing_context_file_points_to_init(self):
@@ -568,7 +229,7 @@ class NoBoardCheckTest(GitHubTestCase):
 
     def test_drift_exits_1_without_board_lines(self):
         run = self.synced()
-        run.labels.clear()
+        run.repo_labels.clear()
         code, out, _ = self.github(run, "--check", "--no-board")
         self.assertEqual(code, 1)
         self.assertIn("Labels: create Epic", out)
@@ -598,7 +259,8 @@ class NoBoardCheckTest(GitHubTestCase):
         run = FakeGitHub()
         args = bootstrap.argparse.Namespace(check=False, apply=False, allow_weaken=False)
         out = []
-        bootstrap_github.run_github(args, self.root, run, lambda: "acme/widgets", out=out.append)
+        with gh_answered_by(run):
+            bootstrap_github.run_github(args, self.root, lambda: "acme/widgets", out=out.append)
         self.assertIn("Board: https://github.com/orgs/acme/projects/3", out[0])
 
 
@@ -640,7 +302,7 @@ class BoardOffTest(GitHubTestCase):
         checked, out, _ = self.github(run, "--check")
 
         for name in self.STATUS_LABELS:
-            self.assertIn(name, run.labels)
+            self.assertIn(name, run.repo_labels)
         self.assertEqual(0, checked)
         self.assertIn("Nothing to change: labels, ruleset and fork PR approval match.", out)
         self.assertEqual([], self.board_calls(run))
@@ -648,7 +310,7 @@ class BoardOffTest(GitHubTestCase):
     def test_a_missing_status_label_is_drift_under_check(self):
         run = FakeGitHub()
         self.github(run, "--apply")
-        del run.labels["status: done"]
+        del run.repo_labels["status: done"]
 
         code, out, _ = self.github(run, "--check")
 
@@ -669,7 +331,8 @@ class BoardOffTest(GitHubTestCase):
             self.root / "project-context.toml")
         run = FakeGitHub()
 
-        plan, url = bootstrap_github.plan_settings(REPO, context, run)
+        with gh_answered_by(run):
+            plan, url = bootstrap_github.plan_settings(REPO, context)
 
         self.assertIsNone(url)
         self.assertEqual({"Labels", "Ruleset"}, {area for area, _ in plan.lines})
@@ -681,7 +344,8 @@ class PlanSettingsTest(GitHubTestCase):
         return bootstrap_github.project_context.load_context(self.root / "project-context.toml")
 
     def test_it_composes_every_area_and_returns_the_board_url(self):
-        plan, url = bootstrap_github.plan_settings(REPO, self.context(), FakeGitHub())
+        with gh_answered_by(FakeGitHub()):
+            plan, url = bootstrap_github.plan_settings(REPO, self.context())
 
         self.assertEqual("https://github.com/orgs/acme/projects/3", url)
         self.assertEqual({"Labels", "Board", "Ruleset"}, {area for area, _ in plan.lines})
@@ -689,15 +353,17 @@ class PlanSettingsTest(GitHubTestCase):
     def test_a_board_owner_other_than_the_repository_owner_is_refused_before_any_call(self):
         run = FakeGitHub()
 
-        with self.assertRaisesRegex(ValueError, "github_project.owner must match"):
-            bootstrap_github.plan_settings("other/widgets", self.context(), run)
+        with self.assertRaisesRegex(ValueError, "github_project.owner must match"), \
+                gh_answered_by(run):
+            bootstrap_github.plan_settings("other/widgets", self.context())
 
         self.assertEqual([], run.calls)
 
     def test_it_only_reads(self):
         run = FakeGitHub()
 
-        bootstrap_github.plan_settings(REPO, self.context(), run)
+        with gh_answered_by(run):
+            bootstrap_github.plan_settings(REPO, self.context())
 
         self.assertEqual([], run.writes)
 
@@ -706,9 +372,9 @@ class LabelsTest(GitHubTestCase):
     def test_only_differing_labels_are_updated(self):
         run = FakeGitHub()
         for name, color, description in bootstrap_github.LABELS:
-            run.labels[name] = (color.lower(), description)  # color case does not matter
-        run.labels["Epic"] = ("000000", "Epic")
-        del run.labels["abandoned"]
+            run.set_label(name, color.lower(), description)  # color case does not matter
+        run.set_label("Epic", "000000", "Epic")
+        del run.repo_labels["abandoned"]
         _, out, _ = self.github(run)
         self.assertIn("Labels: update Epic", out)
         self.assertIn("Labels: create abandoned", out)
@@ -723,11 +389,11 @@ class LabelsTest(GitHubTestCase):
 class LabelCaseTest(GitHubTestCase):
     def test_case_variants_are_renamed_not_recreated(self):
         run = FakeGitHub()
-        run.labels["epic"] = ("6A0DAD", "Roadmap entry - parent for Phase issues")
+        run.set_label("epic", "6A0DAD", "Roadmap entry - parent for Phase issues")
         _, out, _ = self.github(run, "--apply")
         self.assertIn("Labels: rename epic → Epic", out)
-        self.assertIn("Epic", run.labels)
-        self.assertNotIn("epic", run.labels)
+        self.assertIn("Epic", run.repo_labels)
+        self.assertNotIn("epic", run.repo_labels)
         code, _, _ = self.github(run, "--check")
         self.assertEqual(code, 0)
 
@@ -1347,7 +1013,7 @@ class RulesetTest(GitHubTestCase):
 
         def missing(argv, body):
             if "/rulesets" in argv[-1]:
-                raise bootstrap.CommandError("gh: Not Found (HTTP 404)")
+                raise fake_github.scripted_command_error("gh: Not Found (HTTP 404)")
             return original(argv, body)
 
         run.rest = missing
@@ -1371,7 +1037,7 @@ class RulesetTest(GitHubTestCase):
 
         def deny(argv, body):
             if "-X" in argv:
-                raise bootstrap.CommandError("gh: Not Found (HTTP 404)")
+                raise fake_github.scripted_command_error("gh: Not Found (HTTP 404)")
             return original(argv, body)
 
         run.rest = deny
@@ -1388,7 +1054,7 @@ class RulesetTest(GitHubTestCase):
 
         def plan(argv, body):
             if "-X" in argv:
-                raise bootstrap.CommandError(self.PLAN_ERROR)
+                raise fake_github.scripted_command_error(self.PLAN_ERROR)
             return original(argv, body)
 
         run.rest = plan
@@ -1401,7 +1067,7 @@ class RulesetTest(GitHubTestCase):
         run = FakeGitHub()
 
         def plan(argv, body):
-            raise bootstrap.CommandError(self.PLAN_ERROR)
+            raise fake_github.scripted_command_error(self.PLAN_ERROR)
 
         run.rest = plan
         code, _, err = self.github(run)
@@ -1553,10 +1219,12 @@ class CredentialsTest(GitHubTestCase):
 
             def failing(argv, cwd=None):
                 if list(argv)[:3] == ["gh", "secret", "list"]:
-                    raise bootstrap.CommandError(error)
+                    raise fake_github.scripted_command_error(error)
                 return original(argv, cwd=cwd)
-            return bootstrap_github.read_credential_secrets(REPO, failing)
-        return bootstrap_github.read_credential_secrets(REPO, run)
+            with gh_answered_by(failing):
+                return bootstrap_github.read_credential_secrets(REPO)
+        with gh_answered_by(run):
+            return bootstrap_github.read_credential_secrets(REPO)
 
     def test_the_structured_variant_returns_only_the_toolkit_secret_names(self):
         found = self.secret_names(["PROJECT_BOARD_TOKEN", "UNRELATED"],
@@ -1575,20 +1243,21 @@ class CredentialsTest(GitHubTestCase):
     def test_the_structured_variant_carries_an_unreadable_error(self):
         found = self.secret_names(error="HTTP 403: forbidden")
 
-        self.assertEqual("HTTP 403: forbidden", found.error)
+        self.assertEqual("gh secret list failed: HTTP 403: forbidden", found.error)
         self.assertEqual((), tuple(found.names))
 
     def test_an_unexpected_secret_list_shape_is_an_unreadable_error(self):
         for reply in ('[{"label": "X"}]', "[1]"):
             with self.subTest(reply=reply):
-                found = bootstrap_github.read_credential_secrets(REPO, lambda argv, cwd=None: reply)
+                with gh_answered_by(lambda argv, cwd=None: reply):
+                    found = bootstrap_github.read_credential_secrets(REPO)
 
                 self.assertIsNotNone(found.error)
                 self.assertEqual((), tuple(found.names))
 
     def test_a_malformed_secret_list_has_a_fixed_error_message(self):
-        found = bootstrap_github.read_credential_secrets(
-            REPO, lambda argv, cwd=None: '[{"label": "X"}]')
+        with gh_answered_by(lambda argv, cwd=None: '[{"label": "X"}]'):
+            found = bootstrap_github.read_credential_secrets(REPO)
 
         self.assertEqual("the secret list could not be read", found.error)
 
@@ -1600,8 +1269,9 @@ class CredentialsTest(GitHubTestCase):
                     if "organization-secrets?per_page=100" in " ".join(argv):
                         return reply
                     return "[]"
-                self.assertIsNone(bootstrap_github.organization_names(REPO, "secrets", run))
-                found = bootstrap_github.read_credential_secrets(REPO, run)
+                with gh_answered_by(run):
+                    self.assertIsNone(bootstrap_github.organization_names(REPO, "secrets"))
+                    found = bootstrap_github.read_credential_secrets(REPO)
                 self.assertFalse(found.organization_checked)
 
     def test_a_malformed_variable_list_is_a_warning_not_an_exception(self):
@@ -1609,7 +1279,8 @@ class CredentialsTest(GitHubTestCase):
             with self.subTest(reply=reply):
                 def run(argv, cwd=None, reply=reply):
                     return reply if list(argv)[:3] == ["gh", "variable", "list"] else "[]"
-                out = bootstrap_github.report_credentials(REPO, run)
+                with gh_answered_by(run):
+                    out = bootstrap_github.report_credentials(REPO)
                 self.assertTrue(any(line.startswith("Warning: cannot read variable names")
                                     for line in out), out)
 
@@ -1628,10 +1299,12 @@ class CredentialsTest(GitHubTestCase):
 
             def failing(argv, cwd=None):
                 if list(argv)[:3] == ["gh", "secret", "list"]:
-                    raise bootstrap.CommandError(error)
+                    raise fake_github.scripted_command_error(error)
                 return original(argv, cwd=cwd)
-            return bootstrap_github.report_credentials(REPO, failing)
-        return bootstrap_github.report_credentials(REPO, run)
+            with gh_answered_by(failing):
+                return bootstrap_github.report_credentials(REPO)
+        with gh_answered_by(run):
+            return bootstrap_github.report_credentials(REPO)
 
     def test_the_human_lines_for_each_credential_state_are_pinned(self):
         guide = "docs/bootstrap.md#board-credentials"
@@ -1658,7 +1331,8 @@ class CredentialsTest(GitHubTestCase):
                                         [not_checked,
                                          "Board credential: PROJECT_BOARD_TOKEN configured"]),
             "unreadable": (dict(error="HTTP 403: forbidden"),
-                           ["Warning: cannot read secret names (HTTP 403: forbidden)"]),
+                           ["Warning: cannot read secret names "
+                            "(gh secret list failed: HTTP 403: forbidden)"]),
         }
         for name, (kwargs, expected) in cases.items():
             with self.subTest(case=name):
@@ -1717,27 +1391,29 @@ class OwnerTypeTest(unittest.TestCase):
     def test_it_reads_the_owner_kind_with_one_gh_api_call(self):
         run = FakeGitHub(owner_type="User")
 
-        self.assertEqual("User", bootstrap_github.read_owner_type("acme", run))
+        with gh_answered_by(run):
+            self.assertEqual("User", bootstrap_github.read_owner_type("acme"))
         self.assertEqual([["gh", "api", "users/acme", "--jq", ".type"]], run.calls)
 
     def test_it_returns_organization(self):
-        self.assertEqual(
-            "Organization", bootstrap_github.read_owner_type("acme", FakeGitHub()))
+        with gh_answered_by(FakeGitHub()):
+            self.assertEqual("Organization", bootstrap_github.read_owner_type("acme"))
 
     def test_a_login_that_is_not_a_valid_owner_is_unknown_without_calling_gh(self):
         for owner in ("", "-acme", "ac me", "acme/widgets", "../user", "a" * 40, "acme\n"):
             with self.subTest(owner=owner):
                 run = FakeGitHub()
 
-                self.assertIsNone(bootstrap_github.read_owner_type(owner, run))
+                with gh_answered_by(run):
+                    self.assertIsNone(bootstrap_github.read_owner_type(owner))
                 self.assertEqual([], run.calls)
 
     def test_a_failed_call_or_another_value_is_unknown(self):
         failing = FakeGitHub()
         failing.owner_type_error = True
-        self.assertIsNone(bootstrap_github.read_owner_type("acme", failing))
-        self.assertIsNone(bootstrap_github.read_owner_type("acme", FakeGitHub(owner_type="Bot")))
-        self.assertIsNone(bootstrap_github.read_owner_type("acme", lambda argv, cwd=None: ""))
+        for run in (failing, FakeGitHub(owner_type="Bot"), lambda argv, cwd=None: ""):
+            with self.subTest(run=run), gh_answered_by(run):
+                self.assertIsNone(bootstrap_github.read_owner_type("acme"))
 
 
 class AppNameTest(unittest.TestCase):
@@ -1778,7 +1454,8 @@ class OwnerAwareCredentialLinesTest(GitHubTestCase):
     def lines(self, owner_type, secrets, project_name="widgets"):
         run = FakeGitHub()
         run.secrets = list(secrets)
-        return bootstrap_github.report_credentials(REPO, run, owner_type, project_name)
+        with gh_answered_by(run):
+            return bootstrap_github.report_credentials(REPO, owner_type, project_name)
 
     def test_organization_with_none_or_a_token_gets_the_recommendation_after_the_credential(self):
         for secrets in ([], [TOKEN]):
@@ -1832,10 +1509,11 @@ class OwnerAwareCredentialLinesTest(GitHubTestCase):
 
         def failing(argv, cwd=None):
             if list(argv)[:3] == ["gh", "secret", "list"]:
-                raise bootstrap.CommandError("HTTP 403: forbidden")
+                raise fake_github.scripted_command_error("HTTP 403: forbidden")
             return run(argv, cwd=cwd)
 
-        lines = bootstrap_github.report_credentials(REPO, failing, "Organization", "widgets")
+        with gh_answered_by(failing):
+            lines = bootstrap_github.report_credentials(REPO, "Organization", "widgets")
 
         self.assertFalse(any(line.startswith("Recommended:") for line in lines), lines)
 
@@ -2136,7 +1814,7 @@ class ViewsRunTest(ViewsTestCase):
         self.assertEqual(2, code)
         self.assertIn("Applied completely: Labels, Board, Ruleset, Actions; failed: Views: ", err)
         self.assertIn("(run `gh auth refresh -s project`)", err)
-        self.assertEqual(len(bootstrap_github.LABELS), len(run.labels))
+        self.assertEqual(len(bootstrap_github.LABELS), len(run.repo_labels))
         self.assertTrue(run.rulesets)
         self.assertEqual("all_external_contributors", run.fork_approval)
         self.assertEqual(["View 1"], self.names(run))
@@ -2292,7 +1970,8 @@ class BoardWorkflowsTest(unittest.TestCase):
     AUTO_ADD = "Auto-add to project"
 
     def load(self, run):
-        return bootstrap_github.load_board_workflows(run, "acme", 3)
+        with gh_answered_by(run):
+            return bootstrap_github.load_board_workflows("acme", 3)
 
     @staticmethod
     def set_enabled(run, name, enabled):
@@ -2525,8 +2204,9 @@ class EscapingTest(GitHubTestCase):
         lines = []
         args = bootstrap.argparse.Namespace(check=True, apply=False, allow_weaken=False)
 
-        bootstrap_github.run_github(args, self.root, run, lambda: ("acme", "widgets"),
-                                    out=lines.append)
+        with gh_answered_by(run):
+            bootstrap_github.run_github(args, self.root, lambda: ("acme", "widgets"),
+                                        out=lines.append)
 
         shown = "\n".join(lines)
         self.assertFalse(raw_unsafe(shown), repr(shown))
@@ -2538,7 +2218,7 @@ class EscapingTest(GitHubTestCase):
 
         def run(argv, cwd=None):
             if list(argv[:3]) == ["gh", "api", "graphql"]:
-                raise bootstrap_github.CommandError(f"boom {BIDI} {ZWSP}\x1b[2K \\")
+                raise fake_github.scripted_command_error(f"boom {BIDI} {ZWSP}\x1b[2K \\")
             return fake(argv, cwd=cwd)
 
         code, _, err = self.github(run)
@@ -2563,8 +2243,8 @@ class EscapingTest(GitHubTestCase):
         def run(argv, cwd=None):
             return "x\nApplied 3 change(s)."
 
-        with self.assertRaises(ValueError) as raised:
-            bootstrap_github.gh_json(run, ["gh", "api", "user"])
+        with self.assertRaises(gh_git.CommandError) as raised, gh_answered_by(run):
+            bootstrap_github.read_graphql("query { viewer { login } }", {})
 
         message = bootstrap_github.display_text.error_text(raised.exception)
         self.assertEqual(1, len(message.splitlines()), message)
@@ -2606,3 +2286,189 @@ class EscapingTest(GitHubTestCase):
         self.assertNotIn("--title", err)
         self.assertNotIn("wid\\\\gets", err)
         self.assertIn("run `gh project create` by hand", err)
+
+
+def is_label_list(argv, body):
+    return argv[1:3] == ["label", "list"]
+
+
+def is_ruleset_write(argv, body):
+    return "-X" in argv and "/rulesets" in " ".join(argv)
+
+
+def is_ruleset_listing(argv, body):
+    return "/rulesets?" in " ".join(argv)
+
+
+def is_fork_approval_read(argv, body):
+    return "fork-pr-contributor-approval" in " ".join(argv) and "-X" not in argv
+
+
+def is_board_read(argv, body):
+    return argv[1:3] == ["api", "graphql"] and "projectV2(number" in body["query"]
+
+
+def is_field_update(argv, body):
+    return argv[1:3] == ["api", "graphql"] and "updateProjectV2Field" in body["query"]
+
+
+class GhModuleCallsTest(GitHubTestCase):
+    """The `gh` calls of `bootstrap_github` go through `gh_git` (spec 022)."""
+
+    def test_request_bodies_go_on_standard_input_with_input_dash(self):
+        run = FakeGitHub()
+
+        self.github(run, "--apply")
+
+        self.assertGreater(len(run.request_bodies), 3)
+        for argv, _ in run.request_bodies:
+            self.assertEqual("-", argv[argv.index("--input") + 1], argv)
+
+    def test_no_bootstrap_call_is_a_board_call(self):
+        run = FakeGitHub()
+
+        self.github(run, "--apply")
+
+        self.assertGreater(len(run.recorded_calls), 10)
+        self.assertEqual([], [call.args for call in run.recorded_calls if call.board])
+
+    def test_a_rate_limited_ruleset_write_is_retried_after_60_seconds(self):
+        run = FakeGitHub()
+
+        def rate_limit_the_ruleset_write(args):
+            if args[:3] == ("api", "-X", "POST") and args[3].endswith("/rulesets"):
+                run.answer_rate_limit(1)
+
+        run.before_call = rate_limit_the_ruleset_write
+
+        code, _, err = self.github(run, "--apply")
+
+        self.assertEqual((0, "GitHub rate limit; waiting 60s before retry 1/5\n"), (code, err))
+        self.assertEqual([60], run.waits)
+        self.assertEqual(1, len([argv for argv in run.writes if is_ruleset_write(argv, None)]))
+        self.assertEqual("active", self.managed(run)["enforcement"])
+
+    def test_the_fakes_mutations_refuses_the_argv_lists_of_settings_calls(self):
+        run = FakeGitHub()
+        self.github(run, "--check")
+
+        with self.assertRaisesRegex(AssertionError, "Settings calls: use writes"):
+            run.mutations()
+
+    def test_a_write_that_gh_answers_with_an_empty_body_counts_as_done(self):
+        run = FakeGitHub()
+        run.fork_approval = "first_time_contributors"
+
+        code, out, err = self.github(run, "--apply")
+
+        self.assertEqual((0, ""), (code, err))
+        self.assertEqual("all_external_contributors", run.fork_approval)
+        self.assertEqual(1, len([call for call in run.recorded_calls
+                                 if call.args[:3] == ("api", "-X", "PUT")]))
+        self.assertIn("Applied ", out)
+
+    def test_a_failed_read_raises_the_modules_command_error(self):
+        run = FakeGitHub()
+        run.unauthenticated = True
+
+        with gh_answered_by(run), self.assertRaises(gh_git.CommandError) as raised:
+            bootstrap_github.plan_labels(REPO)
+
+        self.assertEqual("gh label list", raised.exception.command)
+        self.assertIn("gh auth login", raised.exception.stderr)
+
+    def test_a_failed_read_is_reported_by_bootstrap_main_without_a_traceback(self):
+        run = FakeGitHub()
+        run.fail_settings_call(is_label_list, "gh: network down")
+
+        code, _, err = self.github(run)
+
+        self.assertEqual(2, code)
+        self.assertEqual("bootstrap github failed: gh label list failed: gh: network down\n", err)
+
+    def test_a_failed_write_is_reported_by_bootstrap_main_as_applied_and_failed(self):
+        run = FakeGitHub()
+        run.fail_settings_call(is_ruleset_write, "gh: network down")
+
+        code, _, err = self.github(run, "--apply")
+
+        self.assertEqual(2, code)
+        self.assertIn("Applied completely: Labels, Board; failed: Ruleset: "
+                      "gh api failed: gh: network down", err)
+        self.assertNotIn("Traceback", err)
+
+    def test_a_403_on_a_later_stderr_line_gets_the_admin_hint_on_a_ruleset_write(self):
+        run = FakeGitHub()
+        run.fail_settings_call(is_ruleset_write, "gh: Write refused\n(HTTP 403)")
+
+        _, _, err = self.github(run, "--apply")
+
+        self.assertIn("ask a repository admin", err)
+
+    def test_the_plan_hint_is_found_on_a_later_stderr_line(self):
+        run = FakeGitHub()
+        run.fail_settings_call(
+            is_ruleset_listing,
+            "gh: Forbidden (HTTP 403)\nUpgrade to GitHub Pro or make this repository public")
+
+        _, _, err = self.github(run)
+
+        self.assertIn("cannot read the rulesets", err)
+        self.assertIn("public repository or a GitHub plan", err)
+
+    def test_a_404_on_a_later_stderr_line_says_the_ruleset_was_not_found(self):
+        run = FakeGitHub()
+        run.fail_settings_call(is_ruleset_listing, "gh: request failed\ngh: Not Found (HTTP 404)")
+
+        _, _, err = self.github(run)
+
+        self.assertIn("repository or ruleset not found", err)
+
+    def test_a_refused_fork_approval_read_is_recognised_on_a_later_stderr_line(self):
+        run = FakeGitHub()
+        run.fail_settings_call(is_fork_approval_read, "gh: request failed\n(HTTP 403)")
+
+        _, _, err = self.github(run)
+
+        self.assertIn("cannot read the fork pull request approval policy", err)
+        self.assertIn("repository admin", err)
+
+    def test_a_private_repository_refusal_is_recognised_on_a_later_stderr_line(self):
+        run = FakeGitHub()
+        run.fail_settings_call(
+            is_fork_approval_read,
+            "gh: Validation Failed\nFork PR approval is not allowed for private repositories.")
+
+        code, out, _ = self.github(run)
+
+        self.assertEqual(0, code)
+        self.assertIn(bootstrap_github.FORK_APPROVAL_PRIVATE_NOTE, out)
+
+    def test_a_missing_board_is_recognised_on_a_later_stderr_line(self):
+        run = FakeGitHub()
+        run.fail_settings_call(
+            is_board_read, "gh: request failed\nCould not resolve to a ProjectV2 with the number 3.")
+
+        _, _, err = self.github(run)
+
+        self.assertIn("no GitHub Project #3 found for acme", err)
+
+    def test_the_scope_hint_is_found_on_a_later_stderr_line_of_a_board_read(self):
+        run = FakeGitHub()
+        run.fail_settings_call(
+            is_board_read, "gh: request failed\nyour token lacks the required scopes")
+
+        _, _, err = self.github(run)
+
+        self.assertIn("cannot read the board: ", err)
+        self.assertIn("gh auth refresh -s project", err)
+
+    def test_the_scope_hint_is_found_on_a_later_stderr_line_of_a_board_write(self):
+        run = FakeGitHub()
+        run.fail_settings_call(
+            is_field_update, "gh: request failed\nyour token lacks the required scopes")
+
+        _, _, err = self.github(run, "--apply")
+
+        self.assertIn("failed: Board", err)
+        self.assertIn("gh auth refresh -s project", err)
