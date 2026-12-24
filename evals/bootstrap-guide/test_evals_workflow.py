@@ -7,7 +7,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
-WORKFLOW = Path(__file__).resolve().parents[2] / ".github/workflows/evals.yml"
+EVALS = Path(__file__).resolve().parents[1]
+WORKFLOW = EVALS.parent / ".github/workflows/evals.yml"
 TOOLKIT_WORKFLOW = WORKFLOW.with_name("toolkit.yml")
 SETUP_NODE = re.compile(r"uses:\s*(actions/setup-node@[0-9a-f]{40})")
 USES = re.compile(r"^\s*(?:-\s+)?uses:\s*(\S+)([^\n]*)", re.MULTILINE)
@@ -15,7 +16,7 @@ PINNED = re.compile(r"^[\w.-]+/[\w.-]+(?:/[\w./-]+)?@[0-9a-f]{40}$")
 VERSION_COMMENT = re.compile(r"^\s+# v\d+(\.\d+)*\s*$")
 # `-P`: the checkout's own directory is not put first on `sys.path`, so a top-level `unittest`
 # package cannot stand in for the standard library.
-COMMAND = "python3 -P -m unittest discover -s evals/bootstrap-guide -p 'test_*.py'"
+COMMAND = "python3 -P -m unittest discover -s evals/{name} -p 'test_*.py'"
 JOB_NAME = "Evaluation unit tests"
 # The only changes that skip the tests: the spec, the roadmap and the docs other than
 # `docs/bootstrap.md`. Any other path, including a new one, runs them.
@@ -200,8 +201,12 @@ class EvalsWorkflowTest(unittest.TestCase):
     def test_requires_python_3_11_or_newer(self):
         self.assertRegex(self.code, r"sys\.version_info\s*>=\s*\(3,\s*11\)")
 
-    def test_runs_the_evaluation_unit_tests(self):
-        self.assertIn(COMMAND, self.text)
+    def test_runs_the_unit_tests_of_every_evaluation(self):
+        evaluations = {path.parent.name for path in EVALS.glob("*/test_*.py")}
+        self.assertLessEqual({"bootstrap-guide", "instruction-ablation"}, evaluations)
+        for name in evaluations:
+            with self.subTest(name):
+                self.assertRegex(self.text, rf"(?m)^          {re.escape(COMMAND.format(name=name))}$")
 
     def test_sets_up_node_from_nvmrc_with_the_pin_toolkit_uses(self):
         # The export tests run the secret scan (`scripts/check-secrets.mjs`), which needs node.
