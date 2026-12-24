@@ -21,7 +21,9 @@ comment from the record the merge hook wrote ([research.md R10](../research.md#r
 
 - Claude Code and Codex: `tool_name`, `tool_input.command` (shell), `tool_input.file_path` or the
   patch text (edits), `cwd`.
-- Copilot: `toolName`, `toolArgs` (JSON string), `cwd`.
+- Copilot: `toolName`, `toolArgs` (an object for `bash`, a raw patch string for `apply_patch`),
+  `cwd`.
+- Sub-agent calls: `agent_id` (Claude Code) or `agentId` (Copilot).
 
 ## Decision
 
@@ -39,9 +41,11 @@ and decides:
 In `guarded` mode the Codex hook and the Copilot cloud-agent hook keep every deny (the first row,
 every merge and `--admin`, with the reason that agents do not merge in `guarded`) and drop every
 ask: commit, push, weakening and unclassified calls get no decision and asking stays an instruction,
-because there an ask becomes a refusal (FR-011). How the hook tells the cloud agent from Copilot CLI
-is a verification task of [research.md R1](../research.md#r1-what-the-three-agents-hooks-can-do); if
-it cannot, every Copilot surface follows this rule.
+because there an ask becomes a refusal (FR-011). The cloud agent is Copilot with
+`GITHUB_ACTIONS=true` in the hook's own environment, since no hook input field tells it from
+Copilot CLI ([research.md R1](../research.md#r1-what-the-three-agents-hooks-can-do)); Copilot CLI
+elsewhere keeps its asks. A sub-agent's call (`agent_id`, Copilot `agentId`) to commit, push, open
+a pull request or merge is denied in every mode (FR-027).
 
 Output per agent:
 

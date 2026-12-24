@@ -59,7 +59,7 @@ user counts; if it is edited or malformed, the answer is ask.
 
 ## Local controls
 
-`LOCAL_CONTROL_PATHS` in `scripts/autonomy.py`: what the agent or its harness loads, or the guard
+`LOCAL_CONTROL_PATHS` in the hook modules (`scripts/autonomy_hooks.py`): what the agent or its harness loads, or the guard
 reads, on this machine ([research.md R7](research.md#r7-control-files-and-the-import-closure)), plus
 `git config` writes to `autonomy.*` and `include*`. Compared after `realpath`, and
 case-insensitively on a case-insensitive file system; a write that reaches a control through a
@@ -69,8 +69,9 @@ block changes to them in every mode.
 ## Control files
 
 `CONTROL_FILES` (exact paths) and `CONTROL_GLOBS` in `scripts/autonomy.py`, the FR-022 list, kept
-complete by a test over the import closure of `autonomy.py` and `pr_blast_radius.py`. Used only by
-rule 7 (no self-merge). Only `autonomy.py`, its imports and the hook files are mirrored in the
+complete by a test over the import closure of `autonomy.py`, the hook modules and
+`pr_blast_radius.py`. Used only by
+rule 7 (no self-merge). Only `autonomy.py`, the hook modules, their imports and the hook files are mirrored in the
 `protection-weakened` failure.
 
 ## Merge record
