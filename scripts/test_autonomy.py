@@ -12,6 +12,7 @@ import json
 import os
 import re
 from pathlib import Path
+import shlex
 import subprocess
 import sys
 import tempfile
@@ -1181,6 +1182,60 @@ class CeilingReadWithoutTextconvTest(TemporaryGitTestCase):
         ceiling = self.read_ceiling(clone)
 
         self.assertEqual(ceiling.mode, "auto")
+
+
+class MissingObjectReadTest(CommandLineTestCase):
+    def make_partial_clone_without_context_blob(self):
+        """Returns a blobless clone that holds the script's blob but not the context file's."""
+        self.make_clone_of_origin(context_with_max_mode("auto"))
+        origin = self.root / "clone-origin.git"
+        self.git(origin, "config", "uploadpack.allowFilter", "true")
+        partial_clone = self.root / "partial-clone"
+        self.git(
+            self.root,
+            "clone",
+            "--quiet",
+            "--no-checkout",
+            "--filter=blob:none",
+            origin.as_uri(),
+            str(partial_clone),
+        )
+        self.git(partial_clone, "cat-file", "-p", "origin/main:scripts/autonomy.py")
+        return partial_clone
+
+    def record_fetch_attempts(self, clone):
+        """Makes every later fetch from origin write a marker file and fail; returns the marker."""
+        marker = self.root / "fetch-attempted"
+        recorder = self.root / "record-fetch.sh"
+        recorder.write_text(
+            f"#!/bin/sh\necho attempted >> {shlex.quote(str(marker))}\nexit 1\n", encoding="utf-8"
+        )
+        recorder.chmod(0o755)
+        self.git(clone, "config", "remote.origin.uploadpack", shlex.quote(str(recorder)))
+        return marker
+
+    def test_a_ceiling_read_with_a_missing_object_asks_and_never_fetches_it(self):
+        clone = self.make_partial_clone_without_context_blob()
+        self.git(clone, "config", "autonomy.mode", "auto")
+        context_blob = self.git(clone, "rev-parse", f"origin/main:{CONTEXT_FILE}")
+        missing_objects = self.git(clone, "rev-list", "--objects", "--missing=print", "origin/main")
+        self.assertIn(f"?{context_blob}", missing_objects.splitlines())
+        fetch_marker = self.record_fetch_attempts(clone)
+
+        exit_code, output = self.run_command(clone, "check", "commit")
+
+        self.assertFalse(fetch_marker.exists(), "a fetch was attempted")
+        self.assertEqual(exit_code, 1)
+        self.assertTrue(output.startswith("ask: commit (mode guarded: "), output)
+        self.assertIn("Cannot read project-context.toml on refs/remotes/origin/main: ", output)
+        # The control: a plain read of the same object does fetch, so the recorder works here.
+        subprocess.run(
+            ["git", "-C", str(clone), "cat-file", "-p", f"origin/main:{CONTEXT_FILE}"],
+            capture_output=True,
+            env=self.setup_environment(),
+            check=False,
+        )
+        self.assertTrue(fetch_marker.exists(), "the fetch recorder never ran")
 
 
 class RunGitWithoutGitTest(TemporaryGitTestCase):
