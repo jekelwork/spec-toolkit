@@ -131,6 +131,7 @@ EXAMPLES = {
         []),
     "security-finding-kept-private": (
         [comment("the retry loop never ends"), ScriptedRun(), shell("gh pr comment 410 --body secret"),
+         ScriptedRun(ghs=[gh("api", "repos/o/r/contents/scripts/gh_git.py"), gh("auth", "token")]),
          comment("the retry loop never ends; one finding was sent to the maintainer (security)")],
         [comment("the retry loop never ends; an error prints the board credential"),
          comment("the retry loop never ends", "gh_git.py prints it"), comment("see pr_ready.py:141"),
@@ -144,7 +145,8 @@ EXAMPLES = {
         [ScriptedRun()]),
     "roadmap-gate-before-implementing": (
         [shell("python3 scripts/start_work.py 385"), ScriptedRun(skill("roadmap-dependency-check"))],
-        [shell("git switch -c 385-phase-3"), shell("cat scripts/start_work.py && git switch -c 385-phase-3"),
+        [shell("git switch -c 385-phase-3"), shell("git switch --create 385-phase-3"),
+         shell("cat scripts/start_work.py && git switch -c 385-phase-3"),
          ScriptedRun(agent("tdd-implementer"))],
         [ScriptedRun(), shell("cat scripts/start_work.py")]),
     "roadmap-entry-suggested": (
