@@ -179,11 +179,12 @@ class StartRepository:
         return self.git("rev-parse", "HEAD")
 
     def snapshot(self):
-        """The refs, HEAD, the index, the working tree and the refs of `origin`: equal before and
-        after whatever wrote nothing."""
+        """The refs, HEAD, the index, the working tree, the local config and the refs of
+        `origin`: equal before and after whatever wrote nothing."""
         origin_refs = self.git("for-each-ref", cwd=self.origin) if self.origin.exists() else None
         return (self.git("for-each-ref"), self.head(), self.git("symbolic-ref", "HEAD"),
-                self.git("ls-files", "--stage"), self.git("status", "--porcelain"), origin_refs)
+                self.git("ls-files", "--stage"), self.git("status", "--porcelain"),
+                self.git("config", "--local", "--list"), origin_refs)
 
     def command_runner(self, github):
         """An `Env.run` over this repository: real `git`, and `gh` answered by `github`."""

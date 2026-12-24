@@ -360,10 +360,14 @@ def read_refs(env, default_branch, step_id=None, candidate=None, strict=False):
 
 
 def file_hashes(env, paths):
-    """`git hash-object` of each path in path order, `deleted` for one that is gone."""
+    """The Git blob id of each path in path order, `deleted` for one that is gone."""
     hashes = []
     for path in sorted(paths):
-        if os.path.lexists(Path(env.root) / path):  # a symlink counts even if its target is gone
+        full_path = Path(env.root) / path
+        if full_path.is_symlink():  # Git stores the link target, which may not exist
+            hashes.append(gh_git.run_git("hash-object", "--stdin", input=os.readlink(full_path),
+                                         cwd=env.root).stdout.strip())
+        elif full_path.exists():
             hashes.append(_read(env, "hash-object", path))
         else:
             hashes.append("deleted")
@@ -448,6 +452,16 @@ def _failure_with_all_stderr(error):
     """The text of a `gh_git.CommandError` followed by the rest of the program's stderr: its
     message keeps the first line only, and `git push` or `git switch` name the cause below it."""
     return "\n".join([str(error), *error.stderr.strip().split("\n")[1:]])
+
+
+GIT_CREDENTIALS_HINT = ("Git needs credentials for this remote: run `gh auth setup-git`, then "
+                        "run start again.")
+
+
+def _git_credentials_hint_line(error):
+    """The hint as a last line of a failure when Git wanted to prompt for credentials, which
+    `gh_git` turns off; else nothing."""
+    return f"\n{GIT_CREDENTIALS_HINT}" if "terminal prompts disabled" in error.stderr else ""
 
 
 def _perform(env, step, candidate):
@@ -999,8 +1013,8 @@ class BootstrapIssueAction(StepAction):
             env.progress(f"Checking out {_printable(branch)}…")
             gh_git.run_git("switch", branch, cwd=env.root)
         except gh_git.CommandError as error:
-            raise StepFailed(f"bootstrap_issue failed: {_failure_with_all_stderr(error)}",
-                             EXIT_ERROR) from error
+            raise StepFailed(f"bootstrap_issue failed: {_failure_with_all_stderr(error)}"
+                             f"{_git_credentials_hint_line(error)}", EXIT_ERROR) from error
         return f"Checked out {_printable(branch)}"
 
     def _create(self, env):
@@ -1778,8 +1792,8 @@ class PullRequestAction(StepAction):
         except gh_git.CommandError as error:
             earlier = (f" (already {' and '.join(done)}; rerunning start does the rest)"
                        if done else "")
-            raise StepFailed(f"pull_request failed: {_failure_with_all_stderr(error)}{earlier}",
-                             EXIT_ERROR) from error
+            raise StepFailed(f"pull_request failed: {_failure_with_all_stderr(error)}{earlier}"
+                             f"{_git_credentials_hint_line(error)}", EXIT_ERROR) from error
         if plan["open"]:
             url = _printable(created.strip())
             number = re.search(r"/pull/(\d+)$", url)

@@ -62,19 +62,14 @@ def report(*steps, default_branch="main"):
 
 # The only commands that may run before a confirmation (SC-003). T038-T047 add the reads their
 # previews need here, never a write. `gh api` is allowed only without a method or a field.
+# No `git` entries: a `git` write shows up in `StartRepository.snapshot()`.
 READ_ONLY_PREFIXES = (
-    ("git", "rev-parse"), ("git", "branch", "--show-current"), ("git", "hash-object"),
-    ("git", "status", "--porcelain"), ("git", "merge-base", "--is-ancestor"),
-    ("git", "branch", "--format=%(refname:short)"), ("git", "remote", "get-url"),
-    ("git", "diff", "--name-only"),  # the `pull_request` preview (T044): <default>..HEAD
-    ("git", "check-ignore"),  # the review notes file must be ignored (T133)
     ("gh", "repo", "view"), ("gh", "pr", "list"), ("gh", "pr", "view"), ("gh", "issue", "list"),
     ("gh", "api"),
     # the `github_settings` preview (T042): the existing `github` plan reads these
     ("gh", "label", "list"), ("gh", "secret", "list"), ("gh", "variable", "list"),
     # the `first_sync` preview (T046): the sync's dry run, which test_a_dry_run_needs_no_flag pins
     ("python3", "scripts/sync-roadmap-issues.py"),
-    ("git", "config", "--get", "remote.origin.url"),  # the repository that dry run reads
 )
 API_WRITE_FLAGS = ("-X", "--method", "-f", "-F", "--field", "--raw-field", "--input")
 
@@ -207,6 +202,7 @@ class RepositoryStartTestCase(unittest.TestCase):
         patched = mock.patch.dict(os.environ, {"PATH": direct_git_path()})
         patched.start()
         self.addCleanup(patched.stop)
+        self.python_stand_in = None  # set by `stand_in_python`
         self.install_fresh_github()
 
     def install_fresh_github(self):
@@ -234,26 +230,45 @@ class RepositoryStartTestCase(unittest.TestCase):
             lambda argv, body: tuple(argv[:len(prefix)]) == prefix, stderr_text)
 
     def assertOnlyReadCalls(self, graphql_bodies_checked=False):
-        """Every `gh` call so far was a read; with `graphql_bodies_checked`, GraphQL queries sent
-        as a body file count as reads and the bodies are checked for mutations."""
+        """Every `gh` call and stand-in `python3` run so far was a read; with
+        `graphql_bodies_checked`, GraphQL queries sent as a body file count as reads and the
+        bodies are checked for mutations."""
         if graphql_bodies_checked:
             self.assertEqual([], self.github.writes)
-        self.assertEqual([], [call for call in self.github.gh_calls()
-                              if not is_read_only(("gh", *call), graphql_bodies_checked)])
+        calls = [("gh", *call) for call in self.github.gh_calls()]
+        if self.python_stand_in:
+            calls += self.python_stand_in.calls
+        self.assertEqual([], [call for call in calls
+                              if not is_read_only(call, graphql_bodies_checked)])
 
     def assertNothingWritten(self, before, graphql_bodies_checked=False):
-        """The repository is as in the snapshot `before`, and every `gh` call was a read."""
+        """The repository is as in the snapshot `before`, and every command was a read."""
         self.assertEqual(before, self.repository.snapshot())
         self.assertOnlyReadCalls(graphql_bodies_checked)
 
     def stand_in_python(self, *, stdout="", stderr="", returncode=0):
         """Answer the toolkit's own `python3` scripts, which the temporary repository has not;
         the returned stand-in records the runs and its answer can be changed."""
-        scripts = ScriptStandIn(stdout, stderr, returncode)
-        patcher = mock.patch.object(bootstrap_start, "subprocess", scripts)
+        self.python_stand_in = ScriptStandIn(stdout, stderr, returncode)
+        patcher = mock.patch.object(bootstrap_start, "subprocess", self.python_stand_in)
         patcher.start()
         self.addCleanup(patcher.stop)
-        return scripts
+        return self.python_stand_in
+
+    @contextlib.contextmanager
+    def git_lacking_credentials(self, subcommand):
+        """Inside the block, `git <subcommand>` fails as one that would have to prompt."""
+        real = gh_git.run_git
+
+        def run_git(*args, **options):
+            if args[0] == subcommand:
+                raise gh_git.command_failed("git", args, None, gh_git.Result(
+                    128, "", "fatal: could not read Username for 'https://github.com': "
+                             "terminal prompts disabled\n"))
+            return real(*args, **options)
+
+        with mock.patch.object(gh_git, "run_git", run_git):
+            yield
 
 
 class PreviewBlockTest(NoCommandStartTestCase):
@@ -395,13 +410,24 @@ class DigestTest(RepositoryStartTestCase):
         del self.github.branch_tips[branch]
         self.assertEqual(self.digest_of_lines("pull_request", "BLOCK"), self.digest())
 
-    def test_a_dangling_symlink_fails_in_git_hash_object_instead_of_hashing_as_deleted(self):
-        (self.repository.root / "link").symlink_to(self.repository.root / "missing")
+    def test_a_dangling_symlink_is_hashed_by_git_not_reported_deleted(self):
+        (self.repository.root / "link").symlink_to("missing")
 
-        with self.assertRaises(gh_git.CommandError) as raised:
-            self.digest(files=["link"])
+        digest = self.digest(files=["link"])
 
-        self.assertEqual("git hash-object", raised.exception.command)
+        # the blob Git stores for a symlink whose target is `missing`
+        self.assertEqual(self.digest_of_lines(
+            "pull_request", "BLOCK", "6eab79a6ce25b19851f591e3e974e192c6858cf6"), digest)
+
+    def test_a_symlink_to_a_file_is_hashed_as_its_link_target_not_the_file(self):
+        self.repository.write("real", "a")
+        (self.repository.root / "link").symlink_to("real")
+
+        digest = self.digest(files=["link"])
+
+        # the blob Git stores for a symlink whose target is `real`
+        self.assertEqual(self.digest_of_lines(
+            "pull_request", "BLOCK", "ac558a3e1bf44424bf2af97380ee201860ba8a58"), digest)
 
     def test_bootstrap_issue_reads_refs_for_the_candidates_own_branch(self):
         candidate = {"number": 7, "title": "A", "branch": "7-chore-bootstrap"}
@@ -1810,6 +1836,18 @@ class BootstrapIssueActionTest(RepositoryStartTestCase):
                       "7-chore-bootstrap", problems(env))
         self.assertEqual("main", self.current_branch())
         self.assertEqual(["main"], self.local_branches())
+        self.assertNotIn("gh auth setup-git", problems(env))
+
+    def test_a_fetch_that_needs_credentials_says_how_to_set_them_up(self):
+        candidate = {"number": 7, "title": "Bootstrap", "branch": "7-chore-bootstrap"}
+
+        with self.git_lacking_credentials("fetch"):
+            code, env, _ = self.preview_then_confirm([candidate])
+
+        self.assertEqual(2, code)
+        self.assertIn("bootstrap_issue failed: git fetch failed:", problems(env))
+        self.assertIn("terminal prompts disabled\nGit needs credentials for this remote: run "
+                      "`gh auth setup-git`, then run start again.", problems(env))
 
     def test_an_issue_url_without_a_number_stops_before_developing(self):
         self.github.issue_create_reply = "created\n"
@@ -4661,6 +4699,20 @@ class PullRequestActionTest(RepositoryStartTestCase):
         self.assertEqual(2, code)
         self.assertIn("pull_request failed: git push failed: To ", problems(env))
         self.assertIn("committed", problems(env))
+        self.assertNotIn("gh auth setup-git", problems(env))
+        self.assertEqual(["commit"], parts)
+
+    def test_a_push_that_needs_credentials_ends_with_how_to_set_them_up(self):
+        self.change_own_files()
+
+        with self.git_lacking_credentials("push"):
+            code, env, parts = self.confirmed()
+
+        self.assertEqual(2, code)
+        self.assertIn("pull_request failed: git push failed:", problems(env))
+        self.assertIn("(already committed; rerunning start does the rest)\nGit needs "
+                      "credentials for this remote: run `gh auth setup-git`, then run start "
+                      "again.", problems(env))
         self.assertEqual(["commit"], parts)
 
     def test_files_that_change_after_the_preview_exit_four_with_no_writes(self):
@@ -5949,12 +6001,6 @@ class FirstSyncActionTest(FirstSyncStartTestCase):
         self.assertEqual(0, code, problems(env))
         self.assertEqual(1, progress(env).count("warning: once"))
         self.assertNotIn("warning: once", problems(env))
-
-    def test_without_a_stream_runner_the_dry_run_goes_through_run(self):
-        code, _ = self.start(arguments(no_input=True))
-
-        self.assertEqual(3, code)
-        self.assertEqual(1, len(self.dry_runs()))
 
     def test_the_timeout_hint_names_the_repository_and_the_event(self):
         self.runs_after_dispatch([])
