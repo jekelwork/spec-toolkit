@@ -81,7 +81,8 @@ because Claude Code reads it there on exit 2. The loader:
    <commit>:scripts/autonomy.py`, and the same for each hook module that file names in its
    `HOOK_MODULES` tuple (for example `autonomy_hooks`), all from this one `<commit>`, so the loader
    text never changes when modules are split or renamed;
-5. runs every Git call in an allow-listed environment: `PATH` with only its absolute entries,
+5. runs every Git call in an allow-listed environment: `PATH` with only its absolute entries
+   outside the project and its Git folders (as the Phase 1 script reads them),
    `HOME` from the password database (an empty or relative home counts as none) and `LC_ALL=C`,
    and nothing else;
 6. if any step fails or returns nothing, prints the agent's deny (reason: the fix, for example

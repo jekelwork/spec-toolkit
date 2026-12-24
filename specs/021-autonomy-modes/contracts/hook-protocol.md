@@ -61,8 +61,9 @@ Reasons are one sentence naming the mode and the rule, for example
 
 ## Failure
 
-Any error, a missing `python3`, ref or file, or the script's own deadline passing (2 seconds; 20
-for a merge decision) gives deny with the error and its fix as the reason, with the agent's deny
+Any error, a missing `python3`, ref or file, or the hook's one deadline passing (25 seconds over
+the whole call, since the loader cannot tell a merge decision in advance; a decision that needs no
+Git or GitHub request aims for under 2 seconds, plan Performance Goals) gives deny with the error and its fix as the reason, with the agent's deny
 exit code: Claude Code 2 (reason also on standard error), Codex and Copilot 0 with the deny JSON
 ([research.md R1](../research.md#r1-what-the-three-agents-hooks-can-do)). The generated `timeout`
-(Copilot `timeoutSec`) is set above those deadlines, because Copilot treats a timeout as allow.
+(Copilot `timeoutSec`) is set above that deadline, because Copilot treats a timeout as allow.
