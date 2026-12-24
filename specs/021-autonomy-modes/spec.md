@@ -148,8 +148,8 @@ local mode; every answer goes back to ask.
 ### User Story 3 - Agent hooks stop a commit, push or merge the mode does not allow (Priority: P2)
 
 For agents that support hooks (Claude Code, Codex and Copilot), generated hooks ask the autonomy
-script before `git commit`, `git push` and a pull request merge, and ask the person or block when
-the answer is ask. Codex cannot ask and Copilot's cloud agent has no one to ask, so in `guarded`
+script before `git commit`, `git push`, opening a pull request and a pull request merge, and ask
+the person or block when the answer is ask. Codex cannot ask and Copilot's cloud agent has no one to ask, so in `guarded`
 mode their hooks only block changes to the local controls and asking stays an instruction.
 Instructions remain for agents without hooks.
 
