@@ -65,7 +65,7 @@ Sources: Claude Code hooks reference (code.claude.com/docs/en/hooks), Codex hook
 
 **Decision**: Each hook runs a small fixed **loader**, written into the hook file by
 `agent_setup.py sync` with no machine-specific value in it:
-`command -v python3 >/dev/null || { printf '<deny>'; echo '<reason>' >&2; exit <code>; }; cd / && python3 -I -S -c "<loader>" <agent>`,
+`command -v python3 >/dev/null || { printf '<deny>'; echo '<reason>' >&2; exit <code>; }; cd /; python3 -I -S -c "<loader>" <agent>`,
 run under `/bin/sh -c`; any exit code of `python3` other than the agent's allowed ones (0, and 2
 for Claude Code) becomes a deny.
 `-S` also skips the `site` module, so no `.pth` file or `sitecustomize` runs before the loader;
@@ -200,8 +200,9 @@ classified:
   whose name contains `merge` and `pull`;
 - **weakening** (ask in every mode, FR-013): `--no-verify` or `-n` on commit or push, `LEFTHOOK=0`
   or `LEFTHOOK_EXCLUDE`, `-c core.hooksPath=…`, a `git config` write to any other key,
-  `git update-ref`, a force push (`-f`, `--force`, `--force-with-lease`, `+refspec`), a push to a
-  branch other than the current branch of the worktree the command targets;
+  other `git update-ref` calls, a force push (`-f`, `--force`, `--force-with-lease`,
+  `+refspec`), a push to a branch other than the current branch of the worktree the command
+  targets;
 - **control change** (blocked, FR-014): any `git config` write to `autonomy.*` or `include*`, the
   Git commands that can repoint the default branch's remote-tracking ref (R2 "Known limit"), and
   any shell write (redirect, `tee`, `sed -i`, `cp`, `mv`, `rm`, `chmod`, `ln`, `python -c`, …) that
@@ -242,9 +243,9 @@ target with `realpath`, so an absolute path, a `..` path or a symlink cannot avo
 Git or gh alias is a `git config` write or a `gh alias set`; an existing Git alias is read with
 `git config alias.<name>` and classified by what it expands to, and a gh top-level command the hook
 does not know asks. A command that gets no class but whose words, option values or input texts
-(here-strings, heredocs and piped literal text) mention `git` or `gh` asks (the backstop). Exempt
-are only `echo`, `printf`, `cat`, `grep`, `head`, `tail`, `wc`, `ls`, `which`, `type`, `whereis`,
-`touch`, `mkdir`, `rmdir`, `rm`, `cp` and `mv`, none of which runs a command, and only when no
+(here-strings, heredocs and piped literal text) mention `git` or `gh` asks (the backstop). Only
+`echo`, `printf`, `cat`, `grep`, `head`, `tail`, `wc`, `ls`, `which`, `type`, `whereis`, `touch`,
+`mkdir`, `rmdir`, `rm`, `cp` and `mv` are exempt, none of which runs a command, and only when no
 word holds a substitution, a backtick or (for `printf`) `-v`.
 
 **Rationale**: Security review H4 and M5. Parsing every form is impossible, so the rule is: when
