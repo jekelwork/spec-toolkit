@@ -9,6 +9,9 @@ number = 2
 [review]
 required_approvals = 0
 
+[autonomy]
+max_mode = "yolo"
+
 [blast_radius.routes]
 docs = { profile = "default", paths = ["docs/**", "specs/**", "README.md", "ROADMAP.md"] }
 code = { profile = "implementation", paths = ["scripts/**", "evals/**"] }
