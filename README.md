@@ -117,6 +117,8 @@ When bootstrap is complete, your repository has:
 - **A fixed path for every feature:** specify → clarify → plan → tasks → analyze → implement, with
   hooks that agents must run, and a CI check that the spec-and-plan pull request merges before any
   tasks exist.
+- **A short path for small changes:** a bug fix, docs or a refactor gets a typed issue (`FIX:`,
+  `DOCS:`, ...) and skips the spec ([which path to use](docs/spec-workflow.md#small-change-or-new-feature)).
 - **GitHub kept in step:** every planned roadmap entry gets an **Epic** issue, the parent for all of
   its work. Under it sit one planning issue for the spec and plan, and one issue per **Phase**: a group
   of related tasks that is built and reviewed in one or more pull requests. Roadmap issues (including
@@ -138,7 +140,9 @@ After bootstrap, replace this README with your project's own.
 - [Bootstrap guide](docs/bootstrap.md): every step, flag and troubleshooting tip
 - [Local setup and Git hooks](docs/local-setup.md), including Windows and troubleshooting
 - [Coding agents and Spec Kit](docs/coding-agents.md): shared skills, sub-agents, models and versions
-- [Spec-driven workflow](docs/spec-workflow.md): the step order, hooks and Phase issues
+- [Spec-driven workflow](docs/spec-workflow.md):
+  [which path to take](docs/spec-workflow.md#small-change-or-new-feature), the step order, hooks and
+  Phase issues
 - [Branch conventions, CI and rulesets](docs/ci-and-conventions.md)
 - [Roadmap format](docs/roadmap-format.md) and [review and approvals](docs/review-and-approvals.md)
 - [Agent instructions](AGENTS.md) and [sub-agents](docs/sub-agents.md)
