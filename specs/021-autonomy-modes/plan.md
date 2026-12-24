@@ -95,6 +95,7 @@ scripts/
 ├── autonomy_tool_classes.py     # new (Phase 2): tool-call classes (shell, MCP, edits)
 ├── autonomy_controls.py         # new (Phase 2): local controls and control files
 ├── autonomy_hook_command.py     # new (Phase 2): shell guard and loader text
+│                                #   (more hook modules by concept as needed)
 ├── test_autonomy.py             # new (Phase 1)
 ├── test_autonomy_hooks.py       # new (Phase 2)
 ├── test_autonomy_merge.py       # new (Phase 3)

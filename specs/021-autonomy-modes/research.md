@@ -65,7 +65,9 @@ Sources: Claude Code hooks reference (code.claude.com/docs/en/hooks), Codex hook
 
 **Decision**: Each hook runs a small fixed **loader**, written into the hook file by
 `agent_setup.py sync` with no machine-specific value in it:
-`command -v python3 >/dev/null || { printf '<deny>'; echo '<reason>' >&2; exit <code>; }; python3 -I -S -c "<loader>" <agent>`.
+`command -v python3 >/dev/null || { printf '<deny>'; echo '<reason>' >&2; exit <code>; }; cd / && python3 -I -S -c "<loader>" <agent>`,
+run under `/bin/sh -c`; any exit code of `python3` other than the agent's allowed ones (0, and 2
+for Claude Code) becomes a deny.
 `-S` also skips the `site` module, so no `.pth` file or `sitecustomize` runs before the loader;
 the loader and the hook modules need only the standard library.
 Before looking up `python3`, the shell guard narrows `PATH` to its absolute entries outside the
@@ -148,12 +150,14 @@ the program text, and a failed `git show` gives an empty program that exits 0, s
 A temporary `git worktree` per call: slow and leaves state behind.
 
 **Known limit** (documented): a deliberate rewrite of `refs/remotes/origin/<default>` is the kind
-of bypass the guard does not claim to stop; the hooks ask before `git update-ref`,
-`git symbolic-ref`, `git remote` changes, `git fetch` or `git pull` with an explicit refspec or
-`--refmap` into `refs/remotes`, and `git fast-import`. Deleting the remote-tracking ref
-(`git branch -dr`) makes the answer "could not
-decide", never a higher mode, and `git replace` has no effect on the read (step 4). Direct file
-writes to the ref store are blocked (FR-014); Git commands that move refs ask. A clone
+of bypass the guard does not claim to stop by itself. The hooks block the Git commands that can
+repoint it (control change, R4): `git remote set-head` without `--auto`, `git symbolic-ref` or
+`git update-ref` on `refs/remotes/`, `git remote set-url`, `add`, `rename` or `remove` on
+`origin`, `git fetch` or `git pull` with an explicit refspec or `--refmap` that writes under
+`refs/remotes/`, and `git fast-import`; other `git update-ref` calls ask (weakening). Deleting the
+remote-tracking ref (`git branch -dr`) makes the answer "could not decide", never a higher mode,
+and `git replace` has no effect on the read (step 4). Direct file writes to the ref store are
+blocked too (FR-014). A clone
 without the ref (some CI checkouts) denies every call the hook sees, with the fix as the reason;
 the docs say so.
 
@@ -198,7 +202,8 @@ classified:
   or `LEFTHOOK_EXCLUDE`, `-c core.hooksPath=…`, a `git config` write to any other key,
   `git update-ref`, a force push (`-f`, `--force`, `--force-with-lease`, `+refspec`), a push to a
   branch other than the current branch of the worktree the command targets;
-- **control change** (blocked, FR-014): any `git config` write to `autonomy.*` or `include*`, and
+- **control change** (blocked, FR-014): any `git config` write to `autonomy.*` or `include*`, the
+  Git commands that can repoint the default branch's remote-tracking ref (R2 "Known limit"), and
   any shell write (redirect, `tee`, `sed -i`, `cp`, `mv`, `rm`, `chmod`, `ln`, `python -c`, …) that
   reaches a local control (R7) or a Git config file, by this one rule: (a) a write counts when its
   effective target is a control or lies inside one; for `cp`, `mv`, `ln` and `install` into a folder
@@ -233,13 +238,14 @@ and push, `create_pull_request` counts as pull request, and merge-like names cou
 agent uses a catch-all matcher and the script filters, so a tool the matcher list forgot is still seen.
 
 File-edit tools and shell writes are checked against the local control list after resolving each
-target with `realpath`, so an absolute path, a `..` path or a symlink cannot avoid it.
-Defining a Git
-or gh alias is a `git config` write or a `gh alias set`; an existing Git alias is read with
+target with `realpath`, so an absolute path, a `..` path or a symlink cannot avoid it. Defining a
+Git or gh alias is a `git config` write or a `gh alias set`; an existing Git alias is read with
 `git config alias.<name>` and classified by what it expands to, and a gh top-level command the hook
 does not know asks. A command that gets no class but whose words, option values or input texts
-mention `git` or `gh` asks (the backstop); printing and reader programs (`echo`, `printf`, `cat`,
-`grep` and the like) with plain words are exempt.
+(here-strings, heredocs and piped literal text) mention `git` or `gh` asks (the backstop). Exempt
+are only `echo`, `printf`, `cat`, `grep`, `head`, `tail`, `wc`, `ls`, `which`, `type`, `whereis`,
+`touch`, `mkdir`, `rmdir`, `rm`, `cp` and `mv`, none of which runs a command, and only when no
+word holds a substitution, a backtick or (for `printf`) `-v`.
 
 **Rationale**: Security review H4 and M5. Parsing every form is impossible, so the rule is: when
 unsure, ask.
@@ -278,7 +284,8 @@ implementation profile), so `code-reviewer` states `auditor_needed` in the count
 ## R7. Control files and the import closure
 
 **Decision**: Two lists, both in the hook module `scripts/autonomy_controls.py`, listed in
-`HOOK_MODULES` (`autonomy.py` has no room left under 023's 800-line limit):
+`HOOK_MODULES`, so one module and one test keep every control path complete and `autonomy.py`
+stays a small command-line script:
 
 - `LOCAL_CONTROL_PATHS`, used only by the hooks (FR-014): what the agent or its harness loads, or
   the guard reads, on this machine. The Git config files of R3 including the common `config` of
