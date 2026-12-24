@@ -34,7 +34,7 @@ plan → tasks → analyze → implement.
 
 ## Spec Kit workflow best practices
 
-The step order is specify → clarify → plan → tasks → analyze → implement. It is enforced by the hooks in [`.specify/extensions.yml`](../.specify/extensions.yml) and the rules in [`AGENTS.md`](../AGENTS.md); `.specify/workflows/` is not used. Start a roadmap item with one persistent epic, one spec-plan planning issue and one provisional Phase 1 story. Use an issue-backed `spec` branch for the **spec-and-plan pull request**; `tasks.md` is generated afterwards on the Phase 1 implementation branch:
+The step order is specify → clarify → plan → tasks → analyze → implement. It is enforced by the hooks in [`.specify/extensions.yml`](../.specify/extensions.yml) and the checks in [the rule map](rule-map.md); `.specify/workflows/` is not used. Start a roadmap item with one persistent epic, one spec-plan planning issue and one provisional Phase 1 story. Use an issue-backed `spec` branch for the **spec-and-plan pull request**; `tasks.md` is generated afterwards on the Phase 1 implementation branch:
 
 | PR               | Contents                                                                            | Gate                                                                                 |
 | ---------------- | ----------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------ |
@@ -120,7 +120,7 @@ The hooks are defined in [`.specify/extensions.yml`](../.specify/extensions.yml)
 | `before_implement`                  | `roadmap-dependency.check`                                                                        | Yes                               |
 | `after_implement`                   | `code-review-and-quality`                                                                         | Yes                               |
 
-The main session owns the three roadmap hooks; `tdd-implementer` skips them and lists them as deferred. The entry check warns about blockers before specifying; the dependency guard blocks before implementation unless the user explicitly acknowledges the exact blocker set. When tasks are implemented through `tdd-implementer` without `/speckit-implement`, the main session runs the `before_implement` and `after_implement` hooks itself. Agents end every Spec Kit step with a `Hooks run: <hook>: <ran|skipped|failed>, ...` line so a skipped or failed hook is visible, and stop when a hook fails.
+The main session owns the three roadmap hooks; `tdd-implementer` skips them and lists them as deferred. The entry check warns about blockers before specifying; the dependency guard blocks before implementation unless the user explicitly acknowledges the exact blocker set. When tasks are implemented through `tdd-implementer` without `/speckit-implement`, the main session runs the `before_implement` and `after_implement` hooks itself. Agents stop when a hook fails.
 
 How this is enforced:
 

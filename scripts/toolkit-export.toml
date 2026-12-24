@@ -88,7 +88,7 @@ exclude = [
   "scripts/check_discoverable_code.py",
   "scripts/test_check_discoverable_code.py",
   "scripts/discoverable_code_baseline.txt",
-  # The bootstrap-guide evaluation and its workflow are repository-only: adopting projects
+  # The evaluations and their workflow are repository-only: adopting projects
   # never receive them. The workflow matches the include pattern .github/workflows/*.yml,
   # so it needs its own exclude.
   "evals/**",

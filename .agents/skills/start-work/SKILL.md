@@ -1,6 +1,6 @@
 ---
 name: start-work
-description: Start work on an issue. Use before creating a branch, filing a typed issue (CHORE, CI, DOCS, FIX, REFACTOR, SPEC, TEST), starting a Phase or spec-and-plan branch, moving an issue to In Progress, or implementing a Phase or its next task. Covers the start_work.py command, the Blast radius block, escalation, the collision recheck and the Phase issue comment.
+description: Start work on an issue. Use before creating a branch, filing a typed issue, moving an issue to In Progress, or implementing a Phase or its next task.
 ---
 
 # Start work
@@ -73,6 +73,7 @@ that enforce part of it are named in `docs/rule-map.md`.
 
 ## Implementing
 
+- **Never go beyond the requested task or phase.** Show the user what else you noticed instead.
 - **Implement only after the spec-and-plan pull request merged and the user approved.** After
   `speckit-analyze`, report its findings and resolve the CRITICAL ones. Verify the merge with `git`
   and `gh` before starting. Do not require a GitHub Phase sync first: the Phase issues sync after the
