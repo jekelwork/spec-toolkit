@@ -423,10 +423,12 @@ def work_out_active_mode(local, ceiling):
 def run_git(repository, arguments, environment):
     """Runs git in `repository` with replace objects off; never raises on a failed command.
 
-    Output that is not UTF-8 counts as a failed command (return code 128). With no git on the
-    PATH of `environment` it is a failed command too (return code 127, NO_GIT_MESSAGE).
+    Reads stay local: a missing object is never fetched on demand, so the command fails. A git
+    older than 2.44 refuses `--no-lazy-fetch`, which fails every command. Output that is not
+    UTF-8 counts as a failed command (return code 128). With no git on the PATH of
+    `environment` it is a failed command too (return code 127, NO_GIT_MESSAGE).
     """
-    command = ["git", "--no-replace-objects", "-C", str(repository), *arguments]
+    command = ["git", "--no-replace-objects", "--no-lazy-fetch", "-C", str(repository), *arguments]
     try:
         result = subprocess.run(command, capture_output=True, env=environment, check=False)
     except OSError:
