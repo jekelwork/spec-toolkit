@@ -64,13 +64,19 @@ Sources: Claude Code hooks reference (code.claude.com/docs/en/hooks), Codex hook
 **Decision**: Each hook runs a small fixed **loader**, written into the hook file by
 `agent_setup.py sync` with no machine-specific value in it:
 `command -v python3 >/dev/null || { printf '<deny>'; echo '<reason>' >&2; exit <code>; }; python3 -I -c "<loader>" <agent>`.
+Before looking up `python3`, the shell guard narrows `PATH` to its absolute entries outside the
+project, found by walking up from the hook's working directory to the first `.git`, so an
+interpreter inside the project (an activated `.venv`, for example) never stands in for the loader.
 The shell guard denies when `python3` is missing, with the reason on standard error as well,
 because Claude Code reads it there on exit 2. The loader:
 
 1. reads the agent's hook input from standard input first, so it is never lost;
-2. finds the project root at run time: `$CLAUDE_PROJECT_DIR` in Claude Code; in Codex and Copilot,
-   `git rev-parse --show-toplevel` from the hook input's `cwd` (a session started outside the
-   project is not guarded; the docs say so);
+2. finds the project root and its Git folders without running Git: from `$CLAUDE_PROJECT_DIR` in
+   Claude Code, or the hook input's `cwd` in Codex and Copilot, it walks up to the first `.git`
+   and follows a `.git` file's `gitdir` and the `commondir` file, as the Phase 1 script does; only
+   then does it narrow `PATH` (step 5) and confirm the root with
+   `git rev-parse --show-toplevel`, denying on a mismatch (a session started outside the project
+   is not guarded; the docs say so);
 3. finds the default-branch ref at run time as a full ref: `git symbolic-ref
    refs/remotes/origin/HEAD`, accepted only if it starts with `refs/remotes/origin/` (otherwise
    deny), else `refs/remotes/origin/main`;
