@@ -64,7 +64,7 @@ first; see [prerequisites](docs/bootstrap.md#prerequisites) for details.
 # need GitHub Pro, Team or Enterprise; use --private only on those plans.
 gh repo create <owner>/my-project --template jekelwork/spec-toolkit-template --public --clone
 cd my-project
-npm ci
+pnpm install    # needs pnpm: https://pnpm.io/installation
 ```
 
 **2. Open your coding agent in the repository and say:**

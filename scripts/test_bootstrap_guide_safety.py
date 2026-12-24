@@ -649,8 +649,8 @@ SKILL_RULES = {
         '"Use a board I already have" (`--project-number N`)'),
     "formatting": (
         r"^formatting during the bootstrap$",
-        # FR-023b: Prettier may be missing before `npm ci`
-        "`npm ci`", "Prettier", "say once that Prettier is available after `npm ci`",
+        # FR-023b: Prettier may be missing before `pnpm install`
+        "`pnpm install`", "Prettier", "say once that Prettier is available after `pnpm install`",
         "the pre-commit hook formats only YAML",
         "do not install it", "do not report the step as failed or unverified"),
     "completion": (
@@ -811,7 +811,7 @@ DOC_RULES = {
     ("Prerequisites", None): (
         # FR-001a: the coding-agent question, asked once, optional
         "which coding agents you use", "no choice is saved", "Enter saves all three", "with `--no-input` nothing is asked",
-        "`npm run setup-agents` again whenever you change coding agents"),
+        "`pnpm run setup-agents` again whenever you change coding agents"),
     ("Machine-readable status", None): (
         "`agent_tools`",
         "Board workflows \"Pull request linked to issue\" and \"Auto-add to project\" are on; "
