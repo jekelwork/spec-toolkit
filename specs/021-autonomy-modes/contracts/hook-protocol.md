@@ -35,12 +35,13 @@ and decides:
 | changes a local control (FR-014) | deny, every mode |
 | weakens checks, or cannot be classified as safe (FR-013; the asks of [research.md R4](../research.md#r4-which-commands-the-hooks-recognise), including GitHub and Git-capable MCP tools off the read-only list) | ask, every mode |
 | commit or push | `check commit` / `check push` |
+| open a pull request | `check pull-request` |
 | merge | allowed only if `can-merge` passes now and the call is exactly `gh pr merge <n> --repo <owner>/<name> --merge --match-head-commit <checked sha>`, alone and without prefixes; else ask; `--admin` is always deny |
 | anything else | no decision (the agent's own permission rules apply) |
 
 In `guarded` mode the Codex hook and the Copilot cloud-agent hook keep every deny (the first row,
 every merge and `--admin`, with the reason that agents do not merge in `guarded`) and drop every
-ask: commit, push, weakening and unclassified calls get no decision and asking stays an instruction,
+ask: commit, push, pull request, weakening and unclassified calls get no decision and asking stays an instruction,
 because there an ask becomes a refusal (FR-011). The cloud agent is Copilot with
 `GITHUB_ACTIONS=true` in the hook's own environment, since no hook input field tells it from
 Copilot CLI ([research.md R1](../research.md#r1-what-the-three-agents-hooks-can-do)); Copilot CLI

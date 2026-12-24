@@ -5,9 +5,9 @@ All open points from the spec and the Technical Context are settled here.
 ## R1. What the three agents' hooks can do
 
 **Decision**: The hooks **block** (deny) agent changes to the local controls in all three agents
-(FR-014). An "ask" answer for a commit, push or merge maps per agent as below, except that in
-`guarded` mode the Codex hook and the Copilot cloud-agent hook drop the asks (commit, push,
-weakening, unclassified) and leave them to the instructions: there an ask becomes a refusal, which
+(FR-014). An "ask" answer for a commit, push, pull request or merge maps per agent as below,
+except that in `guarded` mode the Codex hook and the Copilot cloud-agent hook drop the asks
+(commit, push, pull request, weakening, unclassified) and leave them to the instructions: there an ask becomes a refusal, which
 would make `guarded` stricter than today (spec, Session 2026-12-16). They keep every deny: the
 local-control block, every merge and `--admin`; agents never merge today, so that is not
 stricter.
@@ -267,12 +267,12 @@ implementation profile), so `code-reviewer` states `auditor_needed` in the count
   (`<git common dir>/refs/`, `<git common dir>/packed-refs` and `<git common dir>/reftable/`,
   written only through Git commands), and `<git common dir>/autonomy/`.
 - `CONTROL_FILES` and `CONTROL_GLOBS`, the FR-022 list, used only by rule 7. A test walks the
-  imports of `autonomy.py`, the hook modules and `pr_blast_radius.py` and fails when an imported module is missing
-  from the list, as 017's `LEVEL_FILES` test does.
+  imports of `autonomy.py`, the hook modules, `autonomy_merge.py` and `pr_blast_radius.py` and fails
+  when an imported module is missing from the list, as 017's `LEVEL_FILES` test does.
 
-Only `scripts/autonomy.py`, the hook modules, their imports and the generated hook files are added
-to the `protection-weakened` failure in this repository's `project-context.toml`, and the example file
-gets them in a commented block.
+Only `scripts/autonomy.py`, the hook modules, `autonomy_merge.py`, their imports and the generated
+hook files are added to the `protection-weakened` failure in this repository's
+`project-context.toml`, and the example file gets them in a commented block.
 
 **Rationale**: Blocking every FR-022 file would stop normal work on `AGENTS.md`, skills and
 `.github/` in every mode, and add nothing: settings and code come from the default branch, so

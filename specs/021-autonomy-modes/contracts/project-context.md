@@ -21,5 +21,5 @@ gets the block above, commented out, with a pointer to `docs/autonomy-modes.md`.
 writes the section (FR-005).
 
 This repository's `protection-weakened` failure gains only `scripts/autonomy.py`, the hook modules,
-the modules they import and the generated hook files
+`scripts/autonomy_merge.py`, the modules they import and the generated hook files
 ([research.md R7](../research.md#r7-control-files-and-the-import-closure)).

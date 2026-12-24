@@ -39,8 +39,8 @@ setting that a script reads, not a grant the user retypes in every session."
   `~/.codex` settings, and `<git common dir>/autonomy/`); the full control list is used only by
   merge rule 7. (Amended 2026-12-21: plus Git's ref store.)
 - Q: Which paths join 017's `protection-weakened` failure? → A: Only the autonomy script, the
-  modules it imports and the generated hook files. (Amended 2026-12-24: plus the hook modules and
-  their imports.)
+  modules it imports and the generated hook files. (Amended 2026-12-24: plus the hook and merge
+  modules and their imports.)
 - Q: What do the Codex and Copilot cloud-agent hooks do in `guarded` mode, where those agents
   cannot ask the person? → A: They only block changes to the local controls; asking stays an
   instruction, so `guarded` works as today.
@@ -67,8 +67,9 @@ setting that a script reads, not a grant the user retypes in every session."
 
 - Q: The hook code moves out of `scripts/autonomy.py` into hook modules that import it (023's
   800-line module limit); which files do merge rule 7's control list and `protection-weakened`
-  name? → A: The autonomy script, the hook modules and every module they import, plus the
-  generated hook files (amends the 2026-12-16 `protection-weakened` answer).
+  name? → A: The autonomy script, its hook modules and its merge module (`can-merge` runs in a
+  subprocess, so nothing imports it), every module they import, plus the generated hook files
+  (amends the 2026-12-16 `protection-weakened` answer).
 - Q: No field in Copilot's hook input tells the cloud agent from Copilot CLI; how does the
   `guarded` exception find the cloud agent? → A: By the hook process's own environment: Copilot
   running inside GitHub Actions (`GITHUB_ACTIONS=true`, inherited from Copilot, not set by the
@@ -78,6 +79,9 @@ setting that a script reads, not a grant the user retypes in every session."
   sub-agent's call (Claude Code `agent_id`, Copilot `agentId`), commit, push, opening a pull
   request and merge are denied in every mode; where it does not (Codex, unless verification finds
   a field), FR-027 stays an instruction.
+- Q: Do the hooks also check opening a pull request? → A: Yes, as its own class decided by
+  `check pull-request`; in `guarded` the Codex and Copilot cloud-agent hooks drop that ask like the
+  commit and push asks (FR-011).
 
 ## User Scenarios & Testing *(mandatory)*
 
@@ -288,13 +292,13 @@ breaks none; the merge check refuses each of the first set, naming the rule, and
 **Agent hooks**
 
 - **FR-011**: `agent_setup.py sync` MUST generate Claude Code, Codex and Copilot hooks that run the
-  default branch's copy of the script and its hook modules, read as FR-002 reads `max_mode`, before `git commit`,
-  `git push` and any pull request merge, and ask the person or block when the answer is ask. In
-  `guarded` mode the Codex hooks and the Copilot cloud-agent hooks (Copilot running inside GitHub
-  Actions, `GITHUB_ACTIONS=true` in the hook's environment) MUST drop only the asks
-  (commit, push, FR-013), leaving them to the instructions, because there an ask becomes a
-  refusal; they still block changes to the local controls (FR-014), every merge and any
-  administrator override.
+  default branch's copy of the script and its hook modules, read as FR-002 reads `max_mode`, before
+  `git commit`, `git push`, opening a pull request and any pull request merge, and ask the person or
+  block when the answer is ask. In `guarded` mode the Codex hooks and the Copilot cloud-agent hooks
+  (Copilot running inside GitHub Actions, `GITHUB_ACTIONS=true` in the hook's environment) MUST drop
+  only the asks (commit, push, opening a pull request, FR-013), leaving them to the instructions,
+  because there an ask becomes a refusal; they still block changes to the local controls (FR-014),
+  every merge and any administrator override.
 - **FR-012**: The hooks MUST treat as a merge every way to merge a pull request they can recognise
   (`gh pr merge`, `gh api` calls to the merge endpoint, the GraphQL merge and auto-merge
   mutations, GitHub MCP merge tools). In `yolo` the only merge the hooks let through without asking
@@ -363,12 +367,12 @@ breaks none; the merge check refuses each of the first set, naming the rule, and
   never from the pull request, read as FR-002 reads `max_mode`.
 - **FR-022**: One list in the default branch's code MUST name the control files merge rule 7 uses,
   kept complete by a test: `project-context.toml`, the constitution, the autonomy script, its hook
-  modules and every module they import, `agent_setup.py`, the generated hook and agent settings files, the agent
-  definitions and `.agents/skills/`, `AGENTS.md`, `docs/review-and-approvals.md`,
-  `docs/autonomy-modes.md`, `.specify/`, the Git hook and secret-scanner configuration, and
-  `.github/`. The hooks do not use this list (FR-014). Only the autonomy script, its hook modules,
-  the modules they import and the generated hook files MUST be added to the `protection-weakened` failure, so 017
-  rates a change to them high.
+  and merge modules and every module they import, `agent_setup.py`, the generated hook and agent
+  settings files, the agent definitions and `.agents/skills/`, `AGENTS.md`,
+  `docs/review-and-approvals.md`, `docs/autonomy-modes.md`, `.specify/`, the Git hook and
+  secret-scanner configuration, and `.github/`. The hooks do not use this list (FR-014). Only the
+  autonomy script, its hook and merge modules, the modules they import and the generated hook files
+  MUST be added to the `protection-weakened` failure, so 017 rates a change to them high.
 - **FR-023**: Inputs written by the agent that wants to merge (the `Door:` line, the review proof,
   the Open decisions comment) MUST only ever block a merge on their own; a missing or unreadable
   input MUST block it.

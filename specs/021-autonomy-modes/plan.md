@@ -11,10 +11,10 @@ the person's `autonomy.mode` Git config key (read only from the normal config fi
 `[autonomy] max_mode` ceiling in `project-context.toml` on the default branch, and answers allowed
 or ask for each action. Instructions point to it instead of stating the approval rule. Phase 2 has
 `agent_setup.py sync` generate `PreToolUse` hooks for Claude Code, Codex and Copilot that run the
-default branch's copy of the script and its hook modules through a small fail-closed loader on every tool call: they
-block changes to the local controls the agent loads, ask before commands that weaken the checks,
-and apply the mode to commits, pushes and merges (in `guarded`, the Codex and Copilot cloud-agent
-hooks only block). Phase 3 adds `can-merge`, which fetches the default branch and runs 017's level
+default branch's copy of the script and its hook modules through a small fail-closed loader on
+every tool call: they block changes to the local controls the agent loads, ask before commands
+that weaken the checks, and apply the mode to commits, pushes, pull requests and merges (in
+`guarded`, the Codex and Copilot cloud-agent hooks only block). Phase 3 adds `can-merge`, which fetches the default branch and runs 017's level
 code and eight fixed rules from its tip, a review proof comment parsed from `code-reviewer`'s
 report, a pinned merge command and an audit comment. Details: [research.md](research.md).
 
@@ -109,7 +109,7 @@ AGENTS.md                        # changed: approval rule points to autonomy.py
 .specify/memory/constitution.md  # changed: principle VII (Phase 1), VII and Merge Gates (Phase 3)
 docs/autonomy-modes.md           # new
 docs/rule-map.md                 # changed
-project-context.toml             # changed: protection-weakened gains autonomy.py, hook modules, imports, hook files
+project-context.toml             # changed: protection-weakened gains autonomy.py, hook and merge modules, imports, hook files
 project-context.example.toml     # changed: commented [autonomy] block
 ```
 
