@@ -24,13 +24,15 @@ action. It changes nothing, so run it whenever you are unsure.
 - `gh` 2.40 or newer, installed and logged in: `gh auth login`, then `gh auth refresh -s project`
   (the `project` scope, needed only for a Projects board).
 - Python 3.11 or newer.
-- Node as pinned in `.nvmrc`, then `npm ci` in the repository root.
+- Node as pinned in `.nvmrc`, and [pnpm](https://pnpm.io/installation) 10 or newer (for example
+  `npm install -g pnpm`); then `pnpm install` in the repository root. pnpm switches itself to the
+  version pinned in `package.json`.
 - Repository admin rights on GitHub, for the ruleset.
 - A public repository, or a GitHub plan that supports rulesets on private repositories (Pro, Team or
   Enterprise). On GitHub Free, rulesets work only on public repositories.
 - Optional: your choice of coding agents. `start` asks which coding agents you use (Claude Code,
   GitHub Copilot, Codex) once, when no choice is saved, and generates only their sub-agent files.
-  Enter saves all three; with `--no-input` nothing is asked. Run `npm run setup-agents` again
+  Enter saves all three; with `--no-input` nothing is asked. Run `pnpm run setup-agents` again
   whenever you change coding agents, to generate the files for the new ones.
 
 ## Quick start
@@ -43,7 +45,7 @@ default; the status labels need none. To add one, see [Optional: a Projects boar
 # repository on GitHub Free; use --private only on Pro, Team or Enterprise.
 gh repo create <owner>/my-project --template jekelwork/spec-toolkit-template --public --clone
 cd my-project
-npm ci                                  # git hooks and agent files
+pnpm install                            # git hooks and agent files
 ```
 
 Work on an issue-backed branch, then run the steps:
@@ -71,9 +73,9 @@ and the guided path does the same things.
 creates your repository with the template's files as a single initial commit on `main`, with a fresh
 history. GitHub copies files only: labels, the ruleset, secrets and the board, if you choose one,
 are set up by the bootstrap steps below. If the clone comes out empty because GitHub was still generating the
-repository, run `git fetch origin && git checkout main` in it. `npm ci` runs the `prepare` script,
+repository, run `git fetch origin && git checkout main` in it. `pnpm install` runs the `prepare` script,
 which installs the Git hooks and runs `python3 scripts/agent_setup.py sync` to generate the
-sub-agent files for Copilot, Claude Code and Codex (`npm run setup-agents` is the interactive way
+sub-agent files for Copilot, Claude Code and Codex (`pnpm run setup-agents` is the interactive way
 to limit them to the tools you use). Run it in the clone, because the hooks need a Git repository.
 Restart your coding agent session afterwards so it loads the agents. Git does not regenerate the
 agent files on checkout, pull or rebase: run `python3 scripts/agent_setup.py sync` after switching
@@ -799,6 +801,18 @@ required checks and keeps any others you add.
 missing `setup-node` fails that required check. Changing it for your application also changes the Node
 version the toolkit CI runs on.
 
+## pnpm and your own JavaScript code
+
+The template's tooling (lefthook, Prettier) installs with pnpm: `package.json` pins it in
+`packageManager`, and `.gitignore` leaves out `package-lock.json`, so an `npm install` by habit
+adds no second lockfile (run `pnpm install` instead). If your application keeps its JavaScript at
+the repository root, it shares that `package.json` and uses pnpm too. An application in its own folder
+with its own `package.json` is not affected: it installs on its own, with any package manager.
+
+The **YAML and JSON format** check sets up pnpm with the `pnpm/action-setup` action. If your
+repository or organization allows only selected GitHub Actions, allow it as well, or that required
+check fails.
+
 ## Guided path with start
 
 ```bash
@@ -952,9 +966,9 @@ for a command you run in a separate terminal.
 With `--agents <tool>,…` (`claude`, `copilot`, `codex`, comma-separated) `start` takes your choice of
 coding agents without asking. It saves it as `agent-setup.tools` in your local Git config, generates
 the sub-agent files for those tools (this also removes the generated agent files of the tools not
-chosen; they come back if you choose them later with `npm run setup-agents`) and prints
+chosen; they come back if you choose them later with `pnpm run setup-agents`) and prints
 `Coding agents: <tools> (saved in git config agent-setup.tools).` and a line saying to run
-`npm run setup-agents` again whenever you change coding agents. Without `--confirm` (without a
+`pnpm run setup-agents` again whenever you change coding agents. Without `--confirm` (without a
 terminal or with `--no-input`) it then prints
 `Go back to your coding agent and tell it the choice is saved.`, ends with exit 0 and does not
 preview the next step; with `--confirm` it continues with the steps as usual. Without the flag, a
@@ -1537,6 +1551,7 @@ the reason in `title` and the fix in `action`, and `result` is `incomplete`.
 | "Board sync skipped" notice                                  | No board credential or no `project-context.toml` yet; see [Board credentials](#board-credentials). |
 | Sub-agents not found or out of date                          | `python3 scripts/agent_setup.py sync`, then restart the agent session. |
 | Git hooks do not run                                         | See [Troubleshooting: hooks don't run](local-setup.md#troubleshooting-hooks-dont-run).               |
-| `Can't find lefthook in PATH` / `Operation is aborted due to lefthook settings` | Run `npm ci` in this checkout; see [Troubleshooting: lefthook not found](local-setup.md#troubleshooting-lefthook-not-found). |
+| `Prettier is not installed in this checkout: run pnpm install here.` | Run `pnpm install` in this checkout. |
+| `Can't find lefthook in PATH` / `Operation is aborted due to lefthook settings` | Run `pnpm install` in this checkout; see [Troubleshooting: lefthook not found](local-setup.md#troubleshooting-lefthook-not-found). |
 | **Repository tools** fails in `AgentsIndexTest` (`scripts/test_agents_index.py`) | The "Where to find what" table in `AGENTS.md` is checked on every pull request: it needs the header `Question \| Where to look`, 6 to 16 rows, links that resolve to existing files, and anchors that match a heading; code-span paths must exist and must not be excluded from the export. A broken row, link or heading is named in the failure message; a wrong header or row count is reported with the rule it breaks. Fix the row, or update the target when you rename a heading or move a file. |
 | **Repository tools** fails in `DocsLinksTest` (`scripts/test_docs_links.py`) | Every relative link in `README.md` and `docs/*.md` is checked on every pull request: a link must be relative and stay inside the repository, the target file must exist, an anchor must match a heading, and the link must not point at a file excluded from the export (docs that are themselves excluded may). `ROADMAP.md`, `project-context.toml` and `.specify/memory/constitution.md` are exempt because bootstrap creates them. The failure names the file, line and link. Fix the link, or update the target when you rename a heading or move a file. |
