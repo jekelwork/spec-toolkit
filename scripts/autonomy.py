@@ -1,7 +1,8 @@
 """Autonomy modes: works out the active mode from the local mode and the repository ceiling.
 
-Standard library only, and one self-contained file: the agent hooks run the default branch's copy
-of this file (research R2), so it imports nothing from this repository.
+Standard library only, and one self-contained command-line script: it imports nothing from this
+repository, because `python3 -I` does not put its folder on the import path. The agent hooks run
+the default branch's copy of this file before autonomy_hooks.py (research R2).
 """
 
 from dataclasses import dataclass
@@ -13,6 +14,7 @@ from pathlib import Path
 import shutil
 import subprocess
 import sys
+import time
 import tomllib
 
 MODES = ("guarded", "auto", "yolo")
@@ -27,6 +29,11 @@ MERGE_ACTION = "merge"
 COMMAND_LINE_DESCRIPTION = "Autonomy modes: print the active mode or answer allowed or ask for an action."
 NO_GIT_MESSAGE = "No git was found on the trusted PATH"
 OWN_SCRIPT_PATH = "scripts/autonomy.py"
+# The modules under scripts/ the hook loader runs after this one, from the same commit, in order.
+# A module imports only modules listed before it; autonomy_hooks holds hook().
+HOOK_MODULES = ("autonomy_hooks",)
+# The time.monotonic() by which a hook call must be answered; only the hook loader sets it.
+GIT_DEADLINE_MONOTONIC = None
 
 
 @dataclass(frozen=True)
@@ -424,11 +431,14 @@ def run_git(repository, arguments, environment):
     """Runs git in `repository` with replace objects off; never raises on a failed command.
 
     Output that is not UTF-8 counts as a failed command (return code 128). With no git on the
-    PATH of `environment` it is a failed command too (return code 127, NO_GIT_MESSAGE).
+    PATH of `environment` it is a failed command too (return code 127, NO_GIT_MESSAGE). Past
+    GIT_DEADLINE_MONOTONIC it kills git and raises subprocess.TimeoutExpired.
     """
     command = ["git", "--no-replace-objects", "-C", str(repository), *arguments]
+    deadline = GIT_DEADLINE_MONOTONIC
+    timeout = None if deadline is None else max(deadline - time.monotonic(), 0.01)
     try:
-        result = subprocess.run(command, capture_output=True, env=environment, check=False)
+        result = subprocess.run(command, capture_output=True, env=environment, check=False, timeout=timeout)
     except OSError:
         return subprocess.CompletedProcess(command, 127, "", NO_GIT_MESSAGE)
     try:
@@ -472,13 +482,57 @@ def own_copy_matches_commit(repository, commit, environment, script_file=None):
     return stored.stdout.replace("\r\n", "\n") == own_text.replace("\r\n", "\n")
 
 
-def read_ceiling(repository, home_dir=None, system_config_file=None, script_file=None):
+def resolve_ceiling_commit(repository, environment, common_dir):
+    """Returns (ref, commit, None) for the fetched default branch, else (None, None, Ceiling)."""
+    ref, outside_target = default_branch_ref(repository, environment)
+    if ref is None:
+        return None, None, Ceiling(
+            GUARDED_MODE,
+            f"{CONTEXT_FILE} on {outside_target}",
+            (
+                f"Could not decide: refs/remotes/origin/HEAD points to {outside_target}, outside "
+                f"{REMOTE_REFS_PREFIX}; run `git remote set-head origin --auto`.",
+            ),
+            False,
+        )
+    source = f"{CONTEXT_FILE} on {ref}"
+    resolved = run_git(repository, ["show-ref", "--verify", "--hash", ref], environment)
+    if resolved.returncode != 0:
+        return None, None, Ceiling(
+            GUARDED_MODE,
+            source,
+            (
+                f"Could not decide: {ref} does not exist; "
+                "run `git fetch origin` and `git remote set-head origin --auto`.",
+            ),
+            False,
+        )
+    is_symbolic_ref = run_git(repository, ["symbolic-ref", "--quiet", ref], environment).returncode == 0
+    is_symlinked_ref_file = common_dir is not None and os.path.islink(common_dir / ref)
+    if is_symbolic_ref or is_symlinked_ref_file:
+        return None, None, Ceiling(
+            GUARDED_MODE,
+            source,
+            (
+                f"Could not decide: {ref} is a symbolic ref or a symlink, not a fetched branch; "
+                "run `git fetch origin`.",
+            ),
+            False,
+        )
+    return ref, resolved.stdout.strip(), None
+
+
+def read_ceiling(
+    repository, home_dir=None, system_config_file=None, script_file=None, compare_own_copy=True,
+    commit=None, commit_ref=None,
+):
     """Reads max_mode from project-context.toml on the default branch as last fetched.
 
     A missing ref gives `decided=False` (the caller answers "could not decide"), and so does a
     running copy of this script that differs from the default branch's. An absent section or key,
-    or an unusable value, gives `guarded`. Test seams (production passes none): `home_dir`,
-    `system_config_file` and `script_file` (the file that counts as the running script).
+    or an unusable value, gives `guarded`. The hook path passes the `commit` it runs from, which
+    is then read instead of the ref, and compare_own_copy False, as a blob has no file. Test seams
+    (production passes none): `home_dir`, `system_config_file` and `script_file`.
     """
     home_dir = Path(home_dir) if home_dir else home_dir_from_password_database()
     environment, _top_folder, common_dir, problem = build_git_environment(
@@ -491,43 +545,16 @@ def read_ceiling(repository, home_dir=None, system_config_file=None, script_file
             (f"Could not decide: {problem}.",),
             False,
         )
-    ref, outside_target = default_branch_ref(repository, environment)
-    if ref is None:
-        return Ceiling(
-            GUARDED_MODE,
-            f"{CONTEXT_FILE} on {outside_target}",
-            (
-                f"Could not decide: refs/remotes/origin/HEAD points to {outside_target}, outside "
-                f"{REMOTE_REFS_PREFIX}; run `git remote set-head origin --auto`.",
-            ),
-            False,
-        )
+    if commit is None:
+        ref, commit, undecided = resolve_ceiling_commit(repository, environment, common_dir)
+        if undecided is not None:
+            return undecided
+    else:
+        ref = commit_ref or commit
     source = f"{CONTEXT_FILE} on {ref}"
-    resolved = run_git(repository, ["show-ref", "--verify", "--hash", ref], environment)
-    if resolved.returncode != 0:
-        return Ceiling(
-            GUARDED_MODE,
-            source,
-            (
-                f"Could not decide: {ref} does not exist; "
-                "run `git fetch origin` and `git remote set-head origin --auto`.",
-            ),
-            False,
-        )
-    is_symbolic_ref = run_git(repository, ["symbolic-ref", "--quiet", ref], environment).returncode == 0
-    is_symlinked_ref_file = common_dir is not None and os.path.islink(common_dir / ref)
-    if is_symbolic_ref or is_symlinked_ref_file:
-        return Ceiling(
-            GUARDED_MODE,
-            source,
-            (
-                f"Could not decide: {ref} is a symbolic ref or a symlink, not a fetched branch; "
-                "run `git fetch origin`.",
-            ),
-            False,
-        )
-    commit = resolved.stdout.strip()
-    if not own_copy_matches_commit(repository, commit, environment, script_file):
+    if compare_own_copy and not own_copy_matches_commit(
+        repository, commit, environment, script_file
+    ):
         message = (
             f"Could not decide: {OWN_SCRIPT_PATH} here differs from the copy on {ref}, "
             f"so every answer is ask. Update this branch (for example "

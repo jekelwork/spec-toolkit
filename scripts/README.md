@@ -287,16 +287,24 @@ constitution or existing review and workflow gates.
 
 Answers how much an agent may do without asking, from the person's `autonomy.mode` Git config key
 and the `[autonomy] max_mode` ceiling on the default branch as last fetched (see
-[docs/autonomy-modes.md](../docs/autonomy-modes.md)). Standard library only, one file.
+[docs/autonomy-modes.md](../docs/autonomy-modes.md)). Standard library only; the command-line
+script is one file.
 
 ```bash
 python3 -I scripts/autonomy.py status [--json]
 python3 -I scripts/autonomy.py check <issue|branch|commit|push|pull-request|review-fix|merge> [--json]
-python3 -m unittest scripts.test_autonomy
+python3 -m unittest scripts.test_autonomy scripts.test_autonomy_hooks
 ```
 
 `check` exits `0` allowed, `1` ask, `2` could not decide (callers treat it as ask); `status` exits
 `0`, or `2` when it could not decide. With no setting every answer is ask.
+
+`autonomy_hook_command()` in `autonomy_hook_command.py` builds the command of an agent hook. It runs the
+default branch's copy of `autonomy.py` and of the modules its `HOOK_MODULES` names, all from one
+commit, and calls `hook()` in `autonomy_hooks.py`. It denies on any failure, and one deadline
+covers the whole call. A hook module can import only the standard library, `autonomy` and the
+modules listed before it, and starts Git only through `autonomy.run_git`. `sync` does not write
+hook files yet, and `hook()` classifies no call yet.
 
 ## gh_git.py
 

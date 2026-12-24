@@ -56,6 +56,7 @@ from pathlib import Path, PurePosixPath
 # agent_setup.py runs inside the bootstrap harness, which treats any new file under scripts/ as
 # tampering, so importing the sibling module must not write __pycache__.
 sys.dont_write_bytecode = True
+import autonomy_hook_command  # noqa: E402,F401  the autonomy hook files' command
 import spec_kit_hooks  # noqa: E402
 
 SPECIFY_DIR = Path(".specify")
