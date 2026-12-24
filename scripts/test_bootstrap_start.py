@@ -166,17 +166,80 @@ class StubAction(bootstrap_start.StepAction):
         return self.result
 
 
-env_runs = []  # the `run` of each env `make_env` built, newest last
+env_runs = []  # the `run` of each env `make_env` built in the running test, newest last
 
 
-def answer_from_newest_env(argv, cwd=None):
-    """Answer a `gh` call that goes through `gh_git` with the newest env's `run`."""
-    run = env_runs[-1] if env_runs else FakeRun()
-    return run(argv, cwd=cwd) if cwd else run(argv)
+def current_env_run():
+    """The scripted run of the env the running test made last."""
+    if not env_runs:
+        raise AssertionError("Command before make_env: this test has no scripted run")
+    return env_runs[-1]
 
 
-def setUpModule():
-    unittest.enterModuleContext(fake_github.gh_answered_by(answer_from_newest_env))
+def scripted_git(current_run):
+    """A `gh_git.run_git` answered by `current_run()`, which scripts git as argv prefixes."""
+    def run_git(*args, cwd, check=True, **_options):
+        try:
+            output = current_run()(["git", *args], cwd=cwd)
+        except gh_git.CommandError as error:
+            if error.returncode is None:
+                raise
+            result = gh_git.Result(error.returncode, error.stdout, error.stderr)
+            if check:
+                raise gh_git.command_failed("git", args, None, result) from None
+            return result
+        return gh_git.Result(0, output, "")
+    return run_git
+
+
+def scripted_python(current_run):
+    """A stand-in for `bootstrap_start.subprocess`, which starts only the `python3` scripts."""
+    def run(argv, cwd=None, **_options):
+        answerer = current_run()
+        captured = getattr(answerer, "captured", None)
+        if captured:
+            done = captured(argv, cwd=cwd)
+        else:
+            try:
+                done = SimpleNamespace(returncode=0, stdout=answerer(argv, cwd=cwd), stderr="")
+            except gh_git.CommandError as error:
+                done = SimpleNamespace(returncode=error.returncode, stdout=error.stdout,
+                                       stderr=error.stderr)
+        if done.returncode is None:  # the script never started
+            raise OSError(done.stderr)
+        return done
+    return SimpleNamespace(run=run)
+
+
+@contextlib.contextmanager
+def scripted_commands(current_run):
+    """Answer every command `start` runs itself from `current_run()`: `gh` through the shared
+    fake (yielded, with its record of directories, timeouts and waits), `git` and `python3`
+    through the module seams."""
+    def answer_gh(argv, cwd=None):
+        return current_run()(argv, cwd=cwd) if cwd else current_run()(argv)
+
+    with fake_github.gh_answered_by(answer_gh), \
+            mock.patch.object(gh_git, "run_git", scripted_git(current_run)), \
+            mock.patch.object(bootstrap_start, "subprocess", scripted_python(current_run)):
+        yield gh_git.RUNNER.gh
+
+
+class StartTestCase(unittest.TestCase):
+    """A test whose commands are all answered by the scripted run of the env it made last;
+    `self.gh_fake` is the `gh` fake that records them."""
+
+    def run(self, result=None):
+        env_runs.clear()
+        start = bootstrap_start.run_start
+
+        def run_start_of_env(env, args):
+            env_runs.append(env.run)  # a test may make several envs before it runs one
+            return start(env, args)
+
+        with scripted_commands(current_env_run) as self.gh_fake, \
+                mock.patch.object(bootstrap_start, "run_start", run_start_of_env):
+            return super().run(result)
 
 
 def make_env(root=None, run=None, actions=None, is_tty=False, prompt=None, reports=None,
@@ -223,7 +286,7 @@ def sha12(*lines):
     return hashlib.sha256("\n".join(lines).encode("utf-8")).hexdigest()[:12]
 
 
-class PreviewBlockTest(unittest.TestCase):
+class PreviewBlockTest(StartTestCase):
     def build(self, step_dict=None, actions=None, candidate=None):
         env = make_env(actions={"pull_request": StubAction()} if actions is None else actions)
         return bootstrap_start.preview_block(
@@ -282,7 +345,7 @@ class PreviewBlockTest(unittest.TestCase):
         self.assertIn("pull_request", block)
 
 
-class DigestTest(unittest.TestCase):
+class DigestTest(StartTestCase):
     def digest(self, step_dict=None, block="BLOCK", files=(), issue=None, run=None, root=None):
         env = make_env(root=root, run=run or FakeRun())
         return bootstrap_start.compute_digest(
@@ -448,7 +511,7 @@ OFFER = step("pull_request", action={"text": "Push and open it.", "command": Non
 ALL_DONE = report(done("prerequisites"), done("pull_request"))
 
 
-class DriverTest(unittest.TestCase):
+class DriverTest(StartTestCase):
     def start(self, reports, args=None, stub=None, **kwargs):
         stub = stub or StubAction()
         env = make_env(reports=reports, actions={"pull_request": stub}, **kwargs)
@@ -842,7 +905,7 @@ def digest_of(env, step_dict, candidate=None, issue=None):
     return bootstrap_start.compute_digest(env, step_dict, block, files, issue, candidate)
 
 
-class ConfirmTest(unittest.TestCase):
+class ConfirmTest(StartTestCase):
     def confirm(self, value, reports, stub=None, issue=None, step_id="pull_request", **kwargs):
         stub = stub or StubAction()
         env = make_env(reports=reports, actions={step_id: stub}, **kwargs)
@@ -1198,7 +1261,7 @@ class ConfirmTest(unittest.TestCase):
             self.assertEqual([], stub.performed)
 
 
-class NoWriteBeforeConfirmationTest(unittest.TestCase):
+class NoWriteBeforeConfirmationTest(StartTestCase):
     """SC-003: nothing is written until a confirmation has been given."""
 
     def test_no_write_command_runs_before_a_confirmation(self):
@@ -1257,7 +1320,7 @@ class NoWriteBeforeConfirmationTest(unittest.TestCase):
         self.assertEqual([("git", "commit", "-m", "x")], run.writes())
 
 
-class ArgumentsTest(unittest.TestCase):
+class ArgumentsTest(StartTestCase):
     def test_the_start_options_and_the_init_flags_are_parsed(self):
         args = bootstrap_start.parse_arguments([
             "--no-input", "--confirm", "pull_request@0123456789ab", "--issue", "7",
@@ -1342,7 +1405,7 @@ class ArgumentsTest(unittest.TestCase):
         self.assertEqual(2, bootstrap_start.run_cli(env, ["--confirm", "bare"]))
 
 
-class TerminalChoiceTest(unittest.TestCase):
+class TerminalChoiceTest(StartTestCase):
     def test_a_terminal_asks_which_of_several_candidates_to_use(self):
         issue = step("bootstrap_issue", details={"candidates": CANDIDATES})
         stub = StubAction()
@@ -1449,7 +1512,7 @@ class TerminalChoiceTest(unittest.TestCase):
         self.assertEqual([], stub.performed)
 
 
-class BootstrapIssueActionTest(unittest.TestCase):
+class BootstrapIssueActionTest(StartTestCase):
     """The real `bootstrap_issue` action (research D3), over a fake git and gh."""
 
     ISSUE_URL = "https://github.com/acme/widgets/issues/12\n"
@@ -1621,7 +1684,7 @@ class BootstrapIssueActionTest(unittest.TestCase):
         code, env, _, calls = self.preview_then_confirm([], run)
 
         self.assertEqual(2, code)
-        self.assertIn("bootstrap_issue failed: boom", problems(env))
+        self.assertIn("bootstrap_issue failed: gh issue develop failed: boom", problems(env))
         self.assertEqual(1, len([c for c in calls if c[:3] == ("gh", "issue", "create")]))
 
     def test_carried_over_files_that_change_after_the_preview_exit_four_with_no_writes(self):
@@ -1640,6 +1703,27 @@ class BootstrapIssueActionTest(unittest.TestCase):
 
         self.assertEqual(4, code)
         self.assertEqual([], self.writes(run.calls[before:]))
+
+    def test_a_failed_checkout_shows_every_line_git_printed(self):
+        run = self.run_for(local=("main", "7-chore-bootstrap"), extra={
+            ("git", "switch"): fake_github.scripted_command_error(
+                "error: local changes would be overwritten:\n\tROADMAP.md\nAborting")})
+        candidate = {"number": 7, "title": "Bootstrap", "branch": "7-chore-bootstrap"}
+
+        code, env, _, _ = self.preview_then_confirm([candidate], run)
+
+        self.assertEqual(2, code)
+        self.assertIn("would be overwritten:\n\\tROADMAP.md\nAborting", problems(env))
+
+    def test_a_failed_develop_shows_every_line_gh_printed(self):
+        run = self.run_for(extra={("gh", "issue", "develop"): fake_github.scripted_command_error(
+            "failed to run git: fatal:\nthe branch is checked out elsewhere")})
+        candidate = {"number": 7, "title": "Bootstrap", "branch": None}
+
+        code, env, _, _ = self.preview_then_confirm([candidate], run)
+
+        self.assertEqual(2, code)
+        self.assertIn("the branch is checked out elsewhere", problems(env))
 
     def test_the_preview_names_the_fetch_only_for_a_branch_that_is_not_local(self):
         candidate = {"number": 7, "title": "Bootstrap", "branch": "7-chore-bootstrap"}
@@ -1753,7 +1837,7 @@ class BootstrapIssueActionTest(unittest.TestCase):
         code, env, _, calls = self.preview_then_confirm([candidate], run)
 
         self.assertEqual(2, code)
-        self.assertIn(f"bootstrap_issue failed: {message}", problems(env))
+        self.assertIn(f"bootstrap_issue failed: git switch failed: {message}", problems(env))
         self.assertEqual([], [call for call in calls if call[:2] == ("git", "stash")])
 
     def test_a_failed_fetch_exits_two_and_does_not_check_out(self):
@@ -1764,7 +1848,7 @@ class BootstrapIssueActionTest(unittest.TestCase):
         code, env, _, calls = self.preview_then_confirm([candidate], run)
 
         self.assertEqual(2, code)
-        self.assertIn("bootstrap_issue failed: fatal: no such ref", problems(env))
+        self.assertIn("bootstrap_issue failed: git fetch failed: fatal: no such ref", problems(env))
         self.assertEqual([], [call for call in calls if call[:2] == ("git", "switch")])
 
     def test_an_issue_url_without_a_number_stops_before_developing(self):
@@ -1806,7 +1890,7 @@ WARNING = "this plan has no rulesets for private repositories"
 FLAGS = dict(required_approvals=1, project_number=3)
 
 
-class ProjectContextActionTest(unittest.TestCase):
+class ProjectContextActionTest(StartTestCase):
     """The real `project_context` action (research D13, D14), over a temporary repository."""
 
     def setUp(self):
@@ -2849,6 +2933,14 @@ class SettingsRun:
         self.github, self.deny, self.default_context = github, deny, default_context
         self.fail = fail or {}
         self.calls, self.ruleset_attempts = [], 0
+        answer = github.answer_settings_call
+
+        def answer_branch_tip_too(argv, body, cwd):  # `start` reads it through `gh_git`
+            if argv[:2] == ["gh", "api"] and "/branches/" in argv[2]:
+                return "tip000\n"
+            return answer(argv, body, cwd)
+
+        github.answer_settings_call = answer_branch_tip_too
         github.fail_settings_call(self._refuses_ruleset_write, deny)
         for prefix, text in self.fail.items():
             github.fail_settings_call(
@@ -2878,7 +2970,7 @@ class SettingsRun:
         return self.github(argv, cwd=cwd)
 
 
-class GitHubSettingsActionTest(unittest.TestCase):
+class GitHubSettingsActionTest(StartTestCase):
     """The real `github_settings` action (T042, T043): the `github` plan, then `github --apply`."""
 
     def setUp(self):
@@ -3651,7 +3743,7 @@ class PullRequestRun(FakeRun):
         })
 
 
-class PullRequestActionTest(unittest.TestCase):
+class PullRequestActionTest(StartTestCase):
     """The real `pull_request` action (T044, T045; research D7): only the missing parts run."""
 
     OWN = " M ROADMAP.md\0?? .specify/memory/constitution.md\0"
@@ -3719,6 +3811,17 @@ class PullRequestActionTest(unittest.TestCase):
         self.assertEqual("acme/widgets", opened[opened.index("--repo") + 1])
         self.assertEqual(BRANCH, opened[opened.index("--head") + 1])
         self.assertEqual("main", opened[opened.index("--base") + 1])
+
+    def test_a_rejected_push_shows_why_below_the_first_line(self):
+        run = PullRequestRun(status=self.OWN, extra={
+            ("git", "push"): fake_github.scripted_command_error(
+                "To github.com:acme/widgets.git\n ! [rejected] HEAD -> x (fetch first)")})
+
+        code, env, _ = self.confirmed(run)
+
+        self.assertEqual(2, code)
+        self.assertIn("! [rejected] HEAD -> x (fetch first)", problems(env))
+        self.assertIn("already committed", problems(env))
 
     def test_progress_says_file_in_the_singular_for_one_file(self):
         run = PullRequestRun(status=" M ROADMAP.md\0")
@@ -4294,7 +4397,7 @@ class PullRequestActionTest(unittest.TestCase):
         run = PullRequestRun(status=self.OWN, extra={
             ("git", "diff", "--name-only"): fake_github.scripted_command_error("bad", returncode=1)})
 
-        self.failing_preview(run, "cannot list the files (bad)")
+        self.failing_preview(run, "cannot list the files (git diff failed: bad)")
 
     def test_the_file_list_is_from_the_merge_base(self):
         run = PullRequestRun(status=self.OWN, diff="a.md\0")
@@ -4467,7 +4570,7 @@ class PullRequestActionTest(unittest.TestCase):
             ("git", "diff", "--name-only"): fake_github.scripted_command_error("bad object",
                                                                          returncode=128)})
 
-        self.failing_preview(run, "cannot list the files (bad object); "
+        self.failing_preview(run, "cannot list the files (git diff failed: bad object); "
                                   "run `git fetch origin` and start again")
 
     def test_a_deleted_file_that_is_not_a_bootstrap_file_is_just_another_file(self):
@@ -4536,7 +4639,7 @@ class PullRequestActionTest(unittest.TestCase):
         code, env, calls = self.confirmed(run)
 
         self.assertEqual(2, code)
-        self.assertIn("pull_request failed: boom", problems(env))
+        self.assertIn("pull_request failed: git push failed: boom", problems(env))
         self.assertIn("committed", problems(env))
         self.assertEqual([], [call for call in calls if call[:3] == ("gh", "pr", "create")])
 
@@ -4593,7 +4696,7 @@ NOTES_FILE = "bootstrap-review-notes.md"
 NOTES = "## Review notes\n\n- ROADMAP.md:3 a finding\n- project-context.toml:1 another\n"
 
 
-class ReviewNotesTest(unittest.TestCase):
+class ReviewNotesTest(StartTestCase):
     """`start --review-notes` (FR-006b, research D21): the notes join the pull request body."""
 
     OWN = " M ROADMAP.md\0?? .specify/memory/constitution.md\0"
@@ -5057,7 +5160,7 @@ class SyncRun(FakeRun):
         return json.dumps(self.runs.pop(0) if len(self.runs) > 1 else self.runs[0])
 
     def captured(self, argv, cwd=None):
-        """The runner that keeps stderr (`Env.run_captured`): returncode, stdout, stderr."""
+        """What the dry run's script gives, stderr included: returncode, stdout, stderr."""
         try:
             return SimpleNamespace(returncode=0, stdout=self(argv, cwd), stderr=self.stderr)
         except gh_git.CommandError as error:
@@ -5072,7 +5175,7 @@ class SyncRun(FakeRun):
             ("gh", "workflow", "run"), ("gh", "run", "view"))]
 
 
-class FirstSyncActionTest(unittest.TestCase):
+class FirstSyncActionTest(StartTestCase):
     """The real `first_sync` action (T046, T047; research D5)."""
 
     def setUp(self):
@@ -5080,22 +5183,26 @@ class FirstSyncActionTest(unittest.TestCase):
         self.addCleanup(shutil.rmtree, self.root, True)
         self.clock = FakeClock()
 
-    def timed_runner(self, run):
-        """`Env.run_timed`: each `gh run view` takes the next of `self.view_seconds` (the last
-        one repeating) on the fake clock, up to its timeout, then raises `TimeoutError`."""
+    def time_run_views(self, run):
+        """Make each `gh run view` of `run` take the next of `self.view_seconds` (the last one
+        repeating) on the fake clock, up to the call's timeout, then time out."""
+        view = ("gh", "run", "view")
+        answer = getattr(run, "untimed_view", run.answers[view])
+        run.untimed_view = answer
         durations = list(self.view_seconds)
         self.view_timeouts = []
 
-        def timed(argv, cwd=None, timeout=None):
+        def timed(argv):
+            timeout = self.gh_fake.timeouts[view]
             self.view_timeouts.append(timeout)
             taken = durations.pop(0) if len(durations) > 1 else durations[0]
-            if timeout is not None and taken > timeout:
+            if taken > timeout:
                 self.clock.now += timeout
-                raise TimeoutError(f"{argv[0]} timed out")
+                raise gh_git.command_timed_out("gh", argv[1:], None, timeout)
             self.clock.now += taken
-            return run(argv, cwd=cwd)
+            return answer(argv) if callable(answer) else answer
 
-        return timed
+        run.answers[view] = timed
 
     def start(self, args, run, is_tty=False, prompt=None, performable=True, state="todo"):
         target = step(FIRST_SYNC, state=state, performable=performable, action={
@@ -5105,9 +5212,8 @@ class FirstSyncActionTest(unittest.TestCase):
                        reports=[report(target)] * rechecks + [ALL_DONE],
                        actions={FIRST_SYNC: bootstrap_start.ACTIONS[FIRST_SYNC]})
         env.clock, env.sleep = self.clock.time, self.clock.sleep
-        env.run_captured = run.captured
         if getattr(self, "view_seconds", None) is not None:
-            env.run_timed = self.timed_runner(run)
+            self.time_run_views(run)
         self.timed = []  # (fake clock seconds, progress line) of the last run
 
         def timed_progress(text=""):
@@ -5399,26 +5505,15 @@ class FirstSyncActionTest(unittest.TestCase):
 
         self.assertEqual(0, code, problems(env))
         self.assertEqual(14, len([c for c in calls if c[:3] == ("gh", "run", "view")]))
-        self.assertEqual(["Still running (0 min 30 s)…", "Still running (1 min 0 s)…"],
+        self.assertEqual(["Still running (0 min 25 s)…", "Still running (0 min 50 s)…"],
                          [line for line in progress(env) if line.startswith("Still running")])
         self.assertNotIn("Still running", output(env))
         self.assertIn("The sync run 4242 succeeded.", output(env))
 
     def test_no_two_progress_lines_of_a_slow_following_are_more_than_thirty_seconds_apart(self):
         # every `gh run view` itself takes 3 s on top of the 5 s poll
-        queue = [RUNNING] * 20 + [COMPLETED]
+        followed = self.timed_follow([3], running=20)
 
-        def slow_view(argv):
-            self.clock.now += 3
-            return json.dumps(queue.pop(0) if len(queue) > 1 else queue[0])
-
-        run = SyncRun(runs=[self.appeared()], extra={("gh", "run", "view"): slow_view})
-
-        code, env, _ = self.confirmed(run)
-
-        self.assertEqual(0, code, problems(env))
-        followed = [(at, text) for at, text in self.timed
-                    if text.startswith(("Run 4242", "Still running"))]
         self.assertGreater(len(followed), 3, followed)
         for (before, _), (after, text) in zip(followed, followed[1:]):
             self.assertLessEqual(after - before, 30, text)
@@ -5427,26 +5522,14 @@ class FirstSyncActionTest(unittest.TestCase):
         # the slowest call comes early; later ones are quicker but vary, so the next look cannot
         # be estimated from the call just made
         durations = [10, 1, 2, 0, 7, 3, 1, 8, 4, 2, 6, 9, 0, 5, 1, 3, 7, 2, 4, 1, 9, 2]
-        queue = [RUNNING] * (len(durations) - 1) + [COMPLETED]
-        taken = iter(durations)
+        followed = self.timed_follow(durations, running=len(durations) - 1)
 
-        def varying_view(argv):
-            self.clock.now += next(taken, 0)
-            return json.dumps(queue.pop(0) if len(queue) > 1 else queue[0])
-
-        run = SyncRun(runs=[self.appeared()], extra={("gh", "run", "view"): varying_view})
-
-        code, env, _ = self.confirmed(run)
-
-        self.assertEqual(0, code, problems(env))
-        followed = [(at, text) for at, text in self.timed
-                    if text.startswith(("Run 4242", "Still running"))]
         self.assertGreater(len(followed), 3, followed)
         for (before, _), (after, text) in zip(followed, followed[1:]):
             self.assertLessEqual(after - before, 30, text)
 
     def timed_follow(self, seconds, running=24):
-        """Follow a run whose views take `seconds` each (see `timed_runner`); the Still running
+        """Follow a run whose views take `seconds` each (see `time_run_views`); the Still running
         lines with the fake clock time of each."""
         self.view_seconds = seconds
         queue = [RUNNING] * running + [COMPLETED]
@@ -5576,7 +5659,7 @@ class FirstSyncActionTest(unittest.TestCase):
         env = make_env(root=self.root, run=run, reports=[report(step(FIRST_SYNC, action={
             "text": "Preview the sync, then apply it.", "command": None, "doc": "docs/x"})),
             ALL_DONE], actions={FIRST_SYNC: bootstrap_start.ACTIONS[FIRST_SYNC]})
-        env.clock, env.run_captured = self.clock.time, run.captured
+        env.clock = self.clock.time
         env.sleep = lambda seconds: interrupt(None)
 
         with self.assertRaises(KeyboardInterrupt):
@@ -5676,7 +5759,7 @@ class FirstSyncActionTest(unittest.TestCase):
         code, env, calls = self.confirmed(run)
 
         self.assertEqual(2, code)
-        self.assertIn("first_sync failed: HTTP 502", problems(env))
+        self.assertIn("first_sync failed: gh run list failed: HTTP 502", problems(env))
         self.assertNotIn("dispatched", problems(env))
         self.assertEqual([], [c for c in calls if c[:3] == ("gh", "workflow", "run")])
 
@@ -5688,7 +5771,7 @@ class FirstSyncActionTest(unittest.TestCase):
 
         self.assertEqual(2, code)
         self.assertEqual(1, len(problems(env).strip().splitlines()), problems(env))
-        self.assertTrue(problems(env).startswith("first_sync failed: HTTP 502"))
+        self.assertTrue(problems(env).startswith("first_sync failed: gh run list failed: HTTP 502"))
 
     def test_a_line_feed_in_the_run_conclusion_stays_on_the_failure_line(self):
         run = SyncRun(runs=[self.appeared()], extra={
@@ -5731,7 +5814,7 @@ class FirstSyncActionTest(unittest.TestCase):
             "text": "Preview the sync, then apply it.", "command": None, "doc": "docs/x"})
         env = make_env(root=self.root, run=run, reports=[report(target), ALL_DONE],
                        actions={FIRST_SYNC: bootstrap_start.ACTIONS[FIRST_SYNC]})
-        env.clock, env.sleep, env.run_captured = self.clock.time, self.clock.sleep, run.captured
+        env.clock, env.sleep = self.clock.time, self.clock.sleep
 
         with self.assertRaises(KeyboardInterrupt):
             bootstrap_start.run_start(
@@ -5748,7 +5831,7 @@ class FirstSyncActionTest(unittest.TestCase):
         code, env, calls = self.confirmed(run)
 
         self.assertEqual(2, code)
-        self.assertIn("first_sync failed: HTTP 403", problems(env))
+        self.assertIn("first_sync failed: gh workflow run failed: HTTP 403", problems(env))
         self.assertNotIn("dispatched; do not rerun", problems(env))
         listings = [c for c in calls if c[:3] == ("gh", "run", "list")]
         self.assertEqual(1, len(listings))  # only the one before the dispatch
@@ -6106,7 +6189,7 @@ class FirstSyncActionTest(unittest.TestCase):
             "text": "Preview the sync, then apply it.", "command": None, "doc": "docs/x"})
         env = make_env(root=self.root, run=run, reports=[report(target), ALL_DONE],
                        actions={FIRST_SYNC: bootstrap_start.ACTIONS[FIRST_SYNC]})
-        env.clock, env.run_captured = self.clock.time, run.captured
+        env.clock = self.clock.time
         env.sleep = lambda seconds: interrupt(None)
 
         with self.assertRaises(KeyboardInterrupt):
@@ -6117,7 +6200,7 @@ class FirstSyncActionTest(unittest.TestCase):
         self.assertIn(self.hint(), problems(env))
 
 
-class TitleEscapeTest(unittest.TestCase):
+class TitleEscapeTest(StartTestCase):
     """Step titles carry GitHub- and file-sourced text; every place that shows one escapes it
     (`strip_ansi` removes CSI only, so an OSC sequence or a lone ESC would survive)."""
 
@@ -6176,7 +6259,7 @@ class TitleEscapeTest(unittest.TestCase):
         self.assertIn(f"Stopped at constitution: {self.ESCAPED}", output(env))
 
 
-class FirstSyncRealReportTest(unittest.TestCase):
+class FirstSyncRealReportTest(StartTestCase):
     """The stop is built from a step `detect_first_sync` really returned (research D5): the
     engine already ran the failing dry run and made the step not performable, so `start` must
     rerun it to print its output in full."""
@@ -6198,7 +6281,6 @@ class FirstSyncRealReportTest(unittest.TestCase):
         self.assertEqual(("todo", False), (target["state"], target["performable"]))
         env = make_env(root=self.root, run=run, reports=[report(target)],
                        actions={FIRST_SYNC: bootstrap_start.ACTIONS[FIRST_SYNC]})
-        env.run_captured = run.captured
         return bootstrap_start.run_start(env, arguments(no_input=True)), env
 
     def failing(self, stdout, stderr="", code=1):
@@ -6257,7 +6339,7 @@ def issue_run(local=("main",)):
         ("gh", "issue", "develop"): "", ("git", "fetch"): "", ("git", "switch"): ""})
 
 
-class LayoutTest(unittest.TestCase):
+class LayoutTest(StartTestCase):
     """The output layout of `start` (FR-010a, FR-010d, FR-010e, research D16)."""
 
     def confirmed(self, reports, result=None, args=None, stubs=None, **kwargs):
@@ -6505,7 +6587,7 @@ GUIDED_DONE = "Done. Go back to your coding agent."
 GUIDED_FAILED = "Go back to your coding agent and tell it what happened."
 
 
-class GuidedTest(unittest.TestCase):
+class GuidedTest(StartTestCase):
     """`--guided` (FR-010b): one confirmed step, no next preview, a closing line for the guide."""
 
     def start(self, reports, confirm=None, stub=None, stubs=None, issue=None, **kwargs):
@@ -6643,7 +6725,7 @@ class GuidedTest(unittest.TestCase):
             self.assertNotIn("Go back to your coding agent", output(shown))
 
 
-class PerformResultTest(unittest.TestCase):
+class PerformResultTest(StartTestCase):
     """Each action returns a one-line result for `Done: <step>: <result>.` (research D16)."""
 
     def test_the_bootstrap_issue_actions_return_what_they_did(self):
@@ -6666,7 +6748,7 @@ class PerformResultTest(unittest.TestCase):
                 self.assertEqual("", output(env))
 
 
-class ReportExitTest(unittest.TestCase):
+class ReportExitTest(StartTestCase):
     """`--report-exit` (FR-013, contracts/start-cli-changes.md): `exit <n>` last on stdout and
     process exit 0, whatever the code `start` would have exited with."""
 
@@ -6795,7 +6877,7 @@ class ReportExitTest(unittest.TestCase):
             re.search(r"confirm: \S+", output(without)).group(0))  # the digest is unchanged
 
 
-class FencedPreviewTest(unittest.TestCase):
+class FencedPreviewTest(StartTestCase):
     """FR-011: under `--no-input` each preview is fenced, the digest covers the unfenced block."""
 
     def run_preview(self, lines=("Will do the thing.",), step_dict=OFFER, **overrides):
@@ -6878,7 +6960,7 @@ class FencedPreviewTest(unittest.TestCase):
         self.assertNotIn("`", output(terminal))
 
 
-class AgentsChoiceTest(unittest.TestCase):
+class AgentsChoiceTest(StartTestCase):
     """The coding-agent choice in `start` (FR-001a, research D17): `--agents` and the question."""
 
     CONFIG = ("git", "config", "--local", "agent-setup.tools")
@@ -7227,7 +7309,7 @@ SENTENCE = ("Will start the sync-roadmap-issues.yml workflow on GitHub with appl
             "follow the run.")
 
 
-class FirstSyncSummaryTest(unittest.TestCase):
+class FirstSyncSummaryTest(StartTestCase):
     """The `first_sync` preview is a summary of the dry run (FR-007, research D19)."""
 
     def setUp(self):
@@ -7367,49 +7449,258 @@ class FirstSyncSummaryTest(unittest.TestCase):
         self.assertFalse(bootstrap_start.parse_arguments([]).full_dry_run)
 
 
-class RunTimedTest(unittest.TestCase):
-    """The real `run_timed`: `gh run view` is cut off, never left hanging (research D16)."""
+class GhTimeoutHelperTest(unittest.TestCase):
+    """`is_gh_timeout` tells a `gh` call that ran out of time from every other failure."""
 
-    def python(self, code):
-        return [sys.executable, "-c", code]
+    def test_a_timed_out_call_without_what_is_a_timeout(self):
+        error = gh_git.command_timed_out("gh", ("run", "view", "1"), None, 5)
 
-    def test_a_call_that_outlasts_its_timeout_raises_timeout_error_quickly(self):
-        started = time.monotonic()
+        self.assertTrue(bootstrap_start.is_gh_timeout(error))
 
-        with self.assertRaises(TimeoutError):
-            bootstrap_start.run_timed(self.python("import time; time.sleep(5)"), timeout=0.3)
+    def test_a_timed_out_call_with_what_is_a_timeout(self):
+        error = gh_git.command_timed_out("gh", ("run", "view", "1"), "the sync run", 5)
 
-        self.assertLess(time.monotonic() - started, 3)
+        self.assertTrue(bootstrap_start.is_gh_timeout(error))
 
-    def test_a_failing_call_raises_a_command_error_with_its_code_and_output(self):
+    def test_a_gh_that_cannot_start_is_not_a_timeout(self):
+        error = fake_github.scripted_command_error("cannot run gh: not found", returncode=None)
+
+        self.assertFalse(bootstrap_start.is_gh_timeout(error))
+
+    def test_a_failed_call_that_mentions_timed_out_is_not_a_timeout(self):
+        error = gh_git.command_failed(
+            "gh", ("run", "view", "1"), None,
+            gh_git.Result(1, "", "gh: connection failed: timed out after 30s"))
+
+        self.assertFalse(bootstrap_start.is_gh_timeout(error))
+
+
+class PythonScriptRunTest(unittest.TestCase):
+    """`run_python_script` starts the toolkit's own `python3` scripts and keeps both streams."""
+
+    def setUp(self):
+        self.root = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.root, True)
+        (self.root / "script.py").write_text(
+            "import os, sys\nprint(os.getcwd())\nsys.stderr.write('warned')\n"
+            "sys.exit(int(sys.argv[1]))\n")
+
+    def test_a_script_runs_in_the_given_directory_and_keeps_both_streams(self):
+        done = bootstrap_start.run_python_script(["python3", "script.py", "0"], self.root)
+
+        self.assertEqual(0, done.returncode)
+        self.assertEqual(os.path.realpath(self.root), os.path.realpath(done.stdout.strip()))
+        self.assertEqual("warned", done.stderr)
+
+    def test_a_failing_script_returns_its_exit_code_without_check(self):
+        done = bootstrap_start.run_python_script(["python3", "script.py", "3"], self.root)
+
+        self.assertEqual(3, done.returncode)
+        self.assertEqual("warned", done.stderr)
+
+    def test_a_failing_script_raises_with_its_stderr_and_stdout_when_checked(self):
         with self.assertRaises(gh_git.CommandError) as raised:
-            bootstrap_start.run_timed(self.python(
-                "import sys; print('out'); sys.stderr.write('bad'); sys.exit(3)"), timeout=10)
+            bootstrap_start.run_python_script(
+                ["python3", "script.py", "3"], self.root, check=True)
 
+        self.assertEqual("python3 script.py 3 failed: warned", str(raised.exception))
         self.assertEqual(3, raised.exception.returncode)
-        self.assertIn("bad", str(raised.exception))
-        self.assertEqual("out\n", raised.exception.stdout)
+        self.assertIn(os.path.basename(self.root), raised.exception.stdout)
 
-    def test_a_missing_binary_raises_a_command_error(self):
+    def test_a_failing_silent_script_is_named_in_the_error(self):
+        (self.root / "silent.py").write_text("raise SystemExit(1)\n")
+
         with self.assertRaises(gh_git.CommandError) as raised:
-            bootstrap_start.run_timed(["definitely-not-a-binary-xyz"], timeout=10)
+            bootstrap_start.run_python_script(["python3", "silent.py"], self.root, check=True)
 
-        self.assertIn("definitely-not-a-binary-xyz", str(raised.exception))
+        self.assertEqual("python3 silent.py failed: exit 1", str(raised.exception))
 
-    def test_success_returns_stdout_and_runs_in_the_given_directory(self):
-        with tempfile.TemporaryDirectory() as directory:
-            text = bootstrap_start.run_timed(
-                self.python("import os; print('hello'); print(os.getcwd())"),
-                cwd=directory, timeout=10)
+    def test_a_program_that_cannot_start_raises_a_cannot_run_error(self):
+        with self.assertRaises(gh_git.CommandError) as raised:
+            bootstrap_start.run_python_script(["not-a-program-xyz", "a.py"], self.root)
 
-        self.assertEqual("hello", text.splitlines()[0])
-        self.assertEqual(os.path.realpath(directory), os.path.realpath(text.splitlines()[1]))
-
-    def test_no_timeout_waits_for_the_call(self):
-        self.assertEqual("ok\n", bootstrap_start.run_timed(self.python("print('ok')")))
+        self.assertIn("cannot run not-a-program-xyz", str(raised.exception))
+        self.assertIsNone(raised.exception.returncode)
 
 
-class StreamsTest(unittest.TestCase):
+class GhCallOptionsTest(StartTestCase):
+    """The options `start` gives its `gh` calls (FR-003, FR-016; clarify Q5)."""
+
+    def setUp(self):
+        self.root = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.root, True)
+        self.clock = FakeClock()
+
+    def follow(self, view):
+        """Perform the first sync with `view` answering `gh run view`; (env, its result)."""
+        run = SyncRun(runs=[[{"databaseId": 4242}]], extra={("gh", "run", "view"): view})
+        env = make_env(root=self.root, run=run)
+        env.clock, env.sleep = self.clock.time, self.clock.sleep
+        action = bootstrap_start.ACTIONS[FIRST_SYNC]
+        return env, action.perform(env, step(FIRST_SYNC))
+
+    def test_every_run_view_gets_a_timeout(self):
+        self.follow(json.dumps(COMPLETED))
+
+        self.assertGreaterEqual(self.gh_fake.timeouts[("gh", "run", "view")], 1)
+
+    def test_a_run_view_that_times_out_means_still_running(self):
+        answers = [gh_git.command_timed_out("gh", ("run", "view"), None, 1),
+                   json.dumps(COMPLETED)]
+
+        def view(argv):
+            answer = answers.pop(0)
+            if isinstance(answer, Exception):
+                raise answer
+            return answer
+
+        _, result = self.follow(view)
+
+        self.assertEqual("The sync run 4242 succeeded", result)
+        self.assertEqual([], answers)
+
+    def test_a_run_view_that_cannot_start_gh_stays_an_error(self):
+        with self.assertRaises(bootstrap_start.StepFailed) as raised:
+            self.follow(fake_github.scripted_command_error(
+                "cannot run gh: not found", returncode=None))
+
+        self.assertIn("cannot run gh", str(raised.exception))
+
+    def test_a_rate_limited_gh_call_says_so_on_stderr_and_retries(self):
+        env = make_env(root=self.root)
+        env.repo()  # read first, so the limit hits the branch tip read
+        self.gh_fake.answer_rate_limit(1)
+        err = io.StringIO()
+
+        with contextlib.redirect_stderr(err):
+            tip = bootstrap_start._tip(env, "main")
+
+        self.assertEqual("tip000", tip)
+        self.assertEqual("GitHub rate limit; waiting 60s before retry 1/5\n", err.getvalue())
+
+    def test_issue_develop_is_not_retried_and_runs_in_the_repository_root(self):
+        run = issue_run()
+        run.answers[("gh", "issue", "develop")] = fake_github.scripted_command_error(
+            "gh: HTTP 429")
+        env = make_env(root=self.root, run=run)
+
+        with self.assertRaises(gh_git.CommandError):
+            bootstrap_start.ACTIONS[ISSUE_STEP].perform(
+                env, step(ISSUE_STEP), {"number": 7, "branch": None})
+
+        developed = [call for call in run.calls if call[:3] == ("gh", "issue", "develop")]
+        self.assertEqual(1, len(developed))
+        self.assertEqual([], self.gh_fake.waits)
+        self.assertEqual(self.root, self.gh_fake.cwds[("gh", "issue", "develop")])
+
+
+class NoWriteInARealRepositoryTest(unittest.TestCase):
+    """SC-003 over real git: the repository and its remote are the same before and after a
+    preview or an unconfirmed run. `gh` is the shared fake."""
+
+    BRANCH = "7-chore-bootstrap"
+
+    def setUp(self):
+        directory = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, directory, True)
+        self.remote, self.root = directory / "remote.git", directory / "clone"
+        self.remote.mkdir()
+        self.git("init", "--bare", "--initial-branch=main", cwd=self.remote)
+        self.git("init", "--initial-branch=main", str(self.root), cwd=directory)
+        for key, value in (("user.name", "Test"), ("user.email", "test@example.invalid"),
+                           ("commit.gpgsign", "false"), ("core.hooksPath", os.devnull)):
+            self.git("config", key, value)
+        self.git("remote", "add", "origin", str(self.remote))
+        for name in bootstrap_steps.BOOTSTRAP_FILES:
+            (self.root / name).parent.mkdir(parents=True, exist_ok=True)
+            (self.root / name).write_text("x\n")
+        self.git("add", "-A")
+        self.git("commit", "-m", "initial")
+        self.git("push", "-u", "origin", "main")
+
+    def git(self, *args, cwd=None):
+        return gh_git.run_git(*args, cwd=cwd or self.root).stdout.strip()
+
+    def snapshot(self):
+        """The refs, HEAD, the index, the working tree and the remote's refs."""
+        return (self.git("for-each-ref"), self.git("rev-parse", "HEAD"),
+                self.git("symbolic-ref", "HEAD"), self.git("ls-files", "--stage"),
+                self.git("status", "--porcelain"), self.git("for-each-ref", cwd=self.remote))
+
+    def answers(self, argv, cwd=None):
+        """`git` is real; `gh` answers the reads and the writes of the two actions."""
+        if argv[0] == "git":
+            return gh_git.run_git(*argv[1:], cwd=cwd or self.root).stdout
+        if argv[:3] == ["gh", "repo", "view"]:
+            return '{"nameWithOwner": "acme/widgets"}'
+        if argv[:2] == ["gh", "api"] and argv[2].endswith("/branches/main"):
+            return self.git("rev-parse", "origin/main") + "\n"
+        if argv[:2] == ["gh", "api"]:
+            raise fake_github.scripted_command_error("gh: Not Found (HTTP 404)")
+        if argv[:3] == ["gh", "pr", "list"]:
+            return "[]"
+        if argv[:3] == ["gh", "pr", "create"]:
+            return "https://github.com/acme/widgets/pull/9\n"
+        raise AssertionError(f"unexpected command {argv}")
+
+    def start(self, step_id, args, details=None, prompt=None, is_tty=False):
+        target = step(step_id, details=details, action={
+            "text": "Do it.", "command": None, "doc": "docs/x"})
+
+        def run(argv, cwd=None):
+            return self.answers(list(argv), cwd=cwd)
+
+        env = bootstrap_start.Env(
+            root=self.root, run=run, remote_default=lambda: ("acme", "widgets"),
+            report=lambda: report(target), is_tty=is_tty, prompt=prompt,
+            flush_input=lambda: None, out=lambda text="": lines.append(text),
+            err=lambda text="": lines.append(text), progress=lambda text="": None)
+        env.bold = lambda text: text
+        lines = []
+        with fake_github.gh_answered_by(run):
+            code = bootstrap_start.run_start(env, args)
+        return code, "\n".join(lines)
+
+    def assert_nothing_written_before_confirmation(self, step_id, details=None):
+        """Every unconfirmed run leaves the repository alone; the digest the preview printed."""
+        before = self.snapshot()
+
+        code, shown = self.start(step_id, arguments(no_input=True), details)
+        self.assertEqual(3, code, shown)
+        digest = re.search(rf"confirm: {step_id}@([0-9a-f]{{12}})", shown).group(1)
+        declined, _ = self.start(step_id, arguments(), details, prompt=prompter("n"),
+                                 is_tty=True)
+        wrong, _ = self.start(step_id, arguments(
+            confirm=f"{step_id}@0123456789ab", no_input=True), details)
+
+        self.assertEqual((1, 4), (declined, wrong))
+        self.assertEqual(before, self.snapshot())
+        return digest
+
+    def test_the_pull_request_step_writes_nothing_until_it_is_confirmed(self):
+        self.git("switch", "-c", self.BRANCH)
+        (self.root / "ROADMAP.md").write_text("changed\n")
+
+        digest = self.assert_nothing_written_before_confirmation(PULL_REQUEST)
+        code, shown = self.start(PULL_REQUEST, arguments(
+            confirm=f"{PULL_REQUEST}@{digest}", no_input=True))
+
+        self.assertNotIn("failed", shown)
+        self.assertEqual("CHORE: bootstrap the project",
+                         self.git("log", "-1", "--format=%s", self.BRANCH, cwd=self.remote))
+
+    def test_the_bootstrap_issue_step_writes_nothing_until_it_is_confirmed(self):
+        self.git("push", "origin", f"main:{self.BRANCH}")
+        details = {"candidates": [{"number": 7, "title": "A", "branch": self.BRANCH}]}
+
+        digest = self.assert_nothing_written_before_confirmation(ISSUE_STEP, details)
+        code, shown = self.start(ISSUE_STEP, arguments(
+            confirm=f"{ISSUE_STEP}@{digest}", no_input=True), details)
+
+        self.assertEqual(self.BRANCH, self.git("branch", "--show-current"), shown)
+
+
+class StreamsTest(StartTestCase):
     """Progress goes to stdout, only errors to stderr (FR-010c, research D19)."""
 
     def default_env(self):
@@ -7492,7 +7783,7 @@ UNSAFE_SHOWN = ("a\\u202eb", "a\\u200eb", "a\\u200bb", "a\\ufeffb", "a\\x1b[2Kb"
                 "a\\u2028b")
 
 
-class SharedEscapingTest(unittest.TestCase):
+class SharedEscapingTest(StartTestCase):
     """Every printed text `start` does not control goes through `display_text.printable`, once."""
 
     def assertSafe(self, text, shown):
@@ -7688,9 +7979,10 @@ class SharedEscapingTest(unittest.TestCase):
 
     def test_the_dry_run_lines_are_escaped_once(self):
         action = bootstrap_start.ACTIONS["first_sync"]
-        env = make_env()
-        env.run_captured = lambda argv, cwd=None: SimpleNamespace(
+        run = SyncRun()
+        run.captured = lambda argv, cwd=None: SimpleNamespace(
             returncode=0, stdout=f"line {BIDI} a\\b\n", stderr=f"warn {BOM}\n")
+        env = make_env(run=run)
         with mock.patch.object(bootstrap_steps, "detect_board_credential",
                                return_value=SimpleNamespace(state="done", title="")):
             lines = action.preview(env, step("first_sync"))
@@ -7702,9 +7994,10 @@ class SharedEscapingTest(unittest.TestCase):
 
     def test_a_failed_dry_run_is_shown_escaped_once(self):
         action = bootstrap_start.ACTIONS["first_sync"]
-        env = make_env()
-        env.run_captured = lambda argv, cwd=None: SimpleNamespace(
+        run = SyncRun()
+        run.captured = lambda argv, cwd=None: SimpleNamespace(
             returncode=1, stdout=f"out {BIDI}\n", stderr=f"err {BOM} a\\b\n")
+        env = make_env(run=run)
         with mock.patch.object(bootstrap_steps, "detect_board_credential",
                                return_value=SimpleNamespace(state="done", title="")):
             with self.assertRaises(bootstrap_start.StepFailed) as raised:

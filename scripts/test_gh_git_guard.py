@@ -38,7 +38,6 @@ NOT_YET_MOVED = {
     "agent_setup.py",
     "bootstrap.py",
     "bootstrap_check.py",
-    "bootstrap_start.py",
     "bootstrap_steps.py",
     "check_discoverable_code.py",
     "check_spec_pr_phases.py",

@@ -1491,7 +1491,7 @@ def sync_pending():
 class StartSubcommandTest(BootstrapTestCase):
     """`bootstrap.py start` (T048, T049): the wiring only; the engine has its own tests."""
 
-    def start(self, *args, report=None, run=None, tty=False, prompt=None, **options):
+    def start(self, *args, report=None, run=None, tty=False, prompt=None):
         report = report or sync_pending()
         out, err = io.StringIO(), io.StringIO()
 
@@ -1501,9 +1501,9 @@ class StartSubcommandTest(BootstrapTestCase):
         run = run or test_bootstrap_start.SyncRun()
         with mock.patch.object(bootstrap_steps, "build_report", return_value=report), \
                 contextlib.redirect_stdout(out), contextlib.redirect_stderr(err), \
-                fake_github.gh_answered_by(run):
+                test_bootstrap_start.scripted_commands(lambda: run):
             code = bootstrap.main(["start", *args], root=self.root, run=run, is_tty=tty,
-                                  prompt=prompt or no_prompt, **options)
+                                  prompt=prompt or no_prompt)
         self.out, self.err = out.getvalue(), err.getvalue()
         return code
 
@@ -1673,27 +1673,16 @@ class StartSubcommandTest(BootstrapTestCase):
         self.assertEqual([None], bootstrap.push_remote_defaults(self.root, failing))
         self.assertEqual([None], bootstrap.push_remote_defaults(self.root, lambda a, cwd=None: ""))
 
-    def test_the_real_runner_gets_the_stream_keeping_dry_run_runner(self):
+    def test_the_real_runner_reaches_start_when_none_is_injected(self):
         with mock.patch.object(bootstrap_start, "main", return_value=0) as engine:
             bootstrap.main(["start"], root=self.root, is_tty=False)
-            self.assertIs(bootstrap.run_command, engine.call_args.kwargs["run"])
-            self.assertIs(bootstrap_start.run_captured, engine.call_args.kwargs["run_captured"])
-            self.assertIs(bootstrap_start.run_timed, engine.call_args.kwargs["run_timed"])
 
-            bootstrap.main(["start"], root=self.root, run=test_bootstrap_start.SyncRun(),
-                           is_tty=False)
-            self.assertIsNone(engine.call_args.kwargs["run_captured"])
-            self.assertIsNone(engine.call_args.kwargs["run_timed"])
-
-            injected = object()
-            bootstrap.main(["start"], root=self.root, run=test_bootstrap_start.SyncRun(),
-                           is_tty=False, run_captured=injected)
-            self.assertIs(injected, engine.call_args.kwargs["run_captured"])
+        self.assertIs(bootstrap.run_command, engine.call_args.kwargs["run"])
 
     def test_the_dry_runs_stderr_is_shown_when_start_runs_through_bootstrap(self):
         run = test_bootstrap_start.SyncRun(stderr="warning: ignoring a marker\n")
 
-        code = self.start("--no-input", run=run, run_captured=run.captured)
+        code = self.start("--no-input", run=run)
 
         self.assertEqual(3, code)
         self.assertIn("warning: ignoring a marker", self.out)
@@ -1703,7 +1692,7 @@ class StartSubcommandTest(BootstrapTestCase):
     def test_progress_lines_go_to_stdout_in_order_before_the_preview(self):
         run = test_bootstrap_start.SyncRun(stderr="warning: ignoring a marker\n")
 
-        self.start("--no-input", run=run, run_captured=run.captured)
+        self.start("--no-input", run=run)
 
         lines = self.out.splitlines()
         self.assertEqual("Reading the repository and GitHub state…", lines[0])

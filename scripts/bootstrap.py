@@ -484,10 +484,7 @@ def build_parser():
     return parser
 
 
-def main(argv=None, *, root=ROOT, run=run_command, is_tty=None, prompt=input,
-         run_captured=None):
-    """`run_captured` (argv, cwd) -> returncode, stdout, stderr is `start`'s runner for the
-    first-sync dry run, whose stderr it shows; with the real `run` it is the real one."""
+def main(argv=None, *, root=ROOT, run=run_command, is_tty=None, prompt=input):
     given = list(sys.argv[1:] if argv is None else argv)
     if given[:1] == ["start"]:
         args = argparse.Namespace(command="start", start_arguments=given[1:])
@@ -498,7 +495,7 @@ def main(argv=None, *, root=ROOT, run=run_command, is_tty=None, prompt=input,
             parser.error("github: --no-board is valid only together with --check")
     if is_tty is None:
         is_tty = sys.stdin.isatty()
-    code = _execute(args, root, run, is_tty, prompt, run_captured)
+    code = _execute(args, root, run, is_tty, prompt)
     if args.command == "start" or not getattr(args, "report_exit", False):
         return code  # `start` reports its own exit
     # with --json the line goes to stderr: stdout stays one JSON document
@@ -513,7 +510,7 @@ def _print_exit_line(code, to_stderr=False):
     print(f"exit {code}", file=stream, flush=True)
 
 
-def _execute(args, root, run, is_tty, prompt, run_captured):
+def _execute(args, root, run, is_tty, prompt):
     """Run the parsed command and return its exit code."""
     try:
         if args.command == "check" and getattr(args, "json", False):
@@ -543,10 +540,7 @@ def _execute(args, root, run, is_tty, prompt, run_captured):
                 args.start_arguments, root=Path(root), run=run, is_tty=is_tty, prompt=prompt,
                 remote_default=lambda: remote_defaults(Path(root), run),
                 push_remote_default=lambda: push_remote_defaults(Path(root), run),
-                init=init, validate=validate, toml_string=toml_string,
-                run_captured=run_captured or (
-                    bootstrap_start.run_captured if run is run_command else None),
-                run_timed=bootstrap_start.run_timed if run is run_command else None)
+                init=init, validate=validate, toml_string=toml_string)
         init(args, Path(root), run, is_tty, prompt)
     except KeyboardInterrupt:
         print("Interrupted.", file=sys.stderr)
