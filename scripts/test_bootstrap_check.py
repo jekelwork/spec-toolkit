@@ -13,8 +13,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import bootstrap  # noqa: E402
 import bootstrap_check  # noqa: E402
 from display_text_testing import raw_unsafe  # noqa: E402
-from test_bootstrap_github import (  # noqa: E402
-    APP_ON_PERSONAL, CONTEXT, RECOMMENDED, FakeGitHub)
+import fake_github  # noqa: E402
+from fake_github import FakeGitHub, gh_answered_by  # noqa: E402
+import gh_git  # noqa: E402
+from test_bootstrap_github import APP_ON_PERSONAL, CONTEXT, RECOMMENDED  # noqa: E402
 
 ROADMAP = (
     "## Planned Specs\n\n### 900 — Example  [status: planned]\n"
@@ -30,25 +32,25 @@ class CheckGitHub(FakeGitHub):
         super().__init__(*args, **kwargs)
         self.gh = gh
 
-    def __call__(self, argv, cwd=None):
+    def answer_settings_call(self, argv, body, cwd):
         if argv[0] == "gh" and self.gh == "missing":
-            self.calls.append(list(argv))
-            raise bootstrap.CommandError("cannot run gh: No such file or directory")
+            raise fake_github.scripted_command_error(
+                "cannot run gh: No such file or directory", returncode=None)
         if argv[:3] == ["gh", "auth", "status"]:
             assert argv[3:] == ["--active", "--hostname", "github.com"], argv
-            self.calls.append(list(argv))
             if self.gh == "old":
-                raise bootstrap.CommandError("unknown flag: --active\nUsage: gh auth status")
+                raise fake_github.scripted_command_error(
+                    "unknown flag: --active\nUsage: gh auth status")
             if self.gh == "logged-out":
-                raise bootstrap.CommandError("You are not logged into any GitHub hosts.")
+                raise fake_github.scripted_command_error(
+                    "You are not logged into any GitHub hosts.")
             # the shape gh 2.x prints to stdout, with the line the scope check reads
             return ("github.com\n  ✓ Logged in to github.com account tester (keyring)\n"
                     "  - Active account: true\n"
                     "  - Token scopes: 'gist', 'project', 'repo'\n")
         if argv[:3] == ["git", "remote", "get-url"]:
-            self.calls.append(list(argv))
-            raise bootstrap.CommandError("No such remote 'origin'")
-        return super().__call__(argv, cwd)
+            raise fake_github.scripted_command_error("No such remote 'origin'")
+        return super().answer_settings_call(argv, body, cwd)
 
 
 def snapshot(root):
@@ -80,7 +82,8 @@ class CheckTestCase(unittest.TestCase):
     def check(self, run=None, *args, command=("check",)):
         run = run or CheckGitHub()
         out, err = io.StringIO(), io.StringIO()
-        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err), \
+                gh_answered_by(run):
             code = bootstrap.main([*command, *args], root=self.root, run=run, is_tty=False)
         self.out = out.getvalue()
         self.run = run
@@ -89,7 +92,7 @@ class CheckTestCase(unittest.TestCase):
     def configured_github(self, secrets=("PROJECT_BOARD_TOKEN",)):
         run = CheckGitHub()
         run.secrets = list(secrets)
-        with contextlib.redirect_stdout(io.StringIO()):
+        with contextlib.redirect_stdout(io.StringIO()), gh_answered_by(run):
             self.assertEqual(
                 bootstrap.main(["github", "--apply"], root=self.root, run=run, is_tty=False), 0)
         run.writes.clear()
@@ -469,7 +472,7 @@ class HostileTextTest(CheckTestCase):
 
         def hostile(argv, cwd=None):
             if argv[:3] == ["gh", "auth", "status"]:
-                raise bootstrap.CommandError(f"denied {BIDI}\x1b{CSI} \\")
+                raise fake_github.scripted_command_error(f"denied {BIDI}\x1b{CSI} \\")
             return run(argv, cwd)
 
         self.check(hostile)
@@ -496,17 +499,38 @@ class HostileTextTest(CheckTestCase):
         self.assertFalse(raw_unsafe(self.out), repr(self.out))
         self.assertIn("project-context.toml is invalid: bad \\u202e\\x1b[2K", self.out)
 
+    def test_a_github_settings_read_that_fails_is_reported_without_a_traceback(self):
+        self.write()
+        run = CheckGitHub()
+        run.fail_settings_call(lambda argv, body: argv[1:3] == ["label", "list"],
+                               "gh: network down")
+
+        self.assertEqual(1, self.check(run))
+
+        self.assertIn("GitHub settings could not be checked: gh label list failed: "
+                      "gh: network down", self.line("GitHub settings"))
+
+    def test_an_old_gh_is_recognised_on_a_later_stderr_line(self):
+        self.write()
+        run = CheckGitHub()
+
+        def old_gh(argv, cwd=None):
+            if argv[:3] == ["gh", "auth", "status"]:
+                raise gh_git.CommandError("gh auth status failed", "gh auth status", 1,
+                                          stderr="error:\nunknown flag: --active")
+            return run(argv, cwd)
+
+        self.assertEqual(0, self.check(old_gh))
+
+        self.assertIn("gh 2.40 or newer is needed", self.line("GitHub settings"))
+
     def test_a_credential_warning_is_escaped_once(self):
         self.write()
         run = self.configured_github()
-        original = run.__call__
+        run.fail_settings_call(lambda argv, body: argv[1:3] == ["secret", "list"],
+                               f"no access {BIDI} \\")
 
-        def hostile(argv, cwd=None):
-            if argv[:3] == ["gh", "secret", "list"]:
-                raise bootstrap.CommandError(f"no access {BIDI} \\")
-            return original(argv, cwd)
-
-        self.check(hostile)
+        self.check(run)
 
         self.assertFalse(raw_unsafe(self.out), repr(self.out))
         self.assertIn("no access \\u202e \\\\)", self.out)

@@ -1,7 +1,8 @@
 """The guided-bootstrap step catalogue and the repository context read once per run.
 
-Every `gh` call goes through the injected `run`, so tests never reach GitHub, and nothing here
-ever runs `git fetch` (research D2).
+A `gh` call made here goes through the injected `run`, and one made by `bootstrap_github` through
+`gh_git`, so a test fakes both and never reaches GitHub. Nothing here ever runs `git fetch`
+(research D2).
 """
 
 import importlib.util
@@ -19,6 +20,7 @@ import agent_setup
 import bootstrap_check
 import bootstrap_github
 import display_text
+import gh_git
 import project_board
 import project_context
 import roadmap_issues
@@ -107,8 +109,8 @@ def read_file(run, repo, branch, path, raw=False):
     argv = ["gh", "api", "-H", RAW_ACCEPT, url] if raw else ["gh", "api", url]
     try:
         return run(argv)
-    except bootstrap_github.CommandError as error:
-        if "HTTP 404" in str(error):
+    except gh_git.CommandError as error:
+        if "HTTP 404" in error.stderr:
             return None
         raise
 
@@ -122,7 +124,7 @@ def read_repository_context(repo, run):
     try:
         view = json.loads(run(["gh", "repo", "view", repo, "--json", "defaultBranchRef"]))
         branch = view["defaultBranchRef"]["name"]
-    except bootstrap_github.CommandError as error:
+    except gh_git.CommandError as error:
         return RepositoryContext(None, None, None, error=bootstrap_check.first_line(error))
     except (ValueError, KeyError, TypeError):
         return RepositoryContext(None, None, None, error="the default branch could not be read")
@@ -132,7 +134,7 @@ def read_repository_context(repo, run):
     for path in MERGE_MARKERS:
         try:
             found = read_file(run, repo, branch, path, raw=path == CONTEXT_FILE)
-        except bootstrap_github.CommandError as error:
+        except gh_git.CommandError as error:
             error_line = error_line or bootstrap_check.first_line(error)
             continue
         missing = missing or found is None
@@ -143,7 +145,7 @@ def read_repository_context(repo, run):
     try:
         tip = run(["gh", "api", f"repos/{repo}/branches/{quote(branch, safe='/')}",
                    "--jq", ".commit.sha"]).strip() or None
-    except bootstrap_github.CommandError:
+    except gh_git.CommandError:
         tip = None
     return RepositoryContext(branch, merged, tip, text, error_line)
 
@@ -232,7 +234,7 @@ def detect_prerequisites(root, run):
     tools = saved_agent_tools(root)
     try:
         output = run(["gh", "auth", "status", "--active", "--hostname", "github.com"])
-    except bootstrap_github.CommandError as error:
+    except gh_git.CommandError as error:
         if bootstrap_check.gh_too_old(error):
             return make_step(
                 "prerequisites", "todo",
@@ -257,7 +259,7 @@ def detect_prerequisites(root, run):
         scope_note = "; the project scope is missing, needed only for a Projects board"
     try:
         agents = bootstrap_check.check_agents(root)
-    except (bootstrap_github.CommandError, ValueError, OSError) as error:
+    except (gh_git.CommandError, ValueError, OSError) as error:
         # `gh` itself answered, so the GitHub steps still run; keep `project_scope` in details
         return _not_checked("prerequisites", bootstrap_check.first_line(error), doc,
                             details=details)
@@ -447,7 +449,7 @@ def detect_bootstrap_issue(root, run, repo, ctx, origin=None):
     try:
         candidates, current, local = issue_candidates(root, run, repo)
         tracked, untracked = other_changes(root, run)
-    except (bootstrap_github.CommandError, ValueError, KeyError, TypeError) as error:
+    except (gh_git.CommandError, ValueError, KeyError, TypeError) as error:
         return make_step("bootstrap_issue", "not_checked",
                          f"Bootstrap issue could not be checked: {bootstrap_check.first_line(error)}",
                          action=action("Fix the cause, then run the check again.",
@@ -613,14 +615,14 @@ def ruleset_warning(repo, run):
     try:
         visibility = json.loads(run(["gh", "repo", "view", repo, "--json", "visibility"]))
         private = str(visibility.get("visibility", "")).upper() == "PRIVATE"
-    except (bootstrap_github.CommandError, ValueError, AttributeError):
+    except (gh_git.CommandError, ValueError, AttributeError):
         return None
     if not private:
         return None
     try:
         run(["gh", "api", f"repos/{repo}/rulesets?includes_parents=false&per_page=100"])
-    except bootstrap_github.CommandError as error:
-        if "HTTP 403" in str(error):
+    except gh_git.CommandError as error:
+        if "HTTP 403" in error.stderr:
             return bootstrap_github.denied_hint(error)
         return ("could not confirm that rulesets are available: "
                 f"{bootstrap_check.first_line(error)}")
@@ -659,8 +661,8 @@ def detect_github_settings(root, run, repo, ctx, warning):
     except (ValueError, OSError, KeyError) as error:
         return not_checked(error, CONTEXT_DOC)
     try:
-        plan, _ = bootstrap_github.plan_settings(repo, context, run)
-    except (bootstrap_github.CommandError, ValueError, OSError, KeyError) as error:
+        plan, _ = bootstrap_github.plan_settings(repo, context)
+    except (gh_git.CommandError, ValueError, OSError, KeyError) as error:
         return not_checked(error, SETTINGS_DOC)
     if plan.lines:
         changes = len(plan.lines) + len(plan.warnings)
@@ -713,7 +715,7 @@ def detect_board_credential(repo, run, owner_type=None, project_name=""):
     `User`, or None when unread) makes it recommend the GitHub App where one can work (research
     D4, contracts/credential-output.md); unread keeps today's text.
     """
-    found = bootstrap_github.read_credential_secrets(repo, run)
+    found = bootstrap_github.read_credential_secrets(repo)
     if found.error:
         return make_step(
             "board_credential", "not_checked",
@@ -953,7 +955,7 @@ def detect_board_workflows(root, run, ctx):
         owner, number = board["owner"], board["number"]
     except (ValueError, OSError, KeyError, TypeError) as error:
         return not_checked(bootstrap_check.first_line(error))
-    workflows = bootstrap_github.load_board_workflows(run, owner, number)
+    workflows = bootstrap_github.load_board_workflows(owner, number)
     linked, auto = workflows.get(WORKFLOW_PR_LINKED), workflows.get(WORKFLOW_AUTO_ADD)
     details = board_workflows_details(workflows)
     if linked is False or auto is False or auto is NOT_LISTED:
@@ -1015,7 +1017,7 @@ def read_pull_requests(root, run, repo):
             found.open = {**found.open, **json.loads(run(
                 ["gh", "pr", "view", str(found.open["number"]), "--repo", repo, "--json",
                  "headRefOid,statusCheckRollup"]))}
-    except bootstrap_github.CommandError as error:
+    except gh_git.CommandError as error:
         return PullRequests(error=bootstrap_check.first_line(error))
     except (ValueError, TypeError, KeyError):
         return PullRequests(error="the pull request list could not be read")
@@ -1047,7 +1049,7 @@ def _ancestry(run, root, commit, ref):
     `commit` or `ref` is not in this clone)."""
     try:
         run(["git", "merge-base", "--is-ancestor", commit, ref], cwd=root)
-    except bootstrap_github.CommandError as error:
+    except gh_git.CommandError as error:
         return None if error.returncode == 128 else False
     return True
 
@@ -1068,7 +1070,7 @@ def _behind_default(root, run, ctx):
     try:
         run(["git", "cat-file", "-e", f"{ctx.default_tip}^{{commit}}"], cwd=root)
         command = pull
-    except bootstrap_github.CommandError:
+    except gh_git.CommandError:
         command = f"git fetch origin && {pull}"  # the tip is not in this clone yet
     return (f"the branch is behind {ctx.default_branch}",
             action(f"Bring the branch up to date with {ctx.default_branch}.", command, PR_DOC))
@@ -1094,7 +1096,7 @@ def detect_pull_request(root, run, repo, ctx, prs, origin=None):
         return _not_checked("pull_request", prs.error, PR_DOC)
     try:
         return _pull_request_step(root, run, repo, ctx, prs, origin)
-    except bootstrap_github.CommandError as error:
+    except gh_git.CommandError as error:
         return _not_checked("pull_request", bootstrap_check.first_line(error), PR_DOC)
 
 
@@ -1191,8 +1193,8 @@ def _without_open_pull_request(root, run, repo, ctx, prs, current, own, note, or
     try:
         tip = run(["gh", "api", f"repos/{repo}/branches/{quote(current, safe='/')}",
                    "--jq", ".commit.sha"], cwd=None).strip() or None
-    except bootstrap_github.CommandError as error:
-        if "HTTP 404" not in str(error):  # any other error is not "not pushed"
+    except gh_git.CommandError as error:
+        if "HTTP 404" not in error.stderr:  # any other error is not "not pushed"
             raise  # detect_pull_request turns it into `not_checked`
         tip = None  # the branch is not pushed yet
     if tip and not _contains(run, root, tip, "HEAD"):
@@ -1300,7 +1302,7 @@ def detect_first_sync(root, run, repo, ctx, skip_project=False, check_origin=Fal
         message = error.code if isinstance(error.code, str) else f"exit code {error.code}"
         return _not_checked("first_sync", bootstrap_check.first_line(message), SYNC_DOC,
                             details=dict(NO_PENDING))
-    except (bootstrap_github.CommandError, ValueError) as error:  # incl. JSONDecodeError
+    except (gh_git.CommandError, ValueError) as error:  # incl. JSONDecodeError
         return _not_checked("first_sync", bootstrap_check.first_line(error), SYNC_DOC,
                             details=dict(NO_PENDING))
 
@@ -1315,7 +1317,7 @@ def _sync_gh_through(run):
     def gh(*args, check=True, env=None):
         try:
             return SimpleNamespace(stdout=run(["gh", *args]), returncode=0, stderr="")
-        except bootstrap_github.CommandError as error:
+        except gh_git.CommandError as error:
             sys.exit(f"gh {' '.join(args)} failed: {str(error).strip()}")
     return gh
 
@@ -1366,7 +1368,7 @@ def _first_sync_step(root, run, repo, ctx, skip_project, check_origin=False):
         # as `start` does: a bad origin never runs the sync, whose own error would show the URL
         try:
             origin_reason = origin_url_stop(run, root, repo, MISMATCH_SYNC)
-        except bootstrap_github.CommandError:
+        except gh_git.CommandError:
             if missing:
                 raise
             skip_dry_run = True  # done: only the informational dry run is skipped
@@ -1375,7 +1377,7 @@ def _first_sync_step(root, run, repo, ctx, skip_project, check_origin=False):
         try:
             output = run(argv, cwd=root)
             pending = sum(1 for line in output.splitlines() if line.startswith("[dry-run]"))
-        except bootstrap_github.CommandError as error:
+        except gh_git.CommandError as error:
             # the sync prints its blocked-entry report to stdout, so read both streams
             streams = f"{error.stdout or ''}\n{error}".strip()
             blocked = next((line for line in streams.splitlines() if BLOCKED_OUTPUT in line), None)
@@ -1439,7 +1441,7 @@ def _guarded(step_id, detect, doc):
         return detect()
     except StepError:
         raise
-    except (bootstrap_github.CommandError, ValueError, OSError) as error:
+    except (gh_git.CommandError, ValueError, OSError) as error:
         return _not_checked(step_id, bootstrap_check.first_line(error), doc,
                             details=_unchecked_details(step_id))
 
@@ -1610,7 +1612,7 @@ def build_report(root, run, remote_default, push_remote_default=None):
         repo, reason = None, prerequisites.title.removeprefix(NOT_CHECKED_PREFIX)
     else:
         try:
-            repo = bootstrap_github.repository_name(run, root, remote_default)
+            repo = bootstrap_github.repository_name(root, remote_default)
             reason = None
         except ValueError as error:
             repo, reason = None, bootstrap_check.first_line(error)
@@ -1638,7 +1640,7 @@ def build_report(root, run, remote_default, push_remote_default=None):
         credential = no_board_step("board_credential")
         workflows = no_board_step("board_workflows")
     else:
-        owner_type = (bootstrap_github.read_owner_type(repo.split("/", 1)[0], run)
+        owner_type = (bootstrap_github.read_owner_type(repo.split("/", 1)[0])
                       if repo else None)
         credential = with_board_flag(needing_repo(
             "board_credential", CREDENTIALS_DOC,

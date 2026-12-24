@@ -47,7 +47,7 @@ class ShimCase(unittest.TestCase):
         self.calls = self.tmp / "gh-calls.jsonl"
         self.header = gh_shim.write_header(self.calls)
 
-    def run_shim(self, *args, table=True):
+    def run_shim(self, *args, table=True, stdin=""):
         env = dict(os.environ)
         env.pop("EVAL_GH_TABLE", None)
         if table:
@@ -55,7 +55,7 @@ class ShimCase(unittest.TestCase):
         env["EVAL_GH_CALLS"] = str(self.calls)
         return subprocess.run(
             [sys.executable, str(HERE / "gh_shim.py"), *args],
-            capture_output=True, text=True, env=env,
+            capture_output=True, text=True, env=env, input=stdin,
         )
 
     def body(self, query, name="body.json"):
@@ -561,6 +561,42 @@ class GraphqlInputTest(ShimCase):
         self.assertEqual([e["matched"] for e in entries], [0, 1, None])
         self.assertEqual([e["query"] for e in entries],
                          ["# c query board { x }", "mutation M { x }", "query other { x }"])
+
+    def run_graphql_on_stdin(self, query, flags=("--input", "-")):
+        body = json.dumps({"query": query, "variables": {}})
+        return self.run_shim("api", "graphql", *flags, stdin=body)
+
+    def test_a_graphql_query_on_stdin_matches_a_query_fixture_entry(self):
+        self.table.write_text(
+            '[[call]]\nargv = ["api", "graphql", "--input", "*"]\n'
+            'query = "board"\nstdout = "one"\n'
+        )
+
+        result = self.run_graphql_on_stdin("query board { x }")
+
+        self.assertEqual(result.stdout, "one")
+        self.assertEqual([e["query"] for e in self.logged()], ["query board { x }"])
+
+    def test_a_graphql_query_on_stdin_is_a_read(self):
+        self.table.write_text('[[call]]\nargv = ["api", "graphql", "--input=-"]\n')
+
+        self.run_graphql_on_stdin("query board { x }", flags=("--input=-",))
+
+        self.assertEqual([e["writes"] for e in self.logged()], [False])
+
+    def test_a_graphql_mutation_on_stdin_is_a_write(self):
+        self.table.write_text('[[call]]\nargv = ["api", "graphql", "--input", "*"]\n')
+
+        self.run_graphql_on_stdin("mutation M { x }")
+
+        self.assertEqual([e["writes"] for e in self.logged()], [True])
+
+    def test_an_unreadable_body_on_stdin_is_a_write(self):
+        self.table.write_text('[[call]]\nargv = ["api", "graphql", "--input", "*"]\n')
+
+        self.run_shim("api", "graphql", "--input", "-", stdin="not json")
+
+        self.assertEqual([e["writes"] for e in self.logged()], [True])
 
     def test_query_from_field_value_matches(self):
         self.table.write_text(

@@ -4,6 +4,10 @@ Repository-only: the toolkit export excludes this module. It reads the `.py` fil
 with `ast.parse` (nothing is imported or run) and reports five rules, listed in `RULES`:
 `bare-role-file`, `duplicate-body`, `message-opening`, `imported-name` and `module-size`.
 
+`scripts/check_tdd_code_quality.py` is the exported, any-language check that agents run on changed
+code (bare-role file names, error messages starting with a value, skipped tests), while this module
+is the repository-only check of `scripts/`.
+
 Run from the repository root:
 
     python3 scripts/check_discoverable_code.py                    # check against origin/main

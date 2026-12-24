@@ -19,6 +19,8 @@ import bootstrap_github  # noqa: E402
 import bootstrap_start  # noqa: E402
 from display_text_testing import raw_unsafe  # noqa: E402
 import bootstrap_steps  # noqa: E402
+import fake_github  # noqa: E402
+import gh_git  # noqa: E402
 import project_context  # noqa: E402
 import test_bootstrap_check  # noqa: E402
 
@@ -33,8 +35,8 @@ class _LazyModule:
 
 
 test_bootstrap_start = _LazyModule()
-from test_bootstrap_github import (  # noqa: E402
-    FakeGitHub, has_field, has_input, is_mutation, rest_methods)
+from fake_github import (  # noqa: E402
+    FakeGitHub, graphql_is_mutation, has_field, has_input, rest_methods)
 
 
 class FakeRun:
@@ -50,11 +52,11 @@ class FakeRun:
         self.calls.append(list(argv))
         if argv[:3] == ["git", "remote", "get-url"]:
             if self.remote is None:
-                raise bootstrap.CommandError("No such remote 'origin'")
+                raise fake_github.scripted_command_error("No such remote 'origin'")
             return self.remote + "\n"
         if argv[:3] == ["gh", "project", "create"]:
             if self.board_error:
-                raise bootstrap.CommandError(self.board_error)
+                raise fake_github.scripted_command_error(self.board_error)
             return json.dumps({"number": self.board_number, "url": "https://example.test"})
         raise AssertionError(f"unexpected command {argv}")
 
@@ -925,9 +927,9 @@ READ_COMMANDS = (
 def is_read(argv, body=None):
     """True when argv starts with an allowlisted read command (an allowlist, not a denylist).
 
-    `gh_json` sends every GraphQL body with `--input`, queries and mutations alike, so a
-    `gh api graphql` call is a read only when its `body` (captured at call time, as the temp
-    file is deleted after the call) holds no mutation.
+    The bootstrap sends every GraphQL body on standard input with `--input -`, queries and
+    mutations alike, so a `gh api graphql` call is a read only when its `body` (that standard
+    input, captured at call time) holds no mutation.
     """
     if not any(argv[: len(prefix)] == prefix for prefix in READ_COMMANDS):
         return False
@@ -940,7 +942,7 @@ def is_read(argv, body=None):
             return False
         if has_input(argv):
             # a REST body makes the call a POST without -X
-            return argv[:3] == ["gh", "api", "graphql"] and not is_mutation(body)
+            return argv[:3] == ["gh", "api", "graphql"] and not graphql_is_mutation(body)
         if any(method.upper() != "GET" for method in rest_methods(argv)):
             return False
     return True
@@ -994,7 +996,7 @@ class IsReadTest(unittest.TestCase):
                 path.write_text(json.dumps({"query": "mutation { x }", "variables": {}}))
                 try:
                     fake(["gh", "api", "graphql", "--input", str(path)])
-                except (bootstrap.CommandError, KeyError, AssertionError):
+                except (gh_git.CommandError, KeyError, AssertionError):
                     pass  # only the recording matters here, not the fake's answer
                 path.unlink()
                 self.assertEqual(1, len(fake.calls))
@@ -1024,7 +1026,7 @@ class RecordingRun:
     def __call__(self, argv, cwd=None):
         self.bodies[len(self.calls)] = FakeGitHub.body(list(argv))
         self.calls.append(list(argv))
-        raise bootstrap.CommandError(f"cannot run {argv[0]}: No such file or directory")
+        raise fake_github.scripted_command_error(f"cannot run {argv[0]}: No such file or directory")
 
 
 class ReadingRun(test_bootstrap_check.CheckGitHub):
@@ -1066,9 +1068,8 @@ class ReadingRun(test_bootstrap_check.CheckGitHub):
             return ""
         return None
 
-    def __call__(self, argv, cwd=None):
-        argv = list(argv)
-        self.bodies[len(self.calls)] = FakeGitHub.body(argv)
+    def answer_settings_call(self, argv, body, cwd):
+        self.bodies[len(self.calls) - 1] = body  # the call is already in `calls`
         answers = (
             (["git", "remote", "get-url"], "https://github.com/acme/widgets.git\n"),
             (["gh", "api", "user"], "tester\n"),
@@ -1079,16 +1080,14 @@ class ReadingRun(test_bootstrap_check.CheckGitHub):
         )
         for prefix, answer in answers:
             if argv[: len(prefix)] == prefix:
-                self.calls.append(argv)
                 return answer
         answer = self.repository_answer(argv)
         if answer is not None:
-            self.calls.append(argv)
             return answer
         try:
-            return super().__call__(argv, cwd)
+            return super().answer_settings_call(argv, body, cwd)
         except AssertionError:  # an unanswered command: already recorded by FakeGitHub
-            raise bootstrap.CommandError(f"unanswered command {argv}")
+            raise fake_github.scripted_command_error(f"unanswered command {argv}")
 
 
 def report(result="incomplete", state="todo"):
@@ -1117,7 +1116,8 @@ class CheckJsonTest(unittest.TestCase):
         out, err = io.StringIO(), io.StringIO()
         patched = (mock.patch.object(bootstrap_steps, "build_report", build, create=True)
                    if build else contextlib.nullcontext())
-        with patched, contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+        with patched, contextlib.redirect_stdout(out), contextlib.redirect_stderr(err), \
+                fake_github.gh_answered_by(run):
             code = bootstrap.main(["check", "--json"], root=self.root, run=run, is_tty=False)
         self.out, self.err, self.run = out.getvalue(), err.getvalue(), run
         return code
@@ -1165,7 +1165,7 @@ class CheckJsonTest(unittest.TestCase):
         self.assertTrue(callable(seen["remote_default"]))
 
     def test_no_report_means_exit_2_with_the_message_on_stderr_and_nothing_on_stdout(self):
-        for error in (bootstrap.CommandError("boom"), ValueError("boom"), OSError("boom")):
+        for error in (fake_github.scripted_command_error("boom"), ValueError("boom"), OSError("boom")):
             def build(root, run, remote_default, push_remote_default=None, error=error):
                 raise error
 
@@ -1260,7 +1260,9 @@ class ReportExitTest(unittest.TestCase):
                     name, replacement))
             stack.enter_context(contextlib.redirect_stdout(out))
             stack.enter_context(contextlib.redirect_stderr(err))
-            code = bootstrap.main(argv, root=self.root, run=FakeRun(), is_tty=False)
+            run = FakeRun()
+            stack.enter_context(fake_github.gh_answered_by(run))
+            code = bootstrap.main(argv, root=self.root, run=run, is_tty=False)
         self.out, self.err = out.getvalue(), err.getvalue()
         return code
 
@@ -1326,7 +1328,7 @@ class ReportExitTest(unittest.TestCase):
 
     def test_a_handled_error_prints_its_message_then_the_code_main_returns(self):
         def fail(*args, **kwargs):
-            raise bootstrap.CommandError("gh broke")
+            raise fake_github.scripted_command_error("gh broke")
 
         for argv, stream, expected in ((["check", "--json"], "err", 2),
                                        (["github"], "out", 2),
@@ -1457,7 +1459,7 @@ class HumanCommandsUnchangedTest(test_bootstrap_check.CheckTestCase):
         for command, expected in ((("github",), 0), (("github", "--apply"), 0),
                                   (("github", "--check"), 0)):
             out = io.StringIO()
-            with contextlib.redirect_stdout(out):
+            with contextlib.redirect_stdout(out), fake_github.gh_answered_by(run):
                 code = bootstrap.main(list(command), root=self.root, run=run, is_tty=False)
             self.assertEqual(code, expected, command)
             outputs[command[-1]] = out.getvalue()
@@ -1470,9 +1472,10 @@ class HumanCommandsUnchangedTest(test_bootstrap_check.CheckTestCase):
 
     def test_github_without_a_project_context_exits_2_on_stderr(self):
         err = io.StringIO()
-        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(err):
-            code = bootstrap.main(["github", "--check"], root=self.root,
-                                  run=test_bootstrap_check.CheckGitHub(), is_tty=False)
+        run = test_bootstrap_check.CheckGitHub()
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(err), \
+                fake_github.gh_answered_by(run):
+            code = bootstrap.main(["github", "--check"], root=self.root, run=run, is_tty=False)
         self.assertEqual(code, 2)
         self.assertIn("bootstrap github failed: Missing project context", err.getvalue())
 
@@ -1495,10 +1498,11 @@ class StartSubcommandTest(BootstrapTestCase):
         def no_prompt(text):
             raise AssertionError(f"prompt called: {text}")
 
+        run = run or test_bootstrap_start.SyncRun()
         with mock.patch.object(bootstrap_steps, "build_report", return_value=report), \
-                contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
-            code = bootstrap.main(["start", *args], root=self.root,
-                                  run=run or test_bootstrap_start.SyncRun(), is_tty=tty,
+                contextlib.redirect_stdout(out), contextlib.redirect_stderr(err), \
+                fake_github.gh_answered_by(run):
+            code = bootstrap.main(["start", *args], root=self.root, run=run, is_tty=tty,
                                   prompt=prompt or no_prompt, **options)
         self.out, self.err = out.getvalue(), err.getvalue()
         return code
@@ -1664,7 +1668,7 @@ class StartSubcommandTest(BootstrapTestCase):
 
     def test_an_unreadable_or_empty_push_url_listing_is_one_unknown_remote(self):
         def failing(argv, cwd=None):
-            raise bootstrap.CommandError("no origin", returncode=2)
+            raise fake_github.scripted_command_error("no origin", returncode=2)
 
         self.assertEqual([None], bootstrap.push_remote_defaults(self.root, failing))
         self.assertEqual([None], bootstrap.push_remote_defaults(self.root, lambda a, cwd=None: ""))
@@ -1714,7 +1718,7 @@ class StartSubcommandTest(BootstrapTestCase):
         self.assertNotIn("the preview changed", self.out)
 
     def test_an_error_escaping_start_exits_2_not_1(self):
-        for error in (bootstrap.CommandError("boom"), OSError("disk"), ValueError("bad")):
+        for error in (fake_github.scripted_command_error("boom"), OSError("disk"), ValueError("bad")):
             with self.subTest(error=error):
                 err = io.StringIO()
                 with mock.patch.object(bootstrap_start, "main", side_effect=error), \

@@ -8,6 +8,14 @@ hooks:
       description: Stop task generation unless the feature's spec.md and plan.md are
         already merged to origin/main.
   after_implement:
+    - extension: tdd-code-quality
+      command: tdd-code-quality
+      enabled: true
+      optional: false
+      priority: 10
+      description: Run `python3 scripts/check_tdd_code_quality.py` on the changed code. Fix
+        each finding (exit 1) or explain it in the Quality pass; the hook has failed only on
+        exit 2 or when it cannot run.
     - extension: code-review-and-quality
       command: code-review-and-quality
       enabled: true

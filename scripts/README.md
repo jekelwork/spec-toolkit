@@ -156,8 +156,8 @@ rules are written at the top of the file. `project_context.py` uses it to check 
 Labels, Board, Ruleset, Actions and Views; `--apply` makes them and `--check` changes nothing and exits 1 on drift.
 `--allow-weaken` lets `--apply` lower the approval count or turn off last-push approval of an existing ruleset; without it those changes only print a `Warning:`. Stale-review dismissal is never turned off: it is turned on with 2 or more approvals and otherwise left as it is. A `Note:` is printed when the existing ruleset has `bypass_actors`, because anyone or any App listed there can merge around the review requirement.
 Exit codes: 0 nothing left to do or applied, 1 drift under `--check`, 2 error. Secrets and
-variables are only reported, never set. All `gh` calls go through one injectable runner; the tests
-use a fake and never reach GitHub. What it manages:
+variables are only reported, never set. All `gh` calls go through `gh_git`; the tests
+install the fake from `fake_github.py` and never reach GitHub. What it manages:
 
 - **Labels:** `Epic`, `Story`, `Planning`, `needs-info`, `abandoned` and the human-only override
   labels `combined-spec-pr-approved` and `prerequisites-acknowledged`, and the five status labels
@@ -776,6 +776,25 @@ python3 -m unittest scripts.test_check_tool_neutral_text
 Exit `1` prints one `path:line: Claude Code tool name without a Codex alternative: ...` per
 finding, with the fix: name each tool's own tool on the same line, for example "Edit and Write in
 Claude Code, `apply_patch` in Codex".
+
+## check_tdd_code_quality.py
+
+The check of the `tdd-code-quality` skill, run by the mandatory `after_implement` hook of the same
+name and by `tdd-implementer` before it reports. It compares the working tree, untracked files
+included, with a base and reports new files with bare-role names (`utils`, `helpers`, `types`,
+`config` and similar), added error messages that start with a value instead of fixed text, and
+added skipped or focused tests, in any language. All three rules skip documents (`.md`, `.txt` and
+similar); the bare-role rule also skips data and config files (`.json`, `.yml`, `.toml` and
+similar), and the error-message rule skips test files.
+
+```bash
+python3 scripts/check_tdd_code_quality.py [BASE_REF]
+python3 -m unittest scripts.test_check_tdd_code_quality
+```
+
+Without `BASE_REF` the base is the merge base of `HEAD` and `origin/HEAD`, or `HEAD` when there is
+none; the first line names the base used. Exit `0` is clean, `1` lists findings (fix each one or
+explain it in the Quality pass; this is not a failed hook), `2` is a usage or Git error.
 
 ## task_line.py
 
