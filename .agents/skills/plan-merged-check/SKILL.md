@@ -1,6 +1,6 @@
 ---
 name: plan-merged-check
-description: Verify that a Spec Kit feature's spec.md and plan.md are merged to origin/main before tasks are generated. Use for the plan-merged.check before_tasks hook or when asked whether tasks may be generated yet.
+description: Check that a feature's spec.md and plan.md are merged to origin/main before tasks are generated. The before_tasks hook `plan-merged.check`.
 ---
 
 # Check the plan is merged before generating tasks

@@ -5,9 +5,9 @@ All open points from the spec and the Technical Context are settled here.
 ## R1. What the three agents' hooks can do
 
 **Decision**: The hooks **block** (deny) agent changes to the local controls in all three agents
-(FR-014). An "ask" answer for a commit, push or merge maps per agent as below, except that in
-`guarded` mode the Codex hook and the Copilot cloud-agent hook drop the asks (commit, push,
-weakening, unclassified) and leave them to the instructions: there an ask becomes a refusal, which
+(FR-014). An "ask" answer for a commit, push, pull request or merge maps per agent as below,
+except that in `guarded` mode the Codex hook and the Copilot cloud-agent hook drop the asks
+(commit, push, pull request, weakening, unclassified) and leave them to the instructions: there an ask becomes a refusal, which
 would make `guarded` stricter than today (spec, Session 2026-12-16). They keep every deny: the
 local-control block, every merge and `--admin`; agents never merge today, so that is not
 stricter.
@@ -19,30 +19,37 @@ stricter.
 | Copilot (CLI and cloud agent) | `.github/hooks/autonomy.json` (`preToolUse`) | `permissionDecision: "ask"`; Copilot turns it into a deny where nobody can answer (autopilot, cloud agent) | Copilot fails closed on a crash; a timeout fails open, so `timeoutSec` is set well above the script's own deadline, after which the script denies |
 
 **Rationale**: All three documents support `deny` from a `PreToolUse` hook for shell commands,
-file edits (`Edit`/`Write`, Codex `apply_patch`, Copilot `create`/`edit`) and MCP tools, so the
+file edits (`Edit`/`Write`, Codex `apply_patch`, Copilot `create`/`edit` or `apply_patch`) and MCP tools, so the
 user's condition for blocking (all three can block) holds. `ask` is not universal: Codex rejects it
 and Copilot turns it into a deny without a person, so `ask` falls back to a deny with a reason in
 those cases, which is never less safe. Both vendors call hooks "a guardrail, not a complete
 enforcement boundary", which matches the spec's "stops mistakes, not a deliberate bypass".
 
-**To verify during implementation** (tasks, with the results in the Phase 2 pull request):
+**Still to verify during implementation** (results in the Phase 2 pull request): the exact tool
+names and exit codes together with deny JSON per agent, as test fixtures from real sessions; a real
+Codex run (the results below for Codex come from its documentation), including whether Codex marks
+a sub-agent's call; how `report_progress` appears in the cloud agent; and the hook process's
+working directory in Codex and Copilot (if it is not reliably the project, the generated hook sets
+it where the hook format allows, as Copilot's `cwd` does, or the docs name it as a known limit).
 
-- Claude Code still prompts on a hook `ask` and still blocks on `deny` in `bypassPermissions`
-  mode, which the maintainer uses; if `ask` is skipped there, the Claude Code hook uses `deny` with
-  a reason, as Codex does.
-- Whether Claude Code's hook input tells a sub-agent's call apart; if it does, the hook denies
-  commit, push and merge from sub-agents (FR-027) instead of leaving that to instructions.
-- The exact shell tool names each agent reports (Claude Code `Bash` and `Monitor`, Codex's shell
-  tool), recorded as test fixtures from real sessions.
-- Copilot's cloud agent commits through its own platform tool (`report_progress`), not
-  `git commit`; the hook classifies that tool as commit and push (in `auto` and above), or the docs
-  list the cloud agent as an agent without enforced hooks (FR-015).
-- How the Copilot hook tells the cloud agent from Copilot CLI; if it cannot, every Copilot surface
-  follows the `guarded` rule above.
-- How each agent treats the exit code together with deny JSON. The planned codes: Claude Code
-  exit 2 with the reason on standard error and the JSON on standard output; Codex and Copilot
-  exit 0 with the deny JSON (Codex documents deny JSON on exit 0, and continues after a failed
-  hook). A test per agent on a recorded input checks the generated loader's code.
+**Verified on 2026-12-23** (spec-and-plan update, SPEC #392), by Claude Code 2.1.356 and Copilot CLI
+1.0.109 runs and Codex's documentation:
+
+- Claude Code still prompts on a hook `ask` in `bypassPermissions` mode, so no deny fallback is
+  needed; `deny` blocks, and exit 2 always blocks.
+- Sub-agent calls carry `agent_id` and `agent_type` (Claude Code) and `agentId`, `agentType` and
+  `parentAgentId` (Copilot), so the hook denies commit, push, opening a pull request and merge
+  from sub-agents (FR-027).
+- Copilot's `toolArgs` is an object for `bash` and a raw patch string for `apply_patch`; Copilot
+  edits can arrive as `apply_patch`.
+- No payload field tells the Copilot cloud agent from Copilot CLI. The cloud agent runs inside
+  GitHub Actions, so the hook treats Copilot with `GITHUB_ACTIONS=true` in its own environment
+  (inherited from Copilot, not set by the agent's shell) as the cloud agent, which follows the
+  `guarded` rule above; Copilot CLI elsewhere keeps its asks. `report_progress` is not in
+  Copilot's hooks reference; the hook classifies it by its tool name as commit and push
+  (unverified in the cloud agent).
+- Sub-agent detection keys on `agent_id` or `agentId`, not on the agent type: a main session
+  started with an agent definition can carry a type without an id.
 
 **Alternatives considered**: Settings-level permission rules (`permissions.deny` in Claude Code,
 Codex execution-policy rules): agent-specific, cannot read the mode, and Codex's rules cannot ask.
@@ -58,31 +65,59 @@ Sources: Claude Code hooks reference (code.claude.com/docs/en/hooks), Codex hook
 
 **Decision**: Each hook runs a small fixed **loader**, written into the hook file by
 `agent_setup.py sync` with no machine-specific value in it:
-`command -v python3 >/dev/null || { printf '<deny>'; echo '<reason>' >&2; exit <code>; }; python3 -I -c "<loader>" <agent>`.
+`command -v python3 >/dev/null || { printf '<deny>'; echo '<reason>' >&2; exit <code>; }; cd /; python3 -I -S -c "<loader>" <agent>`,
+run under `/bin/sh -c`; any exit code of `python3` other than the agent's allowed ones (0, and 2
+for Claude Code) becomes a deny.
+`-S` also skips the `site` module, so no `.pth` file or `sitecustomize` runs before the loader;
+the loader and the hook modules need only the standard library.
+Before looking up `python3`, the shell guard narrows `PATH` to its absolute entries outside the
+project, so an interpreter inside the project (an activated `.venv`, for example) never stands in
+for the loader. It finds the project by walking up to the first `.git` from `$CLAUDE_PROJECT_DIR`
+when set (the same start as step 2), else from the hook's working directory; with no `.git` found
+it keeps only the absolute entries, and the loader then denies at step 2. Entries and the root are
+compared as physical paths (`pwd -P`), ignoring letter case where the file system does.
 The shell guard denies when `python3` is missing, with the reason on standard error as well,
 because Claude Code reads it there on exit 2. The loader:
 
 1. reads the agent's hook input from standard input first, so it is never lost;
-2. finds the project root at run time: `$CLAUDE_PROJECT_DIR` in Claude Code; in Codex and Copilot,
-   `git rev-parse --show-toplevel` from the hook input's `cwd` (a session started outside the
-   project is not guarded; the docs say so);
+2. finds the project root and its Git folders without running Git: from `$CLAUDE_PROJECT_DIR` in
+   Claude Code, or the hook input's `cwd` in Codex and Copilot, it walks up to the first `.git`
+   and follows a `.git` file's `gitdir` and the `commondir` file, as the Phase 1 script does; only
+   then does it narrow `PATH` (step 5) and confirm the root with
+   `git rev-parse --show-toplevel`, denying on a mismatch (a session started outside the project
+   is not guarded; the docs say so);
 3. finds the default-branch ref at run time as a full ref: `git symbolic-ref
    refs/remotes/origin/HEAD`, accepted only if it starts with `refs/remotes/origin/` (otherwise
    deny), else `refs/remotes/origin/main`;
 4. resolves that exact ref to a commit with `git -C <root> show-ref --verify --hash <ref>` and
    refuses it when it is itself a symbolic ref (`git symbolic-ref --quiet <ref>` succeeds); a
    missing or symbolic ref denies, and Git never falls back to a tag or branch with a similar
-   name. It then runs `git -C <root> --no-replace-objects show <commit>:scripts/autonomy.py`;
-5. runs every Git call in an allow-listed environment: `PATH` with only its absolute entries,
+   name. It then runs `git -C <root> --no-replace-objects cat-file blob
+   <commit>:scripts/autonomy.py`, and the same for each hook module that file names in its
+   `HOOK_MODULES` tuple (for example `autonomy_hooks`), all from this one `<commit>`, so the loader
+   text never changes when modules are split or renamed;
+5. runs every Git call in an allow-listed environment: `PATH` with only its absolute entries
+   outside the project and its Git folders (as the Phase 1 script reads them),
    `HOME` from the password database (an empty or relative home counts as none) and `LC_ALL=C`,
    and nothing else;
 6. if any step fails or returns nothing, prints the agent's deny (reason: the fix, for example
    `git remote set-head origin --auto`) and exits with the agent's deny code (R1);
-7. otherwise compiles the text and calls its `hook(agent, input_text)` with an internal deadline,
-   printing a deny if anything raises or the deadline passes.
+7. otherwise registers each text as a fresh module in `sys.modules` under its name before running
+   it (`autonomy` first), never from disk and without `__file__`, and calls
+   `autonomy_hooks.hook(agent, input_text, commit)`, which reads the ceiling from that same commit.
+   One deadline covers everything from before the first Git call (each with a subprocess timeout)
+   to the answer; a deny is printed if anything raises or the deadline passes.
 
-`scripts/autonomy.py` stays one self-contained, standard-library-only file for everything except
-`can-merge`. The script reads the ceiling as steps 3 to 5 read the script. `can-merge` first runs
+`scripts/autonomy.py` stays a standalone, standard-library-only command-line script that imports no
+sibling module, because `python3 -I` leaves the script's folder off the import path; the hook code
+lives in hook modules that import it, and each module stays within 023's 800-line limit. Hook
+modules import only the standard library, `autonomy` and the modules of `HOOK_MODULES` (an AST
+test checks it),
+and they run Git only through `autonomy.run_git`, so 022's guard still names one file. Phase 3
+code (`record-review`, `can-merge`, `audit`) goes in `autonomy_merge.py`. `can-merge`, run by hand
+through `autonomy.py can-merge` or by the merge hook, extracts `scripts/` at the fetched default
+branch tip as below and runs `autonomy_merge.py` there in a subprocess, with that folder on its
+import path, so it and `pr_blast_radius`'s imports all come from that commit. The script reads the ceiling as steps 3 to 5 read the script. `can-merge` first runs
 `git fetch origin <default>` with the person's environment minus the variables that choose a
 repository or objects (`GIT_DIR`, `GIT_WORK_TREE`, `GIT_COMMON_DIR`, `GIT_INDEX_FILE`,
 `GIT_OBJECT_DIRECTORY`, `GIT_ALTERNATE_OBJECT_DIRECTORIES`, `GIT_NAMESPACE`) or set configuration
@@ -115,11 +150,14 @@ the program text, and a failed `git show` gives an empty program that exits 0, s
 A temporary `git worktree` per call: slow and leaves state behind.
 
 **Known limit** (documented): a deliberate rewrite of `refs/remotes/origin/<default>` is the kind
-of bypass the guard does not claim to stop; the hooks ask before `git update-ref`,
-`git symbolic-ref`, `git remote` changes and `git fetch` with an explicit refspec into
-`refs/remotes`. Deleting the remote-tracking ref (`git branch -dr`) makes the answer "could not
-decide", never a higher mode, and `git replace` has no effect on the read (step 4). Direct file
-writes to the ref store are blocked (FR-014); Git commands that move refs ask. A clone
+of bypass the guard does not claim to stop by itself. The hooks block the Git commands that can
+repoint it (control change, R4): `git remote set-head` without `--auto`, `git symbolic-ref` or
+`git update-ref` on `refs/remotes/`, `git remote set-url`, `add`, `rename` or `remove` on
+`origin`, `git fetch` or `git pull` with an explicit refspec or `--refmap` that writes under
+`refs/remotes/`, and `git fast-import`; other `git update-ref` calls ask (weakening). Deleting the
+remote-tracking ref (`git branch -dr`) makes the answer "could not decide", never a higher mode,
+and `git replace` has no effect on the read (step 4). Direct file writes to the ref store are
+blocked too (FR-014). A clone
 without the ref (some CI checkouts) denies every call the hook sees, with the fix as the reason;
 the docs say so.
 
@@ -146,19 +184,27 @@ and re-implements Git's parser.
 ## R4. Which commands the hooks recognise
 
 **Decision**: The hook gets the shell command text and splits it into simple commands on `;`,
-`&&`, `||`, `|`, newlines and `$(...)`/backticks with `shlex`. Each simple command is classified:
+`&&`, `||`, `|`, newlines and `$(...)`/backticks with its own one-pass splitter (not `shlex`, which
+misses `$(...)` inside quotes and heredocs and slows down on long words). Each simple command is
+classified:
 
 - **commit**: `git commit`, `git commit-tree`, `git merge`, `git rebase`, `git cherry-pick`,
   `git am`, `git revert`, `git pull` (they create commits);
 - **push**: `git push`;
+- **pull request**: `gh pr create`, `gh api` with a write method on a `repos/<owner>/<name>/pulls`
+  path, `gh api graphql` whose query names `createPullRequest`, and MCP tools that open a pull
+  request (for example `create_pull_request`); decided by `check pull-request`, and denied from a
+  sub-agent like commit, push and merge (FR-027);
 - **merge**: `gh pr merge`, `gh api` with a write method on a `pulls/<n>/merge` path, `gh api
   graphql` whose query names `mergePullRequest` or `enablePullRequestAutoMerge`, and any MCP tool
   whose name contains `merge` and `pull`;
 - **weakening** (ask in every mode, FR-013): `--no-verify` or `-n` on commit or push, `LEFTHOOK=0`
   or `LEFTHOOK_EXCLUDE`, `-c core.hooksPath=…`, a `git config` write to any other key,
-  `git update-ref`, a force push (`-f`, `--force`, `--force-with-lease`, `+refspec`), a push to a
-  branch other than the current branch of the worktree the command targets;
-- **control change** (blocked, FR-014): any `git config` write to `autonomy.*` or `include*`, and
+  other `git update-ref` calls, a force push (`-f`, `--force`, `--force-with-lease`,
+  `+refspec`), a push to a branch other than the current branch of the worktree the command
+  targets;
+- **control change** (blocked, FR-014): any `git config` write to `autonomy.*` or `include*`, the
+  Git commands that can repoint the default branch's remote-tracking ref (R2 "Known limit"), and
   any shell write (redirect, `tee`, `sed -i`, `cp`, `mv`, `rm`, `chmod`, `ln`, `python -c`, …) that
   reaches a local control (R7) or a Git config file, by this one rule: (a) a write counts when its
   effective target is a control or lies inside one; for `cp`, `mv`, `ln` and `install` into a folder
@@ -186,15 +232,21 @@ asks when:
 - a Git command targets a repository whose `git rev-parse --git-common-dir` differs from the
   project's (`git -C`, `--git-dir`, a `cd`); a sibling worktree of the same clone is the project.
 
-Tools of GitHub and Git-capable MCP servers (a list in `autonomy.py`) default to ask unless they
+Tools of GitHub and Git-capable MCP servers (a list in the hook modules) default to ask unless they
 are on a short read-only list; other MCP servers get no decision. Tools that create or change
-files, branches or pull requests on GitHub (for example `create_or_update_file`, `push_files`,
-`create_pull_request`) count as commit and push, and merge-like names count as merge. Every agent
-uses a catch-all matcher and the script filters, so a tool the matcher list forgot is still seen.
+files or branches on GitHub (for example `create_or_update_file` and `push_files`) count as commit
+and push, `create_pull_request` counts as pull request, and merge-like names count as merge. Every
+agent uses a catch-all matcher and the script filters, so a tool the matcher list forgot is still seen.
 
 File-edit tools and shell writes are checked against the local control list after resolving each
-target with `realpath`, so an absolute path, a `..` path or a symlink cannot avoid it. Git aliases
-and gh aliases are covered because defining one is a `git config` write or a `gh alias set`.
+target with `realpath`, so an absolute path, a `..` path or a symlink cannot avoid it. Defining a
+Git or gh alias is a `git config` write or a `gh alias set`; an existing Git alias is read with
+`git config alias.<name>` and classified by what it expands to, and a gh top-level command the hook
+does not know asks. A command that gets no class but whose words, option values or input texts
+(here-strings, heredocs and piped literal text) mention `git` or `gh` asks (the backstop). Only
+`echo`, `printf`, `cat`, `grep`, `head`, `tail`, `wc`, `ls`, `which`, `type`, `whereis`, `touch`,
+`mkdir`, `rmdir`, `rm`, `cp` and `mv` are exempt, none of which runs a command, and only when no
+word holds a substitution, a backtick or (for `printf`) `-v`.
 
 **Rationale**: Security review H4 and M5. Parsing every form is impossible, so the rule is: when
 unsure, ask.
@@ -232,7 +284,9 @@ implementation profile), so `code-reviewer` states `auditor_needed` in the count
 
 ## R7. Control files and the import closure
 
-**Decision**: Two lists live in `scripts/autonomy.py`.
+**Decision**: Two lists, both in the hook module `scripts/autonomy_controls.py`, listed in
+`HOOK_MODULES`, so one module and one test keep every control path complete and `autonomy.py`
+stays a small command-line script:
 
 - `LOCAL_CONTROL_PATHS`, used only by the hooks (FR-014): what the agent or its harness loads, or
   the guard reads, on this machine. The Git config files of R3 including the common `config` of
@@ -243,12 +297,12 @@ implementation profile), so `code-reviewer` states `auditor_needed` in the count
   (`<git common dir>/refs/`, `<git common dir>/packed-refs` and `<git common dir>/reftable/`,
   written only through Git commands), and `<git common dir>/autonomy/`.
 - `CONTROL_FILES` and `CONTROL_GLOBS`, the FR-022 list, used only by rule 7. A test walks the
-  imports of `autonomy.py` and `pr_blast_radius.py` and fails when an imported module is missing
-  from the list, as 017's `LEVEL_FILES` test does.
+  imports of `autonomy.py`, the hook modules, `autonomy_merge.py` and `pr_blast_radius.py` and fails
+  when an imported module is missing from the list, as 017's `LEVEL_FILES` test does.
 
-Only `scripts/autonomy.py`, its imports and the generated hook files are added to the
-`protection-weakened` failure in this repository's `project-context.toml`, and the example file
-gets them in a commented block.
+Only `scripts/autonomy.py`, the hook modules, `autonomy_merge.py`, their imports and the generated
+hook files are added to the `protection-weakened` failure in this repository's
+`project-context.toml`, and the example file gets them in a commented block.
 
 **Rationale**: Blocking every FR-022 file would stop normal work on `AGENTS.md`, skills and
 `.github/` in every mode, and add nothing: settings and code come from the default branch, so

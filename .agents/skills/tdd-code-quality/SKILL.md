@@ -1,6 +1,6 @@
 ---
 name: tdd-code-quality
-description: Code-quality rules for each step of a red-green-refactor loop, in any language - names that grep to one place, tests that read as specifications, a REFACTOR pass that simplifies without changing behavior, and a check to run before reporting. Read it before the first RED of a TDD task. Use for the tdd-code-quality after_implement hook.
+description: Code-quality rules for each red, green and refactor step, and a check to run before reporting. Read it before the first RED of a TDD task. The after_implement hook `tdd-code-quality`.
 ---
 
 # TDD code quality

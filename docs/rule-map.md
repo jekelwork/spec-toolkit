@@ -12,22 +12,15 @@ changes a rule fills the `Rule change` line of its template (see
 | --- | --- | --- | --- | --- |
 | Ask `scripts/autonomy.py` before every commit, push and merge. | AGENTS.md | partly | scripts/autonomy.py check | The script answers from the mode (docs/autonomy-modes.md); that the agent asked it, and the review-fix limits, are judgment until the agent hooks |
 | Prefer the `gh` CLI over a GitHub MCP. | AGENTS.md | judgment |  | A preference; both reach the same GitHub |
-| Run Spec Kit steps only through the `speckit-*` skills, and run their hooks. | AGENTS.md | partly | scripts/agent_setup.py check; scripts/spec_kit_hooks.py | The check fails when a mandatory hook is missing, disabled, `optional: true` or has a `condition`; the plan's Blast radius section and the `Clarifications` record are checked in CI (rows below); whether an agent ran the hooks, and hand edits to Spec Kit files, are judgment |
-| Follow the step order: specify, clarify, plan, tasks, analyze, implement. | AGENTS.md | partly | CI: Spec and plan merge before tasks; scripts/clarify_record.py | CI checks that tasks come after the merged spec and plan; the `clarify-record.ensure` hook writes the `Clarifications` record, with the spike line on the user's word; that clarify really ran, whether the work is a spike, and the rest of the order are judgment |
-| Spec and plan merge before tasks. | AGENTS.md | partly | CI: Spec and plan merge before tasks; scripts/check_spec_pr_phases.py | The merge order is checked, and the `plan-merged.check` hook runs the same check locally; the two label rules (never add `combined-spec-pr-approved`, `prerequisites-acknowledged` is human-only) are judgment |
-| Write each required test task before its implementation task. | AGENTS.md | partly | CI: Spec and plan merge before tasks; scripts/check_tasks_order.py | The check fails a changed `tasks.md` whose user-story Phase has an implementation task before its first test task; that the constitution or spec requires tests, and that a Phase has a test task at all, are judgment |
-| Implement only after approval. | AGENTS.md | judgment |  | Approval to implement is a person's |
-| Check roadmap dependencies before implementing or resuming. | AGENTS.md | partly | CI: Roadmap prerequisites; scripts/roadmap_status.py | CI blocks a Phase pull request with unfinished prerequisites; an agent session that starts work without the guard is judgment |
+| Run Spec Kit steps only through the `speckit-*` skills. | AGENTS.md | partly | scripts/agent_setup.py check; scripts/spec_kit_hooks.py | The check fails when a mandatory hook is missing, disabled, `optional: true` or has a `condition`; the plan's Blast radius section and the `Clarifications` record are checked in CI (rows below); whether an agent ran the hooks, and hand edits, are judgment |
+| Stop for the user's approval after clarify, and again before implementing. | AGENTS.md | partly | CI: Spec and plan merge before tasks; scripts/clarify_record.py | CI stops a new `tasks.md` until the spec and plan merged, and the hook records a skipped clarify; that the user approved, and code written before the merge, are judgment |
+| Never apply the labels `prerequisites-acknowledged` and `combined-spec-pr-approved`. | AGENTS.md | partly | CI: Roadmap prerequisites | The job rejects `prerequisites-acknowledged` from a bot, an app or an unknown actor; an agent that uses a person's token, and who added `combined-spec-pr-approved`, are judgment |
 | Suggest a roadmap entry for cross-cutting work. | AGENTS.md | judgment |  | Only a person or agent can see that work spans several Phases |
-| Never go beyond the requested task or phase. | AGENTS.md | judgment |  | Scope is what the person asked for |
 | Delegate by trigger, one writer per file. | AGENTS.md | judgment |  | Which agent takes a task is a call, and two writers cannot be seen by a check |
-| Never edit generated files by hand. | AGENTS.md | partly | scripts/agent_setup.py check; CI: Repository tools | The check fails when a generated Spec Kit file listed in `.specify/integrations/*.manifest.json` is missing or differs from its recorded hash; hand edits to the generated sub-agent files are judgment, because they are git-ignored and `sync` rewrites them |
 | Relay every review finding to the user. | AGENTS.md | judgment |  | What an agent tells the user cannot be checked |
 | Keep findings that bear on security out of issues and pull requests. | AGENTS.md | judgment |  | Whether a finding bears on security is a call; tests pin the wording in `test_blast_radius_rules.py` |
-| GitHub is the worklog. | AGENTS.md | partly | scripts/open_decisions.py | The command keeps exactly one marked "Open decisions" comment per issue and edits it in place; what the items say, and where else an agent keeps notes, are judgment |
-| After a context reset, run `python3 scripts/work_status.py` first. | AGENTS.md | partly | scripts/work_status.py | The command prints the branch, issue, pull request, Open decisions items, `git status` and unchecked tasks in one read-only call; that an agent runs it and reads the issue and pull request bodies, and reconciling new instructions with the work, are judgment |
-| Check the impact of renames, semantic changes and governance text. | AGENTS.md | judgment |  | Which names a change affects is a search the agent does; the full list is in the `open-pull-request` skill |
 | Start new work with `python3 scripts/start_work.py <issue>`. | .agents/skills/start-work/SKILL.md | partly | scripts/start_work.py; CI: Validate branch and link issue | The command refuses a dirty tree, pulls `main`, derives the branch name, checks the issue kind, the Blast radius block, the plan and review comment of escalated work, the roadmap checks and an existing branch, then creates and links the branch, runs the recheck and assigns the user; that an agent uses it and not a hand-made branch shows only in the branch name check |
+| Never go beyond the requested task or phase. | .agents/skills/start-work/SKILL.md | judgment |  | Scope is what the person asked for |
 | Pass `--acknowledge` only after the person agreed. | .agents/skills/start-work/SKILL.md | partly | scripts/start_work.py | The command accepts only the exact current blocker IDs; that the person agreed to start anyway is judgment |
 | Do not move a typed issue onto the board. | .agents/skills/start-work/SKILL.md | partly | scripts/sync-project-status.py | The sync moves the status label of Phase and Epic issues (and, with a board, their cards) on the first push and does not read typed issues; a hand-made board move is not visible |
 | Continuing on the issue-backed branch is not new work. | .agents/skills/start-work/SKILL.md | judgment |  | Whether work is new is a call |
@@ -58,7 +51,7 @@ changes a rule fills the `Rule change` line of its template (see
 | Approvals come from the branch ruleset. | .agents/skills/open-pull-request/SKILL.md | check | ruleset: pull_request | The count is `[review] required_approvals`; the constitution wins |
 | Clarify is recorded in `spec.md` | docs/spec-workflow.md | partly | CI: Spec and plan merge before tasks; scripts/check_spec_pr_phases.py clarify-recorded; scripts/clarify_record.py | A new `plan.md` needs a `## Clarifications` section in its `spec.md`; the hook writes it when clarify asked nothing, or the spike line; whether clarify really ran is judgment |
 | A plan has a well formed `## Blast radius` section | docs/spec-workflow.md | check | CI: Spec and plan merge before tasks; scripts/check_spec_pr_phases.py blast-radius-section | The section is written by `blast_radius.py plan-section`; CI fails a new plan (added, renamed or copied), or a changed one whose base version has the section, without a well formed one |
-| A test task comes before its implementation task | docs/spec-workflow.md | partly | CI: Spec and plan merge before tasks; scripts/check_tasks_order.py | See the AGENTS.md row; tasks the script cannot classify only warn |
+| A test task comes before its implementation task | docs/spec-workflow.md | partly | CI: Spec and plan merge before tasks; scripts/check_tasks_order.py | The check fails a changed `tasks.md` whose user-story Phase has an implementation task before its first test task; tasks the script cannot classify only warn, and that the constitution or spec requires tests is judgment |
 | keeps the mandatory hooks mandatory | docs/spec-workflow.md | check | scripts/agent_setup.py check; scripts/spec_kit_hooks.py | Every hook the toolkit ships as mandatory must be present, enabled, `optional: false` and without a `condition` (the skills skip a hook that has one); adopters may add hooks |
 | `tdd-implementer` follows the `tdd-code-quality` skill in every RED, GREEN and REFACTOR step | docs/sub-agents.md | partly | scripts/check_tdd_code_quality.py; scripts/spec_kit_hooks.py | The mandatory `after_implement` hook runs the check on the changed code (new bare-role file names, error messages that start with a value, added skipped or focused tests), and `agent_setup.py check` keeps the hook mandatory; findings are fixed or explained in the Quality pass, and the other rules of the skill are judgment |
 | fails when a `taskstoissues` skill or extension is installed | docs/spec-workflow.md | check | scripts/agent_setup.py check; scripts/spec_kit_hooks.py | Applies to a skill under `.agents/skills/` and an extension under `.specify/extensions/` |
@@ -75,6 +68,19 @@ changes a rule fills the `Rule change` line of its template (see
 
 Rules that no longer have a bullet in `AGENTS.md`, and where each went.
 
+- **Removed because it is stated or checked where the work happens:**
+  - the step order, and test tasks first: the `plan-merged.check` hook and the "Spec and plan merge
+    before tasks" job (`scripts/check_spec_pr_phases.py`, `scripts/check_tasks_order.py`);
+  - roadmap dependencies: `scripts/start_work.py`, the `roadmap-dependency.check` hook and the
+    "Roadmap prerequisites" job;
+  - never inventing a task ID, and staying within the requested task: the `start-work` skill;
+  - generated files ([Coding agents](coding-agents.md#coding-agents)): a "do not edit" header in the
+    sub-agent files, and `scripts/agent_setup.py check` for the Spec Kit files;
+  - the "Open decisions" comment and resuming after a context reset: `scripts/open_decisions.py` and
+    `scripts/work_status.py`, both in the index of `AGENTS.md`;
+  - the impact of a change: the `open-pull-request` skill;
+  - dropped without a new place: the closing line `Hooks run: ...`, "no worklog file", "propose the
+    next step, not a commit" and "reconcile new instructions with work under way".
 - **Moved to the `start-work` skill:** filing a typed issue and its Blast radius block,
   escalation, the collision recheck, the Phase issue comment after the first push, no issues for `T###`
   tasks, the roadmap item's spec-and-plan and Phase 1 issues, never repairing roadmap issues by hand,
@@ -102,8 +108,7 @@ Rules that no longer have a bullet in `AGENTS.md`, and where each went.
   issue and pull request after a context reset (`scripts/open_decisions.py`, `scripts/work_status.py`).
 - **Merged into another bullet:** "review every diff" is now part of "Delegate by trigger, one writer
   per file" (`code-reviewer` for each task, `security-auditor` for security-sensitive changes and the
-  first deployment) and of the `open-pull-request` skill (the final diff); the "Open decisions"
-  comment is part of "GitHub is the worklog."; the overview (project name, project brief, constitution
+  first deployment) and of the `open-pull-request` skill (the final diff); the overview (project name, project brief, constitution
   wins) is the opening paragraph of the toolkit part.
 - **Pointer to a check, text removed:** roadmap IDs are feature IDs (`roadmap-entry-check` derives the
   directory; `scripts/check_roadmap_spec_ids.py`), the roadmap format and plan statuses
@@ -121,7 +126,7 @@ Rules that no longer have a bullet in `AGENTS.md`, and where each went.
   then `tdd-implementer` order; the human approvals of the review gate come from the ruleset.
 - **Deleted as obsolete:** "move the typed issue to In Review" (typed issues stay off the project
   board, and a Phase issue moves with the status sync); "do not use `.specify/workflows/`" (nothing
-  creates that folder and the step-order rule already says to use the skills); "snapshot and restore
+  creates that folder); "snapshot and restore
   `process.env` in tests" (a rule for JavaScript tests, which this toolkit does not have; an adopter
   that needs it keeps it under "Project rules"); "do not mark single tasks completed in GitHub
   between tasks" (the sync does it).

@@ -1,6 +1,6 @@
 ---
 name: clarify-record
-description: Record in spec.md that clarify ran with no questions, or was skipped for a spike. Use for the clarify-record.ensure after_clarify hook or when the user says the work is a spike and clarify is skipped.
+description: Record in spec.md that clarify asked nothing, or was skipped because the user called the work a spike. The after_clarify hook `clarify-record.ensure`.
 ---
 
 # Record clarify in spec.md

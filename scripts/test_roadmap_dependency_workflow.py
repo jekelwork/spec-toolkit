@@ -6,7 +6,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import blast_radius  # noqa: E402
-from spec_kit_hooks import read_hook_entries  # noqa: E402
+from spec_kit_hooks import MANDATORY_HOOKS, read_hook_entries  # noqa: E402
 from skill_text_helpers import remove_phrase  # noqa: E402
 
 
@@ -133,16 +133,11 @@ class RoadmapDependencyWorkflowTest(unittest.TestCase):
         )
 
     def test_direct_work_and_delegation_require_the_guard(self):
-        instructions = (ROOT / "AGENTS.md").read_text(encoding="utf-8")
-        guard = next(
-            line for line in instructions.splitlines()
-            if line.startswith("- **Check roadmap dependencies before implementing")
-        )
-        self.assertIn("roadmap-dependency-check", guard)
-        for action in ("branch", "In Progress", "launching agents"):
-            self.assertIn(action, guard)
-        self.assertIn("Phase", guard)
-        self.assertIn("acknowledges", guard)
+        # `start_work.py` refuses the branch (test_start_work.py) and the mandatory hook stops
+        # `speckit-implement`; the skill below covers work that uses neither.
+        self.assertEqual("before_implement", MANDATORY_HOOKS["roadmap-dependency.check"])
+        start_work = (ROOT / ".agents/skills/start-work/SKILL.md").read_text(encoding="utf-8")
+        self.assertIn("`roadmap-dependency-check` before implementing", " ".join(start_work.split()))
         skill = (ROOT / ".agents/skills/roadmap-dependency-check/SKILL.md").read_text()
         self.assertNotIn("proceed with planning 005", skill)
         self.assertIn("Phase/implementation", skill)
