@@ -37,6 +37,7 @@ class StartGitHub(fake_github.FakeGitHub):
         self.sync_run_ids = []  # the sync workflow's runs, the dispatched one included
         self.run_view = {"status": "completed", "conclusion": "success", "url": SYNC_RUN_URL}
         self.run_view_errors = []  # raised by the next `run view` calls, one each, first first
+        self.pr_create_reply = f"https://github.com/{REPOSITORY}/pull/9\n"  # `pr create`'s output
 
     def gh_calls(self, *prefix):
         """The arguments (without the leading `gh`) of every recorded call that starts with
@@ -57,13 +58,16 @@ class StartGitHub(fake_github.FakeGitHub):
             return json.dumps({"nameWithOwner": self.repository_name})
         if args[:1] == ["api"] and args[1].startswith(branch_route):
             return self._branch_tip(unquote(args[1].removeprefix(branch_route)))
+        contents_route = f"repos/{self.repository_name}/contents/"
+        if args[:1] == ["api"] and args[-1].startswith(contents_route):
+            return self._file_contents(args[-1].removeprefix(contents_route))
         if args[:2] == ["project", "create"]:
             return json.dumps({"number": self.next_project_number})
         if args[:2] == ["pr", "list"]:
             head = self.open_pr_heads.get(args[args.index("--head") + 1])
             return json.dumps([{"headRefOid": head}] if head else [])
         if args[:2] == ["pr", "create"]:
-            return f"https://github.com/{REPOSITORY}/pull/9\n"
+            return self.pr_create_reply
         if args[:2] == ["issue", "create"]:
             return self._create_issue(args)
         if args[:2] == ["issue", "develop"]:
@@ -83,6 +87,13 @@ class StartGitHub(fake_github.FakeGitHub):
         if branch not in self.branch_tips:
             raise fake_github.scripted_command_error("gh: Not Found (HTTP 404)")
         return f"{self.branch_tips[branch]}\n"
+
+    def _file_contents(self, path_and_ref):
+        """The text of `self.files[(branch, path)]`; a file not listed there is a 404."""
+        path, _, ref = path_and_ref.partition("?ref=")
+        if (unquote(ref), path) not in self.files:
+            raise fake_github.scripted_command_error("gh: Not Found (HTTP 404)")
+        return self.files[(unquote(ref), path)]
 
     def _create_issue(self, args):
         if self.issue_create_reply is not None:

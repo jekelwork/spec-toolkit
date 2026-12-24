@@ -314,31 +314,42 @@ class RepositoryStartTestCase(unittest.TestCase):
     WITH_ORIGIN = False
 
     def setUp(self):
+        self.install_fresh_github()
+
+    def install_fresh_github(self):
+        """Answer `gh` from a new `self.github`, for a test that starts over in one method."""
         self.github = StartGitHub()
+        self.github.branch_tips["main"] = "tip000"
         answered = gh_git.using(gh=self.github)
         answered.__enter__()
         self.addCleanup(answered.__exit__, None, None, None)
 
     @functools.cached_property
     def repository(self):
-        repository = make_start_repository(self, with_origin=self.WITH_ORIGIN)
-        self.github.branch_tips["main"] = "tip000"
-        return repository
+        return make_start_repository(self, with_origin=self.WITH_ORIGIN)
 
     def env(self, **kwargs):
         kwargs.setdefault("root", self.repository.root)
         kwargs.setdefault("run", self.repository.command_runner(self.github))
         return make_env(**kwargs)
 
-    def assertOnlyReadCalls(self):
-        """Every `gh` call so far was a read."""
-        self.assertEqual([], [call for call in self.github.gh_calls()
-                              if not is_read_only(("gh", *call))])
+    def refuse_gh_calls(self, prefix, stderr_text):
+        """Fail every `gh` call whose argv starts with `prefix` (`gh` included)."""
+        self.github.fail_settings_call(
+            lambda argv, body: tuple(argv[:len(prefix)]) == prefix, stderr_text)
 
-    def assertNothingWritten(self, before):
+    def assertOnlyReadCalls(self, graphql_bodies_checked=False):
+        """Every `gh` call so far was a read; with `graphql_bodies_checked`, GraphQL queries sent
+        as a body file count as reads and the bodies are checked for mutations."""
+        if graphql_bodies_checked:
+            self.assertEqual([], self.github.writes)
+        self.assertEqual([], [call for call in self.github.gh_calls()
+                              if not is_read_only(("gh", *call), graphql_bodies_checked)])
+
+    def assertNothingWritten(self, before, graphql_bodies_checked=False):
         """The repository is as in the snapshot `before`, and every `gh` call was a read."""
         self.assertEqual(before, self.repository.snapshot())
-        self.assertOnlyReadCalls()
+        self.assertOnlyReadCalls(graphql_bodies_checked)
 
     def stand_in_python(self, *, stdout="", stderr="", returncode=0):
         """Answer the toolkit's own `python3` scripts, which the temporary repository has not."""
@@ -2949,80 +2960,39 @@ PLAN_DENIED = ("gh: Upgrade to GitHub Pro or make this repository public to enab
                "feature. (HTTP 403)")
 
 
-class SettingsRun:
-    """git answers and the branch tip for the digest; every other call goes to FakeGitHub.
-
-    `deny` makes the ruleset write fail with that text and counts each attempt; `default_context`
-    is the default branch's project-context.toml (None: not there); `fail` maps an argv prefix to
-    the error text a read of it raises. The failures are set on `github`, which also answers the
-    calls made through `gh_git`.
-    """
-
-    def __init__(self, github, deny=None, default_context=None, fail=None):
-        self.github, self.deny, self.default_context = github, deny, default_context
-        self.fail = fail or {}
-        self.calls, self.ruleset_attempts = [], 0
-        answer = github.answer_settings_call
-
-        def answer_branch_tip_too(argv, body, cwd):  # `start` reads it through `gh_git`
-            if argv[:2] == ["gh", "api"] and "/branches/" in argv[2]:
-                return "tip000\n"
-            return answer(argv, body, cwd)
-
-        github.answer_settings_call = answer_branch_tip_too
-        github.fail_settings_call(self._refuses_ruleset_write, deny)
-        for prefix, text in self.fail.items():
-            github.fail_settings_call(
-                lambda argv, body, prefix=prefix: tuple(argv[:len(prefix)]) == prefix, text)
-
-    def _refuses_ruleset_write(self, argv, body):
-        """Whether this is a ruleset write to refuse; every attempt at one is counted."""
-        if argv[2:4] != ["-X", "POST"] or "/rulesets" not in argv[4]:
-            return False
-        self.ruleset_attempts += 1
-        return bool(self.deny)
-
-    def __call__(self, argv, cwd=None):
-        argv = list(argv)
-        self.calls.append(tuple(argv))
-        for prefix, text in self.fail.items():  # the reads that go through the env's `run`
-            if tuple(argv[:len(prefix)]) == prefix:
-                raise fake_github.scripted_command_error(text)
-        if argv[:2] == ["gh", "api"] and any("/contents/" in part for part in argv):
-            if self.default_context is None:
-                raise fake_github.scripted_command_error("gh: Not Found (HTTP 404)")
-            return self.default_context
-        if argv[0] == "git":
-            return "head000\n" if argv[1:3] == ["rev-parse", "HEAD"] else "main\n"
-        if argv[:2] == ["gh", "api"] and "/branches/" in argv[2]:
-            return "tip000\n"
-        return self.github(argv, cwd=cwd)
+def is_ruleset_write(argv):
+    """Whether a recorded write creates a ruleset (the write the denial tests refuse)."""
+    return argv[2:4] == ["-X", "POST"] and "/rulesets" in argv[4]
 
 
-class GitHubSettingsActionTest(StartTestCase):
+class GitHubSettingsActionTest(RepositoryStartTestCase):
     """The real `github_settings` action (T042, T043): the `github` plan, then `github --apply`."""
 
     def setUp(self):
-        directory = tempfile.TemporaryDirectory()
-        self.addCleanup(directory.cleanup)
-        self.root = Path(directory.name)
+        super().setUp()
+        self.root = self.repository.root
         (self.root / "project-context.toml").write_text(
             test_bootstrap_github.CONTEXT.format(approvals=1))
-        self.github = fake_github.FakeGitHub()
-        self.run = SettingsRun(self.github)
 
-    def start(self, args, run=None, reports=None, merged=False, **kwargs):
+    def ruleset_attempts(self):
+        """How many ruleset writes `gh` was asked for."""
+        return len([argv for argv in self.github.writes if is_ruleset_write(argv)])
+
+    def refuse_ruleset_writes(self, stderr_text):
+        self.github.fail_settings_call(
+            lambda argv, body: is_ruleset_write(argv), stderr_text)
+
+    def start(self, args, reports=None, merged=False, **kwargs):
         target = step(GITHUB_SETTINGS, action={
             "text": "Preview the changes, then apply them.",
             "command": "python3 scripts/bootstrap.py github", "doc": "docs/x"})
         reports = reports or [report(target), ALL_DONE]
         if merged is not None:  # None: the reports already say whether bootstrap is merged
             reports = [{**each, "bootstrap_merged": merged} for each in reports]
-        env = make_env(
-            root=self.root, run=run or self.run, reports=reports,
+        env = self.env(
+            reports=reports,
             actions={GITHUB_SETTINGS: bootstrap_start.ACTIONS[GITHUB_SETTINGS]}, **kwargs)
-        with fake_github.gh_answered_by(self.github):
-            return bootstrap_start.run_start(env, args), env
+        return bootstrap_start.run_start(env, args), env
 
     def preview(self, **kwargs):
         code, env = self.start(arguments(no_input=True), **kwargs)
@@ -3036,7 +3006,7 @@ class GitHubSettingsActionTest(StartTestCase):
     def github_output(self):
         """What `bootstrap.py github` prints for the same state, and nothing else."""
         text = io.StringIO()
-        with contextlib.redirect_stdout(text), fake_github.gh_answered_by(self.github):
+        with contextlib.redirect_stdout(text):
             bootstrap.main(["github"], root=self.root, run=self.github, is_tty=False)
         return text.getvalue()
 
@@ -3060,11 +3030,10 @@ class GitHubSettingsActionTest(StartTestCase):
         self.assertIn("Action: Preview the changes, then apply them.", output(env))
 
     def test_the_preview_has_no_apply_hint_and_ends_with_no_blank_line(self):
-        env = make_env(root=self.root, run=self.run)
+        env = self.env()
         action = bootstrap_start.ACTIONS[GITHUB_SETTINGS]
 
-        with fake_github.gh_answered_by(self.github):
-            lines = action.preview(env, step(GITHUB_SETTINGS))
+        lines = action.preview(env, step(GITHUB_SETTINGS))
 
         self.assertNotEqual("", lines[-1])
         self.assertFalse(any("run with --apply" in line for line in lines))
@@ -3077,8 +3046,7 @@ class GitHubSettingsActionTest(StartTestCase):
         self.assertNotIn("Command:", output(env))
 
     def test_a_preview_with_nothing_to_change_has_no_manual_step_either(self):
-        with contextlib.redirect_stdout(io.StringIO()), \
-                fake_github.gh_answered_by(self.github):
+        with contextlib.redirect_stdout(io.StringIO()):
             bootstrap.main(["github", "--apply"], root=self.root, run=self.github, is_tty=False)
 
         _, env = self.preview()
@@ -3184,7 +3152,7 @@ class GitHubSettingsActionTest(StartTestCase):
         _, first = self.confirm(digest)
         self.assertEqual(1, output(first).count("Note: drag"))
         action = bootstrap_start.ACTIONS[GITHUB_SETTINGS]
-        env = make_env(root=self.root, run=self.run)
+        env = self.env()
 
         self.assertEqual([], action.after_done(env, step(GITHUB_SETTINGS)))
 
@@ -3368,8 +3336,7 @@ class GitHubSettingsActionTest(StartTestCase):
             digest, first = self.preview()
 
         self.assertEqual(1, spy.call_count)
-        reads = [c for c in self.github.calls if c[:3] == ["gh", "label", "list"]]
-        self.assertEqual(1, len(reads))
+        self.assertEqual(1, len(self.github.gh_calls("label", "list")))
         shown = len([line for line in output(first).splitlines()
                      if line.split(":")[0] in bootstrap_github.AREAS])
         code, env = self.confirm(digest)
@@ -3458,19 +3425,17 @@ class GitHubSettingsActionTest(StartTestCase):
         for count, expected in ((1, ["Applying 1 GitHub setting…"]), (0, []),
                                 (2, ["Applying 2 GitHub settings…"])):
             with self.subTest(count=count):
-                env = make_env(root=self.root, run=self.run)
+                env = self.env()
                 env.session[GITHUB_SETTINGS] = count
 
-                with fake_github.gh_answered_by(self.github):
-                    action.perform(env, step(GITHUB_SETTINGS))
+                action.perform(env, step(GITHUB_SETTINGS))
 
                 self.assertEqual(expected, progress(env))
 
     def test_progress_has_no_count_when_the_plan_is_not_known(self):
-        env = make_env(root=self.root, run=self.run)  # perform without a preview in this run
+        env = self.env()  # perform without a preview in this run
 
-        with fake_github.gh_answered_by(self.github):
-            bootstrap_start.ACTIONS[GITHUB_SETTINGS].perform(env, step(GITHUB_SETTINGS))
+        bootstrap_start.ACTIONS[GITHUB_SETTINGS].perform(env, step(GITHUB_SETTINGS))
 
         self.assertEqual(["Applying GitHub settings…"], progress(env))
 
@@ -3493,29 +3458,29 @@ class GitHubSettingsActionTest(StartTestCase):
         for text, cause in ((DENIED, "repository admin rights"),
                             (PLAN_DENIED, "GitHub plan that supports them")):
             with self.subTest(text=text):
-                self.github = fake_github.FakeGitHub()
-                run = SettingsRun(self.github, deny=text)
-                digest, _ = self.preview(run=run)
+                self.install_fresh_github()
+                self.refuse_ruleset_writes(text)
+                digest, _ = self.preview()
 
-                code, env = self.confirm(digest, run=run)
+                code, env = self.confirm(digest)
 
                 self.assertEqual(2, code)
                 self.assertIn("github_settings failed", problems(env))
                 self.assertIn("failed: Ruleset", problems(env))
                 self.assertIn(cause, problems(env))
-                self.assertEqual(1, run.ruleset_attempts)
+                self.assertEqual(1, self.ruleset_attempts())
                 self.assertNotIn("Bootstrap is complete", output(env))
 
     def test_a_denial_in_the_terminal_run_stops_instead_of_offering_the_step_again(self):
-        run = SettingsRun(self.github, deny=DENIED)
+        self.refuse_ruleset_writes(DENIED)
         target = step(GITHUB_SETTINGS)
         answers = prompter("y")
         code, env = self.start(
-            arguments(), run=run, is_tty=True, prompt=answers,
+            arguments(), is_tty=True, prompt=answers,
             reports=[report(target), report(target), report(target)])
 
         self.assertEqual(2, code)
-        self.assertEqual(1, run.ruleset_attempts)
+        self.assertEqual(1, self.ruleset_attempts())
         self.assertEqual(1, len(answers.asked))
         self.assertEqual(1, output(env).count("confirm: github_settings@"))
 
@@ -3527,7 +3492,7 @@ class GitHubSettingsActionTest(StartTestCase):
 
         self.assertEqual(1, code)
         self.assertIn("github_settings is still not done after its action.", output(env))
-        self.assertEqual(1, self.run.ruleset_attempts)
+        self.assertEqual(1, self.ruleset_attempts())
 
     def test_github_text_cannot_forge_a_confirm_line(self):
         for separator in ("\n", "\r", "\x1b[2K\r", "\x85", "\u2028", "\u2029", "\x0b", "\x0c"):
@@ -3547,9 +3512,10 @@ class GitHubSettingsActionTest(StartTestCase):
                               ((("gh", "api", "repos/acme/widgets/rulesets?includes_parents=false"
                                  "&per_page=100")), DENIED)):
             with self.subTest(read=failing[:3]):
-                run = SettingsRun(self.github, fail={failing: text})
+                self.install_fresh_github()
+                self.refuse_gh_calls(failing, text)
 
-                code, env = self.start(arguments(no_input=True), run=run)
+                code, env = self.start(arguments(no_input=True))
 
                 self.assertEqual(2, code)
                 self.assertTrue(problems(env).startswith("github_settings failed: "),
@@ -3590,42 +3556,43 @@ class GitHubSettingsActionTest(StartTestCase):
                 self.assertFalse(is_read_only(rejected, graphql_bodies_checked=True))
                 self.assertFalse(is_graphql_read(rejected))
 
-    def merged_run(self, default_approvals=1, **kwargs):
-        text = test_bootstrap_github.CONTEXT.format(approvals=default_approvals)
-        return SettingsRun(self.github, default_context=text, **kwargs)
+    def merge_context_to_main(self, approvals=1):
+        """Put a project-context.toml on the default branch on GitHub."""
+        self.github.files[("main", "project-context.toml")] = (
+            test_bootstrap_github.CONTEXT.format(approvals=approvals))
 
     def test_after_the_merge_a_local_file_that_differs_from_the_default_branch_stops(self):
         (self.root / "project-context.toml").write_text(
             test_bootstrap_github.CONTEXT.format(approvals=2))
         for how in ("exit three", "confirm"):
             with self.subTest(how=how):
-                run = self.merged_run()
+                self.merge_context_to_main()
                 args = (arguments(no_input=True) if how == "exit three" else
                         arguments(confirm="github_settings@0123456789ab", no_input=True))
+                before = self.repository.snapshot()
 
-                code, env = self.start(args, run=run, merged=True)
+                code, env = self.start(args, merged=True)
 
                 self.assertEqual(1, code)
                 self.assertIn("git switch main && git pull --ff-only origin main", output(env))
                 self.assertNotIn("confirm:", output(env))
-                self.assertEqual([], self.github.writes)
-                self.assertEqual(0, run.ruleset_attempts)
-                self.assertEqual([], [c for c in run.calls
-                                      if not is_read_only(c, graphql_bodies_checked=True)])
-                self.assertFalse(any(c[:2] == ("gh", "label") for c in run.calls))  # no plan read
+                self.assertNothingWritten(before, graphql_bodies_checked=True)
+                self.assertEqual(0, self.ruleset_attempts())
+                self.assertEqual([], self.github.gh_calls("label"))  # no plan read
 
     def test_after_the_merge_a_missing_local_file_stops_the_same_way(self):
         (self.root / "project-context.toml").unlink()
-        run = self.merged_run()
+        self.merge_context_to_main()
 
-        code, env = self.start(arguments(no_input=True), run=run, merged=True)
+        code, env = self.start(arguments(no_input=True), merged=True)
 
         self.assertEqual(1, code)
         self.assertIn("git switch main && git pull --ff-only origin main", output(env))
         self.assertEqual([], self.github.writes)
 
     def test_the_checkout_hint_quotes_a_default_branch_that_needs_it(self):
-        env = make_env(root=self.root, run=FakeRun({("gh", "api", "-H"): "not = [valid\n"}))
+        self.github.files[("release;v1", "project-context.toml")] = "not = [valid\n"
+        env = self.env()
         env.bootstrap_merged, env.default_branch = True, "release;v1"
 
         reason = bootstrap_start.ACTIONS[GITHUB_SETTINGS].stop(env, step(GITHUB_SETTINGS))
@@ -3633,9 +3600,10 @@ class GitHubSettingsActionTest(StartTestCase):
         self.assertEqual("git switch 'release;v1' && git pull --ff-only origin 'release;v1'", reason["command"])
 
     def test_after_the_merge_a_default_branch_file_that_cannot_be_read_exits_two(self):
-        run = self.merged_run(fail={("gh", "api", "-H"): "gh: HTTP 500"})
+        self.merge_context_to_main()
+        self.refuse_gh_calls(("gh", "api", "-H"), "gh: HTTP 500")
 
-        code, env = self.start(arguments(no_input=True), run=run, merged=True)
+        code, env = self.start(arguments(no_input=True), merged=True)
 
         self.assertEqual(2, code)
         self.assertIn("github_settings failed: cannot read project-context.toml on main",
@@ -3644,9 +3612,7 @@ class GitHubSettingsActionTest(StartTestCase):
         self.assertEqual([], self.github.writes)
 
     def test_after_the_merge_a_default_branch_without_the_file_stops(self):
-        run = SettingsRun(self.github, default_context=None)  # a 404 on the default branch
-
-        code, env = self.start(arguments(no_input=True), run=run, merged=True)
+        code, env = self.start(arguments(no_input=True), merged=True)  # no file on GitHub: a 404
 
         self.assertEqual(1, code)
         self.assertIn("git switch main && git pull --ff-only origin main", output(env))
@@ -3654,14 +3620,15 @@ class GitHubSettingsActionTest(StartTestCase):
         self.assertEqual([], self.github.writes)
 
     def test_after_the_merge_an_identical_local_file_proceeds(self):
-        run = self.merged_run()
+        self.merge_context_to_main()
 
-        code, env = self.start(arguments(no_input=True), run=run, merged=True)
+        code, env = self.start(arguments(no_input=True), merged=True)
 
         self.assertEqual(3, code)
         self.assertIn("confirm: github_settings@", output(env))
-        self.assertIn(("gh", "api", "-H", bootstrap_steps.RAW_ACCEPT,
-                       "repos/acme/widgets/contents/project-context.toml?ref=main"), run.calls)
+        self.assertIn(("api", "-H", bootstrap_steps.RAW_ACCEPT,
+                       "repos/acme/widgets/contents/project-context.toml?ref=main"),
+                      self.github.gh_calls())
 
     def test_after_the_merge_only_the_values_decide_not_line_endings_or_comments(self):
         base = test_bootstrap_github.CONTEXT.format(approvals=1)
@@ -3670,9 +3637,9 @@ class GitHubSettingsActionTest(StartTestCase):
                             ("spacing", base.replace("number = 3", "number   =   3"))):
             with self.subTest(difference=name):
                 (self.root / "project-context.toml").write_bytes(local.encode("utf-8"))
-                run = self.merged_run()
+                self.merge_context_to_main()
 
-                code, env = self.start(arguments(no_input=True), run=run, merged=True)
+                code, env = self.start(arguments(no_input=True), merged=True)
 
                 self.assertEqual(3, code, output(env))
                 self.assertIn("confirm: github_settings@", output(env))
@@ -3682,18 +3649,18 @@ class GitHubSettingsActionTest(StartTestCase):
         self.assertIn('description = "Widgets"\n', base)
         (self.root / "project-context.toml").write_text(
             base.replace('description = "Widgets"\n', ""))
-        run = self.merged_run()  # the default branch's file still has the description
+        self.merge_context_to_main()  # the default branch's file still has the description
 
-        code, env = self.start(arguments(no_input=True), run=run, merged=True)
+        code, env = self.start(arguments(no_input=True), merged=True)
 
         self.assertEqual(3, code, output(env))
         self.assertIn("confirm: github_settings@", output(env))
 
     def test_after_the_merge_an_unparsable_local_file_stops(self):
         (self.root / "project-context.toml").write_text("[project\nname = ")
-        run = self.merged_run()
+        self.merge_context_to_main()
 
-        code, env = self.start(arguments(no_input=True), run=run, merged=True)
+        code, env = self.start(arguments(no_input=True), merged=True)
 
         self.assertEqual(1, code)
         self.assertIn("git switch main && git pull --ff-only origin main", output(env))
@@ -3702,34 +3669,34 @@ class GitHubSettingsActionTest(StartTestCase):
     def test_a_bootstrap_that_merges_while_the_prompt_waits_stops_before_any_write(self):
         (self.root / "project-context.toml").write_text(
             test_bootstrap_github.CONTEXT.format(approvals=2))
-        run = self.merged_run()
+        self.merge_context_to_main()
         target = step(GITHUB_SETTINGS)
         reports = [{**report(target), "bootstrap_merged": False},
                    {**report(target), "bootstrap_merged": True}]
 
-        code, env = self.start(arguments(), run=run, merged=None, reports=reports,
+        code, env = self.start(arguments(), merged=None, reports=reports,
                                is_tty=True, prompt=prompter("y"))
 
         self.assertEqual(1, code)
         self.assertIn("git switch main && git pull --ff-only origin main", output(env))
         self.assertEqual([], self.github.writes)
-        self.assertEqual(0, run.ruleset_attempts)
+        self.assertEqual(0, self.ruleset_attempts())
 
     def test_before_the_merge_the_local_file_stays_the_authority(self):
         (self.root / "project-context.toml").write_text(
             test_bootstrap_github.CONTEXT.format(approvals=2))
-        run = self.merged_run()
+        self.merge_context_to_main()
 
-        code, env = self.start(arguments(no_input=True), run=run, merged=False)
+        code, env = self.start(arguments(no_input=True), merged=False)
 
         self.assertEqual(3, code)
-        self.assertFalse(any("/contents/" in part for c in run.calls for part in c))
+        self.assertFalse(any("/contents/" in part
+                             for call in self.github.gh_calls() for part in call))
 
     def test_no_write_before_a_confirmation(self):
         for how in ("exit three", "declined", "wrong digest", "wrong step", "malformed"):
             with self.subTest(how=how):
-                self.github = fake_github.FakeGitHub()
-                run = SettingsRun(self.github)
+                self.install_fresh_github()
                 args = {
                     "exit three": arguments(no_input=True),
                     "declined": arguments(),
@@ -3738,19 +3705,1123 @@ class GitHubSettingsActionTest(StartTestCase):
                     "wrong step": arguments(confirm="merge@0123456789ab", no_input=True),
                     "malformed": arguments(confirm="github_settings", no_input=True),
                 }[how]
+                before = self.repository.snapshot()
 
-                code, _ = self.start(args, run=run, is_tty=how == "declined",
-                                     prompt=prompter("n"))
+                code, _ = self.start(args, is_tty=how == "declined", prompt=prompter("n"))
 
                 self.assertNotEqual(0, code)
-                self.assertEqual([], self.github.writes)  # reads GraphQL bodies, too
-                self.assertEqual([], [c for c in run.calls
-                                      if not is_read_only(c, graphql_bodies_checked=True)])
-                self.assertEqual(0, run.ruleset_attempts)
+                self.assertNothingWritten(before, graphql_bodies_checked=True)
+                self.assertEqual(0, self.ruleset_attempts())
 
 
 PULL_REQUEST = "pull_request"
 BRANCH = "7-chore-bootstrap"
+
+
+class PullRequestActionTest(RepositoryStartTestCase):
+    """The real `pull_request` action (T044, T045; research D7): only the missing parts run.
+
+    The clone has its bootstrap files committed and pushed on `main`, and the bootstrap branch,
+    which `origin` does not have yet, checked out.
+    """
+
+    WITH_ORIGIN = True
+    MESSAGE = "CHORE: bootstrap the project"
+
+    def setUp(self):
+        super().setUp()
+        self.make_bootstrap_clone()
+
+    def make_bootstrap_clone(self):
+        """A fresh clone and `gh`, replacing the ones before, for a subtest that starts over."""
+        self.__dict__.pop("repository", None)
+        self.install_fresh_github()
+        self.root = self.repository.root
+        for name in ("project-context.toml", "ROADMAP.md", "project-brief.md"):
+            self.repository.write(name, "x")
+        self.github.branch_tips["main"] = self.repository.commit("bootstrap files")
+        self.repository.git("push", "origin", "main")
+        self.repository.git("switch", "-c", BRANCH)
+
+    def change_own_files(self):
+        """The usual uncommitted bootstrap work: ROADMAP.md modified, the constitution new."""
+        self.repository.write("ROADMAP.md", "y")
+        self.repository.write(self.CONSTITUTION, "x")
+
+    def open_pull_request_at(self, head_sha):
+        self.github.open_pr_heads[BRANCH] = head_sha
+
+    def push_bootstrap_branch(self):
+        self.repository.git("push", "-u", "origin", "HEAD")
+        self.github.branch_tips[BRANCH] = self.repository.head()
+
+    def reject_push_to_origin(self):
+        """Give the branch on `origin` a commit the clone does not have."""
+        other = self.repository.git(
+            "-c", "user.name=Other", "-c", "user.email=other@example.invalid", "commit-tree",
+            "main^{tree}", "-p", "main", "-m", "other", cwd=self.repository.origin)
+        self.repository.git("update-ref", f"refs/heads/{BRANCH}", other,
+                            cwd=self.repository.origin)
+
+    def make_unmerged(self, path, *stages):
+        """Give `path` the index entries of an unfinished merge: 1 base, 2 ours, 3 theirs."""
+        blob = gh_git.run_git("hash-object", "-w", "--stdin", input="conflict\n",
+                              cwd=self.root).stdout.strip()
+        entries = f"0 {'0' * 40}\t{path}\n" + "".join(
+            f"100644 {blob} {stage}\t{path}\n" for stage in stages)
+        gh_git.run_git("update-index", "--index-info", input=entries, cwd=self.root)
+
+    @contextlib.contextmanager
+    def failing_git_subcommand(self, subcommand):
+        """Fail `git <subcommand>` inside the block, for a read that a real repository cannot be
+        made to fail alone."""
+        real = gh_git.run_git
+
+        def run_git(*args, **options):
+            if args[0] == subcommand:
+                raise fake_github.scripted_command_error("no git")
+            return real(*args, **options)
+
+        with mock.patch.object(gh_git, "run_git", run_git):
+            yield
+
+    def write_marks(self):
+        """What the commit, the push and the pull request each change."""
+        origin_tip = self.repository.git("for-each-ref", "--format=%(objectname)",
+                                         f"refs/heads/{BRANCH}", cwd=self.repository.origin)
+        return self.repository.head(), origin_tip, len(self.github.gh_calls("pr", "create"))
+
+    def parts_since(self, marks):
+        """Which of `commit`, `push` and `pr` ran (or tried to open) after `write_marks`."""
+        return [part for part, then, now in zip(("commit", "push", "pr"), marks,
+                                                self.write_marks()) if then != now]
+
+    def committed_files(self):
+        return self.repository.git("show", "--name-only", "--format=", "HEAD").splitlines()
+
+    def opened_pull_request(self):
+        """The arguments of the one `gh pr create` call."""
+        (opened,) = self.github.gh_calls("pr", "create")
+        return opened
+
+    def start(self, args, performable=True, prompt=None, is_tty=False,
+              remote=("acme", "widgets"), push="same"):
+        target = step(PULL_REQUEST, performable=performable, action={
+            "text": "Commit and push the missing parts.", "command": None, "doc": "docs/x"})
+        rechecks = 2 if is_tty else 1  # a terminal yes reads the report once more
+        env = self.env(reports=[report(target)] * rechecks + [ALL_DONE],
+                       is_tty=is_tty, prompt=prompt,
+                       remote_default=remote if callable(remote) else lambda: remote,
+                       push_remote_default=None if push == "same" else (lambda: push),
+                       actions={PULL_REQUEST: bootstrap_start.ACTIONS[PULL_REQUEST]})
+        return bootstrap_start.run_start(env, args), env
+
+    def preview(self):
+        code, env = self.start(arguments(no_input=True))
+        self.assertEqual(3, code)
+        digest = re.search(r"confirm: pull_request@([0-9a-f]{12})", output(env)).group(1)
+        return digest, env
+
+    def confirmed(self):
+        """Preview, then `--confirm`; (exit code, the confirm env, the parts it ran)."""
+        digest, _ = self.preview()
+        before = self.write_marks()
+        code, env = self.start(arguments(confirm=f"pull_request@{digest}", no_input=True))
+        return code, env, self.parts_since(before)
+
+    def test_the_action_is_registered_and_the_file_set_is_the_pilot_result(self):
+        self.assertIsNot(bootstrap_start.ACTIONS[PULL_REQUEST], bootstrap_start._DEFAULT_ACTION)
+        self.assertEqual(
+            {"project-context.toml", ".specify/memory/constitution.md", "ROADMAP.md",
+             "project-brief.md"},
+            set(bootstrap_steps.BOOTSTRAP_FILES))
+
+    def test_nothing_is_pushed_runs_commit_push_and_open_in_order(self):
+        self.change_own_files()
+        self.repository.write("notes.txt", "mine")
+        origin_tips_when_opening = []
+        self.github.before_call = lambda args: args[:2] == ("pr", "create") and (
+            origin_tips_when_opening.append(self.write_marks()[1]))
+
+        code, env, parts = self.confirmed()
+
+        self.assertEqual(0, code, problems(env))
+        self.assertEqual(["commit", "push", "pr"], parts)
+        self.assertEqual([self.CONSTITUTION, "ROADMAP.md"], self.committed_files())
+        self.assertEqual(self.MESSAGE, self.repository.git("log", "-1", "--format=%B"))
+        self.assertEqual("?? notes.txt", self.repository.git("status", "--porcelain"))
+        self.assertEqual(f"origin/{BRANCH}",
+                         self.repository.git("rev-parse", "--abbrev-ref", "@{upstream}"))
+        self.assertEqual([self.repository.head()], origin_tips_when_opening)
+        opened = self.opened_pull_request()
+        self.assertEqual("Closes #7", opened[opened.index("--body") + 1])
+        self.assertEqual(self.MESSAGE, opened[opened.index("--title") + 1])
+        self.assertEqual("acme/widgets", opened[opened.index("--repo") + 1])
+        self.assertEqual(BRANCH, opened[opened.index("--head") + 1])
+        self.assertEqual("main", opened[opened.index("--base") + 1])
+
+    def test_a_rejected_push_shows_why_below_the_first_line(self):
+        self.change_own_files()
+        self.reject_push_to_origin()
+
+        code, env, _ = self.confirmed()
+
+        self.assertEqual(2, code)
+        self.assertRegex(problems(env),
+                         rf"! \[rejected\] +HEAD -> {BRANCH} \(fetch first\)")
+        self.assertIn("already committed", problems(env))
+
+    def test_progress_says_file_in_the_singular_for_one_file(self):
+        self.repository.write("ROADMAP.md", "y")
+        digest, _ = self.preview()
+
+        _, env = self.start(arguments(confirm=f"pull_request@{digest}", no_input=True))
+
+        self.assertIn("Committing 1 file…", progress(env))
+        self.assertNotIn("Committing 1 files…", progress(env))
+
+    def test_the_pull_request_targets_the_default_branch_the_report_names(self):
+        self.change_own_files()
+        self.github.branch_tips["develop"] = self.github.branch_tips["main"]
+        target = step(PULL_REQUEST, action={"text": "Open it.", "command": None, "doc": "docs/x"})
+
+        def start(args):
+            env = self.env(reports=[report(target, default_branch="develop"), ALL_DONE],
+                           actions={PULL_REQUEST: bootstrap_start.ACTIONS[PULL_REQUEST]})
+            return bootstrap_start.run_start(env, args), env
+
+        code, env = start(arguments(no_input=True))
+        self.assertEqual(3, code)
+        digest = re.search(r"confirm: pull_request@([0-9a-f]{12})", output(env)).group(1)
+        code, env = start(arguments(confirm=f"pull_request@{digest}", no_input=True))
+
+        self.assertEqual(0, code, problems(env))
+        opened = self.opened_pull_request()
+        self.assertEqual("develop", opened[opened.index("--base") + 1])
+
+    def test_progress_names_each_slow_part_in_order_and_leaves_stdout_alone(self):
+        self.change_own_files()
+        digest, first = self.preview()
+
+        code, env = self.start(arguments(confirm=f"pull_request@{digest}", no_input=True))
+
+        self.assertEqual(0, code, problems(env))
+        self.assertEqual("Reading the repository and GitHub state…", progress(env)[0])
+        self.assertEqual(
+            ["Committing 2 files…", "Pushing the branch…",
+             "Opening the pull request…"],
+            [line for line in progress(env) if not line.startswith("Reading ")])
+        self.assertEqual(["Reading the repository and GitHub state…"], progress(first))
+        self.assertEqual("", problems(env))
+        self.assertNotIn("…", output(env))
+
+    def test_only_the_parts_that_run_get_a_progress_line(self):
+        self.open_pull_request_at("older00")  # only the push runs
+
+        digest, _ = self.preview()
+        _, env = self.start(arguments(confirm=f"pull_request@{digest}", no_input=True))
+
+        self.assertEqual(["Pushing the branch…"],
+                         [line for line in progress(env) if not line.startswith("Reading ")])
+
+    def test_the_pull_request_is_opened_against_the_repository_detection_reads(self):
+        self.change_own_files()
+
+        _, env, _ = self.confirmed()
+
+        detected = bootstrap_github.repository_name(env.root, env.remote_default)
+        opened = self.opened_pull_request()
+        self.assertEqual(detected, opened[opened.index("--repo") + 1])
+
+    def test_an_origin_naming_another_repository_stops_before_any_write(self):
+        self.change_own_files()
+        before = self.repository.snapshot()
+        for flags in ({"no_input": True},
+                      {"no_input": True, "confirm": "pull_request@000000000000"}):
+            with self.subTest(flags=flags):
+                code, env = self.start(arguments(**flags), remote=("other", "fork"))
+
+                self.assertEqual(1, code)
+                self.assertIn("Stopped at pull_request:", output(env))
+                self.assertIn("other/fork", output(env))
+                self.assertIn("Command: gh repo set-default other/fork", output(env))
+                self.assertNothingWritten(before)
+
+    def test_the_preview_names_the_repository(self):
+        self.change_own_files()
+
+        _, env = self.preview()
+
+        self.assertIn("Repository: acme/widgets", output(env))
+
+    def test_the_repository_line_is_followed_by_a_blank_line(self):
+        self.change_own_files()
+
+        _, env = self.preview()
+
+        lines = output(env).splitlines()
+        at = lines.index("Repository: acme/widgets")
+        self.assertEqual("", lines[at + 1])
+        self.assertTrue(lines[at + 2].startswith("Will "), lines[at + 2])
+
+    def test_a_push_url_naming_another_repository_stops_before_any_write(self):
+        self.change_own_files()
+        before = self.repository.snapshot()
+        for push, expected in (([("other", "fork")], "other/fork"), ([None], "not a GitHub"),
+                               ([("acme", "widgets"), ("other", "fork")], "other/fork"),
+                               ([("acme", "widgets"), None], "not a GitHub")):
+            with self.subTest(push=push):
+                code, env = self.start(arguments(no_input=True), push=push)
+
+                self.assertEqual(1, code)
+                self.assertIn("Stopped at pull_request:", output(env))
+                self.assertIn(expected, output(env))
+                self.assertIn("push URL", output(env))
+                self.assertNothingWritten(before)
+
+    def test_a_push_url_naming_the_same_repository_changes_nothing(self):
+        self.change_own_files()
+        for push in ([("Acme", "Widgets")], [("acme", "widgets"), ("ACME", "widgets")]):
+            with self.subTest(push=push):
+                code, _ = self.start(arguments(no_input=True), push=push)
+
+                self.assertEqual(3, code)
+
+    def test_an_origin_that_is_not_a_github_remote_stops_before_any_write(self):
+        self.change_own_files()
+        before = self.repository.snapshot()
+
+        code, env = self.start(arguments(no_input=True), remote=None)
+
+        self.assertEqual(1, code)
+        self.assertIn("Stopped at pull_request: the origin remote is not a GitHub repository",
+                      output(env))
+        self.assertNothingWritten(before)
+
+    def test_every_origin_form_the_tool_reads_elsewhere_is_accepted(self):
+        self.change_own_files()
+        for url in ("https://github.com/Acme/Widgets.git", "git@github.com:acme/widgets.git",
+                    "git@github-work:acme/widgets.git", "git@github.com-work:acme/widgets.git",
+                    "ssh://git@github.com/acme/widgets.git",
+                    "ssh://git@ssh.github.com:443/acme/widgets.git"):
+            with self.subTest(url=url):
+                code, _ = self.start(arguments(no_input=True),
+                                     remote=bootstrap.parse_remote(url))
+
+                self.assertEqual(3, code)
+
+    def test_the_origin_is_read_for_every_accepted_form(self):
+        self.change_own_files()
+        run = self.repository.command_runner(self.github)
+        for url in ("https://github.com/Acme/Widgets.git", "git@github-work:acme/widgets.git"):
+            with self.subTest(url=url):
+                self.repository.git("remote", "set-url", "origin", url)
+
+                code, _ = self.start(
+                    arguments(no_input=True),
+                    remote=lambda: bootstrap.remote_defaults(self.root, run))
+
+                self.assertEqual(3, code)
+
+    def test_an_origin_that_changes_while_the_prompt_waits_stops_after_the_yes(self):
+        self.change_own_files()
+        before = self.repository.snapshot()
+        origin = [("acme", "widgets")]
+
+        def answer(text):
+            origin[0] = ("other", "fork")  # origin is repointed while the prompt waits
+            return "y"
+
+        code, env = self.start(arguments(), is_tty=True, prompt=answer,
+                               remote=lambda: origin[0])
+
+        self.assertEqual(1, code)
+        self.assertIn("Stopped at pull_request:", output(env))
+        self.assertIn("other/fork", output(env))
+        self.assertNothingWritten(before)
+
+    def test_a_failing_origin_read_through_the_real_wiring_stops_as_not_github(self):
+        self.change_own_files()
+        self.repository.git("remote", "remove", "origin")
+        run = self.repository.command_runner(self.github)
+        before = self.repository.snapshot()
+
+        code, env = self.start(arguments(no_input=True),
+                               remote=lambda: bootstrap.remote_defaults(self.root, run))
+
+        self.assertEqual(1, code)
+        self.assertIn("the origin remote is not a GitHub repository", output(env))
+        self.assertNothingWritten(before)
+
+    def test_no_bootstrap_branch_wins_over_a_wrong_origin(self):
+        self.repository.git("switch", "main")
+        self.change_own_files()
+
+        code, env = self.start(arguments(no_input=True), remote=("other", "fork"))
+
+        self.assertEqual(1, code)
+        self.assertIn("no bootstrap branch is checked out", output(env))
+        self.assertNotIn("other/fork", output(env))
+
+    def test_the_no_branch_stop_has_no_command_with_a_placeholder(self):
+        self.repository.git("switch", "main")
+        self.change_own_files()
+
+        code, env = self.start(arguments(no_input=True))
+
+        self.assertEqual(1, code)
+        self.assertIn("<issue-number>-chore-bootstrap", output(env))
+        self.assertNotIn("Command:", output(env))
+
+    def test_a_wrong_origin_wins_over_a_merge_conflict(self):
+        self.repository.write("ROADMAP.md", "y")
+        self.make_unmerged("project-context.toml", 1, 2, 3)
+
+        code, env = self.start(arguments(no_input=True), remote=("other", "fork"))
+
+        self.assertEqual(1, code)
+        self.assertIn("other/fork", output(env))
+        self.assertNotIn("merge conflict", output(env))
+
+    CONSTITUTION = ".specify/memory/constitution.md"
+    REPORT_LINE = ("Will remove the Sync Impact Report comment at the top of "
+                   ".specify/memory/constitution.md before committing.")
+    COMMENT = "<!--\nSync Impact Report\nVersion: 1.0.0\n-->"
+
+    def constitution(self, content):
+        """Write the constitution as raw bytes, so CRLF survives."""
+        (self.root / self.CONSTITUTION).parent.mkdir(parents=True, exist_ok=True)
+        (self.root / self.CONSTITUTION).write_bytes(content.encode("utf-8"))
+
+    def constitution_text(self):
+        return (self.root / self.CONSTITUTION).read_bytes().decode("utf-8")
+
+    def committed_constitution(self):
+        return gh_git.run_git("show", f"HEAD:{self.CONSTITUTION}", cwd=self.root,
+                              binary=True).stdout.decode("utf-8")
+
+    def test_a_leading_sync_impact_report_is_removed_before_git_add(self):
+        cases = {
+            "blank lines after": (self.COMMENT + "\n\n\n# Constitution\n", "# Constitution\n"),
+            "whitespace before": ("  \n\t" + self.COMMENT + "  \n\n# Constitution\n",
+                                  "# Constitution\n"),
+            "no blank line after": (self.COMMENT + "\n# Constitution\n\n\nend\n",
+                                    "# Constitution\n\n\nend\n"),
+            "crlf": (self.COMMENT.replace("\n", "\r\n") + "\r\n\r\n# C\r\nbody\r\n",
+                     "# C\r\nbody\r\n"),
+            "text after the closing on its line": (
+                self.COMMENT + " kept\n\n# C\n", " kept\n\n# C\n"),
+            "only the comment": (self.COMMENT + "\n", ""),
+            "unicode kept": (self.COMMENT + "\n\n# Verfassung \u00e4\u2713\n",
+                             "# Verfassung \u00e4\u2713\n"),
+        }
+        for name, (before, after) in cases.items():
+            with self.subTest(name):
+                self.make_bootstrap_clone()
+                self.repository.write("ROADMAP.md", "y")
+                self.constitution(before)
+
+                code, env, _ = self.confirmed()
+
+                self.assertEqual(0, code, problems(env))
+                self.assertEqual(after, self.constitution_text())
+                self.assertEqual(after, self.committed_constitution())  # clean before `git add`
+
+    def test_the_preview_says_so_right_before_the_commit_line_and_the_digest_accepts_it(self):
+        self.change_own_files()
+        self.constitution(self.COMMENT + "\n\n# C\n")
+
+        _, env = self.preview()
+        lines = output(env).splitlines()
+
+        self.assertEqual(1, lines.count(self.REPORT_LINE))
+        self.assertTrue(lines[lines.index(self.REPORT_LINE) + 1].startswith("Will commit "))
+        self.assertEqual(self.COMMENT + "\n\n# C\n", self.constitution_text())  # preview reads only
+        code, _, _ = self.confirmed()
+        self.assertEqual(0, code)
+
+    def test_a_constitution_the_removal_does_not_match_is_left_alone(self):
+        cases = {
+            "no comment": "# Constitution\n",
+            "a leading comment without the text": "<!-- note -->\n\n# C\n",
+            "an unclosed comment": "<!--\nSync Impact Report\n\n# C\n",
+            "the text only in a later comment": "<!-- a -->\n<!-- Sync Impact Report -->\n# C\n",
+            "the text after the first closing": "<!-- a --> Sync Impact Report -->\n# C\n",
+            "text before the comment": "# C\n" + self.COMMENT + "\n",
+            "empty": "",
+        }
+        for name, content in cases.items():
+            with self.subTest(name):
+                self.make_bootstrap_clone()
+                self.repository.write("ROADMAP.md", "y")
+                self.constitution(content)
+
+                code, env, _ = self.confirmed()
+
+                self.assertEqual(0, code, problems(env))
+                self.assertNotIn("Sync Impact Report comment", output(env))
+                self.assertEqual(content, self.constitution_text())
+
+    def test_a_comment_at_the_end_of_the_file_leaves_an_empty_file(self):
+        # Pins the current behaviour: a comment with nothing after it leaves an empty file.
+        for name, content in {"no newline": self.COMMENT,
+                              "trailing spaces": self.COMMENT + "  \t"}.items():
+            with self.subTest(name):
+                self.make_bootstrap_clone()
+                self.repository.write("ROADMAP.md", "y")
+                self.constitution(content)
+
+                code, env, _ = self.confirmed()
+
+                self.assertEqual(0, code, problems(env))
+                self.assertEqual("", self.constitution_text())
+
+    def test_an_undecodable_constitution_is_left_alone(self):
+        # Pins the current behaviour: text that is not UTF-8 is never rewritten.
+        content = b"<!-- Sync Impact Report -->\n\xff"
+        self.change_own_files()
+        (self.root / self.CONSTITUTION).write_bytes(content)
+
+        code, env, _ = self.confirmed()
+
+        self.assertEqual(0, code, problems(env))
+        self.assertNotIn("Sync Impact Report comment", output(env))
+        self.assertEqual(content, (self.root / self.CONSTITUTION).read_bytes())
+
+    def test_a_leading_non_ascii_space_is_not_skipped(self):
+        content = "\u00a0" + self.COMMENT + "\n\n# C\n"
+        self.change_own_files()
+        self.constitution(content)
+
+        code, env, _ = self.confirmed()
+
+        self.assertEqual(0, code, problems(env))
+        self.assertNotIn("Sync Impact Report comment", output(env))
+        self.assertEqual(content, self.constitution_text())
+
+    def test_a_symlinked_constitution_is_never_touched(self):
+        self.change_own_files()
+        target = self.root / "elsewhere.md"
+        content = self.COMMENT + "\n\n# C\n"
+        target.write_bytes(content.encode("utf-8"))
+        link = self.root / self.CONSTITUTION
+        link.unlink()
+        link.symlink_to(target)
+
+        code, env, _ = self.confirmed()
+
+        self.assertEqual(0, code, problems(env))
+        self.assertNotIn("Sync Impact Report comment", output(env))
+        self.assertTrue(link.is_symlink())
+        self.assertEqual(content, target.read_bytes().decode("utf-8"))
+
+    def test_a_constitution_under_a_symlinked_directory_is_never_touched(self):
+        outside = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, outside, True)
+        content = self.COMMENT + "\n\n# C\n"
+        (outside / "constitution.md").write_bytes(content.encode("utf-8"))
+        self.constitution(content)
+        self.repository.commit("constitution")  # tracked, so git still names it under the link
+        memory = (self.root / self.CONSTITUTION).parent
+        shutil.rmtree(memory)
+        memory.symlink_to(outside)
+
+        code, env, _ = self.confirmed()
+
+        self.assertEqual(2, code)  # real git refuses to add a path beyond a symbolic link
+        self.assertIn("beyond a symbolic link", problems(env))
+        self.assertNotIn("Sync Impact Report comment", output(env))
+        self.assertTrue(memory.is_symlink())
+        target = outside / "constitution.md"
+        self.assertEqual(content, target.read_bytes().decode("utf-8"))
+
+    def test_a_symlink_loop_while_resolving_is_treated_as_no_match(self):
+        # Python 3.11/3.12 raise RuntimeError from resolve() for a looping directory link.
+        self.constitution(self.COMMENT + "\n\n# C\n")
+        env = SimpleNamespace(root=self.root)
+
+        with mock.patch.object(Path, "resolve", side_effect=RuntimeError("Symlink loop")):
+            cleaned = bootstrap_start._cleaned_constitution(env)
+
+        self.assertIsNone(cleaned)
+
+    def test_a_file_that_stops_matching_between_plan_and_perform_is_not_written(self):
+        self.change_own_files()
+        self.constitution(self.COMMENT + "\n\n# C\n")
+        digest, _ = self.preview()
+        changed = "# Edited meanwhile\n"
+        original_plan = bootstrap_start.PullRequestAction._plan
+        original_perform = bootstrap_start.PullRequestAction.perform
+        performing = []
+
+        def plan_then_edit(action, env):
+            result = original_plan(action, env)
+            if performing:
+                self.constitution(changed)  # planned as "clean", then no longer matches
+            return result
+
+        def perform(action, env, *args, **kwargs):
+            performing.append(True)
+            return original_perform(action, env, *args, **kwargs)
+
+        with mock.patch.object(bootstrap_start.PullRequestAction, "_plan", plan_then_edit), \
+                mock.patch.object(bootstrap_start.PullRequestAction, "perform", perform):
+            code, env = self.start(arguments(confirm=f"pull_request@{digest}", no_input=True))
+
+        self.assertEqual(0, code, problems(env))
+        self.assertNotIn("Traceback", output(env) + problems(env))
+        self.assertEqual(changed, self.constitution_text())
+
+    def test_a_constitution_without_uncommitted_changes_is_never_touched(self):
+        content = self.COMMENT + "\n\n# C\n"
+        self.constitution(content)
+        self.repository.commit("constitution")
+        self.repository.write("ROADMAP.md", "y")
+
+        code, env, _ = self.confirmed()
+
+        self.assertEqual(0, code, problems(env))
+        self.assertNotIn("Sync Impact Report comment", output(env))
+        self.assertEqual(content, self.constitution_text())
+
+    def test_a_modified_tracked_constitution_is_cleaned_too(self):
+        self.constitution("# C\n")
+        self.repository.commit("constitution")
+        self.constitution(self.COMMENT + "\n\n# C, edited\n")
+
+        code, _, _ = self.confirmed()
+
+        self.assertEqual(0, code)
+        self.assertEqual("# C, edited\n", self.constitution_text())
+
+    def test_a_rerun_after_a_later_failure_just_commits(self):
+        self.change_own_files()
+        self.constitution(self.COMMENT + "\n\n# C\n")
+        self.reject_push_to_origin()
+        code, _, _ = self.confirmed()
+        self.assertEqual(2, code)
+        self.assertEqual("# C\n", self.constitution_text())
+
+        _, env = self.preview()
+
+        self.assertNotIn("Sync Impact Report comment", output(env))
+        self.assertEqual("# C\n", self.constitution_text())
+
+    def test_a_failed_write_exits_2_before_any_git_command(self):
+        content = self.COMMENT + "\n\n# C\n"
+        self.change_own_files()
+        self.constitution(content)
+        digest, _ = self.preview()
+        before = self.repository.snapshot()
+        marks = self.write_marks()
+
+        with mock.patch.object(Path, "write_bytes", side_effect=OSError("read-only")):
+            code, env = self.start(arguments(confirm=f"pull_request@{digest}", no_input=True))
+
+        self.assertEqual(2, code)
+        self.assertIn("pull_request failed", output(env) + problems(env))
+        self.assertEqual([], self.parts_since(marks))
+        self.assertEqual(before, self.repository.snapshot())
+        self.assertEqual(content, self.constitution_text())
+
+    def test_other_changed_files_are_listed_and_never_committed(self):
+        self.repository.write("scripts/x.py", "one\n")
+        self.repository.commit("script")
+        self.repository.write("scripts/x.py", "two\n")
+        self.repository.write("notes.txt", "mine")
+        self.change_own_files()
+
+        _, env = self.preview()
+
+        self.assertIn("Other changed files, not committed: notes.txt, scripts/x.py", output(env))
+        self.confirmed()
+        self.assertEqual([self.CONSTITUTION, "ROADMAP.md"], self.committed_files())
+        self.assertEqual("M scripts/x.py\n?? notes.txt",  # neither one staged
+                         self.repository.git("status", "--porcelain"))
+
+    def test_only_the_commit_and_push_run_when_a_pull_request_is_open(self):
+        self.change_own_files()
+        self.open_pull_request_at(self.repository.head())
+
+        code, _, parts = self.confirmed()
+
+        self.assertEqual(0, code)
+        self.assertEqual(["commit", "push"], parts)
+
+    def test_only_the_push_runs_when_head_is_ahead_of_the_pull_request(self):
+        self.open_pull_request_at("older00")
+
+        code, _, parts = self.confirmed()
+
+        self.assertEqual(0, code)
+        self.assertEqual(["push"], parts)
+
+    def test_only_the_open_runs_when_the_branch_is_pushed_and_clean(self):
+        self.push_bootstrap_branch()
+
+        code, _, parts = self.confirmed()
+
+        self.assertEqual(0, code)
+        self.assertEqual(["pr"], parts)
+
+    def test_a_pushed_branch_pushes_then_opens_when_head_is_ahead_of_it(self):
+        self.push_bootstrap_branch()
+        self.repository.write("docs/a.md", "a\n")
+        self.repository.commit("ahead")
+
+        _, _, parts = self.confirmed()
+
+        self.assertEqual(["push", "pr"], parts)
+
+    def test_the_preview_lists_exactly_the_parts_the_message_and_the_pull_request_files(self):
+        self.repository.write("docs/a.md", "a\n")
+        self.repository.commit("docs")
+        self.repository.write("notes.txt", "mine")
+        self.change_own_files()
+
+        _, env = self.preview()
+
+        text = output(env)
+        self.assertIn(f'Will commit .specify/memory/constitution.md, ROADMAP.md with the message '
+                      f'"{self.MESSAGE}"', text)
+        self.assertIn("Will push the branch with `git push -u origin HEAD`.", text)
+        self.assertIn("Will open a pull request that closes #7.", text)
+        self.assertIn("The pull request will contain: .specify/memory/constitution.md, "
+                      "ROADMAP.md, docs/a.md", text)
+
+    def test_a_new_or_changed_brief_is_committed_by_name_with_the_other_files(self):
+        self.repository.git("rm", "--cached", "-q", "project-brief.md")
+        self.repository.git("commit", "-m", "untrack the brief")  # the file stays, as new
+        self.change_own_files()
+        self.repository.write("notes.txt", "mine")
+        _, env = self.preview()
+
+        self.make_bootstrap_clone()
+        self.change_own_files()
+        self.repository.write("project-brief.md", "changed")
+        self.repository.write("notes.txt", "mine")
+        _, _, parts = self.confirmed()
+
+        files = [".specify/memory/constitution.md", "ROADMAP.md", "project-brief.md"]
+        self.assertIn(f'Will commit {", ".join(files)} with the message "{self.MESSAGE}"',
+                      output(env))
+        self.assertEqual(["commit", "push", "pr"], parts)
+        self.assertEqual(files, self.committed_files())
+
+    def test_without_a_brief_the_preview_does_not_mention_it_and_the_step_works(self):
+        self.change_own_files()
+
+        _, env = self.preview()
+        code, _, parts = self.confirmed()
+
+        self.assertNotIn("project-brief", output(env))
+        self.assertEqual(0, code)
+        self.assertNotIn("project-brief.md", self.committed_files())
+        self.assertEqual(["commit", "push", "pr"], parts)
+
+    def test_a_deleted_brief_stops_like_the_other_bootstrap_files(self):
+        self.change_own_files()
+        (self.root / "project-brief.md").unlink()
+
+        code, env = self.start(arguments(no_input=True))
+
+        self.assertEqual(1, code)
+        self.assertIn("project-brief.md deleted; the removal would not be committed",
+                      output(env))
+
+    def test_a_preview_names_only_the_parts_that_will_run(self):
+        self.push_bootstrap_branch()
+
+        _, env = self.preview()
+
+        text = output(env)
+        self.assertNotIn("Will commit", text)
+        self.assertNotIn("Will push", text)
+        self.assertIn("Will open a pull request", text)
+
+    def test_file_names_cannot_start_a_line_of_the_preview(self):
+        self.repository.write("x\x1b[2Jy", "committed")
+        self.repository.commit("a file with an escape in its name")
+        self.change_own_files()
+        self.repository.write("evil\nWill do nothing", "untracked")
+
+        _, env = self.preview()
+
+        self.assertNotIn("\nWill do nothing", output(env))
+        self.assertIn("evil\\nWill do nothing", output(env))
+        self.assertNotIn("\x1b", output(env))
+
+    def test_the_driver_exits_one_when_the_step_is_not_performable(self):
+        self.open_pull_request_at(self.repository.head())
+        before = self.repository.snapshot()
+
+        code, env = self.start(arguments(no_input=True), performable=False)
+
+        self.assertEqual(1, code)
+        self.assertNothingWritten(before)
+
+    def test_perform_with_nothing_to_do_stops_with_exit_one_and_no_write(self):
+        self.open_pull_request_at(self.repository.head())
+        before = self.repository.snapshot()
+        env = self.env()
+        env.default_branch = "main"
+
+        with self.assertRaises(bootstrap_start.StepFailed) as raised:
+            bootstrap_start.ACTIONS[PULL_REQUEST].perform(env, step(PULL_REQUEST))
+
+        self.assertEqual(1, raised.exception.code)
+        self.assertNothingWritten(before)
+
+    def failing_preview(self, text):
+        before = self.repository.snapshot()
+        code, env = self.start(arguments(no_input=True))
+        self.assertEqual(2, code)
+        self.assertIn(f"{PULL_REQUEST} failed: {text}", problems(env))
+        self.assertNotIn("will contain", output(env))
+        self.assertNothingWritten(before)
+        return env
+
+    def test_a_failing_diff_exits_two_with_the_step_prefix_and_writes_nothing(self):
+        self.change_own_files()
+        unrelated = self.repository.git("commit-tree", "main^{tree}", "-m", "unrelated")
+        self.github.branch_tips["main"] = unrelated  # no merge base with the branch
+
+        self.failing_preview("cannot list the files (git diff failed: ")
+
+    def test_the_file_list_is_from_the_merge_base(self):
+        self.repository.git("switch", "main")
+        self.repository.write("docs/on-main.md", "later\n")
+        self.github.branch_tips["main"] = self.repository.commit("main moves on")
+        self.repository.git("switch", BRANCH)
+        self.repository.write("docs/a.md", "a\n")
+        self.repository.commit("on the branch")
+
+        _, env = self.preview()
+
+        self.assertIn("The pull request will contain: docs/a.md\n", output(env))
+        self.assertNotIn("on-main", output(env))
+
+    def test_an_unreadable_default_tip_exits_two_and_lists_no_files(self):
+        self.change_own_files()
+        self.refuse_gh_calls(("gh", "api", "repos/acme/widgets/branches/main"), "HTTP 502")
+
+        self.failing_preview("cannot read the tip of main")
+
+    def test_an_unreadable_pull_request_list_exits_two_and_writes_nothing(self):
+        self.change_own_files()
+        self.refuse_gh_calls(("gh", "pr", "list"), "rate limit")
+
+        self.failing_preview("cannot read the open pull requests")
+
+    def test_an_unreadable_branch_tip_exits_two_but_a_404_means_not_pushed(self):
+        self.change_own_files()
+        self.refuse_gh_calls(("gh", "api", f"repos/acme/widgets/branches/{BRANCH}"), "HTTP 500")
+
+        self.failing_preview(f"cannot read the tip of {BRANCH}")
+        self.make_bootstrap_clone()  # a `gh` that answers the 404 of an unpushed branch
+        self.change_own_files()
+        _, env = self.preview()
+        self.assertIn("Will push the branch", output(env))
+        self.assertIn("Will open a pull request", output(env))
+
+    def stopped(self, command=None, text=None, **kwargs):
+        before = self.repository.snapshot()
+        code, env = self.start(arguments(no_input=True), **kwargs)
+        self.assertEqual(1, code, problems(env))
+        self.assertRegex(output(env), r"Stopped at pull_request: ")
+        self.assertNotIn("failed:", output(env) + problems(env))
+        self.assertNotIn("Will commit", output(env))
+        self.assertNotIn("confirm:", output(env))
+        self.assertNothingWritten(before)
+        if command:
+            self.assertIn(f"Command: {command}", output(env))
+        if text:
+            self.assertIn(text, output(env))
+        return env
+
+    def test_a_branch_that_is_not_a_bootstrap_branch_stops_without_a_write(self):
+        self.repository.git("switch", "-c", "feature-x")
+        self.change_own_files()
+
+        env = self.stopped(text="no bootstrap branch is checked out")
+
+        self.assertNotIn("None", output(env))
+
+    def remove(self, name):
+        (self.root / name).unlink()
+
+    def test_a_deleted_bootstrap_file_stops_with_the_command_that_restores_it(self):
+        untrack = (("rm", "-q", "--cached", "ROADMAP.md"), ("commit", "-m", "untrack"))
+        for status, git_commands, command in (
+                (" D", (), "git restore -- ROADMAP.md"),
+                ("D ", (("rm", "-q", "ROADMAP.md"),),
+                 "git restore --staged --worktree -- ROADMAP.md"),
+                ("AD", (*untrack, ("add", "ROADMAP.md")), "git restore -- ROADMAP.md"),
+                ("MD", (("rm", "-q", "--cached", "ROADMAP.md"), ("add", "ROADMAP.md")),
+                 "git restore -- ROADMAP.md")):
+            with self.subTest(status=status):
+                self.make_bootstrap_clone()
+                if status == "MD":
+                    self.repository.write("ROADMAP.md", "staged change")
+                for git_command in git_commands:
+                    self.repository.git(*git_command)
+                (self.root / "ROADMAP.md").unlink(missing_ok=True)
+                self.repository.write(self.CONSTITUTION, "x")
+                self.assertIn(f"{status} ROADMAP.md", gh_git.run_git(
+                    "status", "--porcelain", cwd=self.root).stdout.splitlines())
+
+                self.stopped(command=command, text="ROADMAP.md")
+
+    def test_a_file_renamed_away_is_a_deleted_file_restored_by_moving_it_back(self):
+        self.repository.git("mv", "ROADMAP.md", "OLD.md")
+
+        self.stopped(command="git mv -- OLD.md ROADMAP.md", text="ROADMAP.md")
+
+    def test_an_unmerged_deletion_asks_to_resolve_the_conflict(self):
+        for status, stages in (("UD", (1, 2)), ("DU", (1, 3)), ("DD", (1,))):
+            with self.subTest(status=status):
+                self.make_bootstrap_clone()
+                self.make_unmerged("ROADMAP.md", *stages)
+                self.remove("ROADMAP.md")
+
+                self.stopped(text="Resolve the merge conflict")
+
+    def test_any_unmerged_entry_stops_even_when_the_file_is_present(self):
+        for status, path, stages in (("UU", "ROADMAP.md", (1, 2, 3)),
+                                     ("AA", "ROADMAP.md", (2, 3)),
+                                     ("UU", "notes.txt", (1, 2, 3))):
+            with self.subTest(status=status, path=path):
+                self.make_bootstrap_clone()
+                self.repository.write(path, "conflicted")
+                self.make_unmerged(path, *stages)
+
+                self.stopped(command="git status", text="Resolve the merge conflict")
+
+    def test_one_or_several_conflicted_paths_read_grammatically(self):
+        for paths, expected in (
+                (("ROADMAP.md",), "ROADMAP.md has a merge conflict"),
+                (("ROADMAP.md", "notes.txt"), "ROADMAP.md, notes.txt have merge conflicts")):
+            with self.subTest(paths=paths):
+                self.make_bootstrap_clone()
+                for path in paths:
+                    self.repository.write(path, "conflicted")
+                    self.make_unmerged(path, 1, 2, 3)
+
+                env = self.stopped()
+
+                self.assertIn(expected, output(env))
+
+    def test_the_paths_in_the_hint_are_shell_quoted(self):
+        self.repository.git("mv", "ROADMAP.md", "my notes.md")
+
+        self.stopped(command="git mv -- 'my notes.md' ROADMAP.md")
+
+    def test_the_defensive_branch_guard_has_the_step_prefix(self):
+        self.repository.git("switch", "-c", "feature-x")
+        self.change_own_files()
+        env = self.env()
+        env.default_branch = "main"
+
+        with self.assertRaises(bootstrap_start.StepFailed) as raised:
+            bootstrap_start.ACTIONS[PULL_REQUEST]._plan(env)
+
+        self.assertEqual("pull_request failed: no bootstrap branch is checked out",
+                         str(raised.exception))
+        self.assertEqual(1, raised.exception.code)
+
+    def test_a_status_letter_alone_does_not_make_a_file_deleted(self):
+        self.repository.git("rm", "-q", "--cached", "ROADMAP.md")  # `D `, the file still there
+
+        _, env = self.preview()
+
+        self.assertIn("Will commit ROADMAP.md", output(env))
+
+    def test_the_stop_fires_again_on_the_terminal_yes_recheck(self):
+        self.change_own_files()
+        before = self.write_marks()
+        deleted = []
+
+        def prompt(text):
+            self.remove("ROADMAP.md")
+            deleted.append(text)
+            return "y"
+
+        code, env = self.start(arguments(), is_tty=True, prompt=prompt)
+
+        self.assertEqual(1, code, problems(env))
+        self.assertTrue(deleted)
+        self.assertIn("Stopped at pull_request", output(env))
+        self.assertEqual([], self.parts_since(before))
+
+    def test_the_stop_fires_in_confirm_too(self):
+        self.change_own_files()
+        self.repository.write("notes.txt", "mine")
+        digest, _ = self.preview()
+        self.remove("ROADMAP.md")
+        before = self.write_marks()
+
+        code, env = self.start(arguments(confirm=f"pull_request@{digest}", no_input=True))
+
+        self.assertEqual(1, code, problems(env))
+        self.assertIn("Stopped at pull_request", output(env))
+        self.assertEqual([], self.parts_since(before))
+
+    def test_a_failing_status_or_branch_read_exits_two_with_the_step_prefix(self):
+        for subcommand in ("status", "branch"):
+            with self.subTest(subcommand=subcommand):
+                self.make_bootstrap_clone()
+                self.change_own_files()
+                before = self.write_marks()
+
+                with self.failing_git_subcommand(subcommand):
+                    code, env = self.start(arguments(no_input=True))
+
+                self.assertEqual(2, code)
+                self.assertIn(f"{PULL_REQUEST} failed: cannot read", problems(env))
+                self.assertEqual([], self.parts_since(before))
+
+    def test_a_default_tip_missing_from_the_clone_asks_for_a_fetch(self):
+        self.change_own_files()
+        self.github.branch_tips["main"] = "1" * 40
+
+        env = self.failing_preview("cannot list the files (git diff failed: ")
+
+        self.assertIn("); run `git fetch origin` and start again", problems(env))
+
+    def test_a_deleted_file_that_is_not_a_bootstrap_file_is_just_another_file(self):
+        self.repository.write("notes.txt", "mine")
+        self.repository.commit("notes")
+        self.change_own_files()
+        self.remove("notes.txt")
+
+        _, env = self.preview()
+
+        self.assertIn("Other changed files, not committed: notes.txt", output(env))
+
+    def test_a_failed_open_after_commit_and_push_says_what_is_already_done(self):
+        self.change_own_files()
+        self.refuse_gh_calls(("gh", "pr", "create"), "boom")
+
+        code, env, parts = self.confirmed()
+
+        self.assertEqual(2, code)
+        self.assertIn("already committed and pushed; rerunning start does the rest", problems(env))
+        self.assertEqual(["commit", "push", "pr"], parts)
+
+    def test_the_no_branch_stop_names_git_switch(self):
+        self.repository.git("switch", "main")
+        self.change_own_files()
+
+        code, env = self.start(arguments(no_input=True))
+
+        self.assertEqual(1, code)
+        self.assertIn("git switch <issue-number>-chore-bootstrap", output(env))
+        self.assertNotIn("git checkout", output(env))
+
+    def test_the_done_line_names_the_parts_and_the_pull_request_url(self):
+        self.change_own_files()
+
+        code, env, _ = self.confirmed()
+
+        self.assertEqual(0, code, problems(env))
+        self.assertEqual("Done: pull_request: Committed, pushed, opened pull request #9 "
+                         "(https://github.com/acme/widgets/pull/9).",
+                         output(env).splitlines()[0])
+
+    def commit_and_push_are_left(self):
+        self.change_own_files()
+        self.open_pull_request_at(self.repository.head())
+
+    def test_the_done_line_of_a_partial_run_names_only_what_was_done(self):
+        for prepare, expected in (
+                (lambda: self.open_pull_request_at("older00"), "Done: pull_request: Pushed."),
+                (self.commit_and_push_are_left, "Done: pull_request: Committed, pushed."),
+                (self.push_bootstrap_branch,
+                 "Done: pull_request: Opened pull request #9 "
+                 "(https://github.com/acme/widgets/pull/9).")):
+            with self.subTest(expected=expected):
+                self.make_bootstrap_clone()
+                prepare()
+
+                code, env, _ = self.confirmed()
+
+                self.assertEqual(0, code, problems(env))
+                self.assertEqual(expected, output(env).splitlines()[0])
+
+    def test_the_url_printed_after_opening_cannot_carry_escapes(self):
+        self.change_own_files()
+        self.github.pr_create_reply = "https://x/pull/9\x1b[2J\n"
+
+        code, env, _ = self.confirmed()
+
+        self.assertEqual(0, code)
+        self.assertNotIn("\x1b", output(env))
+
+    def test_a_failed_push_exits_two_names_the_step_and_opens_nothing(self):
+        self.change_own_files()
+        self.reject_push_to_origin()
+
+        code, env, parts = self.confirmed()
+
+        self.assertEqual(2, code)
+        self.assertIn("pull_request failed: git push failed: To ", problems(env))
+        self.assertIn("committed", problems(env))
+        self.assertEqual(["commit"], parts)
+
+    def test_files_that_change_after_the_preview_exit_four_with_no_writes(self):
+        self.change_own_files()
+        digest, _ = self.preview()
+        self.repository.write("project-context.toml", "changed")
+        before = self.write_marks()
+
+        code, _ = self.start(arguments(confirm=f"pull_request@{digest}", no_input=True))
+
+        self.assertEqual(4, code)
+        self.assertEqual([], self.parts_since(before))
+
+    def test_the_terminal_yes_rechecks_the_state_before_writing(self):
+        self.change_own_files()
+        before = self.write_marks()
+
+        def change_then_yes(text):
+            self.repository.write("project-context.toml", "changed")
+            return "y"
+
+        code, _ = self.start(arguments(), prompt=change_then_yes, is_tty=True)
+
+        self.assertEqual(4, code)
+        self.assertEqual([], self.parts_since(before))
+
+    def test_the_terminal_yes_performs_the_missing_parts(self):
+        self.change_own_files()
+        before = self.write_marks()
+
+        code, _ = self.start(arguments(), prompt=prompter("y"), is_tty=True)
+
+        self.assertEqual(0, code)
+        self.assertEqual(["commit", "push", "pr"], self.parts_since(before))
+
+    def test_no_write_before_a_confirmation(self):
+        self.change_own_files()
+        before = self.repository.snapshot()
+        for how in ("exit three", "declined", "wrong digest", "wrong step"):
+            with self.subTest(how=how):
+                args = {
+                    "exit three": arguments(no_input=True),
+                    "declined": arguments(),
+                    "wrong digest": arguments(confirm="pull_request@0123456789ab",
+                                              no_input=True),
+                    "wrong step": arguments(confirm="merge@0123456789ab", no_input=True),
+                }[how]
+
+                code, _ = self.start(args, is_tty=how == "declined", prompt=prompter("n"))
+
+                self.assertNotEqual(0, code)
+                self.assertNothingWritten(before)
+
+
+NOTES_FILE = "bootstrap-review-notes.md"
+NOTES = "## Review notes\n\n- ROADMAP.md:3 a finding\n- project-context.toml:1 another\n"
 
 
 class PullRequestRun(FakeRun):
@@ -3770,959 +4841,6 @@ class PullRequestRun(FakeRun):
             ("gh", "pr", "create"): "https://github.com/acme/widgets/pull/9\n",
             **(extra or {}),
         })
-
-
-class PullRequestActionTest(StartTestCase):
-    """The real `pull_request` action (T044, T045; research D7): only the missing parts run."""
-
-    OWN = " M ROADMAP.md\0?? .specify/memory/constitution.md\0"
-    MESSAGE = "CHORE: bootstrap the project"
-
-    def setUp(self):
-        self.root = Path(tempfile.mkdtemp())
-        self.addCleanup(shutil.rmtree, self.root, True)
-        for name in bootstrap_steps.BOOTSTRAP_FILES:  # a clone that has every bootstrap file
-            (self.root / name).parent.mkdir(parents=True, exist_ok=True)
-            (self.root / name).write_text("x")
-
-    def start(self, args, run, performable=True, prompt=None, is_tty=False,
-              remote=("acme", "widgets"), push="same"):
-        target = step(PULL_REQUEST, performable=performable, action={
-            "text": "Commit and push the missing parts.", "command": None, "doc": "docs/x"})
-        rechecks = 2 if is_tty else 1  # a terminal yes reads the report once more
-        env = make_env(root=self.root, run=run, reports=[report(target)] * rechecks + [ALL_DONE],
-                       is_tty=is_tty, prompt=prompt,
-                       remote_default=remote if callable(remote) else lambda: remote,
-                       push_remote_default=None if push == "same" else (lambda: push),
-                       actions={PULL_REQUEST: bootstrap_start.ACTIONS[PULL_REQUEST]})
-        return bootstrap_start.run_start(env, args), env
-
-    def preview(self, run):
-        code, env = self.start(arguments(no_input=True), run)
-        self.assertEqual(3, code)
-        digest = re.search(r"confirm: pull_request@([0-9a-f]{12})", output(env)).group(1)
-        return digest, env
-
-    def confirmed(self, run):
-        """Preview, then `--confirm`; (exit code, the confirm env, the calls it made)."""
-        digest, _ = self.preview(run)
-        before = len(run.calls)
-        code, env = self.start(arguments(confirm=f"pull_request@{digest}", no_input=True), run)
-        return code, env, run.calls[before:]
-
-    def writes(self, calls):
-        return [call for call in calls if call[:2] in (
-            ("git", "add"), ("git", "commit"), ("git", "push")) or (
-            call[:3] == ("gh", "pr", "create"))]
-
-    def test_the_action_is_registered_and_the_file_set_is_the_pilot_result(self):
-        self.assertIsNot(bootstrap_start.ACTIONS[PULL_REQUEST], bootstrap_start._DEFAULT_ACTION)
-        self.assertEqual(
-            {"project-context.toml", ".specify/memory/constitution.md", "ROADMAP.md",
-             "project-brief.md"},
-            set(bootstrap_steps.BOOTSTRAP_FILES))
-
-    def test_nothing_is_pushed_runs_commit_push_and_open_in_order(self):
-        run = PullRequestRun(status=self.OWN + "?? notes.txt\0")
-
-        code, env, calls = self.confirmed(run)
-
-        self.assertEqual(0, code, problems(env))
-        added, committed, pushed, opened = self.writes(calls)
-        self.assertEqual(("git", "add", "--", ".specify/memory/constitution.md", "ROADMAP.md"),
-                         added)
-        self.assertEqual(("git", "commit", "-m", self.MESSAGE, "--",
-                          ".specify/memory/constitution.md", "ROADMAP.md"), committed)
-        self.assertEqual(("git", "push", "-u", "origin", "HEAD"), pushed)
-        self.assertEqual(("gh", "pr", "create"), opened[:3])
-        self.assertEqual("Closes #7", opened[opened.index("--body") + 1])
-        self.assertEqual(self.MESSAGE, opened[opened.index("--title") + 1])
-        self.assertEqual("acme/widgets", opened[opened.index("--repo") + 1])
-        self.assertEqual(BRANCH, opened[opened.index("--head") + 1])
-        self.assertEqual("main", opened[opened.index("--base") + 1])
-
-    def test_a_rejected_push_shows_why_below_the_first_line(self):
-        run = PullRequestRun(status=self.OWN, extra={
-            ("git", "push"): fake_github.scripted_command_error(
-                "To github.com:acme/widgets.git\n ! [rejected] HEAD -> x (fetch first)")})
-
-        code, env, _ = self.confirmed(run)
-
-        self.assertEqual(2, code)
-        self.assertIn("! [rejected] HEAD -> x (fetch first)", problems(env))
-        self.assertIn("already committed", problems(env))
-
-    def test_progress_says_file_in_the_singular_for_one_file(self):
-        run = PullRequestRun(status=" M ROADMAP.md\0")
-        digest, _ = self.preview(run)
-
-        _, env = self.start(arguments(confirm=f"pull_request@{digest}", no_input=True), run)
-
-        self.assertIn("Committing 1 file…", progress(env))
-        self.assertNotIn("Committing 1 files…", progress(env))
-
-    def test_the_pull_request_targets_the_default_branch_the_report_names(self):
-        run = PullRequestRun(status=self.OWN, extra={
-            ("gh", "api", "repos/acme/widgets/branches/develop"): "tip111\n"})
-        target = step(PULL_REQUEST, action={"text": "Open it.", "command": None, "doc": "docs/x"})
-
-        def start(args):
-            env = make_env(root=self.root, run=run,
-                           reports=[report(target, default_branch="develop"), ALL_DONE],
-                           actions={PULL_REQUEST: bootstrap_start.ACTIONS[PULL_REQUEST]})
-            return bootstrap_start.run_start(env, args), env
-
-        code, env = start(arguments(no_input=True))
-        self.assertEqual(3, code)
-        digest = re.search(r"confirm: pull_request@([0-9a-f]{12})", output(env)).group(1)
-        before = len(run.calls)
-        code, env = start(arguments(confirm=f"pull_request@{digest}", no_input=True))
-
-        self.assertEqual(0, code, problems(env))
-        (opened,) = [call for call in run.calls[before:] if call[:3] == ("gh", "pr", "create")]
-        self.assertEqual("develop", opened[opened.index("--base") + 1])
-
-    def test_progress_names_each_slow_part_in_order_and_leaves_stdout_alone(self):
-        run = PullRequestRun(status=self.OWN)
-        digest, first = self.preview(run)
-
-        code, env = self.start(arguments(confirm=f"pull_request@{digest}", no_input=True), run)
-
-        self.assertEqual(0, code, problems(env))
-        self.assertEqual("Reading the repository and GitHub state…", progress(env)[0])
-        self.assertEqual(
-            ["Committing 2 files…", "Pushing the branch…",
-             "Opening the pull request…"],
-            [line for line in progress(env) if not line.startswith("Reading ")])
-        self.assertEqual(["Reading the repository and GitHub state…"], progress(first))
-        self.assertEqual("", problems(env))
-        self.assertNotIn("…", output(env))
-
-    def test_only_the_parts_that_run_get_a_progress_line(self):
-        run = PullRequestRun(pr_head="older00")  # only the push runs
-
-        digest, _ = self.preview(run)
-        _, env = self.start(arguments(confirm=f"pull_request@{digest}", no_input=True), run)
-
-        self.assertEqual(["Pushing the branch…"],
-                         [line for line in progress(env) if not line.startswith("Reading ")])
-
-    def test_the_pull_request_is_opened_against_the_repository_detection_reads(self):
-        run = PullRequestRun(status=self.OWN)
-
-        _, env, calls = self.confirmed(run)
-
-        with fake_github.gh_answered_by(run):
-            detected = bootstrap_github.repository_name(env.root, env.remote_default)
-        opened = self.writes(calls)[-1]
-        self.assertEqual(detected, opened[opened.index("--repo") + 1])
-
-    def test_an_origin_naming_another_repository_stops_before_any_write(self):
-        for flags in ({"no_input": True},
-                      {"no_input": True, "confirm": "pull_request@000000000000"}):
-            with self.subTest(flags=flags):
-                run = PullRequestRun(status=self.OWN)
-
-                code, env = self.start(arguments(**flags), run, remote=("other", "fork"))
-
-                self.assertEqual(1, code)
-                self.assertIn("Stopped at pull_request:", output(env))
-                self.assertIn("other/fork", output(env))
-                self.assertIn("Command: gh repo set-default other/fork", output(env))
-                self.assertEqual([], self.writes(run.calls))
-
-    def test_the_preview_names_the_repository(self):
-        _, env = self.preview(PullRequestRun(status=self.OWN))
-
-        self.assertIn("Repository: acme/widgets", output(env))
-
-    def test_the_repository_line_is_followed_by_a_blank_line(self):
-        _, env = self.preview(PullRequestRun(status=self.OWN))
-
-        lines = output(env).splitlines()
-        at = lines.index("Repository: acme/widgets")
-        self.assertEqual("", lines[at + 1])
-        self.assertTrue(lines[at + 2].startswith("Will "), lines[at + 2])
-
-    def test_a_push_url_naming_another_repository_stops_before_any_write(self):
-        for push, expected in (([("other", "fork")], "other/fork"), ([None], "not a GitHub"),
-                               ([("acme", "widgets"), ("other", "fork")], "other/fork"),
-                               ([("acme", "widgets"), None], "not a GitHub")):
-            with self.subTest(push=push):
-                run = PullRequestRun(status=self.OWN)
-
-                code, env = self.start(arguments(no_input=True), run, push=push)
-
-                self.assertEqual(1, code)
-                self.assertIn("Stopped at pull_request:", output(env))
-                self.assertIn(expected, output(env))
-                self.assertIn("push URL", output(env))
-                self.assertEqual([], self.writes(run.calls))
-
-    def test_a_push_url_naming_the_same_repository_changes_nothing(self):
-        for push in ([("Acme", "Widgets")], [("acme", "widgets"), ("ACME", "widgets")]):
-            with self.subTest(push=push):
-                code, _ = self.start(arguments(no_input=True), PullRequestRun(status=self.OWN),
-                                     push=push)
-
-                self.assertEqual(3, code)
-
-    def test_an_origin_that_is_not_a_github_remote_stops_before_any_write(self):
-        run = PullRequestRun(status=self.OWN)
-
-        code, env = self.start(arguments(no_input=True), run, remote=None)
-
-        self.assertEqual(1, code)
-        self.assertIn("Stopped at pull_request: the origin remote is not a GitHub repository",
-                      output(env))
-        self.assertEqual([], self.writes(run.calls))
-
-    def test_every_origin_form_the_tool_reads_elsewhere_is_accepted(self):
-        for url in ("https://github.com/Acme/Widgets.git", "git@github.com:acme/widgets.git",
-                    "git@github-work:acme/widgets.git", "git@github.com-work:acme/widgets.git",
-                    "ssh://git@github.com/acme/widgets.git",
-                    "ssh://git@ssh.github.com:443/acme/widgets.git"):
-            with self.subTest(url=url):
-                code, _ = self.start(arguments(no_input=True), PullRequestRun(status=self.OWN),
-                                     remote=bootstrap.parse_remote(url))
-
-                self.assertEqual(3, code)
-
-    def test_the_origin_is_read_for_every_accepted_form(self):
-        for url in ("https://github.com/Acme/Widgets.git", "git@github-work:acme/widgets.git"):
-            with self.subTest(url=url):
-                run = PullRequestRun(status=self.OWN, extra={
-                    ("git", "remote", "get-url", "origin"): url + "\n"})
-
-                code, _ = self.start(
-                    arguments(no_input=True), run,
-                    remote=lambda: bootstrap.remote_defaults(self.root, run))
-
-                self.assertEqual(3, code)
-                self.assertIn(("git", "remote", "get-url", "origin"), run.calls)
-
-    def test_an_origin_that_changes_while_the_prompt_waits_stops_after_the_yes(self):
-        run = PullRequestRun(status=self.OWN)
-        origin = [("acme", "widgets")]
-
-        def answer(text):
-            origin[0] = ("other", "fork")  # origin is repointed while the prompt waits
-            return "y"
-
-        code, env = self.start(arguments(), run, is_tty=True, prompt=answer,
-                               remote=lambda: origin[0])
-
-        self.assertEqual(1, code)
-        self.assertIn("Stopped at pull_request:", output(env))
-        self.assertIn("other/fork", output(env))
-        self.assertEqual([], self.writes(run.calls))
-
-    def test_a_failing_origin_read_through_the_real_wiring_stops_as_not_github(self):
-        run = PullRequestRun(status=self.OWN, extra={
-            ("git", "remote", "get-url", "origin"): fake_github.scripted_command_error(
-                "no origin", returncode=2)})
-
-        code, env = self.start(arguments(no_input=True), run,
-                               remote=lambda: bootstrap.remote_defaults(self.root, run))
-
-        self.assertEqual(1, code)
-        self.assertIn("the origin remote is not a GitHub repository", output(env))
-        self.assertEqual([], self.writes(run.calls))
-
-    def test_no_bootstrap_branch_wins_over_a_wrong_origin(self):
-        run = PullRequestRun(status=self.OWN, extra={("git", "branch", "--show-current"): "main\n"})
-
-        code, env = self.start(arguments(no_input=True), run, remote=("other", "fork"))
-
-        self.assertEqual(1, code)
-        self.assertIn("no bootstrap branch is checked out", output(env))
-        self.assertNotIn("other/fork", output(env))
-
-    def test_the_no_branch_stop_has_no_command_with_a_placeholder(self):
-        run = PullRequestRun(status=self.OWN, extra={("git", "branch", "--show-current"): "main\n"})
-
-        code, env = self.start(arguments(no_input=True), run)
-
-        self.assertEqual(1, code)
-        self.assertIn("<issue-number>-chore-bootstrap", output(env))
-        self.assertNotIn("Command:", output(env))
-
-    def test_a_wrong_origin_wins_over_a_merge_conflict(self):
-        run = PullRequestRun(status=" M ROADMAP.md\0UU project-context.toml\0")
-
-        code, env = self.start(arguments(no_input=True), run, remote=("other", "fork"))
-
-        self.assertEqual(1, code)
-        self.assertIn("other/fork", output(env))
-        self.assertNotIn("merge conflict", output(env))
-
-    CONSTITUTION = ".specify/memory/constitution.md"
-    REPORT_LINE = ("Will remove the Sync Impact Report comment at the top of "
-                   ".specify/memory/constitution.md before committing.")
-    COMMENT = "<!--\nSync Impact Report\nVersion: 1.0.0\n-->"
-
-    def constitution(self, content):
-        """Write the constitution as raw bytes, so CRLF survives."""
-        (self.root / self.CONSTITUTION).write_bytes(content.encode("utf-8"))
-
-    def constitution_text(self):
-        return (self.root / self.CONSTITUTION).read_bytes().decode("utf-8")
-
-    def test_a_leading_sync_impact_report_is_removed_before_git_add(self):
-        cases = {
-            "blank lines after": (self.COMMENT + "\n\n\n# Constitution\n", "# Constitution\n"),
-            "whitespace before": ("  \n\t" + self.COMMENT + "  \n\n# Constitution\n",
-                                  "# Constitution\n"),
-            "no blank line after": (self.COMMENT + "\n# Constitution\n\n\nend\n",
-                                    "# Constitution\n\n\nend\n"),
-            "crlf": (self.COMMENT.replace("\n", "\r\n") + "\r\n\r\n# C\r\nbody\r\n",
-                     "# C\r\nbody\r\n"),
-            "text after the closing on its line": (
-                self.COMMENT + " kept\n\n# C\n", " kept\n\n# C\n"),
-            "only the comment": (self.COMMENT + "\n", ""),
-            "unicode kept": (self.COMMENT + "\n\n# Verfassung \u00e4\u2713\n",
-                             "# Verfassung \u00e4\u2713\n"),
-        }
-        for name, (before, after) in cases.items():
-            with self.subTest(name):
-                self.constitution(before)
-                run = PullRequestRun(status=self.OWN)
-                seen = []
-                run.answers[("git", "add")] = lambda argv: seen.append(
-                    self.constitution_text()) or ""
-
-                code, env, calls = self.confirmed(run)
-
-                self.assertEqual(0, code, problems(env))
-                self.assertEqual(after, self.constitution_text())
-                self.assertEqual([after], seen)  # already clean when `git add` ran
-
-    def test_the_preview_says_so_right_before_the_commit_line_and_the_digest_accepts_it(self):
-        self.constitution(self.COMMENT + "\n\n# C\n")
-        run = PullRequestRun(status=self.OWN)
-
-        _, env = self.preview(run)
-        lines = output(env).splitlines()
-
-        self.assertEqual(1, lines.count(self.REPORT_LINE))
-        self.assertTrue(lines[lines.index(self.REPORT_LINE) + 1].startswith("Will commit "))
-        self.assertEqual(self.COMMENT + "\n\n# C\n", self.constitution_text())  # preview reads only
-        code, _, calls = self.confirmed(PullRequestRun(status=self.OWN))
-        self.assertEqual(0, code)
-
-    def test_a_constitution_the_removal_does_not_match_is_left_alone(self):
-        cases = {
-            "no comment": "# Constitution\n",
-            "a leading comment without the text": "<!-- note -->\n\n# C\n",
-            "an unclosed comment": "<!--\nSync Impact Report\n\n# C\n",
-            "the text only in a later comment": "<!-- a -->\n<!-- Sync Impact Report -->\n# C\n",
-            "the text after the first closing": "<!-- a --> Sync Impact Report -->\n# C\n",
-            "text before the comment": "# C\n" + self.COMMENT + "\n",
-            "empty": "",
-        }
-        for name, content in cases.items():
-            with self.subTest(name):
-                self.constitution(content)
-                run = PullRequestRun(status=self.OWN)
-
-                code, env, _ = self.confirmed(run)
-
-                self.assertEqual(0, code, problems(env))
-                self.assertNotIn("Sync Impact Report comment", output(env))
-                self.assertEqual(content, self.constitution_text())
-
-    def test_a_comment_at_the_end_of_the_file_leaves_an_empty_file(self):
-        # Pins the current behaviour: a comment with nothing after it leaves an empty file.
-        for name, content in {"no newline": self.COMMENT,
-                              "trailing spaces": self.COMMENT + "  \t"}.items():
-            with self.subTest(name):
-                self.constitution(content)
-
-                code, env, _ = self.confirmed(PullRequestRun(status=self.OWN))
-
-                self.assertEqual(0, code, problems(env))
-                self.assertEqual("", self.constitution_text())
-
-    def test_an_undecodable_constitution_is_left_alone(self):
-        # Pins the current behaviour: text that is not UTF-8 is never rewritten.
-        content = b"<!-- Sync Impact Report -->\n\xff"
-        (self.root / self.CONSTITUTION).write_bytes(content)
-
-        code, env, _ = self.confirmed(PullRequestRun(status=self.OWN))
-
-        self.assertEqual(0, code, problems(env))
-        self.assertNotIn("Sync Impact Report comment", output(env))
-        self.assertEqual(content, (self.root / self.CONSTITUTION).read_bytes())
-
-    def test_a_leading_non_ascii_space_is_not_skipped(self):
-        content = "\u00a0" + self.COMMENT + "\n\n# C\n"
-        self.constitution(content)
-
-        code, env, _ = self.confirmed(PullRequestRun(status=self.OWN))
-
-        self.assertEqual(0, code, problems(env))
-        self.assertNotIn("Sync Impact Report comment", output(env))
-        self.assertEqual(content, self.constitution_text())
-
-    def test_a_symlinked_constitution_is_never_touched(self):
-        target = self.root / "elsewhere.md"
-        content = self.COMMENT + "\n\n# C\n"
-        target.write_bytes(content.encode("utf-8"))
-        link = self.root / self.CONSTITUTION
-        link.unlink()
-        link.symlink_to(target)
-
-        code, env, _ = self.confirmed(PullRequestRun(status=self.OWN))
-
-        self.assertEqual(0, code, problems(env))
-        self.assertNotIn("Sync Impact Report comment", output(env))
-        self.assertTrue(link.is_symlink())
-        self.assertEqual(content, target.read_bytes().decode("utf-8"))
-
-    def test_a_constitution_under_a_symlinked_directory_is_never_touched(self):
-        outside = Path(tempfile.mkdtemp())
-        self.addCleanup(shutil.rmtree, outside, True)
-        content = self.COMMENT + "\n\n# C\n"
-        (outside / "constitution.md").write_bytes(content.encode("utf-8"))
-        memory = (self.root / self.CONSTITUTION).parent
-        shutil.rmtree(memory)
-        memory.symlink_to(outside)
-
-        code, env, _ = self.confirmed(PullRequestRun(status=self.OWN))
-
-        self.assertEqual(0, code, problems(env))
-        self.assertNotIn("Sync Impact Report comment", output(env))
-        self.assertTrue(memory.is_symlink())
-        target = outside / "constitution.md"
-        self.assertEqual(content, target.read_bytes().decode("utf-8"))
-
-    def test_a_symlink_loop_while_resolving_is_treated_as_no_match(self):
-        # Python 3.11/3.12 raise RuntimeError from resolve() for a looping directory link.
-        self.constitution(self.COMMENT + "\n\n# C\n")
-        env = SimpleNamespace(root=self.root)
-
-        with mock.patch.object(Path, "resolve", side_effect=RuntimeError("Symlink loop")):
-            cleaned = bootstrap_start._cleaned_constitution(env)
-
-        self.assertIsNone(cleaned)
-
-    def test_a_file_that_stops_matching_between_plan_and_perform_is_not_written(self):
-        self.constitution(self.COMMENT + "\n\n# C\n")
-        run = PullRequestRun(status=self.OWN)
-        digest, _ = self.preview(run)
-        changed = "# Edited meanwhile\n"
-        original_plan = bootstrap_start.PullRequestAction._plan
-        original_perform = bootstrap_start.PullRequestAction.perform
-        performing = []
-
-        def plan_then_edit(action, env):
-            result = original_plan(action, env)
-            if performing:
-                self.constitution(changed)  # planned as "clean", then no longer matches
-            return result
-
-        def perform(action, env, *args, **kwargs):
-            performing.append(True)
-            return original_perform(action, env, *args, **kwargs)
-
-        with mock.patch.object(bootstrap_start.PullRequestAction, "_plan", plan_then_edit), \
-                mock.patch.object(bootstrap_start.PullRequestAction, "perform", perform):
-            code, env = self.start(arguments(confirm=f"pull_request@{digest}", no_input=True),
-                                   run)
-
-        self.assertEqual(0, code, problems(env))
-        self.assertNotIn("Traceback", output(env) + problems(env))
-        self.assertEqual(changed, self.constitution_text())
-
-    def test_a_constitution_without_uncommitted_changes_is_never_touched(self):
-        content = self.COMMENT + "\n\n# C\n"
-        self.constitution(content)
-        run = PullRequestRun(status=" M ROADMAP.md\0")
-
-        code, env, _ = self.confirmed(run)
-
-        self.assertEqual(0, code, problems(env))
-        self.assertNotIn("Sync Impact Report comment", output(env))
-        self.assertEqual(content, self.constitution_text())
-
-    def test_a_modified_tracked_constitution_is_cleaned_too(self):
-        self.constitution(self.COMMENT + "\n\n# C\n")
-        run = PullRequestRun(status=" M .specify/memory/constitution.md\0")
-
-        code, _, _ = self.confirmed(run)
-
-        self.assertEqual(0, code)
-        self.assertEqual("# C\n", self.constitution_text())
-
-    def test_a_rerun_after_a_later_failure_just_commits(self):
-        self.constitution(self.COMMENT + "\n\n# C\n")
-        run = PullRequestRun(status=self.OWN, extra={
-            ("git", "push"): fake_github.scripted_command_error("rejected", returncode=1)})
-        code, _, _ = self.confirmed(run)
-        self.assertEqual(2, code)
-        self.assertEqual("# C\n", self.constitution_text())
-
-        _, env = self.preview(PullRequestRun(status=self.OWN))
-
-        self.assertNotIn("Sync Impact Report comment", output(env))
-        self.assertEqual("# C\n", self.constitution_text())
-
-    def test_a_failed_write_exits_2_before_any_git_command(self):
-        content = self.COMMENT + "\n\n# C\n"
-        self.constitution(content)
-        run = PullRequestRun(status=self.OWN)
-        digest, _ = self.preview(run)
-        before = len(run.calls)
-
-        with mock.patch.object(Path, "write_bytes", side_effect=OSError("read-only")):
-            code, env = self.start(arguments(confirm=f"pull_request@{digest}", no_input=True),
-                                   run)
-
-        self.assertEqual(2, code)
-        self.assertIn("pull_request failed", output(env) + problems(env))
-        self.assertEqual([], self.writes(run.calls[before:]))
-        self.assertEqual(content, self.constitution_text())
-
-    def test_other_changed_files_are_listed_and_never_committed(self):
-        run = PullRequestRun(status=self.OWN + "?? notes.txt\0 M scripts/x.py\0")
-
-        digest, env = self.preview(run)
-
-        self.assertIn("Other changed files, not committed: notes.txt, scripts/x.py", output(env))
-        _, _, calls = self.confirmed(PullRequestRun(status=self.OWN + "?? notes.txt\0"))
-        for call in self.writes(calls):
-            self.assertNotIn("notes.txt", call)
-            self.assertNotIn("-A", call)  # never `git add -A` or `git add .`
-            self.assertNotIn(".", call)
-
-    def test_only_the_commit_and_push_run_when_a_pull_request_is_open(self):
-        run = PullRequestRun(status=self.OWN, pr_head="head000")
-
-        code, _, calls = self.confirmed(run)
-
-        self.assertEqual(0, code)
-        self.assertEqual(["add", "commit", "push"], [call[1] for call in self.writes(calls)])
-
-    def test_only_the_push_runs_when_head_is_ahead_of_the_pull_request(self):
-        run = PullRequestRun(pr_head="older00")
-
-        code, _, calls = self.confirmed(run)
-
-        self.assertEqual(0, code)
-        self.assertEqual([("git", "push", "-u", "origin", "HEAD")], self.writes(calls))
-
-    def test_only_the_open_runs_when_the_branch_is_pushed_and_clean(self):
-        run = PullRequestRun(branch_tip="head000")
-
-        code, _, calls = self.confirmed(run)
-
-        self.assertEqual(0, code)
-        self.assertEqual([("gh", "pr", "create")], [call[:3] for call in self.writes(calls)])
-
-    def test_a_pushed_branch_pushes_then_opens_when_head_is_ahead_of_it(self):
-        run = PullRequestRun(branch_tip="older00")
-
-        _, _, calls = self.confirmed(run)
-
-        self.assertEqual(["push", "pr"], [call[1] for call in self.writes(calls)])
-
-    def test_the_preview_lists_exactly_the_parts_the_message_and_the_pull_request_files(self):
-        run = PullRequestRun(status=self.OWN + "?? notes.txt\0", diff="ROADMAP.md\0docs/a.md\0")
-
-        _, env = self.preview(run)
-
-        text = output(env)
-        self.assertIn(f'Will commit .specify/memory/constitution.md, ROADMAP.md with the message '
-                      f'"{self.MESSAGE}"', text)
-        self.assertIn("Will push the branch with `git push -u origin HEAD`.", text)
-        self.assertIn("Will open a pull request that closes #7.", text)
-        self.assertIn("The pull request will contain: .specify/memory/constitution.md, "
-                      "ROADMAP.md, docs/a.md", text)
-        self.assertEqual(["tip000...HEAD"], [
-            call[-1] for call in run.calls if call[:3] == ("git", "diff", "--name-only")])
-
-    def test_a_new_or_changed_brief_is_committed_by_name_with_the_other_files(self):
-        run = PullRequestRun(status=self.OWN + "?? project-brief.md\0?? notes.txt\0")
-
-        _, env = self.preview(run)
-        _, _, calls = self.confirmed(PullRequestRun(
-            status=self.OWN + " M project-brief.md\0?? notes.txt\0"))
-
-        files = (".specify/memory/constitution.md", "ROADMAP.md", "project-brief.md")
-        self.assertIn(f'Will commit {", ".join(files)} with the message "{self.MESSAGE}"',
-                      output(env))
-        added, committed, _, _ = self.writes(calls)
-        self.assertEqual(("git", "add", "--") + files, added)
-        self.assertEqual(("git", "commit", "-m", self.MESSAGE, "--") + files, committed)
-
-    def test_without_a_brief_the_preview_does_not_mention_it_and_the_step_works(self):
-        run = PullRequestRun(status=self.OWN)
-
-        _, env = self.preview(run)
-        code, _, calls = self.confirmed(PullRequestRun(status=self.OWN))
-
-        self.assertNotIn("project-brief", output(env))
-        self.assertEqual(0, code)
-        self.assertNotIn("project-brief.md", " ".join(" ".join(call) for call in calls))
-        self.assertEqual(["add", "commit", "push", "pr"], [call[1] for call in self.writes(calls)])
-
-    def test_a_deleted_brief_stops_like_the_other_bootstrap_files(self):
-        (self.root / "project-brief.md").unlink()
-        run = PullRequestRun(status=" D project-brief.md\0" + self.OWN)
-
-        code, env = self.start(arguments(no_input=True), run)
-
-        self.assertEqual(1, code)
-        self.assertIn("project-brief.md deleted; the removal would not be committed",
-                      output(env))
-
-    def test_a_preview_names_only_the_parts_that_will_run(self):
-        run = PullRequestRun(branch_tip="head000")
-
-        _, env = self.preview(run)
-
-        text = output(env)
-        self.assertNotIn("Will commit", text)
-        self.assertNotIn("Will push", text)
-        self.assertIn("Will open a pull request", text)
-
-    def test_file_names_cannot_start_a_line_of_the_preview(self):
-        run = PullRequestRun(status="?? evil\nWill do nothing\0" + self.OWN,
-                             diff="x\x1b[2Jy\0")
-
-        _, env = self.preview(run)
-
-        self.assertNotIn("\nWill do nothing", output(env))
-        self.assertIn("evil\\nWill do nothing", output(env))
-        self.assertNotIn("\x1b", output(env))
-
-    def test_the_driver_exits_one_when_the_step_is_not_performable(self):
-        run = PullRequestRun(pr_head="head000")
-
-        code, env = self.start(arguments(no_input=True), run, performable=False)
-
-        self.assertEqual(1, code)
-        self.assertEqual([], self.writes(run.calls))
-
-    def test_perform_with_nothing_to_do_stops_with_exit_one_and_no_write(self):
-        run = PullRequestRun(pr_head="head000")
-        env = make_env(run=run)
-        env.default_branch = "main"
-
-        with self.assertRaises(bootstrap_start.StepFailed) as raised:
-            bootstrap_start.ACTIONS[PULL_REQUEST].perform(env, step(PULL_REQUEST))
-
-        self.assertEqual(1, raised.exception.code)
-        self.assertEqual([], self.writes(run.calls))
-
-    def failing_preview(self, run, text):
-        code, env = self.start(arguments(no_input=True), run)
-        self.assertEqual(2, code)
-        self.assertIn(f"{PULL_REQUEST} failed: {text}", problems(env))
-        self.assertNotIn("will contain", output(env))
-        self.assertEqual([], self.writes(run.calls))
-
-    def test_a_failing_diff_exits_two_with_the_step_prefix_and_writes_nothing(self):
-        run = PullRequestRun(status=self.OWN, extra={
-            ("git", "diff", "--name-only"): fake_github.scripted_command_error("bad", returncode=1)})
-
-        self.failing_preview(run, "cannot list the files (git diff failed: bad)")
-
-    def test_the_file_list_is_from_the_merge_base(self):
-        run = PullRequestRun(status=self.OWN, diff="a.md\0")
-
-        self.preview(run)
-
-        self.assertIn(("git", "diff", "--name-only", "-z", "tip000...HEAD"), run.calls)
-
-    def test_an_unreadable_default_tip_exits_two_and_lists_no_files(self):
-        run = PullRequestRun(status=self.OWN, extra={
-            ("gh", "api", "repos/acme/widgets/branches/main"):
-                fake_github.scripted_command_error("HTTP 502", returncode=1)})
-
-        self.failing_preview(run, "cannot read the tip of main")
-
-    def test_an_unreadable_pull_request_list_exits_two_and_writes_nothing(self):
-        run = PullRequestRun(status=self.OWN, extra={
-            ("gh", "pr", "list"): fake_github.scripted_command_error("rate limit", returncode=1)})
-
-        self.failing_preview(run, "cannot read the open pull requests")
-
-    def test_an_unreadable_branch_tip_exits_two_but_a_404_means_not_pushed(self):
-        url = ("gh", "api", f"repos/acme/widgets/branches/{BRANCH}")
-        run = PullRequestRun(status=self.OWN, extra={
-            url: fake_github.scripted_command_error("HTTP 500", returncode=1)})
-
-        self.failing_preview(run, f"cannot read the tip of {BRANCH}")
-        digest, env = self.preview(PullRequestRun(status=self.OWN))  # the 404 of the default fake
-        self.assertIn("Will push the branch", output(env))
-        self.assertIn("Will open a pull request", output(env))
-
-    def stopped(self, run, command=None, text=None, **kwargs):
-        code, env = self.start(arguments(no_input=True), run, **kwargs)
-        self.assertEqual(1, code, problems(env))
-        self.assertRegex(output(env), r"Stopped at pull_request: ")
-        self.assertNotIn("failed:", output(env) + problems(env))
-        self.assertNotIn("Will commit", output(env))
-        self.assertNotIn("confirm:", output(env))
-        self.assertEqual([], self.writes(run.calls))
-        if command:
-            self.assertIn(f"Command: {command}", output(env))
-        if text:
-            self.assertIn(text, output(env))
-        return env
-
-    def test_a_branch_that_is_not_a_bootstrap_branch_stops_without_a_write(self):
-        run = PullRequestRun(status=self.OWN, extra={
-            ("git", "branch", "--show-current"): "feature-x\n"})
-
-        env = self.stopped(run, text="no bootstrap branch is checked out")
-
-        self.assertNotIn("None", output(env))
-
-    def remove(self, name):
-        (self.root / name).unlink()
-
-    def test_a_deleted_bootstrap_file_stops_with_the_command_that_restores_it(self):
-        for status, command in (
-                (" D ROADMAP.md\0", "git restore -- ROADMAP.md"),
-                ("D  ROADMAP.md\0", "git restore --staged --worktree -- ROADMAP.md"),
-                ("AD ROADMAP.md\0", "git restore -- ROADMAP.md"),
-                ("MD ROADMAP.md\0", "git restore -- ROADMAP.md")):
-            with self.subTest(status=status):
-                self.remove("ROADMAP.md")
-                run = PullRequestRun(status=status + " M .specify/memory/constitution.md\0")
-
-                self.stopped(run, command=command, text="ROADMAP.md")
-                (self.root / "ROADMAP.md").write_text("x")
-
-    def test_a_file_renamed_away_is_a_deleted_file_restored_by_moving_it_back(self):
-        self.remove("ROADMAP.md")
-        run = PullRequestRun(status="R  OLD.md\0ROADMAP.md\0")
-
-        self.stopped(run, command="git mv -- OLD.md ROADMAP.md", text="ROADMAP.md")
-
-    def test_an_unmerged_deletion_asks_to_resolve_the_conflict(self):
-        for status in ("UD ROADMAP.md\0", "DU ROADMAP.md\0", "DD ROADMAP.md\0"):
-            with self.subTest(status=status):
-                self.remove("ROADMAP.md")
-                run = PullRequestRun(status=status)
-
-                self.stopped(run, text="Resolve the merge conflict")
-                (self.root / "ROADMAP.md").write_text("x")
-
-    def test_any_unmerged_entry_stops_even_when_the_file_is_present(self):
-        for status in ("UU ROADMAP.md\0", "AA ROADMAP.md\0", "UU notes.txt\0"):
-            with self.subTest(status=status):
-                run = PullRequestRun(status=status)
-
-                self.stopped(run, command="git status", text="Resolve the merge conflict")
-                self.assertNotIn(("git", "add"), [call[:2] for call in run.calls])
-
-    def test_one_or_several_conflicted_paths_read_grammatically(self):
-        for status, expected in (
-                ("UU ROADMAP.md\0", "ROADMAP.md has a merge conflict"),
-                ("UU ROADMAP.md\0UU notes.txt\0", "ROADMAP.md, notes.txt have merge conflicts")):
-            with self.subTest(status=status):
-                env = self.stopped(PullRequestRun(status=status))
-
-                self.assertIn(expected, output(env))
-
-    def test_the_paths_in_the_hint_are_shell_quoted(self):
-        self.remove("ROADMAP.md")
-        run = PullRequestRun(status="R  my notes.md\0ROADMAP.md\0")
-
-        self.stopped(run, command="git mv -- 'my notes.md' ROADMAP.md")
-
-    def test_the_defensive_branch_guard_has_the_step_prefix(self):
-        run = PullRequestRun(status=self.OWN, extra={
-            ("git", "branch", "--show-current"): "feature-x\n"})
-        env = make_env(root=self.root, run=run)
-        env.default_branch = "main"
-
-        with self.assertRaises(bootstrap_start.StepFailed) as raised:
-            bootstrap_start.ACTIONS[PULL_REQUEST]._plan(env)
-
-        self.assertEqual("pull_request failed: no bootstrap branch is checked out",
-                         str(raised.exception))
-        self.assertEqual(1, raised.exception.code)
-
-    def test_a_status_letter_alone_does_not_make_a_file_deleted(self):
-        run = PullRequestRun(status=" D ROADMAP.md\0")  # the file is in the working tree
-
-        _, env = self.preview(run)
-
-        self.assertIn("Will commit ROADMAP.md", output(env))
-
-    def test_the_stop_fires_again_on_the_terminal_yes_recheck(self):
-        run = PullRequestRun(status=self.OWN)
-        deleted = []
-
-        def prompt(text):
-            self.remove("ROADMAP.md")
-            deleted.append(text)
-            return "y"
-
-        code, env = self.start(arguments(), run, is_tty=True, prompt=prompt)
-
-        self.assertEqual(1, code, problems(env))
-        self.assertTrue(deleted)
-        self.assertIn("Stopped at pull_request", output(env))
-        self.assertEqual([], self.writes(run.calls))
-
-    def test_the_stop_fires_in_confirm_too(self):
-        run = PullRequestRun(status=self.OWN + "?? notes.txt\0")
-        digest, _ = self.preview(run)
-        self.remove("ROADMAP.md")
-        before = len(run.calls)
-
-        code, env = self.start(arguments(confirm=f"pull_request@{digest}", no_input=True), run)
-
-        self.assertEqual(1, code, problems(env))
-        self.assertIn("Stopped at pull_request", output(env))
-        self.assertEqual([], self.writes(run.calls[before:]))
-
-    def test_a_failing_status_or_branch_read_exits_two_with_the_step_prefix(self):
-        for command in (("git", "status", "--porcelain"), ("git", "branch", "--show-current")):
-            with self.subTest(command=command):
-                run = PullRequestRun(status=self.OWN, extra={
-                    command: fake_github.scripted_command_error("no git", returncode=1)})
-
-                code, env = self.start(arguments(no_input=True), run)
-
-                self.assertEqual(2, code)
-                self.assertIn(f"{PULL_REQUEST} failed: cannot read", problems(env))
-                self.assertEqual([], self.writes(run.calls))
-
-    def test_a_default_tip_missing_from_the_clone_asks_for_a_fetch(self):
-        run = PullRequestRun(status=self.OWN, extra={
-            ("git", "diff", "--name-only"): fake_github.scripted_command_error("bad object",
-                                                                         returncode=128)})
-
-        self.failing_preview(run, "cannot list the files (git diff failed: bad object); "
-                                  "run `git fetch origin` and start again")
-
-    def test_a_deleted_file_that_is_not_a_bootstrap_file_is_just_another_file(self):
-        run = PullRequestRun(status=self.OWN + " D notes.txt\0")
-
-        _, env = self.preview(run)
-
-        self.assertIn("Other changed files, not committed: notes.txt", output(env))
-
-    def test_a_failed_open_after_commit_and_push_says_what_is_already_done(self):
-        run = PullRequestRun(status=self.OWN, extra={
-            ("gh", "pr", "create"): fake_github.scripted_command_error("boom", returncode=1)})
-
-        code, env, calls = self.confirmed(run)
-
-        self.assertEqual(2, code)
-        self.assertIn("already committed and pushed; rerunning start does the rest", problems(env))
-        self.assertEqual(["add", "commit", "push", "pr"], [call[1] for call in self.writes(calls)])
-
-    def test_the_no_branch_stop_names_git_switch(self):
-        run = PullRequestRun(status=self.OWN, extra={("git", "branch", "--show-current"): "main\n"})
-
-        code, env = self.start(arguments(no_input=True), run)
-
-        self.assertEqual(1, code)
-        self.assertIn("git switch <issue-number>-chore-bootstrap", output(env))
-        self.assertNotIn("git checkout", output(env))
-
-    def test_the_done_line_names_the_parts_and_the_pull_request_url(self):
-        run = PullRequestRun(status=self.OWN)
-
-        code, env, _ = self.confirmed(run)
-
-        self.assertEqual(0, code, problems(env))
-        self.assertEqual("Done: pull_request: Committed, pushed, opened pull request #9 "
-                         "(https://github.com/acme/widgets/pull/9).",
-                         output(env).splitlines()[0])
-
-    def test_the_done_line_of_a_partial_run_names_only_what_was_done(self):
-        for run, expected in (
-                (PullRequestRun(pr_head="older00"), "Done: pull_request: Pushed."),
-                (PullRequestRun(status=self.OWN, pr_head="head000"),
-                 "Done: pull_request: Committed, pushed."),
-                (PullRequestRun(branch_tip="head000"),
-                 "Done: pull_request: Opened pull request #9 "
-                 "(https://github.com/acme/widgets/pull/9).")):
-            with self.subTest(expected=expected):
-                code, env, _ = self.confirmed(run)
-
-                self.assertEqual(0, code, problems(env))
-                self.assertEqual(expected, output(env).splitlines()[0])
-
-    def test_the_url_printed_after_opening_cannot_carry_escapes(self):
-        run = PullRequestRun(status=self.OWN, extra={
-            ("gh", "pr", "create"): "https://x/pull/9\x1b[2J\n"})
-
-        code, env, _ = self.confirmed(run)
-
-        self.assertEqual(0, code)
-        self.assertNotIn("\x1b", output(env))
-
-    def test_a_failed_push_exits_two_names_the_step_and_opens_nothing(self):
-        run = PullRequestRun(status=self.OWN, extra={
-            ("git", "push"): fake_github.scripted_command_error("boom", returncode=1)})
-
-        code, env, calls = self.confirmed(run)
-
-        self.assertEqual(2, code)
-        self.assertIn("pull_request failed: git push failed: boom", problems(env))
-        self.assertIn("committed", problems(env))
-        self.assertEqual([], [call for call in calls if call[:3] == ("gh", "pr", "create")])
-
-    def test_files_that_change_after_the_preview_exit_four_with_no_writes(self):
-        run = PullRequestRun(status=self.OWN)
-        digest, _ = self.preview(run)
-        run.answers[("git", "status", "--porcelain")] = self.OWN + " M project-context.toml\0"
-        before = len(run.calls)
-
-        code, _ = self.start(arguments(confirm=f"pull_request@{digest}", no_input=True), run)
-
-        self.assertEqual(4, code)
-        self.assertEqual([], self.writes(run.calls[before:]))
-
-    def test_the_terminal_yes_rechecks_the_state_before_writing(self):
-        run = PullRequestRun(status=self.OWN)
-
-        def change_then_yes(text):
-            run.answers[("git", "status", "--porcelain")] = self.OWN + " M project-context.toml\0"
-            return "y"
-
-        code, _ = self.start(arguments(), run, prompt=change_then_yes, is_tty=True)
-
-        self.assertEqual(4, code)
-        self.assertEqual([], self.writes(run.calls))
-
-    def test_the_terminal_yes_performs_the_missing_parts(self):
-        run = PullRequestRun(status=self.OWN)
-
-        code, _ = self.start(arguments(), run, prompt=prompter("y"), is_tty=True)
-
-        self.assertEqual(0, code)
-        self.assertEqual(["add", "commit", "push", "pr"], [c[1] for c in self.writes(run.calls)])
-
-    def test_no_write_before_a_confirmation(self):
-        for how in ("exit three", "declined", "wrong digest", "wrong step"):
-            with self.subTest(how=how):
-                run = PullRequestRun(status=self.OWN)
-                args = {
-                    "exit three": arguments(no_input=True),
-                    "declined": arguments(),
-                    "wrong digest": arguments(confirm="pull_request@0123456789ab",
-                                              no_input=True),
-                    "wrong step": arguments(confirm="merge@0123456789ab", no_input=True),
-                }[how]
-
-                code, _ = self.start(args, run, is_tty=how == "declined", prompt=prompter("n"))
-
-                self.assertNotEqual(0, code)
-                self.assertEqual([], [c for c in run.calls if not is_read_only(c)])
-
-
-NOTES_FILE = "bootstrap-review-notes.md"
-NOTES = "## Review notes\n\n- ROADMAP.md:3 a finding\n- project-context.toml:1 another\n"
 
 
 class ReviewNotesTest(StartTestCase):
