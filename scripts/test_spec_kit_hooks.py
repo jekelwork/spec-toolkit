@@ -19,6 +19,7 @@ EVENTS = {
     "plan-merged.check": "before_tasks",
     "speckit.analyze": "after_tasks",
     "roadmap-dependency.check": "before_implement",
+    "tdd-code-quality": "after_implement",
     "code-review-and-quality": "after_implement",
 }
 

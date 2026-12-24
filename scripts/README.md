@@ -777,6 +777,25 @@ Exit `1` prints one `path:line: Claude Code tool name without a Codex alternativ
 finding, with the fix: name each tool's own tool on the same line, for example "Edit and Write in
 Claude Code, `apply_patch` in Codex".
 
+## check_tdd_code_quality.py
+
+The check of the `tdd-code-quality` skill, run by the mandatory `after_implement` hook of the same
+name and by `tdd-implementer` before it reports. It compares the working tree, untracked files
+included, with a base and reports new files with bare-role names (`utils`, `helpers`, `types`,
+`config` and similar), added error messages that start with a value instead of fixed text, and
+added skipped or focused tests, in any language. All three rules skip documents (`.md`, `.txt` and
+similar); the bare-role rule also skips data and config files (`.json`, `.yml`, `.toml` and
+similar), and the error-message rule skips test files.
+
+```bash
+python3 scripts/check_tdd_code_quality.py [BASE_REF]
+python3 -m unittest scripts.test_check_tdd_code_quality
+```
+
+Without `BASE_REF` the base is the merge base of `HEAD` and `origin/HEAD`, or `HEAD` when there is
+none; the first line names the base used. Exit `0` is clean, `1` lists findings (fix each one or
+explain it in the Quality pass; this is not a failed hook), `2` is a usage or Git error.
+
 ## task_line.py
 
 The one definition of a task line in `tasks.md` (standard library only): a `-` or `*` bullet at
