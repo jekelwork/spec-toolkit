@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Lightweight secret gate, run by the pre-commit hook. Node builtins only, so it works before `npm ci`
+// Lightweight secret gate, run by the pre-commit hook. Node builtins only, so it works before `pnpm install`
 // and has no build-time dependencies.
 //   node scripts/check-secrets.mjs --staged   scans what the commit stores: each staged entry's content
 //                                             as the Git index holds it (a symlink is its link path;

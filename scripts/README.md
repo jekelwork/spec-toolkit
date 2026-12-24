@@ -88,7 +88,7 @@ completes or runs them.
 `--agents <tool>,…` (`claude`, `copilot`, `codex`) gives your choice of coding agents without
 asking: `start` saves it as `agent-setup.tools` in the local Git config, generates those agents'
 files and prints `Coding agents: <tools> (saved in git config agent-setup.tools).` and a line to run
-`npm run setup-agents` again whenever you change coding agents. Without `--confirm` (without a
+`pnpm run setup-agents` again whenever you change coding agents. Without `--confirm` (without a
 terminal or with `--no-input`) it then prints
 `Go back to your coding agent and tell it the choice is saved.` and exits 0 without previewing the
 next step; with `--confirm` it continues with the steps as usual. Without it, an interactive run
@@ -156,8 +156,8 @@ rules are written at the top of the file. `project_context.py` uses it to check 
 Labels, Board, Ruleset, Actions and Views; `--apply` makes them and `--check` changes nothing and exits 1 on drift.
 `--allow-weaken` lets `--apply` lower the approval count or turn off last-push approval of an existing ruleset; without it those changes only print a `Warning:`. Stale-review dismissal is never turned off: it is turned on with 2 or more approvals and otherwise left as it is. A `Note:` is printed when the existing ruleset has `bypass_actors`, because anyone or any App listed there can merge around the review requirement.
 Exit codes: 0 nothing left to do or applied, 1 drift under `--check`, 2 error. Secrets and
-variables are only reported, never set. All `gh` calls go through one injectable runner; the tests
-use a fake and never reach GitHub. What it manages:
+variables are only reported, never set. All `gh` calls go through `gh_git`; the tests
+install the fake from `fake_github.py` and never reach GitHub. What it manages:
 
 - **Labels:** `Epic`, `Story`, `Planning`, `needs-info`, `abandoned` and the human-only override
   labels `combined-spec-pr-approved` and `prerequisites-acknowledged`, and the five status labels
@@ -577,7 +577,7 @@ python3 -m unittest scripts.test_start_work
   starts with `SPEC:`), or a typed issue (title starts with `CHORE:`, `CI:`, `DOCS:`, `FIX:`,
   `REFACTOR:`, `SPEC:` or `TEST:`).
 - Default: run it from the checkout that has `main` checked out. It creates the branch, a sibling
-  worktree `../<this folder>-<ISSUE>` on it, runs `npm ci` there when `package.json` exists, and
+  worktree `../<this folder>-<ISSUE>` on it, runs `pnpm install --frozen-lockfile` there when `package.json` exists, and
   prints the worktree's path. `--here` checks the branch out in the current checkout instead (any
   branch; `main` is fast-forwarded only when it is the current branch, and the new branch starts
   from `origin/main` either way).
@@ -591,7 +591,7 @@ head or an ancestor of it (no local commit is lost) and `git status --porcelain`
 files in the worktree (such as `.env` or `node_modules`) are deleted with it. The main checkout, the
 current one, and detached, locked or prunable worktrees are never touched. It prints one line per
 removal and per worktree it kept (with the reason); a failure there is a warning only. With
-`--here` it then reminds you to run `npx --no-install lefthook install`, because the Git hooks may
+`--here` it then reminds you to run `pnpm exec lefthook install`, because the Git hooks may
 point at a removed checkout.
 
 Branch names: `<issue>-phase-<N>-<slug>` for a Phase, `<issue>-<type>-<slug>` for a typed issue,
@@ -784,6 +784,25 @@ python3 -m unittest scripts.test_check_tool_neutral_text
 Exit `1` prints one `path:line: Claude Code tool name without a Codex alternative: ...` per
 finding, with the fix: name each tool's own tool on the same line, for example "Edit and Write in
 Claude Code, `apply_patch` in Codex".
+
+## check_tdd_code_quality.py
+
+The check of the `tdd-code-quality` skill, run by the mandatory `after_implement` hook of the same
+name and by `tdd-implementer` before it reports. It compares the working tree, untracked files
+included, with a base and reports new files with bare-role names (`utils`, `helpers`, `types`,
+`config` and similar), added error messages that start with a value instead of fixed text, and
+added skipped or focused tests, in any language. All three rules skip documents (`.md`, `.txt` and
+similar); the bare-role rule also skips data and config files (`.json`, `.yml`, `.toml` and
+similar), and the error-message rule skips test files.
+
+```bash
+python3 scripts/check_tdd_code_quality.py [BASE_REF]
+python3 -m unittest scripts.test_check_tdd_code_quality
+```
+
+Without `BASE_REF` the base is the merge base of `HEAD` and `origin/HEAD`, or `HEAD` when there is
+none; the first line names the base used. Exit `0` is clean, `1` lists findings (fix each one or
+explain it in the Quality pass; this is not a failed hook), `2` is a usage or Git error.
 
 ## task_line.py
 
@@ -1326,10 +1345,10 @@ Keeps one copy of each agent skill and sub-agent and one Spec Kit version (see [
 
 The generated files themselves are git-ignored, so `check` does not look at them.
 
-`sync` generates `.github/agents/<name>.agent.md`, `.claude/agents/<name>.md` and `.codex/agents/<name>.toml` from `agent-definitions/<name>.md` and `agents.toml`, and removes generated files without a source. It is run by `npm ci` and `npm run setup-agents` (the latter after asking which tools you use); no Git hook runs it, because checking out a branch must not run its code, so run `python3 scripts/agent_setup.py sync` after switching branches (`bootstrap.py check` reports out-of-date files). The `agent-setup` pre-commit hook only runs `check`. Files you put in these folders yourself are not versioned and Git may delete them, so keep personal agents in your user-level folder (for example `~/.claude/agents/`). Run it after changing `agent-definitions/`.
+`sync` generates `.github/agents/<name>.agent.md`, `.claude/agents/<name>.md` and `.codex/agents/<name>.toml` from `agent-definitions/<name>.md` and `agents.toml`, and removes generated files without a source. It is run by `pnpm install` and `pnpm run setup-agents` (the latter after asking which tools you use); no Git hook runs it, because checking out a branch must not run its code, so run `python3 scripts/agent_setup.py sync` after switching branches (`bootstrap.py check` reports out-of-date files). The `agent-setup` pre-commit hook only runs `check`. Files you put in these folders yourself are not versioned and Git may delete them, so keep personal agents in your user-level folder (for example `~/.claude/agents/`). Run it after changing `agent-definitions/`.
 
-- Choose the tools with `setup` (below), the repeatable `--tool {claude,copilot,codex}` flag, for example `sync --tool copilot --tool claude`, or with the Git config `agent-setup.tools` (`git config agent-setup.tools copilot`, comma-separated), which plain `sync` and the hooks honour. Without any, all tools are generated, and a `sync` that changed something prints `Generated sub-agents for all tools (Claude Code, GitHub Copilot, Codex). Optional: run npm run setup-agents to keep only the ones you use; run it again whenever you change coding agents.` (a sync that changes nothing stays silent). An unknown tool name fails with an error and writes nothing. Generated files of the tools not selected are removed, and so are their agents folders once empty (`.codex/` too; never `.github/` or `.claude/`, nor any folder that still holds anything). Folders are created only for the selected tools.
-- `setup` (`npm run setup-agents`) is interactive: it asks which agents you use (numbers `1) GitHub Copilot  2) Claude Code  3) Codex` or tool names, comma or space separated, asking again on invalid input), offers the current `agent-setup.tools` as the default (Enter keeps it; all tools when none is set), saves it with `git config --local agent-setup.tools <tools>`, prints `Saved: ...` and runs `sync` for those tools. After a successful sync it prints `Run npm run setup-agents again whenever you change coding agents, to generate the files for the new ones.` Without a terminal it exits 1 and tells you to use `git config agent-setup.tools <tools>` and `sync`.
+- Choose the tools with `setup` (below), the repeatable `--tool {claude,copilot,codex}` flag, for example `sync --tool copilot --tool claude`, or with the Git config `agent-setup.tools` (`git config agent-setup.tools copilot`, comma-separated), which plain `sync` and the hooks honour. Without any, all tools are generated, and a `sync` that changed something prints `Generated sub-agents for all tools (Claude Code, GitHub Copilot, Codex). Optional: run pnpm run setup-agents to keep only the ones you use; run it again whenever you change coding agents.` (a sync that changes nothing stays silent). An unknown tool name fails with an error and writes nothing. Generated files of the tools not selected are removed, and so are their agents folders once empty (`.codex/` too; never `.github/` or `.claude/`, nor any folder that still holds anything). Folders are created only for the selected tools.
+- `setup` (`pnpm run setup-agents`) is interactive: it asks which agents you use (numbers `1) GitHub Copilot  2) Claude Code  3) Codex` or tool names, comma or space separated, asking again on invalid input), offers the current `agent-setup.tools` as the default (Enter keeps it; all tools when none is set), saves it with `git config --local agent-setup.tools <tools>`, prints `Saved: ...` and runs `sync` for those tools. After a successful sync it prints `Run pnpm run setup-agents again whenever you change coding agents, to generate the files for the new ones.` Without a terminal it exits 1 and tells you to use `git config agent-setup.tools <tools>` and `sync`.
 - Only files carrying the generated marker count as generated. Hand-written files in those folders (for example a personal Claude Code agent in `.claude/agents/`) are never removed by `sync`, but the folders are git-ignored as a whole, so Git may delete such files on checkout. They must stay unversioned: `check` fails when Git tracks any file there, so shared agents belong in `agent-definitions/`. Keep personal agents in your user-level folder (for example `~/.claude/agents/`).
 - Personal (unversioned) Copilot agents in `.github/agents/` must use the `.agent.md` suffix, because any other `.md` file there fails as the old layout.
 
@@ -1339,7 +1358,7 @@ If `check` reports `.github/skills: must not exist`, remove the obsolete directo
 python3 scripts/agent_setup.py check
 python3 scripts/agent_setup.py sync                  # all tools, or those in git config agent-setup.tools
 python3 scripts/agent_setup.py sync --tool copilot   # only the given tool(s); repeatable
-python3 scripts/agent_setup.py setup                 # interactive; same as npm run setup-agents
+python3 scripts/agent_setup.py setup                 # interactive; same as pnpm run setup-agents
 python3 -m unittest scripts/test_agent_setup.py    # Python 3.11+ for every test
 ```
 

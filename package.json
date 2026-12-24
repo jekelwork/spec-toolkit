@@ -2,6 +2,7 @@
   "name": "spec-driven-toolkit",
   "private": true,
   "description": "Repository-level tooling: Git hooks and coding-agent setup for the spec-driven toolkit.",
+  "packageManager": "pnpm@12.30.1",
   "scripts": {
     "prepare": "(lefthook install || echo 'skipped git hooks (not a git repo yet)') && (python3 scripts/agent_setup.py sync || echo 'skipped sub-agent generation; run python3 scripts/agent_setup.py sync')",
     "setup-agents": "python3 scripts/agent_setup.py setup"

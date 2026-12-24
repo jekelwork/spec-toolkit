@@ -21,6 +21,7 @@ from datetime import datetime
 from pathlib import Path
 import re
 import secrets
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -429,11 +430,19 @@ def check_branch_free(root, branch, worktree):
 
 
 def install_dependencies(path):
-    # Not `gh` or `git`, so it does not go through `gh_git` (research R8).
-    result = subprocess.run(["npm", "ci"], cwd=path, capture_output=True, encoding="utf-8",
-                            check=False, stdin=subprocess.DEVNULL)
+    # Not `gh` or `git`, so it does not go through `gh_git` (research R8). `shutil.which` also
+    # finds `pnpm.cmd` on Windows, which `subprocess.run` alone does not.
+    pnpm = shutil.which("pnpm")
+    if pnpm is None:
+        raise subprocess.SubprocessError(
+            "pnpm is not installed. Install it (https://pnpm.io/installation), then run "
+            f"`pnpm install` in {path}.")
+    result = subprocess.run([pnpm, "install", "--frozen-lockfile"], cwd=path,
+                            capture_output=True, encoding="utf-8", check=False,
+                            stdin=subprocess.DEVNULL)
     if result.returncode != 0:
-        raise subprocess.SubprocessError(f"npm ci failed in {path}: {result.stderr.strip()}")
+        raise subprocess.SubprocessError(
+            f"pnpm install failed in {path}: {result.stderr.strip() or result.stdout.strip()}")
 
 
 def step(result, what, progress):
@@ -536,7 +545,7 @@ def create_branch(root, issue, branch, worktree, repo, progress, on_main, checke
         progress.did("updated main from origin/main")
         if remove_merged_worktrees(root, repo) and not worktree:
             print("The Git hooks may point at a removed checkout; run "
-                  "`npx --no-install lefthook install` here.")
+                  "`pnpm exec lefthook install` here.")
     step(gh_git.run_gh("issue", "develop", str(issue.number), "--base", "main", "--name", branch,
                        "--repo", repo, check=False), f"gh issue develop {issue.number}", progress)
     progress.did(f"created {branch} on GitHub, linked to #{issue.number}")
@@ -637,7 +646,7 @@ def start(args, root):
          f"git fetch origin {branch} && git checkout --track -b {branch} origin/{branch}"),
         *([f"python3 scripts/blast_radius.py recheck --issue {number}"] if kind == "typed" else []),
         f"gh issue edit {number} --add-assignee @me --repo {repo}",
-        *([f"npm ci   (in {worktree})"] if install else []),
+        *([f"pnpm install --frozen-lockfile   (in {worktree})"] if install else []),
     ])
     where = create_branch(root, issue, branch, worktree, repo, progress, on_main, checked)
     if kind == "typed":

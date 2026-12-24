@@ -1,6 +1,36 @@
 # Spec-driven workflow
 
-The step order, hooks and roadmap dependency guard, and how tasks become Phase issues.
+Which path to take, the step order, hooks and roadmap dependency guard, and how tasks become Phase
+issues.
+
+## Small change or new feature?
+
+Not every change needs a spec. Pick the path before you start; your constitution has the last word.
+
+**Use a typed issue** for a bug fix, docs, CI, tests, a dependency update, a refactor or a small
+change to existing behavior (usually `FIX:` or `CHORE:`). As a rule of thumb, it fits in one pull
+request and you already know what to build.
+
+**Use a roadmap entry** for a new feature, work big enough to split into several parts (Phases), a
+change to a shared contract (an API, a file format, a command other code calls), or design choices
+someone should approve before any code is written.
+
+Not sure? Start with a typed issue. Your agent suggests a roadmap entry when the work turns out
+bigger, and you decide.
+
+A typed issue skips the roadmap entry, spec and tasks. Its title starts with `FIX:`, `DOCS:`,
+`CHORE:`, `CI:`, `REFACTOR:` or `TEST:` (`SPEC:` issues hold a feature's spec-and-plan work, and the
+roadmap sync opens the first one). Tell your agent, for example, "File a FIX issue for the login
+crash and start work on it". It opens the issue, adds its
+[Blast radius block](#blast-radius-report) and runs `python3 scripts/start_work.py <issue>`, which
+creates the branch. The pull request still gets the code review and the CI checks. If the change
+puts one of your project's irreversible failures in reach or changes a shared contract, the issue
+also needs a `## Plan` section and an approving review by a second agent before the branch starts
+(for a shared contract, your agent first suggests a roadmap entry). Your agent writes both;
+`start_work.py` says what is missing.
+
+A roadmap entry takes the full path below: add it with `roadmap-write`, then specify → clarify →
+plan → tasks → analyze → implement.
 
 ## Spec Kit workflow best practices
 

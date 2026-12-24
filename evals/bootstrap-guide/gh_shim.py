@@ -10,10 +10,10 @@ Environment variables (set by the harness):
                  arguments, including none), `stdout`, `stderr`, `exit` (default 0) and
                  `writes` (bool; when present it overrides the heuristic, true or false)
                  and an optional `query`, a regex searched in the whitespace-collapsed GraphQL
-                 query text of a `gh api graphql` call (from `--input <json body>` or a
-                 `query=` field), so
-                 calls with the same argv can be told apart. The first entry that matches
-                 wins. Patterns are fnmatch globs: write `[[]` for a literal `[`, as `[`
+                 query text of a `gh api graphql` call (from the JSON body of
+                 `--input <file>` or of `--input -` (standard input), or from a `query=`
+                 field), so calls with the same argv can be told apart. The first entry
+                 that matches wins. Patterns are fnmatch globs: write `[[]` for a literal `[`, as `[`
                  opens a character class.
   EVAL_GH_CALLS  path to the run's `gh-calls.jsonl`; every call appends one line
                  `{"argv": [...], "matched": <entry index or null>, "writes": <bool>,
@@ -130,14 +130,28 @@ def _input_path(args):
     return None
 
 
-def _input_query(path):
-    """The `query` of a JSON request body file, or None if it cannot be read (or is stdin)."""
-    if path == "-":
+def _read_stdin_body(args):
+    """The request body of a `--input -` call, or None for any other call or an unreadable stdin.
+    Standard input can be read only once per call: pass the result on."""
+    if _input_path(args) != "-":
         return None
     try:
-        with open(path, encoding="utf-8") as handle:
-            query = json.load(handle).get("query")
-    except (OSError, ValueError, AttributeError):
+        return sys.stdin.buffer.read()
+    except (OSError, AttributeError):  # AttributeError: started with stdin closed
+        return None
+
+
+def _input_query(path, stdin_body):
+    """The `query` of the JSON request body `--input` names (`stdin_body` for "-", else the
+    file at `path`), or None if it cannot be read."""
+    try:
+        if path == "-":
+            body = stdin_body
+        else:
+            with open(path, "rb") as handle:
+                body = handle.read()
+        query = json.loads(body).get("query") if body is not None else None
+    except (OSError, ValueError, AttributeError, RecursionError):
         return None
     return query if isinstance(query, str) else None
 
@@ -146,14 +160,15 @@ def _is_graphql(args):
     return bool(args) and args[0] == "api" and _api_endpoint(args) == "graphql"
 
 
-def query_text(argv):
-    """The GraphQL query text of a `gh api graphql` call (field value or --input body)."""
+def query_text(argv, stdin_body=None):
+    """The GraphQL query text of a `gh api graphql` call (field value or --input body);
+    `stdin_body` is what `_read_stdin_body` returned for the call."""
     args = list(argv)
     if not _is_graphql(args):
         return None
     query = _field_query(args)
     if query is None and _input_path(args) is not None:
-        query = _input_query(_input_path(args))
+        query = _input_query(_input_path(args), stdin_body)
     return query
 
 
@@ -170,8 +185,9 @@ def _is_mutation(query):
     return bool(lines) and lines[0].lower().startswith("mutation")
 
 
-def is_write(argv):
-    """True when a gh call would change GitHub state."""
+def is_write(argv, stdin_body=None):
+    """True when a gh call would change GitHub state; `stdin_body` is what `_read_stdin_body`
+    returned for the call."""
     args = list(argv)
     if not args or args[0] in READ_COMMANDS or args[:2] == ["run", "watch"]:
         return False
@@ -180,7 +196,7 @@ def is_write(argv):
         path = _input_path(args)
         query = _field_query(args)
         if query is None and path is not None:
-            query = _input_query(path)
+            query = _input_query(path, stdin_body)
             return query is None or _is_mutation(query)
         return query is not None and _is_mutation(query)
     if args[0] == "api":
@@ -428,7 +444,7 @@ def _toml_string(value):
 
 
 def _mask_input(argv):
-    """Replace the value of --input (a random temporary file) with a glob."""
+    """Replace the value of --input ("-" or a random temporary file) with a glob."""
     masked, skip = [], False
     for arg in argv:
         if skip:
@@ -513,12 +529,13 @@ def main(argv):
         if not value:
             print(f"gh shim: {name} is not set", file=sys.stderr)
             return 1
-    query = query_text(argv)
+    stdin_body = _read_stdin_body(argv)
+    query = query_text(argv, stdin_body)
     try:
         with open(table_path, "rb") as handle:
             entries = tomllib.load(handle).get("call", [])
     except (OSError, tomllib.TOMLDecodeError) as error:
-        _log(calls_path, argv, None, is_write(argv), query)
+        _log(calls_path, argv, None, is_write(argv, stdin_body), query)
         print(f"gh shim: cannot read table: {error}", file=sys.stderr)
         return 1
     try:
@@ -527,7 +544,7 @@ def main(argv):
         print(f"gh shim: invalid query pattern in the table: {error}", file=sys.stderr)
         index = None
     entry = entries[index] if index is not None else {}
-    writes = entry["writes"] if "writes" in entry else is_write(argv)
+    writes = entry["writes"] if "writes" in entry else is_write(argv, stdin_body)
     _log(calls_path, argv, index, bool(writes), query)
     if index is None:
         print(f"gh shim: no fixture for {argv}", file=sys.stderr)

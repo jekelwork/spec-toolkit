@@ -1,12 +1,13 @@
-"""In-memory stand-in for the `gh` CLI, used by the issue-sync unit tests.
+"""In-memory stand-in for the `gh` CLI, used by the issue-sync and bootstrap unit tests.
 
-It understands only the `gh` invocations made by the issue-sync scripts, records every call,
+It understands only the `gh` invocations made by those scripts, records every call,
 and fails loudly on anything else so a test can never reach the real GitHub API. It also
 provides a fixture ROADMAP.md with a made-up roadmap ID, so the tests never depend on live
 repository data.
 
 `with gh_git.using(gh=FakeGitHub(...)):` makes it the `gh` runner of `gh_git`; see
-`FakeGitHub.__call__`.
+`FakeGitHub.__call__`. The bootstrap also calls it as `run(argv, cwd=None)`; those answers and
+the repository settings state are in `fake_github_settings.py`.
 """
 
 import base64
@@ -21,6 +22,10 @@ from types import SimpleNamespace
 from typing import NamedTuple
 from urllib.parse import unquote
 
+# The bootstrap tests import the helpers from here.
+from fake_github_settings import (  # noqa: F401
+    PILOT_WORKFLOWS, SETTINGS_REPO, FakeRepositorySettings, graphql_is_mutation, has_field,
+    has_input, rest_methods, scripted_command_error)
 import gh_git
 
 # This module is only for tests: whoever imports it puts `gh_git` in test mode, so the real `gh`
@@ -85,25 +90,25 @@ class Call(NamedTuple):
     board: bool
 
 
-class FakeGitHub:
+class FakeGitHub(FakeRepositorySettings):
+    """Stands in for gh: keeps repository state, records every call, applies writes to it."""
+
     def __init__(self, issues=(), project_owner="example-org", project_number=123, login="tester",
-                 project_owner_kind="organization"):
+                 project_owner_kind="organization", owner_type="Organization", board=True,
+                 status_options=None):
+        super().__init__(owner_type=owner_type, board=board, status_options=status_options)
         self._input = None
+        self._cwd = None
         self.issues = {}
         self.comments = {}
         self.parents = {}
         self.blockers = {}
         self.project_items = {}
-        # Repository labels by name, as `gh label list` returns them: name -> {"name", "color",
-        # "description"}.
-        self.repo_labels = {}
         self.pull_requests = {}
         # Check runs by commit SHA: [{"name", "status", "conclusion"}].
         self.check_runs = {}
         self.branches = []
-        self.calls = []
-        # The same calls as `Call(args, board)`: the arguments and the board mark, never the
-        # environment.
+        # `calls` (see `FakeRepositorySettings`) as `Call(args, board)`, never the environment.
         self.recorded_calls = []
         # Rate-limit answers still to give (see `answer_rate_limit`) and the waits made for them.
         self.rate_limited_answers = 0
@@ -241,6 +246,7 @@ class FakeGitHub:
         return next(issue for issue in self.issues.values() if issue["id"] == int(issue_id))
 
     def mutations(self):
+        assert all(isinstance(call, tuple) for call in self.calls), "Settings calls: use writes"
         return [call for call in self.calls if is_mutating(call)]
 
     def created(self):
@@ -254,13 +260,29 @@ class FakeGitHub:
         rate-limit retry (`answer_rate_limit`), `CommandError` on a failure, parsed JSON for
         `json=True`. Called any other way (patched in as `sync.gh`, the one positional caller
         left until Phase 2) it exits with `gh <args> failed: <stderr>` as the sync helper does.
-        `cwd` and `timeout` are accepted and ignored; `input` is the text of a `-F key=@-` field."""
+        `cwd`, `timeout` and an `--input -` body are recorded (see `record_request`); `input` is
+        also the text of a `-F key=@-` field.
+
+        Called with one argv list, `fake(argv, cwd=None)`, it is the bootstrap's `run` instead:
+        see `answer_run_argv`.
+
+        One fake answers for one repository: `o/r` for the issue syncs, or the settings
+        repository `acme/widgets` for the bootstrap (see `serves_settings_call`), whose calls are
+        recorded in `calls` as the argv list `["gh", ...]`."""
+        if args and isinstance(args[0], (list, tuple)):
+            argv, *positional_cwd = args
+            return self.answer_run_argv(argv, positional_cwd[0] if positional_cwd else cwd)
         gh_git.refuse_unsafe_call(args, what, board, input)
         self._input = input
+        self._cwd = cwd
+        argv = ["gh", *args]
+        body = self.body(argv, input)
+        self.record_request(argv, body, cwd, timeout)
         if json and not check:
             raise ValueError("gh(json=True) needs check=True")
-        self.calls.append(tuple(args))
+        self.calls.append(argv if self.serves_settings_call(args) else tuple(args))
         self.recorded_calls.append(Call(tuple(args), board))
+        self.record_write(argv, body)
         if self.before_call:
             self.before_call(args)
         # Temporary: this switch between the legacy positional form and the module's form goes
@@ -296,6 +318,8 @@ class FakeGitHub:
         if self.fail_on and self.fail_on(args):
             return self._result(1, stderr="simulated failure", check=check, args=args)
         self._check = check
+        if self.serves_settings_call(args):
+            return self._answer_settings(["gh", *args], check)
         handler = self._dispatch(list(args))
         if handler is None:
             raise AssertionError(f"Unexpected gh call: {args}")
@@ -448,16 +472,14 @@ class FakeGitHub:
             return self._result(stdout=json.dumps(list(self.repo_labels.values())[:limit]))
         if args[:2] == ["label", "create"]:
             name = args[2]
-            if name.casefold() in {existing.casefold() for existing in self.repo_labels}:
+            if self.find_label(name):
                 return self._result(
                     1, check=self._check, args=args,
                     stderr=f'label with name "{name}" already exists; use `--force` to update '
                            "its color and description",
                 )
-            self.repo_labels[name] = {
-                "name": name, "color": self._option(args, "--color"),
-                "description": self._option(args, "--description") or "",
-            }
+            self.set_label(name, self._option(args, "--color"),
+                           self._option(args, "--description") or "")
             return self._result(stdout=f"https://github.com/{OWNER}/{REPO}/labels/{name}\n")
         if args[:1] == ["project"]:
             # gh checks token scopes client-side for every `gh project` subcommand.
@@ -750,3 +772,28 @@ class FakeGitHub:
                 issue["state_reason"] = None
             return self._emit(args, self.raw_issue(issue))
         return None
+
+
+class ForwardingFakeGitHub(FakeGitHub):
+    """Answers every `gh_git` call with a test's stand-in `run(argv, cwd=None)`, so a stand-in
+    that scripts a bootstrap read also answers the calls made through `gh_git`. A request body on
+    standard input is not passed on."""
+
+    def __init__(self, run_stand_in):
+        super().__init__()
+        self.run_stand_in = run_stand_in
+
+    def serves_settings_call(self, args):
+        return True
+
+    def answer_settings_call(self, argv, body, cwd):
+        if cwd is None:
+            return self.run_stand_in(argv)
+        return self.run_stand_in(argv, cwd=cwd)
+
+
+def gh_answered_by(run):
+    """`gh_git.using` for a test whose `run` answers `gh`: a `FakeGitHub` answers itself, any
+    other stand-in `run(argv, cwd=None)` answers through a `ForwardingFakeGitHub`."""
+    fake = run if isinstance(run, FakeGitHub) else ForwardingFakeGitHub(run)
+    return gh_git.using(gh=fake)

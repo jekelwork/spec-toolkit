@@ -159,12 +159,17 @@ class AgentSetupTest(unittest.TestCase):
             "clarify-record.ensure": "after_clarify", "blast-radius.plan": "after_plan",
             "plan-merged.check": "before_tasks", "speckit.analyze": "after_tasks",
             "roadmap-dependency.check": "before_implement",
+            "tdd-code-quality": "after_implement",
             "code-review-and-quality": "after_implement",
         }
+        entries = {}
+        for command, event in mandatory.items():
+            entries.setdefault(event, []).append(
+                f"    - extension: x\n      command: {command}\n"
+                f"      enabled: true\n      optional: {optional}\n")
         text = "hooks:\n" + "".join(
-            f"  {event}:\n    - extension: x\n      command: {command}\n"
-            f"      enabled: true\n      optional: {optional}\n"
-            for command, event in mandatory.items()) + "installed: []\n"
+            f"  {event}:\n{''.join(items)}" for event, items in entries.items()
+        ) + "installed: []\n"
         write(self.root, ".specify/extensions.yml", text)
         if with_taskstoissues:
             write(self.root, ".agents/skills/speckit-taskstoissues/SKILL.md", "x\n")
@@ -176,7 +181,7 @@ class AgentSetupTest(unittest.TestCase):
     def test_flags_optional_mandatory_hook(self):
         self.write_hooks(optional="true")
         problems = self.problems()
-        self.assertEqual(8, len(problems), problems)
+        self.assertEqual(9, len(problems), problems)
         self.assertIn("optional: false", problems[0])
 
     def test_flags_taskstoissues_skill(self):
@@ -518,7 +523,7 @@ class AgentSetupTest(unittest.TestCase):
         self.assertEqual(0, code)
         self.assertIn(
             "Generated sub-agents for all tools (Claude Code, GitHub Copilot, Codex). "
-            "Optional: run npm run setup-agents to keep only the ones you use; "
+            "Optional: run pnpm run setup-agents to keep only the ones you use; "
             "run it again whenever you change coding agents.",
             output,
         )
@@ -619,7 +624,7 @@ class AgentSetupTest(unittest.TestCase):
         self.assertEqual(0, code)
         self.assertTrue(
             output.rstrip().endswith(
-                "Run npm run setup-agents again whenever you change coding agents, "
+                "Run pnpm run setup-agents again whenever you change coding agents, "
                 "to generate the files for the new ones."
             )
         )

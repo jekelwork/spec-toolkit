@@ -117,7 +117,7 @@ class RoadmapDependencyWorkflowTest(unittest.TestCase):
         )
         self.assertEqual(
             [hook["command"] for hook in events["after_implement"]],
-            ["code-review-and-quality"],
+            ["tdd-code-quality", "code-review-and-quality"],
         )
 
         for event in ("before_clarify", "before_plan", "before_tasks",

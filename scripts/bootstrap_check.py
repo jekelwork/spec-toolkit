@@ -1,8 +1,9 @@
 """The `bootstrap.py check` subcommand: a read-only status report for a bootstrapping repository.
 
 It lists each setup step with a mark and the next action, and never changes anything locally or
-on GitHub. GitHub settings come from the `github --check` logic; every `gh` call goes through the
-injected `run`, so tests never reach GitHub.
+on GitHub. GitHub settings come from the `github --check` logic, whose `gh` calls go through
+`gh_git`; the calls made here go through the injected `run`. A test fakes both and never reaches
+GitHub.
 """
 
 import argparse
@@ -13,6 +14,7 @@ import bootstrap_github
 import check_roadmap
 import check_roadmap_dependencies
 import display_text
+import gh_git
 import project_context
 
 OK, FAIL, SKIP = "✓", "✗", "–"
@@ -40,7 +42,7 @@ def first_line(text):
 
 def gh_too_old(error):
     """True when `gh auth status --active` was refused as an unknown flag (gh older than 2.40)."""
-    return "unknown flag" in str(error).lower()
+    return "unknown flag" in error.stderr.lower()
 
 
 def check_context(root):
@@ -95,7 +97,7 @@ def github_steps(root, run, remote_default, context):
         return Step(SKIP, "GitHub settings not checked: project-context.toml comes first"), unchecked
     try:
         run(["gh", "auth", "status", "--active", "--hostname", "github.com"])
-    except bootstrap_github.CommandError as error:
+    except gh_git.CommandError as error:
         if gh_too_old(error):
             return Step(SKIP, "GitHub settings not checked: gh 2.40 or newer is needed",
                         f"upgrade gh to 2.40 or newer ({first_line(error)})"), unchecked
@@ -104,9 +106,9 @@ def github_steps(root, run, remote_default, context):
     lines = []
     try:
         code = bootstrap_github.run_github(
-            argparse.Namespace(check=True, apply=False), root, run, remote_default,
+            argparse.Namespace(check=True, apply=False), root, remote_default,
             out=lines.append)
-    except (bootstrap_github.CommandError, ValueError) as error:
+    except (gh_git.CommandError, ValueError) as error:
         return Step(FAIL, f"GitHub settings could not be checked: {first_line(error)}",
                     "fix the cause, then run `python3 scripts/bootstrap.py github`"), unchecked
     changes = [line for line in lines if CHANGE_LINE.match(line) or REFUSED_LINE.match(line)]
@@ -169,7 +171,7 @@ def check_agents(root):
     missing = [path for path in wanted if not (root / path).is_file()]
     stale = missing + [path for path, text in wanted.items() if path not in missing
                        and (root / path).read_text(encoding="utf-8") != text]
-    sync = "run `npm ci` or `python3 scripts/agent_setup.py sync`"
+    sync = "run `pnpm install` or `python3 scripts/agent_setup.py sync`"
     if len(missing) == len(wanted):
         return Step(FAIL, "Agent files are not generated", sync, fixable_by_sync=True)
     if stale:
