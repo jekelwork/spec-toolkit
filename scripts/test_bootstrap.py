@@ -17,6 +17,8 @@ import bootstrap  # noqa: E402
 import bootstrap_check  # noqa: E402
 import bootstrap_github  # noqa: E402
 import bootstrap_start  # noqa: E402
+from bootstrap_start_testing import (  # noqa: E402
+    ScriptStandIn, StartGitHub, make_start_repository)
 from display_text_testing import raw_unsafe  # noqa: E402
 import bootstrap_steps  # noqa: E402
 import fake_github  # noqa: E402
@@ -1489,20 +1491,36 @@ def sync_pending():
 
 
 class StartSubcommandTest(BootstrapTestCase):
-    """`bootstrap.py start` (T048, T049): the wiring only; the engine has its own tests."""
+    """`bootstrap.py start` (T048, T049): the wiring only; the engine has its own tests.
 
-    def start(self, *args, report=None, run=None, tty=False, prompt=None):
+    `self.root` is a temporary repository on the default tip with its GitHub `origin`, `gh` is
+    answered by `self.github` and the `python3` scripts by `self.scripts`."""
+
+    def setUp(self):
+        self.repository = make_start_repository(self)
+        self.root = self.repository.root
+        self.repository.git("remote", "add", "origin", "https://github.com/acme/widgets.git")
+        self.github = StartGitHub()
+        self.github.branch_tips["main"] = self.repository.head()
+        answered = gh_git.using(gh=self.github)
+        answered.__enter__()
+        self.addCleanup(answered.__exit__, None, None, None)
+        self.scripts = ScriptStandIn(stdout="[dry-run] create Epic 001\n")
+        patched = mock.patch.object(bootstrap_start, "subprocess", self.scripts)
+        patched.start()
+        self.addCleanup(patched.stop)
+        self.runner = self.repository.command_runner(self.github)
+
+    def start(self, *args, report=None, tty=False, prompt=None):
         report = report or sync_pending()
         out, err = io.StringIO(), io.StringIO()
 
         def no_prompt(text):
             raise AssertionError(f"prompt called: {text}")
 
-        run = run or test_bootstrap_start.SyncRun()
         with mock.patch.object(bootstrap_steps, "build_report", return_value=report), \
-                contextlib.redirect_stdout(out), contextlib.redirect_stderr(err), \
-                test_bootstrap_start.scripted_commands(lambda: run):
-            code = bootstrap.main(["start", *args], root=self.root, run=run, is_tty=tty,
+                contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = bootstrap.main(["start", *args], root=self.root, run=self.runner, is_tty=tty,
                                   prompt=prompt or no_prompt)
         self.out, self.err = out.getvalue(), err.getvalue()
         return code
@@ -1556,7 +1574,7 @@ class StartSubcommandTest(BootstrapTestCase):
         with mock.patch.object(bootstrap_steps, "build_report", side_effect=KeyboardInterrupt), \
                 contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
             code = bootstrap.main(["start", "--no-input"], root=self.root,
-                                  run=test_bootstrap_start.SyncRun(), is_tty=False)
+                                  run=self.runner, is_tty=False)
 
         self.assertEqual(130, code)
         self.assertIn("Interrupted.", err.getvalue())
@@ -1582,28 +1600,26 @@ class StartSubcommandTest(BootstrapTestCase):
         self.assertEqual(["Proceed? [y/N] "], asked)
 
     def test_agents_saves_and_syncs_the_choice_through_the_runner(self):
-        run = test_bootstrap_start.SyncRun(extra={
-            ("git", "config", "--local", "agent-setup.tools"): "",
-            ("python3", "scripts/agent_setup.py", "sync"): ""})
-
-        code = self.start("--no-input", "--agents", "claude,copilot", run=run)
+        code = self.start("--no-input", "--agents", "claude,copilot")
 
         self.assertEqual(0, code)  # without --confirm it ends here, with no preview
         self.assertIn("Go back to your coding agent and tell it the choice is saved.", self.out)
         self.assertNotIn("confirm:", self.out)
-        self.assertIn(("git", "config", "--local", "agent-setup.tools", "claude,copilot"),
-                      run.calls)
-        self.assertIn(("python3", "scripts/agent_setup.py", "sync"), run.calls)
+        self.assertEqual("claude,copilot",
+                         self.repository.git("config", "--local", "--get", "agent-setup.tools"))
+        self.assertEqual([("python3", "scripts/agent_setup.py", "sync")], self.scripts.calls)
         self.assertIn("Coding agents: claude, copilot (saved in git config agent-setup.tools).",
                       self.out)
         self.assertIn("Generating the agent files…", self.out)
         self.assertNotIn("Generating the agent files…", self.err)
 
     def test_agents_with_an_unknown_name_exits_2_and_runs_nothing(self):
-        run = test_bootstrap_start.SyncRun()
+        before = self.repository.snapshot()
 
-        self.assertEqual(2, self.start("--no-input", "--agents", "gemini", run=run))
-        self.assertEqual([], run.calls)
+        self.assertEqual(2, self.start("--no-input", "--agents", "gemini"))
+        self.assertEqual(before, self.repository.snapshot())
+        self.assertEqual([], self.github.gh_calls())
+        self.assertEqual([], self.scripts.calls)
         self.assertIn("claude, copilot, codex", self.err)
 
     def test_the_agents_option_is_listed_in_the_help(self):
@@ -1617,9 +1633,9 @@ class StartSubcommandTest(BootstrapTestCase):
         help_text = " ".join(bootstrap.build_parser().format_help().split())
         self.assertIn("[--full-dry-run]", help_text)
 
-        run = test_bootstrap_start.SyncRun(
-            output="[dry-run] create EPIC: 001 First\n[dry-run] add #5 to project o/1\n")
-        self.assertEqual(3, self.start("--no-input", "--full-dry-run", run=run))
+        self.scripts.stdout = ("[dry-run] create EPIC: 001 First\n"
+                               "[dry-run] add #5 to project o/1\n")
+        self.assertEqual(3, self.start("--no-input", "--full-dry-run"))
         self.assertIn("[dry-run] create EPIC: 001 First", self.out)
         self.assertIn("--confirm first_sync@", self.out)
         self.assertRegex(self.out, r"first_sync@[0-9a-f]{12} --full-dry-run\n")
@@ -1639,20 +1655,20 @@ class StartSubcommandTest(BootstrapTestCase):
         argv = ["--no-input", "--confirm", "bootstrap_issue@0123456789ab", "--issue", "7",
                 "--name", "n", "--owner", "o", "--project-number", "3",
                 "--required-approvals", "1"]
-        runner = test_bootstrap_start.SyncRun(extra={
-            ("git", "remote", "get-url", "origin"): "git@github-work:acme/widgets.git\n",
-            ("git", "remote", "get-url", "--push", "--all", "origin"):
-                "git@github.com:acme/widgets.git\ngit@github.com:other/fork.git\nnot a url\n"})
+        self.repository.git("remote", "set-url", "origin", "git@github-work:acme/widgets.git")
+        for url in ("git@github.com:acme/widgets.git", "git@github.com:other/fork.git",
+                    "not a url"):
+            self.repository.git("remote", "set-url", "--add", "--push", "origin", url)
         prompt = lambda text: "y"  # noqa: E731
         with mock.patch.object(bootstrap_start, "main", return_value=0) as engine:
-            code = bootstrap.main(["start", *argv], root=self.root, run=runner, is_tty=False,
-                                  prompt=prompt)
+            code = bootstrap.main(["start", *argv], root=self.root, run=self.runner,
+                                  is_tty=False, prompt=prompt)
 
         self.assertEqual(0, code)
         (passed,), kwargs = engine.call_args
         self.assertEqual(argv, passed)
         self.assertEqual(self.root, kwargs["root"])
-        self.assertIs(runner, kwargs["run"])
+        self.assertIs(self.runner, kwargs["run"])
         self.assertIs(prompt, kwargs["prompt"])
         self.assertIs(False, kwargs["is_tty"])
         self.assertIs(bootstrap.init, kwargs["init"])
@@ -1660,11 +1676,9 @@ class StartSubcommandTest(BootstrapTestCase):
         self.assertIs(bootstrap.toml_string, kwargs["toml_string"])
         # the repository default is what `git remote get-url origin` says, parsed like `init` does
         self.assertEqual(("acme", "widgets"), kwargs["remote_default"]())
-        self.assertIn(("git", "remote", "get-url", "origin"), runner.calls)
         # `git push` goes to every push URL, so all of them are read and parsed, in order
         self.assertEqual([("acme", "widgets"), ("other", "fork"), None],
                          kwargs["push_remote_default"]())
-        self.assertIn(("git", "remote", "get-url", "--push", "--all", "origin"), runner.calls)
 
     def test_an_unreadable_or_empty_push_url_listing_is_one_unknown_remote(self):
         def failing(argv, cwd=None):
@@ -1680,9 +1694,9 @@ class StartSubcommandTest(BootstrapTestCase):
         self.assertIs(bootstrap.run_command, engine.call_args.kwargs["run"])
 
     def test_the_dry_runs_stderr_is_shown_when_start_runs_through_bootstrap(self):
-        run = test_bootstrap_start.SyncRun(stderr="warning: ignoring a marker\n")
+        self.scripts.stderr = "warning: ignoring a marker\n"
 
-        code = self.start("--no-input", run=run)
+        code = self.start("--no-input")
 
         self.assertEqual(3, code)
         self.assertIn("warning: ignoring a marker", self.out)
@@ -1690,9 +1704,9 @@ class StartSubcommandTest(BootstrapTestCase):
         self.assertEqual("", self.err)  # a successful run leaves stderr empty
 
     def test_progress_lines_go_to_stdout_in_order_before_the_preview(self):
-        run = test_bootstrap_start.SyncRun(stderr="warning: ignoring a marker\n")
+        self.scripts.stderr = "warning: ignoring a marker\n"
 
-        self.start("--no-input", run=run)
+        self.start("--no-input")
 
         lines = self.out.splitlines()
         self.assertEqual("Reading the repository and GitHub state…", lines[0])
