@@ -672,6 +672,23 @@ class HookTrustedPathTest(HookLoaderTestCase):
 
         self.assert_planted_git_never_runs("codex", clone, link, ran_file, hook_cwd=self.home)
 
+    def test_hook_module_git_calls_use_the_path_the_loader_filtered(self):
+        clone = self.make_hooked_clone(
+            "import json\n\nimport autonomy\n\n\n"
+            "def hook(agent, input_text, commit):\n"
+            "    environment = autonomy.clean_git_environment(None)\n"
+            '    autonomy.run_git(".", ["--version"], environment)\n'
+            '    return json.dumps({"commit": commit}), "", 0\n'
+        )
+        ran_file = self.plant_program(clone / "tools")
+        # The shell guard starts outside the project, so only the loader knows to drop the entry.
+        for agent in ("codex", "copilot"):
+            with self.subTest(agent=agent):
+                ran_file.unlink(missing_ok=True)
+                self.assert_planted_git_never_runs(
+                    agent, clone, clone / "tools", ran_file, hook_cwd=self.home
+                )
+
     def make_worktrees_and_their_folders(self):
         """Returns a linked worktree and the folders outside it that belong to the project."""
         clone = self.make_hooked_clone(MARKER_SCRIPT)

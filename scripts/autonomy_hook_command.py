@@ -214,6 +214,9 @@ def run_default_branch_hook(input_text):
     autonomy = load_module(environment, root, ref, commit, "autonomy")
     # Set before any hook module runs, so autonomy.run_git stops at the same deadline.
     autonomy.GIT_DEADLINE_MONOTONIC = deadline
+    # autonomy builds each git environment from this PATH. The shell guard filtered it from the
+    # working directory, which for Codex and Copilot may be outside the project.
+    os.environ["PATH"] = environment["PATH"]
     for name in autonomy.HOOK_MODULES:
         load_module(environment, root, ref, commit, name)
     hooks = sys.modules["autonomy_hooks"]

@@ -1,9 +1,10 @@
 """Autonomy agent hooks: what a hook call of Claude Code, Codex or Copilot gets as its answer.
 
-The hook loader (autonomy_hook_command in agent_setup.py) runs this file from the default
-branch's Git blob, after autonomy.py, so it imports only the standard library, autonomy and the
-modules listed before it in autonomy.HOOK_MODULES, starts Git only through autonomy.run_git and
-never reads its own file path. The loader also holds the one deadline of a call.
+The hook loader (autonomy_hook_command in scripts/autonomy_hook_command.py) runs this file from
+the default branch's Git blob, after autonomy.py, so it imports only the standard library,
+autonomy and the modules listed before it in autonomy.HOOK_MODULES, starts Git only through
+autonomy.run_git and never reads its own file path. The loader also holds the one deadline of a
+call.
 """
 
 import json
