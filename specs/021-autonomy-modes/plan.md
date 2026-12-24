@@ -11,10 +11,10 @@ the person's `autonomy.mode` Git config key (read only from the normal config fi
 `[autonomy] max_mode` ceiling in `project-context.toml` on the default branch, and answers allowed
 or ask for each action. Instructions point to it instead of stating the approval rule. Phase 2 has
 `agent_setup.py sync` generate `PreToolUse` hooks for Claude Code, Codex and Copilot that run the
-default branch's copy of the script through a small fail-closed loader on every tool call: they
-block changes to the local controls the agent loads, ask before commands that weaken the checks,
-and apply the mode to commits, pushes and merges (in `guarded`, the Codex and Copilot cloud-agent
-hooks only block). Phase 3 adds `can-merge`, which fetches the default branch and runs 017's level
+default branch's copy of the script and its hook modules through a small fail-closed loader on
+every tool call: they block changes to the local controls the agent loads, ask before commands
+that weaken the checks, and apply the mode to commits, pushes, pull requests and merges (in
+`guarded`, the Codex and Copilot cloud-agent hooks only block). Phase 3 adds `can-merge`, which fetches the default branch and runs 017's level
 code and eight fixed rules from its tip, a review proof comment parsed from `code-reviewer`'s
 report, a pinned merge command and an audit comment. Details: [research.md](research.md).
 
@@ -85,7 +85,17 @@ specs/021-autonomy-modes/
 
 ```text
 scripts/
-├── autonomy.py                  # new: status, check, hook, record-review, can-merge, audit
+├── autonomy.py                  # new: status, check; starts can-merge (Phase 3)
+├── autonomy_merge.py            # new (Phase 3): record-review, can-merge, audit
+├── autonomy_hooks.py            # new (Phase 2): hook entry
+├── autonomy_shell_words.py      # new (Phase 2): one-pass shell splitter
+├── autonomy_shell_variables.py  # new (Phase 2): variables that carry git text
+├── autonomy_command_classes.py  # new (Phase 2): command classes (wrappers, gh, curl)
+├── autonomy_git_classes.py      # new (Phase 2): git command classes
+├── autonomy_tool_classes.py     # new (Phase 2): tool-call classes (shell, MCP, edits)
+├── autonomy_controls.py         # new (Phase 2): local controls and control files
+├── autonomy_hook_command.py     # new (Phase 2): shell guard and loader text
+│                                #   (more hook modules by concept as needed)
 ├── test_autonomy.py             # new (Phase 1)
 ├── test_autonomy_hooks.py       # new (Phase 2)
 ├── test_autonomy_merge.py       # new (Phase 3)
@@ -107,7 +117,7 @@ AGENTS.md                        # changed: approval rule points to autonomy.py
 .specify/memory/constitution.md  # changed: principle VII (Phase 1), VII and Merge Gates (Phase 3)
 docs/autonomy-modes.md           # new
 docs/rule-map.md                 # changed
-project-context.toml             # changed: protection-weakened gains autonomy.py, its imports, hook files
+project-context.toml             # changed: protection-weakened gains autonomy.py, hook and merge modules, imports, hook files
 project-context.example.toml     # changed: commented [autonomy] block
 ```
 
@@ -149,12 +159,12 @@ Irreversible failure in reach: protection-weakened — a real repository's rules
 
 Irreversible failure in reach: leak-to-template — a published file names this repository, its maintainers or its issues, or carries a secret, and every new project copies it.
 - Escalated: shared contract changes; needs a `critical-review` review of this plan before the branch starts.
-- Files: `scripts/agent_setup.py`, `scripts/test_agent_setup.py`, `scripts/project_context.py`, `scripts/test_project_context.py`, `scripts/fake_github.py`, `scripts/README.md`, `scripts/export_toolkit.py`, `scripts/toolkit-export.toml`, `scripts/test_export_toolkit.py`, `.claude/settings.json`, `agent-definitions/code-reviewer.md`, `./AGENTS.md`, `.agents/skills/start-work/SKILL.md`, `.agents/skills/open-pull-request/SKILL.md`, `.specify/memory/constitution.md`, `docs/rule-map.md`, `./project-context.toml`, `./project-context.example.toml`
+- Files: `scripts/autonomy.py`, `scripts/test_autonomy.py`, `scripts/agent_setup.py`, `scripts/test_agent_setup.py`, `scripts/project_context.py`, `scripts/test_project_context.py`, `scripts/fake_github.py`, `scripts/README.md`, `scripts/export_toolkit.py`, `scripts/toolkit-export.toml`, `scripts/test_export_toolkit.py`, `.claude/settings.json`, `agent-definitions/code-reviewer.md`, `./AGENTS.md`, `.agents/skills/start-work/SKILL.md`, `.agents/skills/open-pull-request/SKILL.md`, `.specify/memory/constitution.md`, `docs/rule-map.md`, `docs/autonomy-modes.md`, `./project-context.toml`, `./project-context.example.toml`
 - Route: github-write · profile: critical-review
-- Overlaps: #45 changes the same file `scripts/README.md`: fine in parallel, expect merge conflicts; #221 changes the same file `scripts/README.md`: fine in parallel, expect merge conflicts; #349 changes the same file `docs/rule-map.md`: fine in parallel, expect merge conflicts; specs/023-discoverable-code-checks-and-refactor changes the same file `scripts/agent_setup.py`: fine in parallel, expect merge conflicts
-- Compared: 12 issues and 5 features in progress (8 name no files; skipped 0 from outside contributors)
+- Overlaps: #45 changes the same file `scripts/README.md`: fine in parallel, expect merge conflicts; #221 changes the same file `scripts/README.md`: fine in parallel, expect merge conflicts; #396 changes the same file `./AGENTS.md`: fine in parallel, expect merge conflicts; #397 changes the same file `scripts/autonomy.py`: fine in parallel, expect merge conflicts; specs/022-one-command-module-for-gh-and-git changes the same file `scripts/autonomy.py`: fine in parallel, expect merge conflicts; specs/023-discoverable-code-checks-and-refactor changes the same file `scripts/agent_setup.py`: fine in parallel, expect merge conflicts
+- Compared: 13 issues and 5 features in progress (7 name no files; skipped 0 from outside contributors)
 
-<!-- blast-radius: route=github-write profile=critical-review compared=17 -->
+<!-- blast-radius: route=github-write profile=critical-review compared=18 -->
 
 ## Complexity Tracking
 

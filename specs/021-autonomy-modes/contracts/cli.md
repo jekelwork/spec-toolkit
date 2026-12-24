@@ -30,10 +30,14 @@ ask: merge (mode auto: only yolo merges, and only when can-merge passes)
 
 `check merge` in `yolo` points to `can-merge`; it never answers allowed on its own.
 
-## `hook <claude|codex|copilot>` (Phase 2)
+## The hook: the generated loader, not a subcommand (Phase 2)
 
-Reads the agent's hook input on standard input and writes the agent's decision on standard output,
-as in [hook-protocol.md](hook-protocol.md). Never raises: any error prints that agent's deny with
+The hook command that `agent_setup.py sync` generates for `claude`, `codex` or `copilot` loads the
+script and the hook modules from the default branch
+([research.md R2](../research.md#r2-running-the-default-branchs-copy-of-the-script)) and calls
+`autonomy_hooks.hook`; `autonomy.py` has no `hook` subcommand, because it imports no sibling
+module. It reads the agent's hook input on standard input and writes the agent's decision on
+standard output, as in [hook-protocol.md](hook-protocol.md). Never raises: any error prints that agent's deny with
 the error as the reason and uses that agent's deny exit code ([hook-protocol.md](hook-protocol.md#failure)).
 
 ## `record-review <pr>` (Phase 3)
