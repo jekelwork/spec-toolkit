@@ -300,9 +300,11 @@ python3 -m unittest scripts.test_autonomy scripts.test_autonomy_hooks
 `0`, or `2` when it could not decide. With no setting every answer is ask. When `CODEX_*` variables
 are set, `status` also reminds you to trust the hook file with `/hooks`.
 
-`autonomy_hook_command()` in `autonomy_hook_command.py` builds the command of an agent hook. It runs the
-default branch's copy of `autonomy.py` and of the modules its `HOOK_MODULES` names, all from one
-commit, and calls `hook()` in `autonomy_hooks.py`. It denies on any failure, and one deadline
+`autonomy_hook_command()` in `autonomy_hook_command.py` builds the command of an agent hook: a
+shell guard that keeps the project's folders off `PATH`, then the loader. The loader runs the copy
+of `autonomy.py` and of the modules its `HOOK_MODULES` names on `origin`'s default branch as last
+fetched, all from one commit and never from the working copy, and calls `hook()` in
+`autonomy_hooks.py`. It denies on any failure, and one deadline
 covers the whole call. A hook module can import only the standard library, `autonomy` and the
 modules listed before it, and starts Git only through `autonomy.run_git`.
 
@@ -326,8 +328,9 @@ MCP tool too, except one of a GitHub or Git server.
 `contracts/hook-protocol.md`, in each agent's output shape; only a call with a class reads the mode.
 The hooks guard against an agent's honest mistakes and are not a sandbox.
 
-`agent_hook_files.py` holds the three hook files that `agent_setup.py sync` writes, each running that
-command with a timeout above the loader's deadline.
+`agent_hook_files.py` holds the three hook files that `agent_setup.py sync` writes and `check`
+compares (`.claude/settings.json`, `.codex/hooks.json`, `.github/hooks/autonomy.json`), each
+running that command for every tool call with a timeout above the loader's deadline.
 
 ## gh_git.py
 
