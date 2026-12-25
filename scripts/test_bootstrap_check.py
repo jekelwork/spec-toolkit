@@ -117,7 +117,8 @@ class CheckTestCase(unittest.TestCase):
         return github
 
     def line(self, text):
-        return next(line for line in self.out.splitlines() if text in line)
+        """The first step line containing `text`; the header, which names the root, is skipped."""
+        return next(line for line in self.out.splitlines()[1:] if text in line)
 
 
 class StateTest(CheckTestCase):
