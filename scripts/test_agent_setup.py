@@ -14,6 +14,7 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+import display_text  # noqa: E402
 from skill_text_helpers import BOOTSTRAP_GUIDE_REFERENCES  # noqa: E402
 
 SCRIPT_PATH = Path(__file__).with_name("agent_setup.py")
@@ -306,9 +307,11 @@ class AgentSetupTest(unittest.TestCase):
             source = self.root / "agent-definitions" / f"{pointer.stem}.md"
             self.assertIn(f"\ndescription: {fields['description']}\n", source.read_text(encoding="utf-8"))
             self.assertEqual(pointer.stem, fields["name"])
-            # json.dumps is how these strings were written before toml_text (023 research D14).
+            # json.dumps is how these strings were written before toml_text (023 research D14). A
+            # value with a character toml_text escapes and json.dumps did not is new output, not a
+            # change, so an adopter's emoji joiner or soft hyphen does not fail this test.
             for key in ("name", "description", "model", "model_reasoning_effort"):
-                if key in fields:
+                if key in fields and not any(map(display_text.is_output_unsafe, fields[key])):
                     written = json.dumps(fields[key], ensure_ascii=False)
                     self.assertIn(f"\n{key} = {written}\n".encode(), pointer.read_bytes(), pointer.name)
 
