@@ -60,7 +60,7 @@ class GateGitHub(FakeGitHub):
         if answer is None:
             raise AssertionError(f"Unexpected gh read: {path}")
         code, stdout, stderr = answer
-        return self._result(code, stdout, stderr, check=False)
+        return self._result(code, stdout, stderr)
 
 
 def answering(code, stdout="", stderr=""):
