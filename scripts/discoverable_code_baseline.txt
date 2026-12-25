@@ -28,8 +28,6 @@ imported-name	scripts/display_text.py	cut
 imported-name	scripts/display_text.py	inline
 imported-name	scripts/display_text.py	printable
 imported-name	scripts/display_text.py	quoted
-imported-name	scripts/open_decisions.py	Failed
-imported-name	scripts/open_decisions.py	Refused
 imported-name	scripts/open_decisions.py	marked
 imported-name	scripts/open_decisions.py	read_comments
 imported-name	scripts/open_decisions.py	repository
@@ -60,8 +58,6 @@ imported-name	scripts/roadmap_issues.py	spec_plan_body
 imported-name	scripts/roadmap_issues.py	validate_roadmap_id
 imported-name	scripts/roadmap_status.py	main
 imported-name	scripts/spec_kit_hooks.py	find_problems
-imported-name	scripts/start_work.py	Failed
-imported-name	scripts/start_work.py	Refused
 imported-name	scripts/sync-project-status.py	reconcile
 imported-name	scripts/sync-task-issues.py	ROOT
 imported-name	scripts/sync-task-issues.py	current_blocker_numbers
