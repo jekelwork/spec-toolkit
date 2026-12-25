@@ -147,7 +147,7 @@ before, apart from wording, and the write list matches `main`'s.
 ### Documentation and wrap-up
 
 - [x] T036 [P] Update the text Phase 2 makes false: `scripts/README.md`, `docs/bootstrap.md` and any other current doc that describes `run=`, `run_command`, `run_timed`, `run_captured` or the bootstrap's own errors (historical specs stay), and the rate-limit wait line in the bootstrap (depends on T035).
-- [ ] T037 Wrap-up of pull request B, and of A for its files: run the full `scripts/` suite, `python3 scripts/repository_checks.py`, `python3 scripts/check_tasks_order.py specs/022-one-command-module-for-gh-and-git/tasks.md` and quickstart steps 1–3; regenerate the write list of T049 from the fake and require the normalised lists to be equal; on a scratch pilot repository, from the same starting state with `main` and with the branch, compare the ruleset, the fork-approval policy, the labels and the board's fields and views for a fresh bootstrap, a re-run ("Nothing to change"), an existing weaker ruleset (merged up), an existing stricter one (refused without `--allow-weaken`) and `github --check` (no writes), comparing GitHub state, not debug logs; run the quickstart step 4 grep on the bootstrap test files, the grep of T051 again and a check that every `gh_git.using(gh=` argument comes from `fake_github`, each printing nothing; get the `critical-review` review of the Phase diff; check neutrality as in T026; record the results for the pull request (depends on T036).
+- [x] T037 Wrap-up of pull request B, and of A for its files: run the full `scripts/` suite, `python3 scripts/repository_checks.py`, `python3 scripts/check_tasks_order.py specs/022-one-command-module-for-gh-and-git/tasks.md` and quickstart steps 1–3; regenerate the write list of T049 from the fake and require the normalised lists to be equal; on a scratch pilot repository, from the same starting state with `main` and with the branch, compare the ruleset, the fork-approval policy, the labels and the board's fields and views for a fresh bootstrap, a re-run ("Nothing to change"), an existing weaker ruleset (merged up), an existing stricter one (refused without `--allow-weaken`) and `github --check` (no writes), comparing GitHub state, not debug logs; run the quickstart step 4 grep on the bootstrap test files, the grep of T051 again and a check that every `gh_git.using(gh=` argument comes from `fake_github`, each printing nothing; get the `critical-review` review of the Phase diff; check neutrality as in T026; record the results for the pull request (depends on T036).
 
 ---
 
@@ -176,6 +176,8 @@ quickstart step 4 grep prints nothing; the toolkit export gives the same files a
 - [ ] T042 [P] [US1] Implement T041 in `scripts/pr_ready.py` and `scripts/agent_setup.py`: `pr_ready.git`/`git_output` and `agent_setup.run_git` go (depends on T041).
 - [ ] T043 [P] [US1] Write failing tests in `scripts/test_project_context.py`, `scripts/test_check_spec_pr_phases.py` and `scripts/test_check_discoverable_code.py`: remove `project_context.py`, `check_spec_pr_phases.py` and `check_discoverable_code.py` (added by 023 after the inventory) from `NOT_YET_MOVED`; assert that `check_discoverable_code.py`'s `git` calls go through `gh_git.run_git(..., cwd=root, check=False)`, so a missing base baseline and an unreadable base ref give unchanged results; assert that `project_context.py` reads `git` listings with `errors="surrogateescape"` (data-model.md `Call.errors`) and that `check_spec_pr_phases.py` passes `cwd=Path.cwd()`, with unchanged results (depends on T038).
 - [ ] T044 [P] [US1] Implement T043 in `scripts/project_context.py`, `scripts/check_spec_pr_phases.py` and `scripts/check_discoverable_code.py`, whose `run_git` helper goes (research R8) (depends on T043).
+- [ ] T052 [P] [US1] Write failing tests in `scripts/test_project_board.py`: importing `project_board.py` does not load `sync-task-issues.py` (today `_load_sync` does, for its importers `roadmap_status.py`, `sync-roadmap-issues.py`, `sync-project-status.py` and `bootstrap_steps.py`), and those importers' results are unchanged (found in the Phase 2 review) (depends on T038).
+- [ ] T053 [P] [US1] Implement T052: one small shared loader those importers use, and `_load_sync` goes from `scripts/project_board.py` (depends on T052).
 - [ ] T045 [US1] Delete `NOT_YET_MOVED` (data-model.md `Guard list`) and its stale-entry check from `scripts/test_gh_git_guard.py`, and show the guard failing with a planted `subprocess.run(["git", "status"])` in any script not on `SELF_CONTAINED` (FR-010; quickstart step 1) (depends on T040, T042, T044).
 
 ### Documentation and wrap-up
@@ -199,14 +201,14 @@ quickstart step 4 grep prints nothing; the toolkit export gives the same files a
 - **Within Phase 2**: T027 first. Pull request A: T049 → T050 → T028 → T029 → T051. Pull request B,
   after A merges: T030 → T031 → T032 → T033 → T034 → T035 → T036 → T037.
 - **Within Phase 3**: T038 first. T039 → T040, T041 → T042 and T043 → T044 in any order; T045 after
-  all three; T046 → T047 last.
+  all three; T052 → T053 any time before T047; T046 → T047 last.
 - **Test before implementation**: every implementation task depends on the test task before it and
   is done only after that test was seen failing.
 
 ## Parallel opportunities
 
 - Phase 1: T017–T018 (`roadmap_gate.py`) alongside T013–T016 and T019–T022. T025 alongside T024.
-- Phase 3: T041–T042 and T043–T044 alongside T039–T040.
+- Phase 3: T041–T042, T043–T044 and T052–T053 alongside T039–T040.
 
 ## Parallel example: Phase 1
 
