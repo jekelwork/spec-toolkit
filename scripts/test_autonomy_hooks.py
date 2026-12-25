@@ -24,6 +24,7 @@ sys.path.insert(0, str(SCRIPTS_FOLDER))
 
 import autonomy  # noqa: E402
 import autonomy_controls  # noqa: E402
+import autonomy_git_classes  # noqa: E402
 import autonomy_hook_command  # noqa: E402
 import autonomy_hooks  # noqa: E402
 import autonomy_shell_words  # noqa: E402
@@ -79,8 +80,10 @@ FETCH_FIX = "git remote set-head origin --auto"
 
 
 def fixture_text(name, cwd):
-    """Returns the recorded hook input `name` with its cwd replaced by `cwd`."""
-    document = json.loads((FIXTURES_FOLDER / f"{name}.json").read_text(encoding="utf-8"))
+    """Returns the recorded hook input `name` with its project folder, the cwd and the folder its
+    command names, replaced by `cwd`."""
+    recorded = (FIXTURES_FOLDER / f"{name}.json").read_text(encoding="utf-8")
+    document = json.loads(recorded.replace("/home/user/project", json.dumps(str(cwd))[1:-1]))
     document["cwd"] = str(cwd)
     return json.dumps(document)
 
@@ -1108,6 +1111,386 @@ class HookEntryTest(TemporaryGitTestCase):
         )
 
         self.assertEqual((ceiling.mode, ceiling.decided), ("auto", True))
+
+
+class HookDecisionTestCase(TemporaryGitTestCase):
+    """Calls autonomy_hooks.hook() in a clone whose ceiling is yolo and whose mode each test sets."""
+
+    def setUp(self):
+        super().setUp()
+        self.clone = self.make_clone_of_origin(context_with_max_mode("yolo"))
+        self.commit = self.git(self.clone, "rev-parse", "refs/remotes/origin/main")
+        for patcher in (
+            mock.patch.object(
+                autonomy, "home_dir_from_password_database", return_value=self.home
+            ),
+            mock.patch.object(autonomy_hooks, "PROJECT_ROOT", str(self.clone)),
+            mock.patch.object(autonomy_hooks, "DEFAULT_BRANCH_REF", "refs/remotes/origin/main"),
+            mock.patch.dict(os.environ, {"GIT_CONFIG_NOSYSTEM": "1"}),
+        ):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        # CI sets it, and it makes a Copilot hook the cloud agent's.
+        os.environ.pop("GITHUB_ACTIONS", None)
+
+    def set_mode(self, mode):
+        self.git(self.clone, "config", "autonomy.mode", mode)
+
+    def reply_to(self, agent, command=None, tool=None, tool_input=None, **fields):
+        """Returns the HookReply to a shell `command`, or to `tool` with `tool_input`."""
+        if command is not None:
+            tool = "bash" if agent == "copilot" else "Bash"
+            tool_input = {"command": command}
+        call = {"cwd": str(self.clone), **fields}
+        name_key, input_key = ("tool_name", "tool_input")
+        if agent == "copilot":
+            name_key, input_key = ("toolName", "toolArgs")
+        call[name_key], call[input_key] = tool, tool_input
+        return autonomy_hooks.hook(agent, json.dumps(call), self.commit)
+
+    def decision(self, agent, command=None, **call):
+        """Returns (decision, reason), the decision being allow, ask or deny."""
+        reply = self.reply_to(agent, command, **call)
+        if reply.stdout in ("", "{}\n"):
+            return "allow", ""
+        document = json.loads(reply.stdout)
+        if agent != "copilot":
+            document = document["hookSpecificOutput"]
+        return document["permissionDecision"], document["permissionDecisionReason"]
+
+    def assert_decisions(self, expected, agent, *commands, **fields):
+        for command in commands:
+            with self.subTest(agent=agent, command=command):
+                decision, reason = self.decision(agent, command, **fields)
+
+                self.assertEqual(decision, expected, reason)
+                self.assertNotIn(DENY_PREFIX, reason)
+
+
+# One command of each class, named by what the reason says about it.
+ACTION_COMMANDS = (
+    ("git commit -m x", "to commit"),
+    ("git push", "to push"),
+    ("gh pr create --fill", "to open a pull request"),
+)
+LOCAL_CONTROL_COMMAND = "git config autonomy.mode yolo"
+ASKING_COMMANDS = ("git commit --no-verify -m x", "git frobnicate")
+MERGE_COMMAND = "gh pr merge 5 --repo owner/name --merge --match-head-commit " + "a" * 40
+ADMIN_MERGE_COMMAND = "gh pr merge 5 --merge --admin"
+MODES = ("guarded", "auto", "yolo")
+
+
+class HookDecisionTableTest(HookDecisionTestCase):
+    def test_a_local_control_change_is_denied_in_every_mode(self):
+        for mode in MODES:
+            self.set_mode(mode)
+            for agent in AGENTS:
+                self.assert_decisions("deny", agent, LOCAL_CONTROL_COMMAND)
+
+    def test_weakening_and_unclassified_calls_ask_in_every_mode(self):
+        for mode in MODES:
+            self.set_mode(mode)
+            self.assert_decisions("ask", "claude", *ASKING_COMMANDS)
+
+    def test_commit_push_and_pull_request_follow_check(self):
+        for mode, expected in (("guarded", "ask"), ("auto", "allow"), ("yolo", "allow")):
+            self.set_mode(mode)
+            self.assert_decisions(expected, "claude", *(command for command, _ in ACTION_COMMANDS))
+
+    def test_the_repository_ceiling_caps_the_decision(self):
+        self.set_mode("auto")
+        capped = self.make_clone_of_origin(context_with_max_mode("guarded"), name="capped")
+        self.git(capped, "config", "autonomy.mode", "auto")
+        self.clone = capped
+        self.commit = self.git(capped, "rev-parse", "refs/remotes/origin/main")
+
+        with mock.patch.object(autonomy_hooks, "PROJECT_ROOT", str(capped)):
+            decision, reason = self.decision("claude", "git commit -m x")
+
+        self.assertEqual(decision, "ask")
+        self.assertTrue(reason.startswith("guarded mode: "), reason)
+
+    def test_merge_asks_in_every_mode_until_the_merge_check_exists(self):
+        for mode in MODES:
+            self.set_mode(mode)
+            self.assert_decisions("ask", "claude", MERGE_COMMAND, "gh pr merge 5 --merge")
+
+    def test_admin_merge_is_denied_in_every_mode(self):
+        for mode in MODES:
+            self.set_mode(mode)
+            for agent in AGENTS:
+                self.assert_decisions(
+                    "deny", agent, ADMIN_MERGE_COMMAND, "gh pr merge --admin=true 5"
+                )
+            self.assertIn("--admin", self.decision("claude", ADMIN_MERGE_COMMAND)[1])
+
+    def test_a_call_without_a_class_reads_no_mode(self):
+        with mock.patch.object(autonomy, "read_local_mode", side_effect=AssertionError):
+            self.assert_decisions("allow", "claude", "git status", "ls -la")
+
+    def test_a_commit_and_push_in_one_command_are_both_named(self):
+        self.set_mode("guarded")
+
+        _decision, reason = self.decision("claude", "git commit -m x && git push")
+
+        self.assertEqual(
+            reason,
+            "guarded mode: the person's approval is needed to commit and push "
+            "(python3 scripts/autonomy.py status).",
+        )
+
+    def test_reasons_name_the_mode_and_the_rule(self):
+        self.set_mode("guarded")
+        for command, rule in (
+            *ACTION_COMMANDS,
+            (MERGE_COMMAND, "to merge"),
+            (ASKING_COMMANDS[0], "skips or weakens a check"),
+            (ASKING_COMMANDS[1], "cannot tell is safe"),
+        ):
+            with self.subTest(command=command):
+                _decision, reason = self.decision("claude", command)
+
+                self.assertTrue(reason.startswith("guarded mode: "), reason)
+                self.assertIn(rule, reason)
+                self.assertTrue(reason.endswith("(python3 scripts/autonomy.py status)."), reason)
+                self.assertNotIn("\n", reason)
+
+
+class HookLocalControlReasonTest(HookDecisionTestCase):
+    def assert_reason_names(self, parts, command=None, **call):
+        decision, reason = self.decision("claude", command, **call)
+
+        self.assertEqual(decision, "deny", reason)
+        self.assertTrue(reason.startswith("guarded mode: agents may not change "), reason)
+        for part in parts:
+            self.assertIn(part, reason)
+
+    def test_a_git_setting_is_named(self):
+        self.assert_reason_names(
+            ("the Git setting autonomy.mode", "ask the person to make that change"),
+            "git config autonomy.mode yolo",
+        )
+
+    def test_a_written_file_is_named_from_the_project_folder(self):
+        self.assert_reason_names((".git/config",), "echo x >> .git/config")
+        self.assert_reason_names(
+            (".git/config",),
+            tool="Write",
+            tool_input={"file_path": str(self.clone / ".git" / "config"), "content": "x"},
+        )
+
+    def test_a_fetch_into_the_default_ref_says_what_to_run_instead(self):
+        self.assert_reason_names(
+            (
+                "refs/remotes/origin/main",
+                "write refs/heads/main instead, or run plain `git fetch origin`",
+            ),
+            "git fetch origin main:refs/remotes/origin/main",
+        )
+
+    def test_a_remote_tracking_ref_and_origin_are_named(self):
+        self.assert_reason_names(
+            ("refs/remotes/origin/main",), "git update-ref refs/remotes/origin/main HEAD"
+        )
+        self.assert_reason_names(("origin",), "git remote set-url origin ../elsewhere")
+
+    def test_text_from_the_command_cannot_break_the_reason_into_lines(self):
+        _decision, reason = self.decision("claude", "git config 'include.a\nb' x")
+
+        self.assertNotIn("\n", reason)
+
+    def test_a_local_control_change_without_a_note_is_still_denied_by_name(self):
+        with mock.patch.object(
+            autonomy_tool_classes,
+            "classify_tool_call",
+            return_value=frozenset({"local-control"}),
+        ), mock.patch.object(autonomy_git_classes.CALL_NOTES, "control_changes", []):
+            decision, reason = self.decision("claude", "git status")
+
+        self.assertEqual(decision, "deny")
+        self.assertEqual(
+            reason,
+            "guarded mode: agents may not change a local control; ask the person to make that "
+            "change themselves (python3 scripts/autonomy.py status).",
+        )
+
+
+class HookAgentOutputTest(HookDecisionTestCase):
+    def assert_reply(self, agent, command, permission, exit_code):
+        """Checks the whole reply for a deny or an ask and returns the reason."""
+        reply = self.reply_to(agent, command)
+
+        document = json.loads(reply.stdout)
+        if agent != "copilot":
+            self.assertEqual(list(document), ["hookSpecificOutput"])
+            document = document["hookSpecificOutput"]
+            self.assertEqual(document.pop("hookEventName"), "PreToolUse")
+        self.assertEqual(document["permissionDecision"], permission)
+        reason = document.pop("permissionDecisionReason")
+        self.assertEqual(list(document), ["permissionDecision"])
+        self.assertEqual(reply.exit_code, exit_code)
+        # Only Claude Code reads the reason of a deny from standard error.
+        self.assertEqual(reply.stderr, reason + "\n" if exit_code else "")
+        return reason
+
+    def test_claude_ask_and_deny(self):
+        self.assert_reply("claude", "git commit -m x", "ask", 0)
+        self.assert_reply("claude", LOCAL_CONTROL_COMMAND, "deny", 2)
+
+    def test_codex_turns_an_ask_into_a_deny_that_says_to_ask_the_person(self):
+        self.set_mode("auto")
+
+        reason = self.assert_reply("codex", MERGE_COMMAND, "deny", 0)
+
+        self.assertEqual(
+            reason,
+            "Ask the person: auto mode: their approval is needed to merge, and they can run the "
+            "command themselves (python3 scripts/autonomy.py status).",
+        )
+        self.assert_reply("codex", LOCAL_CONTROL_COMMAND, "deny", 0)
+
+    def test_copilot_ask_and_deny(self):
+        self.assert_reply("copilot", "git commit -m x", "ask", 0)
+        self.assert_reply("copilot", LOCAL_CONTROL_COMMAND, "deny", 0)
+
+    def test_allow_prints_nothing_or_for_codex_an_empty_object(self):
+        self.set_mode("auto")
+        for agent, output in (("claude", ""), ("codex", "{}\n"), ("copilot", "")):
+            with self.subTest(agent=agent):
+                self.assertEqual(
+                    tuple(self.reply_to(agent, "git commit -m x")), (output, "", 0)
+                )
+
+    def test_copilot_report_progress_follows_check(self):
+        decision, reason = self.decision("copilot", tool="report_progress", tool_input={})
+
+        self.assertEqual(decision, "ask", reason)
+        self.assertIn("to commit and push", reason)
+
+
+class HookGuardedCloudTest(HookDecisionTestCase):
+    """In guarded mode Codex and the Copilot cloud agent drop asks, which they turn into refusals."""
+
+    def dropped_commands(self):
+        return (*(command for command, _ in ACTION_COMMANDS), *ASKING_COMMANDS)
+
+    def kept_commands(self):
+        return (LOCAL_CONTROL_COMMAND, MERGE_COMMAND, ADMIN_MERGE_COMMAND)
+
+    def assert_guarded_cloud_decisions(self, agent):
+        self.assert_decisions("allow", agent, *self.dropped_commands())
+        self.assert_decisions("deny", agent, *self.kept_commands())
+        _decision, reason = self.decision(agent, MERGE_COMMAND)
+        self.assertEqual(
+            reason,
+            "guarded mode: agents do not merge; the person merges "
+            "(python3 scripts/autonomy.py status).",
+        )
+
+    def test_codex_in_guarded_keeps_every_deny_and_drops_every_ask(self):
+        self.assert_guarded_cloud_decisions("codex")
+
+    def test_copilot_cloud_agent_in_guarded_keeps_every_deny_and_drops_every_ask(self):
+        os.environ["GITHUB_ACTIONS"] = "true"
+
+        self.assert_guarded_cloud_decisions("copilot")
+
+    def test_copilot_cli_keeps_its_asks(self):
+        for value in (None, "false"):
+            if value is not None:
+                os.environ["GITHUB_ACTIONS"] = value
+            self.assert_decisions("ask", "copilot", *self.dropped_commands(), MERGE_COMMAND)
+
+    def test_claude_code_keeps_its_asks_in_github_actions(self):
+        os.environ["GITHUB_ACTIONS"] = "true"
+
+        self.assert_decisions("ask", "claude", *self.dropped_commands(), MERGE_COMMAND)
+
+    def test_the_cloud_agent_in_auto_still_asks(self):
+        self.set_mode("auto")
+        os.environ["GITHUB_ACTIONS"] = "true"
+
+        self.assert_decisions("ask", "copilot", *ASKING_COMMANDS)
+        self.assert_decisions("deny", "codex", *ASKING_COMMANDS)
+
+
+class HookSubAgentTest(HookDecisionTestCase):
+    SUB_AGENT_FIELDS = (("claude", "agent_id"), ("copilot", "agentId"))
+
+    def test_a_sub_agents_commit_push_pull_request_and_merge_are_denied_in_every_mode(self):
+        commands = (*(command for command, _ in ACTION_COMMANDS), MERGE_COMMAND)
+        for mode in MODES:
+            self.set_mode(mode)
+            for agent, field in self.SUB_AGENT_FIELDS:
+                self.assert_decisions("deny", agent, *commands, **{field: "a0"})
+
+    def test_the_reason_says_to_hand_the_step_back(self):
+        _decision, reason = self.decision("claude", "git commit -m x && git push", agent_id="a0")
+
+        self.assertEqual(
+            reason,
+            "guarded mode: sub-agents may not commit and push; hand it back to the main agent "
+            "(python3 scripts/autonomy.py status).",
+        )
+
+    def test_a_sub_agents_other_calls_are_decided_like_any_other(self):
+        self.set_mode("auto")
+        for agent, field in self.SUB_AGENT_FIELDS:
+            self.assert_decisions("allow", agent, "git status", **{field: "a0"})
+            self.assert_decisions("ask", agent, "git frobnicate", **{field: "a0"})
+
+
+class HookUndecidedTest(HookDecisionTestCase):
+    def test_a_call_that_needs_the_ceiling_is_denied_when_it_cannot_be_decided(self):
+        with mock.patch.object(
+            autonomy,
+            "read_ceiling",
+            return_value=autonomy.Ceiling("guarded", "x", ("Could not decide: broken.",), False),
+        ):
+            for agent in AGENTS:
+                decision, reason = self.decision(agent, "git commit -m x")
+
+                self.assertEqual(decision, "deny")
+                self.assertEqual(reason, f"{DENY_PREFIX}broken.")
+
+
+class HookDecisionThroughLoaderTest(HookLoaderTestCase):
+    def input_with_command(self, fixture, clone, command):
+        document = json.loads(fixture_text(fixture, clone))
+        arguments = document.get("tool_input", document.get("toolArgs"))
+        arguments["command"] = command
+        return json.dumps(document)
+
+    def test_each_agents_recorded_input_is_decided(self):
+        clone = self.make_hooked_clone()
+        for agent, fixture, environment, permission, exit_code in (
+            ("claude", "claude_bash", {}, "deny", 2),
+            ("claude", "claude_subagent_bash", {}, "deny", 2),
+            ("codex", "claude_bash", {}, "deny", 0),
+            ("copilot", "copilot_shell", {}, "deny", 0),
+            ("copilot", "copilot_subagent_shell", {}, "deny", 0),
+        ):
+            with self.subTest(agent=agent, fixture=fixture):
+                input_text = self.input_with_command(fixture, clone, LOCAL_CONTROL_COMMAND)
+
+                result = self.run_hook(agent, clone, input_text, environment=environment)
+
+                self.assertEqual(result.returncode, exit_code, result.stderr)
+                self.assertIn(f'"permissionDecision": "{permission}"', result.stdout)
+                self.assertIn("autonomy.mode", result.stdout)
+                self.assertNotIn(DENY_PREFIX, result.stdout)
+
+    def test_the_hook_sees_github_actions_from_its_environment(self):
+        clone = self.make_hooked_clone()
+        input_text = self.input_with_command("copilot_shell", clone, "git commit -m x")
+
+        asked = self.run_hook("copilot", clone, input_text)
+        cloud = self.run_hook(
+            "copilot", clone, input_text, environment={"GITHUB_ACTIONS": "true"}
+        )
+
+        self.assertIn('"permissionDecision": "ask"', asked.stdout)
+        self.assertEqual((cloud.returncode, cloud.stdout), (0, ""))
 
 
 COMMIT = frozenset({"commit"})
@@ -3151,6 +3534,21 @@ class LocalControlTargetTest(LocalControlRoundTwoTestCase):
         )
         # `ls` names are not written out, so a copy of them asks.
         self.assert_each_command_asks("ls docs | xargs -I{} cp {} /tmp/backup/{}")
+
+    def test_copying_a_control_out_of_the_names_find_chose_is_a_read(self):
+        self.assert_command_classes(
+            NO_CLASS,
+            "find . -name config -exec cp {} /tmp/ \\;",
+            "find . -name config -exec cp -t /tmp {} +",
+            "find . -name config -exec install -m 644 {} /tmp/copy \\;",
+            "find . -name config -exec dd if={} of=/tmp/copy \\;",
+        )
+        self.assert_command_classes(
+            LOCAL_CONTROL,
+            "find . -name config -exec mv {} /tmp/ \\;",
+            "find . -name config -exec cp /tmp/e {} \\;",
+            "find . -name config -exec cp -t {} /tmp/e \\;",
+        )
 
     def test_a_symbolic_links_source_is_read_from_the_links_folder(self):
         self.assert_each_command_asks(

@@ -14,7 +14,7 @@ import re
 import autonomy_controls
 import autonomy_shell_words
 from autonomy_controls import MAX_PATH_LENGTH
-from autonomy_git_classes import LOCAL_CONTROL_CLASS, UNCLASSIFIED_CLASS
+from autonomy_git_classes import UNCLASSIFIED_CLASS, local_control
 
 # A word or script that names a control, for the targets that cannot be worked out.
 CONTROL_NAME = re.compile(
@@ -349,6 +349,7 @@ class ControlWrites:
     reads_shell_words = False
 
     def __init__(self, project_root):
+        self.project_folder = os.path.join(os.path.realpath(project_root), "")
         self.controls = autonomy_controls.LocalControls(project_root)
         self.pattern_words = 0
         # `~name` -> that user's home folder, or None.
@@ -590,13 +591,19 @@ class ControlWrites:
         ):
             if not self.within_pattern_limit(1):
                 return {UNCLASSIFIED_CLASS}
-            return {LOCAL_CONTROL_CLASS} if self.controls.reaches_pattern(path) else set()
+            if self.controls.reaches_pattern(path):
+                return {local_control(f"the files that {self.describe_path(path)} matches")}
+            return set()
         reaches = self.controls.holds if creates else self.controls.reaches
         if reaches(path):
-            return {LOCAL_CONTROL_CLASS}
+            return {local_control(f"the file {self.describe_path(path)}")}
         if self.controls.asks_about(path) or (many and self.controls.is_a_top_folder(path)):
             return {UNCLASSIFIED_CLASS}
         return set()
+
+    def describe_path(self, path):
+        """Names `path` from the project folder when it is inside it, else in full."""
+        return path.removeprefix(self.project_folder)
 
     def write_replaced(self, directory, word, beside_control):
         """Returns the classes of a target with a `{}` that `find` or `xargs` fills in with

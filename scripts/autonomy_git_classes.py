@@ -12,6 +12,8 @@ only through autonomy.run_git.
 import os
 import re
 import shlex
+from dataclasses import dataclass, field
+from typing import NamedTuple
 
 import autonomy
 import autonomy_shell_words
@@ -24,6 +26,38 @@ MERGE_CLASS = "merge"
 WEAKENING_CLASS = "weakening"
 LOCAL_CONTROL_CLASS = "local-control"
 UNCLASSIFIED_CLASS = "unclassified"
+
+ASK_THE_PERSON = "ask the person to make that change themselves"
+
+
+class ControlChange(NamedTuple):
+    """One local-control change of a call: what it changes and what to do instead, in words."""
+
+    what: str
+    instead: str
+
+
+@dataclass
+class CallNotes:
+    """What the hook's reason says about the one call being classified, which the classes leave
+    out. classify_tool_call resets it, so it holds the last call's notes only."""
+
+    control_changes: list = field(default_factory=list)
+    merges_with_admin: bool = False
+
+    def reset(self):
+        self.control_changes.clear()
+        self.merges_with_admin = False
+
+
+CALL_NOTES = CallNotes()
+
+
+def local_control(what, instead=ASK_THE_PERSON):
+    """Returns LOCAL_CONTROL_CLASS after noting `what` the call changes, for the deny reason."""
+    CALL_NOTES.control_changes.append(ControlChange(what, instead))
+    return LOCAL_CONTROL_CLASS
+
 
 # `eval`, `sh -c` and alias texts nested deeper than this are not followed.
 MAX_SCRIPT_NESTING = 8
@@ -468,10 +502,14 @@ class GitClassifier:
         if not refspecs:
             return
         default = self.default_branch_name()
-        # T031: the deny reason for `git fetch origin main:refs/remotes/origin/main` should say to
-        # write `refs/heads/main`, or to use plain `git fetch origin`.
         if any(rewrites_policy_ref(remote, refspec, default) for refspec in refspecs):
-            self.add_class(LOCAL_CONTROL_CLASS)
+            branch = default or "<default branch>"
+            self.add_class(
+                local_control(
+                    f"origin's default branch ref {ORIGIN_REFS}{branch}",
+                    f"write refs/heads/{branch} instead, or run plain `git fetch origin`",
+                )
+            )
         elif unparsed and any(rewrites_policy_ref(None, spec, default) for spec in refspecs):
             # The exemption for origin needs every word read.
             self.ask_as_unclassified()
@@ -512,7 +550,9 @@ class GitClassifier:
             else:
                 rewrites = rewrites_policy_ref(remote, value, default)
             if rewrites:
-                self.add_class(LOCAL_CONTROL_CLASS)
+                self.add_class(
+                    local_control(f"refs under refs/remotes/ through the settings of remote {remote}")
+                )
 
     def classify_init(self, arguments, directory):
         """Marks `git init` that gives an existing repository other hooks or another Git folder."""
@@ -528,7 +568,7 @@ class GitClassifier:
         if target is None:
             self.ask_as_unclassified()
         elif os.path.isdir(target) and self.common_git_dir(target) is not None:
-            self.add_class(LOCAL_CONTROL_CLASS)
+            self.add_class(local_control("the hooks or Git folder of an existing repository"))
 
     def classify_history_options(self, arguments):
         """Reads a skipped check of a command that creates commits."""
@@ -726,10 +766,14 @@ class GitClassifier:
         renames = "--rename-section" in options or arguments[:1] == ["rename-section"]
         keys = positionals[: 2 if renames else 1]
         edits = "edit" in arguments[:1] or bool(options & {"--edit", "-e"})
-        if edits or any(
-            key.lower() == "autonomy" or key.lower().startswith(("autonomy.", "include"))
+        control_keys = [
+            key
             for key in keys
-        ):
-            self.add_class(LOCAL_CONTROL_CLASS)
+            if key.lower() == "autonomy" or key.lower().startswith(("autonomy.", "include"))
+        ]
+        if control_keys:
+            self.add_class(local_control(f"the Git setting {control_keys[0]}"))
+        elif edits:
+            self.add_class(local_control("the Git config file"))
         else:
             self.add_class(WEAKENING_CLASS)

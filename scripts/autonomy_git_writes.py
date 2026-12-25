@@ -11,9 +11,9 @@ import re
 import autonomy_controls
 from autonomy_control_writes import CONTROL_NAME, split_options, values_of
 from autonomy_git_classes import (
-    LOCAL_CONTROL_CLASS,
     PUSH_LONG_OPTIONS_WITH_VALUE,
     UNCLASSIFIED_CLASS,
+    local_control,
     writes_remote_refs,
 )
 from autonomy_program_writes import ProgramWrites
@@ -38,7 +38,7 @@ def remote_classes(arguments):
         changes = True
     else:
         changes = verb in ("add", "set-url", "remove", "rm") and names[:1] == ["origin"]
-    return {LOCAL_CONTROL_CLASS} if changes else set()
+    return {local_control("origin or its default branch")} if changes else set()
 
 
 def push_classes(arguments):
@@ -48,14 +48,15 @@ def push_classes(arguments):
     # own destination.
     refspecs = operands if "--repo" in flags else operands[1:]
     destinations = (refspec.removeprefix("+").rpartition(":")[2] for refspec in refspecs)
-    return {LOCAL_CONTROL_CLASS} if any(map(writes_remote_refs, destinations)) else set()
+    written = [destination for destination in destinations if writes_remote_refs(destination)]
+    return {local_control(f"the remote-tracking ref {written[0]}")} if written else set()
 
 
 def branch_classes(arguments):
     """Returns the classes of deleting a remote-tracking ref with `git branch`."""
     flags = split_options(arguments, ())[0]
     deletes = flags & {"-d", "-D", "--delete"} and flags & {"-r", "--remotes"}
-    return {LOCAL_CONTROL_CLASS} if deletes else set()
+    return {local_control("a remote-tracking ref")} if deletes else set()
 
 
 def git_ref_classes(subcommand, arguments, input_texts):
@@ -69,7 +70,7 @@ def git_ref_classes(subcommand, arguments, input_texts):
     if subcommand in by_subcommand:
         return by_subcommand[subcommand](arguments)
     if subcommand == "fast-import":
-        return {LOCAL_CONTROL_CLASS}
+        return {local_control("the refs that git fast-import writes")}
     if subcommand not in ("symbolic-ref", "update-ref"):
         return set()
     flags, _values, operands = split_options(arguments, ("-m",))
@@ -77,7 +78,9 @@ def git_ref_classes(subcommand, arguments, input_texts):
     named = operands[0] if operands else ""
     if "--stdin" in flags:
         named = "refs/remotes/" if any("refs/remotes/" in text for text in input_texts) else ""
-    return {LOCAL_CONTROL_CLASS} if writes and named.startswith("refs/remotes/") else set()
+    if writes and named.startswith("refs/remotes/"):
+        return {local_control(f"the remote-tracking ref {named}")}
+    return set()
 
 
 def output_targets(subcommand, arguments):
@@ -200,7 +203,7 @@ class GitWrites(ProgramWrites):
             if not self.within_pattern_limit(len(patterns)):
                 return {UNCLASSIFIED_CLASS}
             matches = any(map(self.controls.matches_pathspec, patterns))
-            return {LOCAL_CONTROL_CLASS} if matches else set()
+            return {local_control(f"the local controls that {spec} matches")} if matches else set()
         found = self.write(directory, spec, beside_control)
         if has_source and any(map(self.controls.is_a_top_folder, paths)):
             found.add(UNCLASSIFIED_CLASS)

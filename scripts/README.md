@@ -321,7 +321,10 @@ A further class, local-control, marks a change to a local control (021 research 
 `autonomy_program_writes.py` and `autonomy_git_writes.py` say what programs and `git` write. A
 tool whose name says that it writes, creates, changes, moves or deletes counts as an edit tool, an
 MCP tool too, except one of a GitHub or Git server.
-`hook()` does not use the classes yet, and `sync` does not write hook files yet.
+`hook()` turns the classes into deny, ask or no decision by the table in 021
+`contracts/hook-protocol.md`, in each agent's output shape; only a call with a class reads the mode.
+The hooks guard against an agent's honest mistakes and are not a sandbox. `sync` does not write hook
+files yet.
 
 ## gh_git.py
 

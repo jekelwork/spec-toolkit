@@ -19,7 +19,7 @@ from autonomy_control_writes import (
     split_options,
     values_of,
 )
-from autonomy_git_classes import LOCAL_CONTROL_CLASS, UNCLASSIFIED_CLASS
+from autonomy_git_classes import LOCAL_CONTROL_CLASS, UNCLASSIFIED_CLASS, local_control
 
 # A control's path inside an interpreter's code, narrower than CONTROL_NAME: code often holds
 # `.git` for other reasons.
@@ -290,7 +290,9 @@ def classes_of_unseen_names(texts, names, redirects):
     """Returns the classes of running `texts` on files that the words `names` choose."""
     if not any(code_could_write(text, redirects) for text in texts):
         return set()
-    return {LOCAL_CONTROL_CLASS if any(map(names_a_control, names)) else UNCLASSIFIED_CLASS}
+    if any(map(names_a_control, names)):
+        return {local_control("a local control among the files the command chooses")}
+    return {UNCLASSIFIED_CLASS}
 
 
 def written_arguments(invocation, arguments):
@@ -448,6 +450,11 @@ class ProgramWrites(ControlWrites):
         ):
             return True
         words = [word.replace("{}", UNSEEN_NAME) for word in arguments]
+        # `find` puts file names at `{}`, never options, so what only reads them is known.
+        if program in COPYING_PROGRAMS:
+            return self.copy_writes_a_match(program, words)
+        if program == "dd":
+            return any(word.startswith("of=") and UNSEEN_NAME in word for word in words)
         return self.writes_a_name(program, words)
 
     def writes_its_input(self, program, arguments):
@@ -468,6 +475,20 @@ class ProgramWrites(ControlWrites):
             return bool(self.targets(program, arguments))
         written = self.targets(program, arguments)
         return any(UNSEEN_NAME in word for word, _many, _creates in written)
+
+    def copy_writes_a_match(self, program, arguments):
+        """True when `cp`, `mv`, `ln`, `link` or `install` writes the matches among `arguments`:
+        a copy only reads its sources, while a move or a link changes them too."""
+        flags, values, operands = split_options(
+            expand_braces(arguments), OPTIONS_WITH_VALUE[program]
+        )
+        makes_folders = program == "install" and flags & {"-d", "--directory"}
+        if program in ("mv", "ln", "link") or flags & LINKING_COPY_OPTIONS or makes_folders:
+            written = arguments
+        else:
+            folders = values_of(values, "-t", "--target-directory")
+            written = folders[-1:] or operands[-1:]
+        return any(UNSEEN_NAME in word for word in written)
 
     def targets(self, name, arguments):
         """Returns (word, many files, only creates) for each target of a program that needs no
@@ -667,7 +688,7 @@ class ProgramWrites(ControlWrites):
                 if self.controls.holds(path) or (
                     names and self.controls.holds_a_name(path, names)
                 ):
-                    found.add(LOCAL_CONTROL_CLASS)
+                    found.add(local_control(f"the local controls under {start}"))
                 elif not names:
                     found |= self.write(directory, start, beside_control, many=True)
                 elif self.controls.walk_was_cut:
@@ -699,6 +720,8 @@ class ProgramWrites(ControlWrites):
         found = set()
         for text in interpreter_texts(interpreter, arguments, input_texts):
             if CONTROL_PATH_IN_CODE.search(text):
-                writes = CODE_THAT_WRITES.search(text)
-                found.add(LOCAL_CONTROL_CLASS if writes else UNCLASSIFIED_CLASS)
+                if CODE_THAT_WRITES.search(text):
+                    found.add(local_control("a local control that the code names"))
+                else:
+                    found.add(UNCLASSIFIED_CLASS)
         return found

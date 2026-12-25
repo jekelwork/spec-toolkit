@@ -47,9 +47,9 @@ from autonomy_shell_variables import (
     takes_only_data,
 )
 from autonomy_git_classes import (
+    CALL_NOTES,
     COMMIT_CLASS,
     GIT_BUILTIN_SUBCOMMANDS,
-    LOCAL_CONTROL_CLASS,
     MAX_SCRIPT_NESTING,
     MERGE_CLASS,
     PULL_REQUEST_CLASS,
@@ -58,6 +58,7 @@ from autonomy_git_classes import (
     WEAKENING_CLASS,
     change_directory,
     has_dynamic_part,
+    local_control,
     is_expanded_word,
 )
 
@@ -634,12 +635,16 @@ class _ShellClassifier:
             self.classes.add(PULL_REQUEST_CLASS)
         elif command == "pr" and subcommand == "merge":
             self.classes.add(MERGE_CLASS)
+            if {"--admin", "--admin=true"} & set(arguments):
+                CALL_NOTES.merges_with_admin = True
         elif command == "pr" and subcommand == "checkout":
             self.git.switched_branch = "unknown"
         elif (command, subcommand) in GH_SETTINGS_COMMANDS or changes_remotes(
             command, subcommand, rest
         ):
-            self.classes.add(LOCAL_CONTROL_CLASS)
+            self.classes.add(
+                local_control(f"the repository's settings or remotes (gh {command} {subcommand})")
+            )
         elif (command, subcommand) in GH_UNCLASSIFIED_COMMANDS:
             self.ask_as_unclassified()
         elif (command, subcommand) == ("repo", "create") and "--push" in rest:
