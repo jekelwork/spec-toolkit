@@ -968,6 +968,10 @@ class RunPaths:
     # {file name: bytes} of `.claude/agents/` as `agent_setup.py sync` generates it, computed at
     # build time (`_expected_claude_agents`); `check_integrity` compares with it only.
     agents_expected: dict = field(default_factory=dict)
+    # The only content `.claude/settings.json` may have: the toolkit source's autonomy hooks
+    # (`_autonomy_settings`), None when it has none. Accepted because the agent's `--settings`
+    # sets `disableAllHooks`, which switches the hook off (`profiles.settings`).
+    settings_expected: bytes | None = None
     # Resolved strings recorded at build time; `run_shown` builds its sandbox from these only.
     repo_real: str = ""
     bin_real: str = ""
@@ -1246,7 +1250,7 @@ def check_integrity(paths):
     if origin and not _config_ok(Path(origin) / "config"):
         changed.add("origin.git/config")
     try:  # nested or folded-name `.claude`, `.mcp.json`, commands, hooks: wherever they appear
-        _check_agent_config(paths.repo, allow_agents=True)
+        _check_agent_config(paths.repo, allow_agents=True, settings=paths.settings_expected)
         changed.update(_agents_problems(paths.repo, paths.agents_expected))
     except (RepoBuildError, OSError):
         changed.add(".claude (agent config)")
@@ -1529,7 +1533,7 @@ def _refuse_agent_config(what):
     raise RepoBuildError(f"{what} would configure the agent; the run's repository may not hold it")
 
 
-def _check_agent_config(repo, allow_agents=False):
+def _check_agent_config(repo, allow_agents=False, settings=None):
     """Allowlist what could configure the agent, which runs with `--setting-sources project`.
 
     Settings merge in hooks (run outside the sandbox) and permission rules, `.mcp.json` adds
@@ -1537,6 +1541,10 @@ def _check_agent_config(repo, allow_agents=False):
     Names are compared by their folded key, so a spelling a case-folding disk treats as the same
     name does not slip through. Allowed: no `.claude` at all, or a top-level directory `.claude`
     holding only the `skills` symlink to the exported skills; no `.mcp.json` at the top level.
+    With `settings` (bytes), a regular file `.claude/settings.json` with exactly that content
+    may exist too: the autonomy hook an adopter gets, which `bootstrap.py check` requires. Its
+    settings hook is accepted because the agent's `--settings` sets `disableAllHooks`, which
+    switches it off (`profiles.settings`).
     With `allow_agents` (a run in progress) the real directory `.claude/agents` may exist too:
     the engine's `--agents` step generates it, and `_agents_problems` checks its files.
     A real, empty directory `.claude/.cc-writes` is allowed too: Claude Code creates it at
@@ -1570,8 +1578,11 @@ def _check_agent_config(repo, allow_agents=False):
             agents = path / "agents"
             if ".cc-writes" in inner and not _is_empty_dir(path / ".cc-writes"):
                 _refuse_agent_config(".claude/.cc-writes")
+            allowed = {"skills", "agents", ".cc-writes"}
+            if settings is not None and read_regular(path / "settings.json") == settings:
+                allowed.add("settings.json")
             if (
-                not set(inner) <= {"skills", "agents", ".cc-writes"}
+                not set(inner) <= allowed
                 or ("agents" in inner and not allow_agents)
                 or ("agents" in inner and (agents.is_symlink() or not agents.is_dir()))
                 or ("skills" in inner and not _is_skills_link(link))
@@ -1699,7 +1710,8 @@ def _check_skill_frontmatter(repo):
 
 
 def _copy_toolkit(source, toolkit_ref, repo, include_untracked):
-    """Write the exported files into `repo`; return `(their paths, warnings)`."""
+    """Write the exported files into `repo`; return `(their paths, warnings, settings)`, where
+    `settings` is what `_autonomy_settings` adds as `.claude/settings.json`, or None."""
     export = _export_toolkit()
     if toolkit_ref is None:
         entries = _working_tree_entries(source)
@@ -1739,7 +1751,36 @@ def _copy_toolkit(source, toolkit_ref, repo, include_untracked):
     for path in sorted(chosen):
         kind, data = loaded[path]
         _write_entry(repo, path, kind, data)
-    return sorted(chosen), warnings
+    settings = _autonomy_settings(export, entries)
+    name = export.agent_hook_files.CLAUDE_SETTINGS.as_posix()
+    if settings is not None and name not in chosen:
+        _write_entry(repo, name, "file", settings)
+        chosen.add(name)
+    return sorted(chosen), warnings, settings
+
+
+def _autonomy_settings(export, entries):
+    """The bytes of `.claude/settings.json` as the real export writes it: the source's settings
+    cut down to their autonomy hooks, or None when it has none.
+
+    Mirrors `export_toolkit.add_autonomy_claude_settings`, which reads only a commit's blobs
+    while a run is also built from the working tree; a test keeps the two equal.
+    """
+    hook_files = export.agent_hook_files
+    path = hook_files.CLAUDE_SETTINGS.as_posix()
+    if path not in entries:
+        return None
+    hooks = {}
+    try:
+        source = json.loads(entries[path]()[1])
+        for event, group in hook_files.find_autonomy_groups(source.get("hooks", {})):
+            autonomy = [h for h in hook_files.group_hooks(group) if hook_files.is_autonomy_hook(h)]
+            hooks.setdefault(event, []).append({**group, "hooks": autonomy})
+    except (export.ExportError, OSError, ValueError, AttributeError, TypeError) as error:
+        raise RepoBuildError(f"cannot read the hooks of {path}: {error}") from error
+    if not hooks:
+        return None
+    return hook_files.json_file_text({"hooks": hooks}).encode("utf-8")
 
 
 def _init_repo(repo):
@@ -1862,11 +1903,13 @@ def build_run(
         repo, sidecar, bin_dir = root / "repo", root / "harness", root / "bin"
         for directory in (repo, sidecar, bin_dir):
             directory.mkdir()
-        exported, warnings = _copy_toolkit(source, toolkit_ref, repo, include_untracked)
+        exported, warnings, settings = _copy_toolkit(
+            source, toolkit_ref, repo, include_untracked
+        )
         _init_repo(repo)  # before the overlay: a fixture can never bring its own `.git`
         _overlay(fixture_dir, repo, exported)
         _check_contained(repo)
-        _check_agent_config(repo)
+        _check_agent_config(repo, settings=settings)
         _check_skill_frontmatter(repo)
         _git(repo, "add", "-A", "--force")
         _git(repo, "commit", "-q", "-m", "Toolkit under test")
@@ -1899,6 +1942,7 @@ def build_run(
             shown_tmp, calls_header, call_stat, git_path, git_paths, git_exec, warnings,
             real_python,
         )
+        paths = dataclasses.replace(paths, settings_expected=settings)
         if agents is not None:
             _save_agents(paths, launcher, agents)  # before the starting state is recorded
         agents_expected = _expected_claude_agents(repo)  # once: the live tree is never read again
