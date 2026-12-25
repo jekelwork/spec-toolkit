@@ -1722,5 +1722,30 @@ class ExampleContextAutonomyGuardTest(unittest.TestCase):
                 self.assertNotIn("autonomy", module.read_text(encoding="utf-8").lower())
 
 
+# The files outside HOOK_MODULES that write or publish the hooks, and the generated hook files.
+HOOK_FILES_BESIDE_MODULES = (
+    "scripts/autonomy.py",
+    "scripts/autonomy_hook_command.py",
+    "scripts/agent_hook_files.py",
+    "scripts/agent_setup.py",
+    "scripts/export_toolkit.py",
+    ".claude/settings.json",
+    ".codex/hooks.json",
+    ".github/hooks/autonomy.json",
+)
+
+
+class ProtectionWeakenedListsHookFilesTest(unittest.TestCase):
+    """Research R7: a change to any hook file is rated protection-weakened in project-context.toml."""
+
+    def test_protection_weakened_lists_every_hook_module_and_hook_file(self):
+        context = tomllib.loads((REPOSITORY_FOLDER / "project-context.toml").read_text("utf-8"))
+        failures = context["blast_radius"]["irreversible_failures"]
+        paths = next(f["paths"] for f in failures if f["name"] == "protection-weakened")
+        expected = [f"scripts/{name}.py" for name in autonomy.HOOK_MODULES]
+        expected += HOOK_FILES_BESIDE_MODULES
+        self.assertEqual([path for path in expected if path not in paths], [])
+
+
 if __name__ == "__main__":
     unittest.main()

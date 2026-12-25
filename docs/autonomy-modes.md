@@ -168,8 +168,9 @@ runs inside Codex.
 
 ### Agents without enforced hooks
 
-VS Code's Copilot agent mode does not read `.github/hooks/`, and Codex skips a hook file you have
-not trusted. These agents, and any other agent without the hooks, follow `check` by instruction
+VS Code's Copilot agent mode does not read `.github/hooks/`, Copilot CLI skips them in a folder you
+have not trusted (add the project to `trustedFolders` in `~/.copilot/config.json`), and Codex skips a
+hook file you have not trusted. These agents, and any other agent without the hooks, follow `check` by instruction
 only: they are capped at `auto` and never merge.
 
 ### Where the hook code comes from
@@ -204,6 +205,8 @@ hostile prompt. If you worry about attacks, run your agents in a sandbox of thei
 - **Some hook-path settings are not read**: Lefthook config under `.config/`, and `core.hooksPath`
   at the working copy root or set only in another worktree.
 - **Large dependency folders** may make a `find .` ask.
+- **Tools of other MCP servers get no decision**, even ones that run commands or write files; only
+  GitHub and Git MCP tools are classified.
 - **The project decides by folder.** A session started outside the project does not load its hook
   files. In Codex and Copilot, the working directory (`cwd`) in the hook input chooses whose code
   and settings decide.

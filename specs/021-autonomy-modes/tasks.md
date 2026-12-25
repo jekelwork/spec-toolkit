@@ -139,7 +139,7 @@ are recorded; `security-auditor` reviewed the Phase diff.
 
 ### Phase 2 wrap-up
 
-- [ ] T040 Run `security-auditor` on the Phase 2 diff; fix its Critical and High findings, and relay the others to the user (depends on T039).
+- [X] T040 Run `security-auditor` on the Phase 2 diff; fix its Critical and High findings, and relay the others to the user (depends on T039).
 - [ ] T041 Run the full `scripts/` suite, `python3 scripts/repository_checks.py`, `python3 scripts/check_tasks_order.py specs/021-autonomy-modes/tasks.md` and quickstart "Phase 2" steps 1–5 in Claude Code, Codex and Copilot CLI; time the hook on the T023 fixtures and confirm a decision takes under 2 seconds for calls that need no Git or GitHub request (plan Performance Goals); confirm every new test was seen failing first; check neutrality of the published files as in T021; record the results, including T023's and the R1 points still open (a real Codex run with its sub-agent field, the hook process's working directory in Codex and Copilot), for the Phase pull request (depends on T040).
 
 ---
