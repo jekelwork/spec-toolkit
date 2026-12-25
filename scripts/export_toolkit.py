@@ -10,6 +10,7 @@ tree.
 import argparse
 import gzip
 import io
+import json
 import os
 import shutil
 import subprocess
@@ -222,18 +223,34 @@ def file_data(repo, source):
     return source if isinstance(source, bytes) else blob(repo, source)
 
 
-def add_generated_files(entries, included):
-    """Adds the files the export generates rather than copies.
+def add_autonomy_claude_settings(repo, entries, included):
+    """Adds the ref's Claude Code settings cut down to their autonomy hooks, when it has any.
 
-    The repository's Claude Code settings also hold hooks of its own, so an export that ships the
-    hook generator gets a settings file with the autonomy hooks alone (021 research R11).
+    The repository's own settings also hold other hooks, so the manifest excludes the file; an
+    adopter gets the autonomy hooks exactly as the exported ref has them (021 research R11).
     """
-    if "scripts/agent_hook_files.py" not in included:
-        return entries, included
     path = agent_hook_files.CLAUDE_SETTINGS.as_posix()
-    text = agent_hook_files.claude_settings_text({})
+    if path not in entries or path in included:
+        return entries, included
+    hooks = {}
+    try:
+        settings = json.loads(blob(repo, entries[path][1]))
+        for event, groups in settings.get("hooks", {}).items():
+            for group in groups:
+                autonomy = [
+                    hook
+                    for hook in agent_hook_files.group_hooks(group)
+                    if agent_hook_files.is_autonomy_hook(hook)
+                ]
+                if autonomy:
+                    hooks.setdefault(event, []).append({**group, "hooks": autonomy})
+    except (ValueError, AttributeError, TypeError) as error:
+        raise ExportError(f"cannot read the hooks of {path} at the exported ref: {error}") from error
+    if not hooks:
+        return entries, included
+    text = agent_hook_files.json_file_text({"hooks": hooks})
     entries = {**entries, path: ("100644", text.encode("utf-8"))}
-    return entries, sorted({*included, path})
+    return entries, sorted([*included, path])
 
 
 def check_collisions(included):
@@ -578,7 +595,7 @@ def run(args):
             f"(only {args.ref} is): " + ", ".join(dirty),
             file=sys.stderr,
         )
-    entries, included = add_generated_files(entries, included)
+    entries, included = add_autonomy_claude_settings(repo, entries, included)
     if args.list:
         print("\n".join(included))
     elif args.output:

@@ -1320,33 +1320,69 @@ class SharedGlobModuleTest(unittest.TestCase):
             export_toolkit.parse_manifest('include = ["a[b"]\nexclude = []\n', "test")
 
 
-class PublishedAgentHooksTest(ExportCase):
-    """An export that ships the hook generator gets a Claude settings file with the autonomy
-    hooks alone, whatever this repository's own settings file holds (021 research R11)."""
+def autonomy_hook(version):
+    """A hook of a settings file that counts as the autonomy hook, told apart by `version`."""
+    command = f"{agent_hook_files.AUTONOMY_HOOK_MARKER} {version}"
+    return {"type": "command", "command": command, "timeout": 30}
 
-    def make_repository_with_own_settings(self):
+
+OWN_HOOK = {"type": "command", "command": "python3 own_tracing.py"}
+
+
+class PublishedAgentHooksTest(ExportCase):
+    """The export's Claude settings file is the exported commit's own, cut down to its autonomy
+    hooks (021 research R11)."""
+
+    def write_settings(self, version):
+        settings = {
+            "permissions": {"allow": ["Bash(ls)"]},
+            "hooks": {
+                "PreToolUse": [
+                    {"matcher": "Bash", "hooks": [OWN_HOOK]},
+                    {"matcher": "*", "hooks": [autonomy_hook(version), OWN_HOOK]},
+                ],
+                "Stop": [{"hooks": [OWN_HOOK]}],
+            },
+        }
+        self.write(".claude/settings.json", json.dumps(settings))
+
+    def make_repository_with_settings(self):
         self.set_manifest(["scripts/**"], [".claude/settings.json"])
-        self.write("scripts/agent_hook_files.py", "")
-        self.write(".claude/settings.json", '{"hooks": {"Stop": [{"hooks": []}]}}\n')
+        self.write("scripts/tool.py", "")
+        self.write_settings("committed")
         self.commit()
 
-    def published_settings(self):
-        return agent_hook_files.claude_settings_text({})
+    def published_settings(self, version="committed"):
+        group = {"matcher": "*", "hooks": [autonomy_hook(version)]}
+        return {"hooks": {"PreToolUse": [group]}}
 
-    def test_the_output_folder_gets_the_generated_claude_settings(self):
-        self.make_repository_with_own_settings()
+    def export_settings(self, *args):
         out = self.tmp / "out"
-
-        result = self.run_script("--output", str(out))
-
+        result = self.run_script("--output", str(out), *args)
         self.assertEqual(result.returncode, 0, result.stderr)
-        written = (out / ".claude/settings.json").read_text(encoding="utf-8")
-        self.assertEqual(written, self.published_settings())
-        self.assertEqual(list(json.loads(written)["hooks"]), ["PreToolUse"])
-        self.assertIn("2 files", result.stdout)
+        return json.loads((out / ".claude/settings.json").read_text(encoding="utf-8"))
 
-    def test_the_tarball_and_the_list_hold_the_generated_claude_settings(self):
-        self.make_repository_with_own_settings()
+    def test_the_output_folder_gets_only_the_autonomy_hooks_of_the_settings(self):
+        self.make_repository_with_settings()
+
+        self.assertEqual(self.export_settings(), self.published_settings())
+
+    def test_an_uncommitted_settings_change_is_not_published(self):
+        self.make_repository_with_settings()
+        self.write_settings("edited")
+
+        self.assertEqual(self.export_settings(), self.published_settings())
+
+    def test_an_older_ref_publishes_its_own_autonomy_hook(self):
+        self.make_repository_with_settings()
+        older = git(self.repo, "rev-parse", "HEAD").stdout.strip()
+        self.write_settings("newer")
+        self.commit()
+
+        self.assertEqual(self.export_settings("--ref", older), self.published_settings())
+
+    def test_the_tarball_and_the_list_hold_the_settings_file(self):
+        self.make_repository_with_settings()
         tarball = self.tmp / "kit.tar.gz"
 
         listed = self.run_script("--list")
@@ -1356,7 +1392,30 @@ class PublishedAgentHooksTest(ExportCase):
         self.assertEqual(packed.returncode, 0, packed.stderr)
         with tarfile.open(tarball, "r:gz") as archive:
             written = archive.extractfile("kit/.claude/settings.json").read()
-        self.assertEqual(written.decode("utf-8"), self.published_settings())
+        self.assertEqual(json.loads(written), self.published_settings())
+
+    def test_settings_without_an_autonomy_hook_are_not_published(self):
+        self.set_manifest(["scripts/**"], [".claude/settings.json"])
+        self.write("scripts/tool.py", "")
+        self.write(".claude/settings.json", '{"hooks": {"Stop": [{"hooks": []}]}}')
+        self.commit()
+
+        listed = self.run_script("--list")
+
+        self.assertEqual(listed.stdout.splitlines(), ["scripts/tool.py"])
+
+    def test_settings_that_cannot_be_read_stop_the_export(self):
+        self.set_manifest(["scripts/**"], [".claude/settings.json"])
+        self.write("scripts/tool.py", "")
+        for text in ("{", '{"hooks": []}'):
+            with self.subTest(text=text):
+                self.write(".claude/settings.json", text)
+                self.commit()
+
+                result = self.run_script("--list")
+
+                self.assertEqual(result.returncode, 1)
+                self.assertIn("cannot read the hooks of .claude/settings.json", result.stderr)
 
     def test_the_manifest_publishes_the_hook_files_and_no_langfuse_hook(self):
         include, exclude, _ = export_toolkit.parse_manifest(

@@ -53,8 +53,8 @@ exported (the script warns about them).
   committed tracing hooks run the checked-out branch's scripts on every agent turn: do not run a
   coding agent in a checkout of an untrusted branch.
 - The autonomy hooks are published: `.codex/hooks.json` and `.github/hooks/autonomy.json` as they
-  are, and a `.claude/settings.json` that the exporter generates from `scripts/agent_hook_files.py`
-  with the autonomy hook alone.
+  are, and a `.claude/settings.json` cut down from the exported ref's own file to its autonomy
+  hooks.
 
 Everything else is exported. The `Toolkit source` workflow's `Toolkit export` job runs
 `export_toolkit.py --check`; the export tests (`scripts/test_export_toolkit.py`) and

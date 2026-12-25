@@ -29,6 +29,7 @@ def matcher_group(agent):
 
 
 def json_file_text(document):
+    """Returns `document` as the text of a generated JSON file."""
     return json.dumps(document, indent=2, ensure_ascii=False) + "\n"
 
 
@@ -61,11 +62,13 @@ def read_claude_settings(root):
 
 
 def group_hooks(group):
+    """Returns the hooks of a matcher group, [] when it has no list of them."""
     hooks = group.get("hooks") if isinstance(group, dict) else None
     return hooks if isinstance(hooks, list) else []
 
 
 def is_autonomy_hook(hook):
+    """True for a hook whose command is a generated autonomy hook."""
     return isinstance(hook, dict) and AUTONOMY_HOOK_MARKER in str(hook.get("command", ""))
 
 
