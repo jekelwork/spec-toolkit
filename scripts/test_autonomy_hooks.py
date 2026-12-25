@@ -3538,14 +3538,14 @@ class LocalControlTargetTest(LocalControlRoundTwoTestCase):
     def test_copying_a_control_out_of_the_names_find_chose_is_a_read(self):
         self.assert_command_classes(
             NO_CLASS,
-            "find . -name config -exec cp {} /tmp/ \\;",
-            "find . -name config -exec cp -t /tmp {} +",
+            "find . -name config -exec cp {} /srv/out/ \\;",
+            "find . -name config -exec cp -t /srv/out {} +",
             "find . -name config -exec install -m 644 {} /tmp/copy \\;",
             "find . -name config -exec dd if={} of=/tmp/copy \\;",
         )
         self.assert_command_classes(
             LOCAL_CONTROL,
-            "find . -name config -exec mv {} /tmp/ \\;",
+            "find . -name config -exec mv {} /srv/out/ \\;",
             "find . -name config -exec cp /tmp/e {} \\;",
             "find . -name config -exec cp -t {} /tmp/e \\;",
         )
