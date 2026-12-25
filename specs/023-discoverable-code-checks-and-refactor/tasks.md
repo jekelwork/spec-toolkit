@@ -115,7 +115,7 @@ scripts/check_discoverable_code.py` exits 0 and the baseline diff only removes l
 ### Phase close
 
 - [x] T030 [US2] Run `python3 scripts/check_discoverable_code.py --prune-baseline` and commit only the removed lines of `scripts/discoverable_code_baseline.txt`; confirm with `grep -rn "class Command\(Refused\|Failed\)\|class \(Refused\|Failed\)\|def toml_string" scripts --include='*.py'` outside `test_*.py` that each has one definition, that `read_comments` and the other `gh` and `git` helpers are untouched (FR-016), and that no duplicate-body entry remains other than those 022 owns (depends on T029).
-- [ ] T031 Run the full `scripts/` suite, `python3 scripts/repository_checks.py`, `python3 scripts/agent_setup.py check` and `python3 scripts/export_toolkit.py --check`, then `code-reviewer` on the Phase 2 diff; fix Critical and Required findings and relay the others with file:line (depends on T030).
+- [x] T031 Run the full `scripts/` suite, `python3 scripts/repository_checks.py`, `python3 scripts/agent_setup.py check` and `python3 scripts/export_toolkit.py --check`, then `code-reviewer` on the Phase 2 diff; fix Critical and Required findings and relay the others with file:line (depends on T030).
 
 ---
 
