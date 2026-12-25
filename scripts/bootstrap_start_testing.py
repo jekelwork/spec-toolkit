@@ -56,7 +56,8 @@ class StartGitHub(fake_github.FakeGitHub):
 
     def gh_calls(self, *prefix):
         """The arguments (without the leading `gh`) of every recorded call that starts with
-        `prefix`, in call order, whichever way the call came in."""
+        `prefix`, in call order. `calls` holds settings-repository calls as `["gh", ...]` lists
+        and issue-sync calls as tuples."""
         calls = (tuple(call[1:]) if call[0] == "gh" else tuple(call) for call in self.calls)
         return [call for call in calls if call[:len(prefix)] == prefix]
 

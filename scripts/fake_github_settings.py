@@ -189,7 +189,7 @@ class FakeRepositorySettings:
                    or argument.startswith((repository_path, "users/", "orgs/"))
                    for argument in args)
 
-    def _answer_settings(self, argv, check):
+    def _answer_settings(self, argv):
         """The answer of `answer_settings_call` as a `gh` result; a `gh` that never ran stays an
         error, as with the real module."""
         try:
@@ -197,8 +197,7 @@ class FakeRepositorySettings:
         except gh_git.CommandError as error:
             if error.returncode is None:
                 raise
-            return self._result(error.returncode, error.stdout, error.stderr, check=check,
-                                args=tuple(argv[1:]))
+            return self._result(error.returncode, error.stdout, error.stderr)
         return self._result(stdout=output)
 
     def fail_settings_call(self, matching, stderr_text):

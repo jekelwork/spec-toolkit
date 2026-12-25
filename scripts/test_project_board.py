@@ -188,9 +188,7 @@ class AddIssueToProjectTest(ProjectBoardTest):
 
         def dispatch(args):
             if any("addProjectV2ItemById" in a for a in args):
-                return fake._result(
-                    1, stderr="gh: Resource not accessible", args=args, check=fake._check
-                )
+                return fake._result(1, stderr="gh: Resource not accessible")
             return original(args)
 
         with patch.object(fake, "_dispatch", dispatch):
@@ -387,7 +385,7 @@ class ProjectStatusTest(ProjectBoardTest):
         def dispatch(args):
             for marker, (code, out, err) in answers.items():
                 if any(marker in a for a in args):
-                    return fake._result(code, stdout=out, stderr=err, check=False)
+                    return fake._result(code, stdout=out, stderr=err)
             return original(args)
 
         patcher = patch.object(fake, "_dispatch", dispatch)
@@ -446,7 +444,7 @@ class ProjectStatusTest(ProjectBoardTest):
 
         def dispatch(args):
             if any("user(login" in a for a in args):
-                return fake._result(1, stdout=no_project, check=False)
+                return fake._result(1, stdout=no_project)
             return original(args)
 
         with patch.object(fake, "_dispatch", dispatch):
@@ -475,7 +473,7 @@ class ProjectStatusTest(ProjectBoardTest):
                     '{"data":{"repository":null},'
                     '"errors":[{"type":"NOT_FOUND","path":["repository"]}]}'
                 )
-                return fake._result(1, stdout=body, check=False)
+                return fake._result(1, stdout=body)
             return original(args)
 
         with patch.object(fake, "_dispatch", dispatch):
@@ -503,7 +501,7 @@ class ProjectStatusTest(ProjectBoardTest):
         def dispatch(args):
             if any("issue(number: $number) { id }" in a for a in args):
                 body = '{"message":"Bad credentials","status":"401"}'
-                return fake._result(1, stdout=body, check=False)
+                return fake._result(1, stdout=body)
             return original(args)
 
         with patch.object(fake, "_dispatch", dispatch):
@@ -600,7 +598,7 @@ class ProjectStatusTest(ProjectBoardTest):
 
         def dispatch(args):
             if any("singleSelectOptionId" in a for a in args):
-                return fake._result(1, stdout='{"message":"Bad credentials"}', check=False)
+                return fake._result(1, stdout='{"message":"Bad credentials"}')
             return original(args)
 
         with patch.object(fake, "_dispatch", dispatch):

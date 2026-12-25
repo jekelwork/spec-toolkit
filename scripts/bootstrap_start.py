@@ -1011,6 +1011,7 @@ class BootstrapIssueAction(StepAction):
             env.progress(f"Checking out {_printable(branch)}…")
             gh_git.run_git("switch", branch, cwd=env.root)
         except gh_git.CommandError as error:
+            # Spelled out: check_discoverable_code.py rejects a message opening with a constant.
             raise StepFailed(f"bootstrap_issue failed: {_failure_with_all_stderr(error)}"
                              f"{_git_credentials_hint_line(error)}", EXIT_ERROR) from error
         return f"Checked out {_printable(branch)}"
@@ -1790,6 +1791,7 @@ class PullRequestAction(StepAction):
         except gh_git.CommandError as error:
             earlier = (f" (already {' and '.join(done)}; rerunning start does the rest)"
                        if done else "")
+            # Spelled out: check_discoverable_code.py rejects a message opening with a constant.
             raise StepFailed(f"pull_request failed: {_failure_with_all_stderr(error)}{earlier}"
                              f"{_git_credentials_hint_line(error)}", EXIT_ERROR) from error
         if plan["open"]:
