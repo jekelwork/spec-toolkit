@@ -9,7 +9,6 @@ reach GitHub; a failed one raises `gh_git.CommandError`.
 
 import copy
 import json
-import os
 import re
 import shlex
 import urllib.parse
@@ -18,19 +17,6 @@ from typing import NamedTuple
 import display_text
 import gh_git
 import project_context
-
-
-def runner_command_error(argv, message, returncode=None, stdout="", stderr=""):
-    """The `gh_git.CommandError` of a command the bootstrap's own runners started: `message` is
-    the whole text, the streams are masked, and `command` names the program and its
-    subcommand (for `python3`, the script)."""
-    # Not `in ("gh", "git")`: the guard reads a tuple that starts with "gh" as a gh call.
-    if argv[0] == "gh" or argv[0] == "git":
-        command = gh_git.command_name(argv[0], argv[1:])
-    else:
-        command = gh_git.mask_tokens(" ".join(os.path.basename(word) for word in argv[:2]))
-    return gh_git.CommandError(gh_git.mask_tokens(message), command, returncode,
-                               gh_git.mask_tokens(stdout), gh_git.mask_tokens(stderr))
 
 
 # (name, color, description): the labels the sync scripts apply; test_bootstrap_github fails when a

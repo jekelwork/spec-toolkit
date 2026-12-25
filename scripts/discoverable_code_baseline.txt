@@ -66,7 +66,6 @@ imported-name	scripts/sync-project-status.py	reconcile
 imported-name	scripts/sync-task-issues.py	ROOT
 imported-name	scripts/sync-task-issues.py	current_blocker_numbers
 imported-name	scripts/sync-task-issues.py	dry_run
-imported-name	scripts/sync-task-issues.py	gh
 imported-name	scripts/sync-task-issues.py	is_retired
 imported-name	scripts/sync-task-issues.py	load_issues
 imported-name	scripts/sync-task-issues.py	origin_repo
@@ -98,7 +97,6 @@ message-opening	scripts/bootstrap_github.py	plan_fork_approval.write: f'{error};
 message-opening	scripts/bootstrap_github.py	plan_ruleset.write: f'{error}; {denied_hint(error)}'
 message-opening	scripts/bootstrap_github.py	run_github: project_context.missing_context_message(path)
 message-opening	scripts/bootstrap_start.py	BootstrapIssueAction._create: f"{ISSUE_STEP} failed: could not read the issue number from: {created.strip() or
-message-opening	scripts/bootstrap_start.py	BootstrapIssueAction.perform: f'{ISSUE_STEP} failed: {error}'
 message-opening	scripts/bootstrap_start.py	FirstSyncAction.perform: f'{FIRST_SYNC} failed: run {run_id} did not succeed or could not be watched ({di
 message-opening	scripts/bootstrap_start.py	FirstSyncAction.perform: f'{FIRST_SYNC} failed: the apply was dispatched; do not rerun start until it fin
 message-opening	scripts/bootstrap_start.py	FirstSyncAction.perform: f'{FIRST_SYNC} failed: {display_text.inline(error)}'
@@ -122,7 +120,6 @@ message-opening	scripts/bootstrap_start.py	PullRequestAction._state: f'{PULL_REQ
 message-opening	scripts/bootstrap_start.py	PullRequestAction.perform: CHANGED
 message-opening	scripts/bootstrap_start.py	PullRequestAction.perform: f'{PULL_REQUEST} failed: cannot remove the {SYNC_IMPACT_REPORT} comment from {CO
 message-opening	scripts/bootstrap_start.py	PullRequestAction.perform: f'{PULL_REQUEST} failed: nothing to commit, push or open'
-message-opening	scripts/bootstrap_start.py	PullRequestAction.perform: f'{PULL_REQUEST} failed: {error}{earlier}'
 message-opening	scripts/bootstrap_start.py	_Parser.error: message
 message-opening	scripts/bootstrap_start.py	_RemovedDescription.__call__: project_context.DESCRIPTION_REMOVED_MESSAGE
 message-opening	scripts/bootstrap_start.py	_refuse_publishing_risks: f'{NOTES_FILE} contains something that looks like a credential (a token, a priva
@@ -139,7 +136,6 @@ message-opening	scripts/bootstrap_start.py	read_review_notes: f'{NOTES_FILE} is 
 message-opening	scripts/bootstrap_start.py	read_review_notes: f'{NOTES_FILE} is longer than {NOTES_LIMIT} characters'
 message-opening	scripts/bootstrap_start.py	read_review_notes: f'{NOTES_FILE} is missing at the repository root ({top})'
 message-opening	scripts/bootstrap_start.py	read_review_notes: f'{NOTES_FILE} is not a regular file'
-message-opening	scripts/bootstrap_start.py	run_timed: f'{argv[0]} did not answer within {timeout} seconds'
 message-opening	scripts/bootstrap_steps.py	_board_context: ctx.error or 'project-context.toml is not readable'
 message-opening	scripts/bootstrap_steps.py	detect_github_settings: ctx.error or 'project-context.toml is not readable'
 message-opening	scripts/check_roadmap.py	validate_roadmap: '\n'.join(spec_errors)

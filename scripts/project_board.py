@@ -1,7 +1,7 @@
 """GitHub Project (v2) board helpers for issue syncs.
 
-Calls `gh` through sync-task-issues.py's helper with `board=True`, so `gh_git` gives the call the
-board credential (`BOARD_GH_TOKEN`) and no other call gets it. Tests use `gh_git.using`.
+Every call is marked `board=True`, so `gh_git` gives it the board credential (`BOARD_GH_TOKEN`)
+and no other call gets it. Tests use `gh_git.using`.
 """
 
 import importlib.util
@@ -11,11 +11,13 @@ from pathlib import Path
 import sys
 import time
 
+import gh_git
+
 SCRIPTS = Path(__file__).resolve().parent
 
 
 def _load_sync():
-    """Load sync-task-issues.py once per process so every importer shares one `gh`."""
+    """Load sync-task-issues.py once per process so every importer shares one module."""
     module = sys.modules.get("sync_task_issues")
     if module is None:
         spec = importlib.util.spec_from_file_location(
@@ -65,7 +67,7 @@ def project_item(owner, repo, number, project_owner, project_number):
 
 def project_item_details(owner, repo, number, project_owner, project_number):
     """Return (item id, status name or None, roadmap order or None) for the project item."""
-    result = sync.gh(
+    result = gh_git.run_gh(
         "api",
         "graphql",
         "-f",
@@ -77,6 +79,7 @@ def project_item_details(owner, repo, number, project_owner, project_number):
         "-F",
         f"number={number}",
         board=True,
+        what=f"the board item of issue #{number}",
     )
     nodes = json.loads(result.stdout)["data"]["repository"]["issue"]["projectItems"]["nodes"]
     for node in nodes:
@@ -149,7 +152,7 @@ def find_project(owner, number):
     problems = []
     # User first: an organization lookup is unverified for a token without `read:org`.
     for kind in OWNER_KINDS:
-        result = sync.gh(
+        result = gh_git.run_gh(
             "api", "graphql", "-f", f"query={project_lookup_query(kind)}",
             "-f", f"owner={owner}", "-F", f"number={number}", check=False, board=True,
         )
@@ -173,7 +176,7 @@ def _sleep(seconds):
 def add_issue_to_project(owner, repo, number, project):
     """Add the issue to the Project (its id is looked up once and cached) and return the item id."""
     project_id, _ = project.project_fields()
-    issue = sync.gh(
+    issue = gh_git.run_gh(
         "api", "graphql", "-f", f"query={ISSUE_ID_QUERY}",
         "-f", f"owner={owner}", "-f", f"repo={repo}", "-F", f"number={number}", check=False,
         board=True,
@@ -190,7 +193,7 @@ def add_issue_to_project(owner, repo, number, project):
                 )
             sys.exit(f"Issue #{number} not found in {owner}/{repo}")
         sys.exit(f"Cannot look up issue #{number} in {owner}/{repo}: {error_cause(body, issue)}")
-    added = sync.gh(
+    added = gh_git.run_gh(
         "api", "graphql", "-f", f"query={ADD_ITEM_MUTATION}",
         "-f", f"projectId={project_id}", "-f", f"contentId={found['id']}", check=False,
         board=True,
@@ -317,7 +320,7 @@ class Project:
         `flag` is `-f` (always a string, for option ids: `-F` turns an all-digit id into an
         integer) or `-F` (typed, for the Float number: `-f` would send it as a string).
         """
-        result = sync.gh(
+        result = gh_git.run_gh(
             "api", "graphql", "-f", f"query={mutation}",
             "-f", f"projectId={project_id}", "-f", f"itemId={item_id}",
             "-f", f"fieldId={field_id}", flag, f"{value_name}={value}", check=False,
@@ -330,7 +333,7 @@ class Project:
     def remove_item(self, item_id):
         """Delete the item from the project (the issue itself is untouched)."""
         project_id, _ = self.project_fields()
-        result = sync.gh(
+        result = gh_git.run_gh(
             "api", "graphql", "-f", f"query={DELETE_ITEM_MUTATION}",
             "-f", f"projectId={project_id}", "-f", f"itemId={item_id}", check=False,
             board=True,

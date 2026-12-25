@@ -14,7 +14,6 @@ import json
 import os
 from pathlib import Path
 import re
-import subprocess
 import sys
 import tempfile
 
@@ -52,20 +51,6 @@ Next steps:
   3. Run `python3 scripts/bootstrap.py github` to preview the GitHub settings, then add --apply.
   Run `python3 scripts/bootstrap.py` at any time to see what is still missing.
 See docs/bootstrap.md for the full guide."""
-
-
-def run_command(argv, cwd=None):
-    """The one place that starts subprocesses; tests inject a fake instead."""
-    try:
-        result = subprocess.run(argv, cwd=cwd, capture_output=True, text=True, check=False)
-    except OSError as error:
-        raise bootstrap_github.runner_command_error(
-            argv, f"cannot run {argv[0]}: {error}") from error
-    if result.returncode != 0:
-        raise bootstrap_github.runner_command_error(
-            argv, result.stderr.strip() or f"{' '.join(argv[:3])} failed",
-            result.returncode, result.stdout, result.stderr)
-    return result.stdout
 
 
 def github_host(host, scp):
@@ -135,11 +120,10 @@ def emit_toml(context):
     return "\n\n".join(sections) + "\n"
 
 
-def create_board(owner, title, run):
+def create_board(owner, title):
     """Create a GitHub Project with gh and return its number."""
-    output = run(
-        ["gh", "project", "create", "--owner", owner, "--title", title, "--format", "json"]
-    )
+    output = gh_git.run_gh(
+        "project", "create", "--owner", owner, "--title", title, "--format", "json").stdout
     try:
         number = json.loads(output)["number"]
     except (ValueError, KeyError, TypeError) as error:
@@ -220,20 +204,21 @@ def write_atomically(path, text, overwrite):
         raise
 
 
-def remote_defaults(root, run):
+def remote_defaults(root):
     """(owner, repository) of `origin`, None when it is not a GitHub remote or cannot be read."""
     try:
-        return parse_remote(run(["git", "remote", "get-url", "origin"], cwd=root))
+        return parse_remote(gh_git.run_git("remote", "get-url", "origin", cwd=root).stdout)
     except gh_git.CommandError:
         return None
 
 
-def push_remote_defaults(root, run):
+def push_remote_defaults(root):
     """(owner, repository) of every push URL of `origin` (`git push` goes to all of them; with
     none set it is the fetch URL), in order; None for a URL that is not a GitHub remote. A
     listing that cannot be read, or is empty, is one unknown remote: `[None]`."""
     try:
-        lines = run(["git", "remote", "get-url", "--push", "--all", "origin"], cwd=root)
+        lines = gh_git.run_git(
+            "remote", "get-url", "--push", "--all", "origin", cwd=root).stdout
     except gh_git.CommandError:
         return [None]
     urls = [line for line in lines.splitlines() if line.strip()]
@@ -288,7 +273,7 @@ def existing_context_without_board(args, target):
     return None if "github_project" in context else context
 
 
-def init(args, root, run, is_tty, prompt):
+def init(args, root, is_tty, prompt):
     target = root / CONFIG_NAME
     wants_board = args.project_number is not None or args.create_board
     existing = None
@@ -304,7 +289,7 @@ def init(args, root, run, is_tty, prompt):
         except EOFError:
             raise ValueError(f"input ended: pass {flag}") from None
 
-    remote = remote_defaults(root, run)
+    remote = remote_defaults(root)
 
     defaulted = set()
 
@@ -354,7 +339,7 @@ def init(args, root, run, is_tty, prompt):
         current_text = target.read_bytes().decode("utf-8")
         insert_board_section(current_text, owner, context["github_project"]["number"])
     if create:
-        number = create_board(owner, name, run)
+        number = create_board(owner, name)
         context["github_project"]["number"] = number
     try:
         if create:
@@ -484,10 +469,7 @@ def build_parser():
     return parser
 
 
-def main(argv=None, *, root=ROOT, run=run_command, is_tty=None, prompt=input,
-         run_captured=None):
-    """`run_captured` (argv, cwd) -> returncode, stdout, stderr is `start`'s runner for the
-    first-sync dry run, whose stderr it shows; with the real `run` it is the real one."""
+def main(argv=None, *, root=ROOT, is_tty=None, prompt=input):
     given = list(sys.argv[1:] if argv is None else argv)
     if given[:1] == ["start"]:
         args = argparse.Namespace(command="start", start_arguments=given[1:])
@@ -498,7 +480,7 @@ def main(argv=None, *, root=ROOT, run=run_command, is_tty=None, prompt=input,
             parser.error("github: --no-board is valid only together with --check")
     if is_tty is None:
         is_tty = sys.stdin.isatty()
-    code = _execute(args, root, run, is_tty, prompt, run_captured)
+    code = _execute(args, root, is_tty, prompt)
     if args.command == "start" or not getattr(args, "report_exit", False):
         return code  # `start` reports its own exit
     # with --json the line goes to stderr: stdout stays one JSON document
@@ -513,14 +495,14 @@ def _print_exit_line(code, to_stderr=False):
     print(f"exit {code}", file=stream, flush=True)
 
 
-def _execute(args, root, run, is_tty, prompt, run_captured):
+def _execute(args, root, is_tty, prompt):
     """Run the parsed command and return its exit code."""
     try:
         if args.command == "check" and getattr(args, "json", False):
             try:
                 report = bootstrap_steps.build_report(
-                    Path(root), run, lambda: remote_defaults(Path(root), run),
-                    lambda: push_remote_defaults(Path(root), run),
+                    Path(root), lambda: remote_defaults(Path(root)),
+                    lambda: push_remote_defaults(Path(root)),
                 )
                 report = bootstrap_steps.escape_report(report)
                 document = json.dumps(report)
@@ -532,22 +514,17 @@ def _execute(args, root, run, is_tty, prompt, run_captured):
             return 1 if report["result"] == "incomplete" else 0
         if args.command == "check":
             return bootstrap_check.run_check(
-                args, Path(root), run, lambda: remote_defaults(Path(root), run)
-            )
+                args, Path(root), lambda: remote_defaults(Path(root)))
         if args.command == "github":
             return bootstrap_github.run_github(
-                args, Path(root), lambda: remote_defaults(Path(root), run)
-            )
+                args, Path(root), lambda: remote_defaults(Path(root)))
         if args.command == "start":
             return bootstrap_start.main(
-                args.start_arguments, root=Path(root), run=run, is_tty=is_tty, prompt=prompt,
-                remote_default=lambda: remote_defaults(Path(root), run),
-                push_remote_default=lambda: push_remote_defaults(Path(root), run),
-                init=init, validate=validate, toml_string=toml_string,
-                run_captured=run_captured or (
-                    bootstrap_start.run_captured if run is run_command else None),
-                run_timed=bootstrap_start.run_timed if run is run_command else None)
-        init(args, Path(root), run, is_tty, prompt)
+                args.start_arguments, root=Path(root), is_tty=is_tty,
+                prompt=prompt, remote_default=lambda: remote_defaults(Path(root)),
+                push_remote_default=lambda: push_remote_defaults(Path(root)),
+                init=init, validate=validate, toml_string=toml_string)
+        init(args, Path(root), is_tty, prompt)
     except KeyboardInterrupt:
         print("Interrupted.", file=sys.stderr)
         return 130

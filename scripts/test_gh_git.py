@@ -458,6 +458,18 @@ class RateLimitRetryTests(unittest.TestCase):
 
         self.assertEqual(len(spawn.calls), 1)
 
+    def test_gh_does_not_retry_an_ordinary_permission_http_403(self):
+        runner, spawn, sleeps = make_runner(
+            completed(1, b"", b"HTTP 403: Resource not accessible by integration"))
+
+        error, _ = self.call_capturing_stderr(runner, "issue", "list")
+
+        self.assertIsInstance(error, gh_git.CommandError)
+        self.assertEqual(str(error),
+                         "gh issue list failed: HTTP 403: Resource not accessible by integration")
+        self.assertEqual(len(spawn.calls), 1)
+        self.assertEqual(sleeps, [])
+
     def test_gh_does_not_retry_a_succeeded_call_whose_stderr_mentions_a_limit(self):
         runner, spawn, _ = make_runner(completed(0, b"", b"HTTP 429 seen earlier"))
 
@@ -1021,21 +1033,13 @@ class FakeGitHubAsGhRunnerTests(unittest.TestCase):
 
         self.assertEqual(self.fake.waits, [])
 
-    def test_fake_called_positionally_keeps_its_calls_and_exits_on_failure(self):
-        self.fake.unauthenticated = True
-
-        with self.assertRaises(SystemExit):
-            self.fake("label", "list")
-
-        self.assertEqual(self.fake.calls, [("label", "list")])
-
 
 BOOTSTRAP_LABEL_CREATE = ["gh", "label", "create", "Epic", "--repo", "acme/widgets",
                           "--color", "6A0DAD", "--description", "Roadmap entry"]
 
 
 class FakeGitHubRepositorySettingsTests(unittest.TestCase):
-    """The fake as the `run(argv, cwd=None)` the bootstrap still calls."""
+    """What the fake keeps of the calls made about the settings repository."""
 
     def setUp(self):
         self.fake = fake_github.FakeGitHub()
@@ -1047,14 +1051,8 @@ class FakeGitHubRepositorySettingsTests(unittest.TestCase):
             stream.write(text)
         return path
 
-    def test_fake_answers_an_argv_list_with_the_output_text_of_gh(self):
-        answer = self.fake(["gh", "repo", "view", "--json", "nameWithOwner"])
-
-        self.assertEqual(answer, '{"nameWithOwner": "acme/widgets"}')
-        self.assertEqual(self.fake.calls, [["gh", "repo", "view", "--json", "nameWithOwner"]])
-
     def test_a_label_created_by_the_bootstrap_is_listed_through_using(self):
-        self.fake(BOOTSTRAP_LABEL_CREATE)
+        self.fake(*BOOTSTRAP_LABEL_CREATE[1:])
 
         with gh_git.using(gh=self.fake):
             labels = gh_git.run_gh(*LABEL_LIST, json=True)
@@ -1066,13 +1064,14 @@ class FakeGitHubRepositorySettingsTests(unittest.TestCase):
         self.fake.set_label("epic", "000000", "old")
 
         with self.assertRaises(gh_git.CommandError) as caught:
-            self.fake(BOOTSTRAP_LABEL_CREATE)
+            self.fake(*BOOTSTRAP_LABEL_CREATE[1:])
 
-        self.assertEqual(str(caught.exception), "label already exists (HTTP 422)")
+        self.assertEqual(str(caught.exception),
+                         "gh label create failed: label already exists (HTTP 422)")
 
     def test_writes_and_their_plan_area_are_recorded_but_reads_are_not(self):
-        self.fake(["gh", "label", "list", "--json", "name,color,description"])
-        self.fake(BOOTSTRAP_LABEL_CREATE)
+        self.fake("label", "list", "--json", "name,color,description")
+        self.fake(*BOOTSTRAP_LABEL_CREATE[1:])
 
         self.assertEqual(self.fake.writes, [BOOTSTRAP_LABEL_CREATE])
         self.assertEqual(self.fake.area_log, ["Labels"])
@@ -1092,16 +1091,11 @@ class FakeGitHubRepositorySettingsTests(unittest.TestCase):
                 "repos/acme/widgets/actions/permissions/fork-pr-contributor-approval",
                 "--input", path]
 
-        self.fake(argv)
+        self.fake(*argv[1:])
 
         self.assertEqual(self.fake.request_bodies,
                          [(argv, {"approval_policy": "first_time_contributors"})])
         self.assertEqual(self.fake.fork_approval, "first_time_contributors")
-
-    def test_the_working_directory_of_an_argv_call_is_recorded(self):
-        self.fake(["gh", "repo", "view", "--json", "nameWithOwner"], cwd="/example/repo")
-
-        self.assertEqual(self.fake.cwds, {("gh", "repo", "view"): "/example/repo"})
 
     def test_the_working_directory_and_timeout_through_using_are_recorded(self):
         with gh_git.using(gh=self.fake):
@@ -1162,9 +1156,9 @@ class FakeGitHubRepositorySettingsTests(unittest.TestCase):
         self.assertEqual(result.returncode, 1)
         self.assertEqual(self.fake.request_bodies, [])
 
-    def test_an_argv_command_the_fake_does_not_know_raises_assertion_error(self):
+    def test_a_command_the_fake_does_not_know_raises_assertion_error(self):
         with self.assertRaises(AssertionError):
-            self.fake(["gh", "frobnicate", "everything"])
+            self.fake("frobnicate", "everything")
 
 
 SETTINGS_RULESETS = "repos/acme/widgets/rulesets"
@@ -1312,21 +1306,6 @@ class FakeGitHubBootstrapCommandsTests(unittest.TestCase):
             gh_git.run_gh("api", "-X", "POST", "gists", "--input", "-", input="{}")
 
         self.assertEqual(self.fake.area_log, [])
-
-    def test_a_stand_in_run_can_answer_the_calls_made_through_gh_git(self):
-        seen = []
-
-        def stand_in(argv, cwd=None):
-            seen.append((argv, cwd))
-            return '{"nameWithOwner": "example/name"}'
-
-        with gh_git.using(gh=fake_github.ForwardingFakeGitHub(stand_in)):
-            answer = gh_git.run_gh("repo", "view", "--json", "nameWithOwner", json=True,
-                                   cwd="/example/repo")
-
-        self.assertEqual(answer, {"nameWithOwner": "example/name"})
-        self.assertEqual(seen, [(["gh", "repo", "view", "--json", "nameWithOwner"],
-                                 "/example/repo")])
 
 
 class ModuleFunctionTests(unittest.TestCase):

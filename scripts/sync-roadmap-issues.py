@@ -146,7 +146,6 @@ def close_as_not_planned(api, issue, reason, apply, phase_marker=None):
     if not apply:
         dry_run(f"close #{issue['number']} as not planned ({reason})")
     github_issue_comments.ensure_issue_comment(
-        gh_git.run_gh,
         api,
         issue["number"],
         NOT_PLANNED_COMMENTS[reason],

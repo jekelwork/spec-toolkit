@@ -4,7 +4,6 @@ import io
 import json
 import os
 from pathlib import Path
-import subprocess
 import sys
 import tempfile
 from types import SimpleNamespace
@@ -222,61 +221,25 @@ class SyncTaskIssuesTest(unittest.TestCase):
 
         self.assertEqual({"phase-1": 1}, {key: issue["number"] for key, issue in phases.items()})
 
-    def test_a_failed_call_exits_with_the_command_and_its_stderr(self):
+    def test_a_failed_listing_read_names_what_was_read(self):
         fake = FakeGitHub()
-        fake.unauthenticated = True
+        fake.fail_on = lambda args: True
+        reads = (
+            (sync_task_issues.load_issues, "repos/o/r",
+             "the issue list failed: simulated failure"),
+            (sync_task_issues.active_phase_work, "repos/o/r",
+             "the branch list failed: simulated failure"),
+        )
 
-        with gh_git.using(gh=fake):
-            with self.assertRaises(SystemExit) as stopped:
-                sync_task_issues.gh("label", "list")
+        for read, api, message in reads:
+            with self.subTest(message), gh_git.using(gh=fake):
+                with self.assertRaises(gh_git.CommandError) as raised:
+                    read(api)
 
-        self.assertEqual("gh label list failed: To get started with GitHub CLI, please run:  "
-                         "gh auth login", str(stopped.exception))
+                self.assertEqual(message, sync_task_issues.command_error_text(raised.exception))
 
-    def test_a_failed_call_with_empty_stderr_ends_with_the_exit_code(self):
-        def spawn(argv, *, cwd, env, input, timeout):
-            return subprocess.CompletedProcess(argv, 4, b"", b"")
-
-        runner = gh_git.Runner(spawn=spawn, sleep=lambda seconds: None)
-
-        with gh_git.using(gh=runner.gh):
-            with self.assertRaises(SystemExit) as stopped:
-                sync_task_issues.gh("label", "list")
-
-        self.assertEqual("gh label list failed: exit 4", str(stopped.exception))
-
-    def test_a_call_that_cannot_start_exits_with_the_modules_reason(self):
-        def cannot_start(*args, **options):
-            raise gh_git.CommandError("cannot run gh: no such file", "gh label")
-
-        with gh_git.using(gh=cannot_start):
-            with self.assertRaises(SystemExit) as stopped:
-                sync_task_issues.gh("label", "list")
-
-        self.assertEqual("gh label list failed: cannot run gh: no such file",
-                         str(stopped.exception))
-
-    def test_the_exit_message_masks_a_token_in_the_arguments(self):
-        token = "ghp_" + "a" * 36
-
-        def cannot_start(*args, **options):
-            raise gh_git.CommandError("boom", "gh api")
-
-        with gh_git.using(gh=cannot_start):
-            with self.assertRaises(SystemExit) as stopped:
-                sync_task_issues.gh("api", f"user?access_token={token}")
-
-        self.assertNotIn(token, str(stopped.exception))
-        self.assertIn("access_token=***", str(stopped.exception))
-
-    def test_a_failed_call_with_check_false_returns_the_result(self):
-        fake = FakeGitHub()
-        fake.unauthenticated = True
-
-        with gh_git.using(gh=fake):
-            result = sync_task_issues.gh("label", "list", check=False)
-
-        self.assertEqual(4, result.returncode)
+    def test_the_sync_has_no_gh_helper_of_its_own(self):
+        self.assertFalse(hasattr(sync_task_issues, "gh"))
 
     def test_the_sync_has_no_environment_or_retry_of_its_own_any_more(self):
         for name in ("ENV", "RATE_LIMIT_RETRIES", "RATE_LIMIT_ERROR"):
@@ -1771,9 +1734,9 @@ class ProductionJqFilterTest(unittest.TestCase):
             self.assertIsNone(sync_task_issues.current_parent_number(api, {"number": 1}))
             self.assertEqual({3}, sync_task_issues.current_blocker_numbers(api, {"number": 2}))
             self.assertTrue(sync_task_issues.github_issue_comments.ensure_issue_comment(
-                fake, api, 2, "new", "<!-- m -->", True))
+                api, 2, "new", "<!-- m -->", True))
             self.assertFalse(sync_task_issues.github_issue_comments.ensure_issue_comment(
-                fake, api, 2, "first", "<!-- m -->", True))
+                api, 2, "first", "<!-- m -->", True))
 
     def test_the_fake_fails_loudly_without_jq(self):
         fake = FakeGitHub()

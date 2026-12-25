@@ -17,60 +17,56 @@ import bootstrap  # noqa: E402
 import bootstrap_check  # noqa: E402
 import bootstrap_github  # noqa: E402
 import bootstrap_start  # noqa: E402
+from bootstrap_start_testing import (  # noqa: E402
+    ScriptStandIn, StartGitHub, direct_git_path, make_start_repository)
 from display_text_testing import raw_unsafe  # noqa: E402
 import bootstrap_steps  # noqa: E402
 import fake_github  # noqa: E402
 import gh_git  # noqa: E402
 import project_context  # noqa: E402
 import test_bootstrap_check  # noqa: E402
-
-
-class _LazyModule:
-    """`test_bootstrap_start` imports this module (through test_bootstrap_steps), so it is
-    imported on first use."""
-
-    def __getattr__(self, name):
-        import test_bootstrap_start as module
-        return getattr(module, name)
-
-
-test_bootstrap_start = _LazyModule()
+import test_bootstrap_start  # noqa: E402
 from fake_github import (  # noqa: E402
     FakeGitHub, graphql_is_mutation, has_field, has_input, rest_methods)
 
 
-class FakeRun:
-    """Stands in for git and gh: records calls, answers from a table keyed by argv prefix."""
+WIDGETS_URL = "https://github.com/acme/widgets.git"
+WIDGETS_SSH_URL = "git@github.com:acme/widgets.git"
 
-    def __init__(self, remote=None, board_number=7, board_error=None):
-        self.remote = remote
-        self.board_number = board_number
-        self.board_error = board_error
-        self.calls = []
 
-    def __call__(self, argv, cwd=None):
-        self.calls.append(list(argv))
-        if argv[:3] == ["git", "remote", "get-url"]:
-            if self.remote is None:
-                raise fake_github.scripted_command_error("No such remote 'origin'")
-            return self.remote + "\n"
-        if argv[:3] == ["gh", "project", "create"]:
-            if self.board_error:
-                raise fake_github.scripted_command_error(self.board_error)
-            return json.dumps({"number": self.board_number, "url": "https://example.test"})
-        raise AssertionError(f"unexpected command {argv}")
+def setUpModule():
+    """Stops Git's upward search at the temporary directory, so that a temporary root that is
+    not a repository never reads the remote of a checkout that holds `TMPDIR`."""
+    unittest.enterModuleContext(mock.patch.dict(
+        os.environ, {"GIT_CEILING_DIRECTORIES": tempfile.gettempdir()}))
 
 
 class BootstrapTestCase(unittest.TestCase):
+    """`self.root` is a temporary Git repository called `my-dir` whose `origin` is
+    `WIDGETS_URL`, and `gh` is answered by `self.github`."""
+
     def setUp(self):
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
         self.root = Path(directory.name) / "my-dir"
         self.root.mkdir()
         self.target = self.root / "project-context.toml"
+        self.enterContext(mock.patch.dict(os.environ, {"PATH": direct_git_path()}))
+        gh_git.run_git("init", "-q", "--template=", cwd=self.root)
+        gh_git.run_git("remote", "add", "origin", WIDGETS_URL, cwd=self.root)
+        self.github = StartGitHub()
+        self.enterContext(gh_git.using(gh=self.github))
 
-    def init(self, *args, run=None, tty=False, answers=()):
-        run = run or FakeRun(remote="https://github.com/acme/widgets.git")
+    def set_origin(self, url):
+        """Point `origin` at `url`; None removes the remote."""
+        change = ("remove", "origin") if url is None else ("set-url", "origin", url)
+        gh_git.run_git("remote", *change, cwd=self.root)
+
+    def names_in_root(self):
+        """What `self.root` holds besides the Git directory."""
+        return [path.name for path in self.root.iterdir() if path.name != ".git"]
+
+    def init(self, *args, tty=False, answers=()):
         answers = list(answers)
         prompts = []
 
@@ -80,10 +76,8 @@ class BootstrapTestCase(unittest.TestCase):
 
         out, err = io.StringIO(), io.StringIO()
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
-            code = bootstrap.main(
-                ["init", *args], root=self.root, run=run, is_tty=tty, prompt=prompt
-            )
-        self.out, self.err, self.prompts, self.run = out.getvalue(), err.getvalue(), prompts, run
+            code = bootstrap.main(["init", *args], root=self.root, is_tty=tty, prompt=prompt)
+        self.out, self.err, self.prompts = out.getvalue(), err.getvalue(), prompts
         return code
 
     def written(self):
@@ -227,13 +221,13 @@ class InitDefaultsTest(BootstrapTestCase):
         self.assertIn("required_approvals = 2", self.target.read_text())
 
     def test_without_a_remote_the_name_is_the_directory_and_owner_is_required(self):
-        run = FakeRun(remote=None)
-        code = self.init("--project-number", "1", run=run)
+        self.set_origin(None)
+        code = self.init("--project-number", "1")
         self.assertEqual(code, 1)
         self.assertIn("--owner", self.err)
         self.assertFalse(self.target.exists())
 
-        code = self.init("--project-number", "1", "--owner", "acme", run=run)
+        code = self.init("--project-number", "1", "--owner", "acme")
         self.assertEqual(code, 0, self.err)
         self.assertEqual(self.written()["project"]["name"], "my-dir")
 
@@ -303,7 +297,8 @@ class InitPromptTest(BootstrapTestCase):
         self.assertEqual(self.prompts, [])
 
     def test_empty_required_answer_fails_with_the_flag_name(self):
-        code = self.init("--create-board", tty=True, answers=["", ""], run=FakeRun(remote=None))
+        self.set_origin(None)
+        code = self.init("--create-board", tty=True, answers=["", ""])
         self.assertEqual(code, 1)
         self.assertIn("--owner", self.err)
         self.assertFalse(self.target.exists())
@@ -318,10 +313,11 @@ class InitWithoutBoardTest(BootstrapTestCase):
             {"project": {"name": "widgets"}, "review": {"required_approvals": 0}},
         )
         self.assertNotIn("github_project", self.target.read_text(encoding="utf-8"))
-        self.assertEqual([c for c in self.run.calls if c[0] == "gh"], [])
+        self.assertEqual(self.github.gh_calls(), [])
 
     def test_no_board_flag_needs_no_owner(self):
-        code = self.init("--name", "Solo", run=FakeRun(remote=None))
+        self.set_origin(None)
+        code = self.init("--name", "Solo")
         self.assertEqual(code, 0, self.err)
         self.assertEqual(self.written()["project"], {"name": "Solo"})
 
@@ -337,8 +333,8 @@ class InitWithoutBoardTest(BootstrapTestCase):
     def test_the_board_flags_still_write_the_section(self):
         self.init("--project-number", "5", "--yes")
         self.assertEqual(self.written()["github_project"], {"owner": "acme", "number": 5})
-        self.init("--create-board", "--force", run=FakeRun(
-            remote="https://github.com/acme/widgets.git", board_number=8))
+        self.github.next_project_number = 8
+        self.init("--create-board", "--force")
         self.assertEqual(self.written()["github_project"], {"owner": "acme", "number": 8})
 
 
@@ -363,8 +359,8 @@ class InitAddsTheBoardTest(BootstrapTestCase):
         return self.init(*args, **kwargs)
 
     def test_create_board_adds_only_the_section_after_project_and_keeps_every_other_byte(self):
-        run = FakeRun(remote="https://github.com/acme/widgets.git", board_number=8)
-        code = self.init_existing(EXISTING_WITHOUT_BOARD, "--create-board", run=run)
+        self.github.next_project_number = 8
+        code = self.init_existing(EXISTING_WITHOUT_BOARD, "--create-board")
         self.assertEqual(code, 0, self.err)
         expected = EXISTING_WITHOUT_BOARD.replace("[review]", BOARD_SECTION + "[review]")
         self.assertEqual(self.target.read_bytes(), expected.encode("utf-8"))
@@ -375,7 +371,7 @@ class InitAddsTheBoardTest(BootstrapTestCase):
         self.assertEqual(code, 0, self.err)
         expected = EXISTING_WITHOUT_BOARD.replace("[review]", BOARD_SECTION + "[review]")
         self.assertEqual(self.target.read_text(encoding="utf-8"), expected)
-        self.assertEqual([c for c in self.run.calls if c[0] == "gh"], [])
+        self.assertEqual(self.github.gh_calls(), [])
 
     def test_an_existing_board_is_not_changed_without_force(self):
         text = EXISTING_WITHOUT_BOARD.replace("[review]", BOARD_SECTION + "[review]")
@@ -387,21 +383,18 @@ class InitAddsTheBoardTest(BootstrapTestCase):
     def test_any_other_change_to_an_existing_file_still_needs_force(self):
         for flags in (("--name", "Other"), ("--required-approvals", "2"), ()):
             with self.subTest(flags=flags):
-                run = FakeRun(remote="https://github.com/acme/widgets.git")
                 code = self.init_existing(
-                    EXISTING_WITHOUT_BOARD, *flags, *(() if not flags else ("--project-number", "8")),
-                    run=run)
+                    EXISTING_WITHOUT_BOARD, *flags, *(() if not flags else ("--project-number", "8")))
                 self.assertEqual(code, 1)
                 self.assertIn("--force", self.err)
                 self.assertEqual(self.target.read_text(encoding="utf-8"), EXISTING_WITHOUT_BOARD)
-                self.assertEqual([c for c in run.calls if c[0] == "gh"], [])
+                self.assertEqual(self.github.gh_calls(), [])
 
     def test_an_invalid_existing_file_is_left_alone_and_creates_no_board(self):
-        run = FakeRun(remote="https://github.com/acme/widgets.git")
-        code = self.init_existing('[project]\nname = "x"\n', "--create-board", run=run)
+        code = self.init_existing('[project]\nname = "x"\n', "--create-board")
         self.assertEqual(code, 1)
         self.assertIn("--force", self.err)
-        self.assertEqual([c for c in run.calls if c[0] == "gh"], [])
+        self.assertEqual(self.github.gh_calls(), [])
         self.assertEqual(self.target.read_text(encoding="utf-8"), '[project]\nname = "x"\n')
 
     CANNOT_ADD_MESSAGE = (
@@ -410,12 +403,11 @@ class InitAddsTheBoardTest(BootstrapTestCase):
         "[blast_radius])")
 
     def assert_left_alone_without_a_board_call(self, text):
-        run = FakeRun(remote="https://github.com/acme/widgets.git")
-        code = self.init_existing(text, "--create-board", run=run)
+        code = self.init_existing(text, "--create-board")
         self.assertEqual(code, 1, self.out)
         self.assertIn(self.CANNOT_ADD_MESSAGE, self.err)
         self.assertEqual(self.target.read_bytes(), text.encode("utf-8"))
-        self.assertEqual([c for c in run.calls if c[:3] == ["gh", "project", "create"]], [])
+        self.assertEqual(self.github.gh_calls("project", "create"), [])
 
     def test_a_valid_file_without_a_plain_project_header_is_left_alone_and_creates_no_board(self):
         self.assert_left_alone_without_a_board_call(
@@ -489,13 +481,12 @@ class InitWithoutDescriptionTest(BootstrapTestCase):
     STOP = ("--description is no longer used: the project questions (the project-brief skill) "
             "replace it.\n")
 
-    def stopped(self, *args, run=None):
+    def stopped(self, *args):
         """Run `init`; the removed flag exits through SystemExit: (code, stdout, stderr)."""
-        run = run or FakeRun(remote="https://github.com/acme/widgets.git")
         out, err = io.StringIO(), io.StringIO()
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
             with self.assertRaises(SystemExit) as raised:
-                bootstrap.main(["init", *args], root=self.root, run=run, is_tty=False)
+                bootstrap.main(["init", *args], root=self.root, is_tty=False)
         return raised.exception.code, out.getvalue(), err.getvalue()
 
     def test_init_writes_no_description(self):
@@ -509,12 +500,13 @@ class InitWithoutDescriptionTest(BootstrapTestCase):
                      ("--project-number", "1", "--description", "x", "--create-board"),
                      ("--description", "x", "--force", "--yes")):
             with self.subTest(args=args):
-                run = FakeRun(remote="https://github.com/acme/widgets.git")
-                code, out, err = self.stopped(*args, run=run)
+                with mock.patch.object(gh_git, "run_git") as git_reads:
+                    code, out, err = self.stopped(*args)
                 self.assertEqual(2, code)
                 self.assertEqual(self.STOP, err)
                 self.assertEqual("", out)
-                self.assertEqual([], run.calls)
+                self.assertEqual([], self.github.gh_calls())
+                git_reads.assert_not_called()
                 self.assertFalse(self.target.exists())
 
     def test_an_existing_file_is_left_alone_when_the_flag_stops(self):
@@ -545,7 +537,8 @@ class InitWithoutDescriptionTest(BootstrapTestCase):
         self.assertFalse(any("escription" in text for text in self.prompts))
 
     def test_a_yes_run_names_no_description_when_something_else_is_missing(self):
-        code = self.init("--yes", "--create-board", run=FakeRun(remote=None))
+        self.set_origin(None)
+        code = self.init("--yes", "--create-board")
         self.assertEqual(1, code)
         self.assertNotIn("description", self.err)
 
@@ -563,7 +556,7 @@ class InitOverwriteTest(BootstrapTestCase):
         code = self.init("--project-number", "1", "--force")
         self.assertEqual(code, 0, self.err)
         self.assertEqual(self.written()["project"], {"name": "widgets"})
-        self.assertEqual([p.name for p in self.root.iterdir()], ["project-context.toml"])
+        self.assertEqual(self.names_in_root(), ["project-context.toml"])
 
 
 class InitValidationTest(BootstrapTestCase):
@@ -738,14 +731,14 @@ class ValidateInMemoryTest(unittest.TestCase):
 
 class CreateBoardTest(BootstrapTestCase):
     def test_create_board_uses_gh_and_the_returned_number(self):
-        run = FakeRun(remote="git@github.com:acme/widgets.git", board_number=42)
-        code = self.init("--create-board", run=run)
+        self.set_origin(WIDGETS_SSH_URL)
+        self.github.next_project_number = 42
+        code = self.init("--create-board")
         self.assertEqual(code, 0, self.err)
         self.assertEqual(self.written()["github_project"], {"owner": "acme", "number": 42})
-        create = [c for c in run.calls if c[:3] == ["gh", "project", "create"]]
         self.assertEqual(
-            create,
-            [["gh", "project", "create", "--owner", "acme", "--title", "widgets", "--format", "json"]],
+            self.github.gh_calls("project", "create"),
+            [("project", "create", "--owner", "acme", "--title", "widgets", "--format", "json")],
         )
 
     def test_create_board_conflicts_with_project_number(self):
@@ -754,43 +747,48 @@ class CreateBoardTest(BootstrapTestCase):
         self.assertEqual(raised.exception.code, 2)
 
     def test_a_name_that_cannot_be_written_never_creates_a_board(self):
-        run = FakeRun(remote="git@github.com:acme/widgets.git")
-        code = self.init("--create-board", "--name", "w\udc80", run=run)
+        self.set_origin(WIDGETS_SSH_URL)
+        code = self.init("--create-board", "--name", "w\udc80")
         self.assertEqual(code, 1)
         self.assertIn("--name:", self.err)
         self.assertIn("cannot be written as UTF-8", self.err)
         self.assertNotIn("codec", self.err)
-        self.assertEqual([c for c in run.calls if c[:3] == ["gh", "project", "create"]], [])
+        self.assertEqual(self.github.gh_calls("project", "create"), [])
         self.assertFalse(self.target.exists())
 
     def test_invalid_input_never_creates_a_board(self):
-        run = FakeRun(remote="git@github.com:acme/widgets.git")
-        code = self.init("--create-board", "--owner=-bad", run=run)
+        self.set_origin(WIDGETS_SSH_URL)
+        code = self.init("--create-board", "--owner=-bad")
         self.assertEqual(code, 1)
-        self.assertEqual([c for c in run.calls if c[0] == "gh"], [])
+        self.assertEqual(self.github.gh_calls(), [])
 
     def test_existing_file_never_creates_a_board(self):
         self.target.write_text("x\n", encoding="utf-8")
-        run = FakeRun(remote="git@github.com:acme/widgets.git")
-        code = self.init("--create-board", run=run)
+        code = self.init("--create-board")
         self.assertEqual(code, 1)
-        self.assertEqual([c for c in run.calls if c[0] == "gh"], [])
+        self.assertEqual(self.github.gh_calls(), [])
 
     def test_gh_failure_and_bad_output_are_reported(self):
-        run = FakeRun(remote="git@github.com:acme/widgets.git", board_error="not logged in")
-        self.assertEqual(self.init("--create-board", run=run), 1)
+        self.refuse_project_create("not logged in")
+        self.assertEqual(self.init("--create-board"), 1)
         self.assertIn("not logged in", self.err)
         self.assertFalse(self.target.exists())
 
         for bad in ("not json", json.dumps({"number": "x"}), json.dumps({"number": True}), "[]"):
             with self.subTest(bad=bad):
-                with self.assertRaises(ValueError):
-                    bootstrap.create_board("acme", "t", lambda argv, cwd=None: bad)
+                github = StartGitHub()
+                github.project_create_reply = bad
+                with gh_git.using(gh=github), self.assertRaises(ValueError):
+                    bootstrap.create_board("acme", "t")
+
+    def refuse_project_create(self, stderr_text):
+        self.github.fail_settings_call(
+            lambda argv, body: argv[1:3] == ["project", "create"], stderr_text)
 
 
 class CreateBoardFailureTest(BootstrapTestCase):
     def test_write_failure_after_board_creation_reports_the_board(self):
-        run = FakeRun(remote="git@github.com:acme/widgets.git", board_number=42)
+        self.github.next_project_number = 42
         original = bootstrap.write_atomically
 
         def failing(*args, **kwargs):
@@ -798,19 +796,18 @@ class CreateBoardFailureTest(BootstrapTestCase):
 
         bootstrap.write_atomically = failing
         self.addCleanup(setattr, bootstrap, "write_atomically", original)
-        code = self.init("--create-board", run=run)
+        code = self.init("--create-board")
         self.assertEqual(code, 1)
         self.assertIn("board #42 was created; rerun with --project-number 42", self.err)
         self.assertIn("disk full", self.err)
 
     @unittest.skipIf(not hasattr(os, "geteuid") or os.geteuid() == 0, "needs a non-root POSIX user")
     def test_unwritable_directory_is_detected_before_creating_a_board(self):
-        run = FakeRun(remote="git@github.com:acme/widgets.git")
         self.root.chmod(0o500)
         self.addCleanup(self.root.chmod, 0o700)
-        code = self.init("--create-board", run=run)
+        code = self.init("--create-board")
         self.assertEqual(code, 1)
-        self.assertEqual([c for c in run.calls if c[0] == "gh"], [])
+        self.assertEqual(self.github.gh_calls(), [])
         self.assertIn(str(self.root), self.err)
 
 
@@ -818,11 +815,7 @@ class PromptEdgeTest(BootstrapTestCase):
     def init_with_prompt(self, prompt, *args):
         out, err = io.StringIO(), io.StringIO()
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
-            code = bootstrap.main(
-                ["init", *args], root=self.root,
-                run=FakeRun(remote="https://github.com/acme/widgets.git"),
-                is_tty=True, prompt=prompt,
-            )
+            code = bootstrap.main(["init", *args], root=self.root, is_tty=True, prompt=prompt)
         self.err = err.getvalue()
         return code
 
@@ -845,8 +838,8 @@ class PromptEdgeTest(BootstrapTestCase):
         self.assertFalse(self.target.exists())
 
     def test_create_board_in_a_terminal_asks_no_board_number_question(self):
-        run = FakeRun(remote="git@github.com:acme/widgets.git", board_number=11)
-        code = self.init("--create-board", tty=True, answers=["", "", ""], run=run)
+        self.github.next_project_number = 11
+        code = self.init("--create-board", tty=True, answers=["", "", ""])
         self.assertEqual(code, 0, self.err)
         self.assertEqual(self.written()["github_project"]["number"], 11)
         self.assertNotIn("GitHub Project number", "\n".join(self.prompts))
@@ -874,7 +867,7 @@ class WriteTest(BootstrapTestCase):
         with self.assertRaises(FileExistsError):
             bootstrap.write_atomically(self.target, "new\n", overwrite=False)
         self.assertEqual(self.target.read_text(encoding="utf-8"), "keep\n")
-        self.assertEqual([p.name for p in self.root.iterdir()], ["project-context.toml"])
+        self.assertEqual(self.names_in_root(), ["project-context.toml"])
 
     def test_new_file_does_not_need_hard_links(self):
         original = os.link
@@ -903,7 +896,7 @@ class CliTest(unittest.TestCase):
     def test_no_subcommand_prints_the_check_header(self):
         with tempfile.TemporaryDirectory() as directory, \
                 contextlib.redirect_stdout(io.StringIO()) as out:
-            bootstrap.main([], root=directory, run=FakeRun(), is_tty=False)
+            bootstrap.main([], root=directory, is_tty=False)
         self.assertIn("Bootstrap status", out.getvalue())
 
     def test_an_unknown_subcommand_is_rejected(self):
@@ -988,19 +981,15 @@ class IsReadTest(unittest.TestCase):
         self.assertFalse(is_read(argv, {"query": "mutation { x }"}))
         self.assertFalse(is_read(argv, None))  # an unreadable body is not known to be a query
 
-    def test_the_fakes_capture_the_graphql_body_before_the_file_disappears(self):
-        for fake in (RecordingRun(), ReadingRun()):
-            with self.subTest(fake=type(fake).__name__), \
-                    tempfile.TemporaryDirectory() as directory:
-                path = Path(directory) / "body.json"
-                path.write_text(json.dumps({"query": "mutation { x }", "variables": {}}))
-                try:
-                    fake(["gh", "api", "graphql", "--input", str(path)])
-                except (gh_git.CommandError, KeyError, AssertionError):
-                    pass  # only the recording matters here, not the fake's answer
-                path.unlink()
-                self.assertEqual(1, len(fake.calls))
-                self.assertFalse(is_read(fake.calls[0], fake.bodies[0]))
+    def test_the_fake_keeps_the_graphql_body_for_the_allowlist(self):
+        github = test_bootstrap_check.CheckGitHub()
+        body = json.dumps({"query": "mutation { x }", "variables": {}})
+
+        with gh_git.using(gh=github), self.assertRaises((gh_git.CommandError, KeyError)):
+            gh_git.run_gh("api", "graphql", "--input", "-", input=body)
+
+        ((argv, sent),) = github.request_bodies
+        self.assertFalse(is_read(argv, sent))
 
     def test_gh_api_reads_are_reads(self):
         for argv in (
@@ -1016,80 +1005,6 @@ class IsReadTest(unittest.TestCase):
         self.assertTrue(is_read(argv, {"query": "query { viewer { id } }"}))
 
 
-class RecordingRun:
-    """Records every command and fails each one as an unreachable gh or git would."""
-
-    def __init__(self):
-        self.calls = []
-        self.bodies = {}  # call index -> body, read before the temp file goes
-
-    def __call__(self, argv, cwd=None):
-        self.bodies[len(self.calls)] = FakeGitHub.body(list(argv))
-        self.calls.append(list(argv))
-        raise fake_github.scripted_command_error(f"cannot run {argv[0]}: No such file or directory")
-
-
-class ReadingRun(test_bootstrap_check.CheckGitHub):
-    """A gh and git that answer every read, so the real builder runs past its first calls.
-
-    Commands outside the answers below are recorded and then fail, so nothing a builder adds
-    can go unseen by the allowlist.
-    """
-
-    def __init__(self, *args, **kwargs):
-        super().__init__(*args, **kwargs)
-        self.extra_calls = []
-        self.bodies = {}  # call index -> body, read before the temp file goes
-
-    @staticmethod
-    def repository_answer(argv):
-        """What each read of a repository with bootstrap merged returns, in gh's output shape
-        (a listing of branch names with --jq, the issue listing as one JSON object per line)."""
-        joined = " ".join(argv)
-        if argv[:3] == ["gh", "repo", "view"] and "defaultBranchRef" in argv:
-            return '{"defaultBranchRef": {"name": "main"}}'
-        if argv[:3] == ["gh", "pr", "list"]:
-            return "[]"
-        if argv[:2] == ["gh", "api"] and "--paginate" in argv:
-            return "" if "/issues?" in joined else "main\n"  # no issues yet
-        if argv[:2] == ["gh", "api"] and "/contents/" in argv[-1]:
-            path = argv[-1].split("/contents/")[1].split("?")[0]
-            return {"project-context.toml": test_bootstrap_check.CONTEXT.format(approvals=1),
-                    "ROADMAP.md": test_bootstrap_check.ROADMAP,
-                    ".specify/memory/constitution.md": "# Constitution\n",
-                    }.get(path)  # any other path is unanswered, so the parent fake rejects it
-        if argv[:2] == ["gh", "api"] and "/branches/" in joined:
-            return "abc\n"
-        if argv[:3] == ["git", "rev-parse", "HEAD"]:
-            return "abc\n"
-        if argv[:4] == ["git", "config", "--get", "remote.origin.url"]:
-            return "https://github.com/acme/widgets.git\n"
-        if argv[0] == "python3":  # the first-sync dry run: nothing pending
-            return ""
-        return None
-
-    def answer_settings_call(self, argv, body, cwd):
-        self.bodies[len(self.calls) - 1] = body  # the call is already in `calls`
-        answers = (
-            (["git", "remote", "get-url"], "https://github.com/acme/widgets.git\n"),
-            (["gh", "api", "user"], "tester\n"),
-            (["gh", "issue", "list"], "[]"),
-            (["git", "branch", "--show-current"], "main\n"),
-            (["git", "branch", "--format=%(refname:short)"], "main\n"),
-            (["git", "status", "--porcelain"], ""),
-        )
-        for prefix, answer in answers:
-            if argv[: len(prefix)] == prefix:
-                return answer
-        answer = self.repository_answer(argv)
-        if answer is not None:
-            return answer
-        try:
-            return super().answer_settings_call(argv, body, cwd)
-        except AssertionError:  # an unanswered command: already recorded by FakeGitHub
-            raise fake_github.scripted_command_error(f"unanswered command {argv}")
-
-
 def report(result="incomplete", state="todo"):
     """A minimal report in the shape of contracts/check-json.md (format version 2)."""
     return {
@@ -1103,7 +1018,7 @@ def report(result="incomplete", state="todo"):
 
 
 class CheckJsonTest(unittest.TestCase):
-    """`check --json`: the report builder is bootstrap_steps.build_report(root, run,
+    """`check --json`: the report builder is bootstrap_steps.build_report(root,
     remote_default) -> dict; the CLI serialises it with json.dumps (contracts/check-json.md)."""
 
     def setUp(self):
@@ -1111,26 +1026,33 @@ class CheckJsonTest(unittest.TestCase):
         self.addCleanup(directory.cleanup)
         self.root = Path(directory.name)
 
-    def check_json(self, build=None, run=None):
-        run = run or RecordingRun()
+    def check_json(self, build=None, github=None):
+        """Run `check --json`; by default every `gh` call fails as with no `gh` installed, and
+        the toolkit's `python3` scripts fail."""
+        github = github or test_bootstrap_check.CheckGitHub(gh="missing")
+        scripts = ScriptStandIn(returncode=1)
         out, err = io.StringIO(), io.StringIO()
         patched = (mock.patch.object(bootstrap_steps, "build_report", build, create=True)
                    if build else contextlib.nullcontext())
         with patched, contextlib.redirect_stdout(out), contextlib.redirect_stderr(err), \
-                fake_github.gh_answered_by(run):
-            code = bootstrap.main(["check", "--json"], root=self.root, run=run, is_tty=False)
-        self.out, self.err, self.run = out.getvalue(), err.getvalue(), run
+                mock.patch.object(bootstrap_steps, "subprocess", scripts), \
+                mock.patch.object(gh_git, "run_git", wraps=gh_git.run_git) as run_git, \
+                gh_git.using(gh=github):
+            code = bootstrap.main(["check", "--json"], root=self.root, is_tty=False)
+        self.out, self.err = out.getvalue(), err.getvalue()
+        self.github, self.scripts = github, scripts
+        self.git_calls = [["git", *call.args] for call in run_git.call_args_list]
         return code
 
     def test_prints_exactly_one_json_document_on_stdout(self):
-        code = self.check_json(lambda root, run, remote_default, push_remote_default=None: report())
+        code = self.check_json(lambda root, remote_default, push_remote_default=None: report())
         self.assertEqual(code, 1)
         document = json.loads(self.out)  # raises when stdout holds anything else
         self.assertEqual(document, report())
         self.assertNotIn("Bootstrap status", self.out)
 
     def test_an_unexpected_error_in_the_builder_prints_to_stderr_only_and_exits_2(self):
-        def build(root, run, remote_default, push_remote_default=None):
+        def build(root, remote_default, push_remote_default=None):
             raise KeyError("surprise")
 
         code = self.check_json(build)
@@ -1147,26 +1069,24 @@ class CheckJsonTest(unittest.TestCase):
         ):
             with self.subTest(result=result):
                 code = self.check_json(
-                    lambda root, run, remote_default, push_remote_default=None: report(result, state))
+                    lambda root, remote_default, push_remote_default=None: report(result, state))
                 self.assertEqual(code, expected)
                 self.assertEqual(json.loads(self.out)["result"], result)
 
-    def test_the_builder_receives_root_run_and_the_remote_default_lookup(self):
+    def test_the_builder_receives_root_and_the_remote_default_lookup(self):
         seen = {}
 
-        def build(root, run, remote_default, push_remote_default=None):
-            seen.update(root=Path(root), run=run, remote_default=remote_default)
+        def build(root, remote_default, push_remote_default=None):
+            seen.update(root=Path(root), remote_default=remote_default)
             return report()
 
-        run = RecordingRun()
-        self.check_json(build, run)
+        self.check_json(build)
         self.assertEqual(seen["root"], self.root)
-        self.assertIs(seen["run"], run)
         self.assertTrue(callable(seen["remote_default"]))
 
     def test_no_report_means_exit_2_with_the_message_on_stderr_and_nothing_on_stdout(self):
         for error in (fake_github.scripted_command_error("boom"), ValueError("boom"), OSError("boom")):
-            def build(root, run, remote_default, push_remote_default=None, error=error):
+            def build(root, remote_default, push_remote_default=None, error=error):
                 raise error
 
             with self.subTest(error=type(error).__name__):
@@ -1178,8 +1098,9 @@ class CheckJsonTest(unittest.TestCase):
     def test_gh_missing_gives_not_checked_github_steps_and_exit_1(self):
         (self.root / "project-context.toml").write_text(
             test_bootstrap_check.CONTEXT.format(approvals=1))
-        code = self.check_json(run=test_bootstrap_check.CheckGitHub(gh="missing"))
+        code = self.check_json()
         self.assertEqual(code, 1)
+        self.assertIn(test_bootstrap_check.AUTH_STATUS_CALL, self.github.gh_calls())
         document = json.loads(self.out)
         self.assertEqual(document["format_version"], 2)
         self.assertEqual(document["result"], "incomplete")
@@ -1190,55 +1111,96 @@ class CheckJsonTest(unittest.TestCase):
             self.assertTrue(steps[step_id]["title"])
 
     def test_gh_logged_out_gives_not_checked_github_steps_and_exit_1(self):
-        run = test_bootstrap_check.CheckGitHub(gh="logged-out")
-        code = self.check_json(run=run)
+        code = self.check_json(github=test_bootstrap_check.CheckGitHub(gh="logged-out"))
         self.assertEqual(code, 1)
+        self.assertIn(test_bootstrap_check.AUTH_STATUS_CALL, self.github.gh_calls())
         steps = {step["id"]: step for step in json.loads(self.out)["steps"]}
         self.assertEqual(steps["github_settings"]["state"], "not_checked")
         self.assertEqual(steps["first_sync"]["state"], "not_checked")
 
-    def assert_only_reads(self, run):
-        for index, call in enumerate(run.calls):
-            self.assertTrue(is_read(call, run.bodies.get(index)),
-                            f"not an allowlisted read: {call}")
+    def assert_only_reads(self):
+        """Every `gh` call, `python3` run and `git` call of the last `check_json` was a read."""
+        gh_calls = [["gh", *call] for call in self.github.gh_calls()]
+        self.assertTrue(gh_calls)
+        # GraphQL calls all share one argv, so each body is checked from its own entry
+        with_body = list(self.github.request_bodies)
+        bodied_argvs = [argv for argv, _ in with_body]
+        without_body = [call for call in gh_calls if call not in bodied_argvs]
+        without_body += [list(argv) for argv in self.scripts.calls] + self.git_calls
+        for argv, body in with_body + [(argv, None) for argv in without_body]:
+            self.assertTrue(is_read(argv, body), f"not an allowlisted read: {argv}")
+
+    def test_the_allowlist_rejects_a_mutation_in_a_later_graphql_call(self):
+        def build(root, remote_default, push_remote_default=None):
+            for query in ("query { viewer { id } }", "mutation { x }"):
+                with contextlib.suppress(gh_git.CommandError):
+                    gh_git.run_gh("api", "graphql", "--input", "-",
+                                  input=json.dumps({"query": query}))
+            return report()
+
+        self.check_json(build)
+
+        with self.assertRaisesRegex(AssertionError, "not an allowlisted read"):
+            self.assert_only_reads()
+
+    def test_the_allowlist_rejects_a_git_write(self):
+        def build(root, remote_default, push_remote_default=None):
+            with contextlib.suppress(gh_git.CommandError):
+                gh_git.run_gh("auth", "status")
+            gh_git.run_git("remote", "add", "origin", WIDGETS_URL, cwd=root, check=False)
+            return report()
+
+        self.check_json(build)
+
+        with self.assertRaisesRegex(AssertionError, "not an allowlisted read: .*'remote', 'add'"):
+            self.assert_only_reads()
 
     def test_with_every_command_failing_the_builder_issues_only_allowlisted_reads(self):
         (self.root / "project-context.toml").write_text("[project]\nname = \"x\"\n")
         before = test_bootstrap_check.snapshot(self.root)
         self.assertEqual(self.check_json(), 1)
-        self.assert_only_reads(self.run)
+        self.assert_only_reads()
         self.assertEqual(test_bootstrap_check.snapshot(self.root), before)
 
     def test_with_every_read_succeeding_the_builder_reaches_its_reads_and_writes_nothing(self):
         # A failing fake stops the builder at its first reads; this run lets it go through
         # every step, so a write added anywhere in the builder is recorded.
-        (self.root / "project-context.toml").write_text(
-            test_bootstrap_check.CONTEXT.format(approvals=1))
-        (self.root / ".specify" / "memory").mkdir(parents=True)
-        (self.root / ".specify" / "memory" / "constitution.md").write_text("# C\n")
-        (self.root / "ROADMAP.md").write_text(test_bootstrap_check.ROADMAP)
-        (self.root / ".claude" / "agents").mkdir(parents=True)
-        (self.root / ".claude" / "agents" / "a.md").write_text("x")
+        repository = make_start_repository(self)
+        self.root = repository.root
+        committed = {
+            "project-context.toml": test_bootstrap_check.CONTEXT.format(approvals=1),
+            "ROADMAP.md": test_bootstrap_check.ROADMAP,
+            ".specify/memory/constitution.md": "# Constitution\n",
+        }
+        for path, text in {**committed, ".claude/agents/a.md": "x"}.items():
+            repository.write(path, text)
+        repository.commit("bootstrap files")  # a clean tree on the default tip: the dry run runs
+        repository.git("remote", "add", "origin", WIDGETS_URL)
+        github = test_bootstrap_check.CheckGitHub()
+        github.branch_tips["main"] = repository.head()
+        github.files.update({("main", path): text for path, text in committed.items()})
         files = ({Path(".claude/agents/a.md"): "x"}, [])
         for target, value in (("find_problems", []), ("expected_agent_files", files)):
             patcher = mock.patch.object(
                 test_bootstrap_check.bootstrap_check.agent_setup, target, return_value=value)
             patcher.start()
             self.addCleanup(patcher.stop)
-        before = test_bootstrap_check.snapshot(self.root)
-        run = ReadingRun()
-        self.assertIn(self.check_json(run=run), (0, 1))
+        before = (repository.snapshot(), test_bootstrap_check.snapshot(self.root / ".claude"))
+        self.assertIn(self.check_json(github=github), (0, 1))
         steps = {step["id"]: step for step in json.loads(self.out)["steps"]}
         self.assertEqual(len(steps), 12)
         # every detector reached a real answer; a step stuck at not_checked proves nothing
         self.assertEqual([], [(i, s["title"]) for i, s in steps.items()
                               if s["state"] == "not_checked"])
-        self.assertGreater(len(run.calls), 3, "the builder stopped before reaching its reads")
-        for prefix in (["gh", "pr", "list"], ["python3", "scripts/sync-roadmap-issues.py"]):
-            self.assertTrue(any(call[:len(prefix)] == prefix for call in run.calls), prefix)
-        self.assertEqual(run.writes, [])
-        self.assert_only_reads(run)
-        self.assertEqual(test_bootstrap_check.snapshot(self.root), before)
+        self.assertGreater(len(github.gh_calls()), 3, "the builder stopped before its reads")
+        self.assertTrue(github.gh_calls("pr", "list"))
+        self.assertIn(("python3", "scripts/sync-roadmap-issues.py"),
+                      [argv[:2] for argv in self.scripts.calls])
+        self.assertEqual(github.writes, [])
+        self.assertTrue(self.git_calls)
+        self.assert_only_reads()
+        self.assertEqual(before, (repository.snapshot(),
+                                  test_bootstrap_check.snapshot(self.root / ".claude")))
 
 
 class ReportExitTest(unittest.TestCase):
@@ -1260,9 +1222,8 @@ class ReportExitTest(unittest.TestCase):
                     name, replacement))
             stack.enter_context(contextlib.redirect_stdout(out))
             stack.enter_context(contextlib.redirect_stderr(err))
-            run = FakeRun()
-            stack.enter_context(fake_github.gh_answered_by(run))
-            code = bootstrap.main(argv, root=self.root, run=run, is_tty=False)
+            stack.enter_context(gh_git.using(gh=FakeGitHub()))
+            code = bootstrap.main(argv, root=self.root, is_tty=False)
         self.out, self.err = out.getvalue(), err.getvalue()
         return code
 
@@ -1348,7 +1309,7 @@ class ReportExitTest(unittest.TestCase):
             out, err = io.StringIO(), io.StringIO()
             with self.subTest(argv=argv), contextlib.redirect_stdout(out), \
                     contextlib.redirect_stderr(err), self.assertRaises(SystemExit) as raised:
-                bootstrap.main(argv, root=self.root, run=FakeRun(), is_tty=False)
+                bootstrap.main(argv, root=self.root, is_tty=False)
             self.assertEqual(2, raised.exception.code)
             self.assertIn("usage:", err.getvalue())
             self.assertNotIn("exit ", out.getvalue() + err.getvalue())
@@ -1428,12 +1389,12 @@ class HumanCommandsUnchangedTest(test_bootstrap_check.CheckTestCase):
         self.assertIn("gh workflow run sync-roadmap-issues.yml -f apply=true", self.out)
 
     def test_init_without_a_terminal_defaults_required_approvals_to_0(self):
-        run = FakeRun(remote="https://github.com/acme/widgets.git")
+        gh_git.run_git("remote", "add", "origin", WIDGETS_URL, cwd=self.root)
         out, err = io.StringIO(), io.StringIO()
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
             code = bootstrap.main(
                 ["init", "--project-number", "3"],
-                root=self.root, run=run, is_tty=False,
+                root=self.root, is_tty=False,
                 prompt=lambda text: self.fail("must not prompt without a terminal"))
         self.assertEqual(code, 0)
         with (self.root / "project-context.toml").open("rb") as file:
@@ -1445,8 +1406,7 @@ class HumanCommandsUnchangedTest(test_bootstrap_check.CheckTestCase):
     def test_init_failure_exits_1_with_the_flag_named_on_stderr(self):
         out, err = io.StringIO(), io.StringIO()
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
-            code = bootstrap.main(
-                ["init", "--create-board"], root=self.root, run=FakeRun(), is_tty=False)
+            code = bootstrap.main(["init", "--create-board"], root=self.root, is_tty=False)
         self.assertEqual(code, 1)
         self.assertEqual(out.getvalue(), "")
         self.assertIn("bootstrap init failed: GitHub owner is required: pass --owner",
@@ -1459,8 +1419,8 @@ class HumanCommandsUnchangedTest(test_bootstrap_check.CheckTestCase):
         for command, expected in ((("github",), 0), (("github", "--apply"), 0),
                                   (("github", "--check"), 0)):
             out = io.StringIO()
-            with contextlib.redirect_stdout(out), fake_github.gh_answered_by(run):
-                code = bootstrap.main(list(command), root=self.root, run=run, is_tty=False)
+            with contextlib.redirect_stdout(out), gh_git.using(gh=run):
+                code = bootstrap.main(list(command), root=self.root, is_tty=False)
             self.assertEqual(code, expected, command)
             outputs[command[-1]] = out.getvalue()
         self.assertIn("Preview only; run with --apply to make these changes.", outputs["github"])
@@ -1474,8 +1434,8 @@ class HumanCommandsUnchangedTest(test_bootstrap_check.CheckTestCase):
         err = io.StringIO()
         run = test_bootstrap_check.CheckGitHub()
         with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(err), \
-                fake_github.gh_answered_by(run):
-            code = bootstrap.main(["github", "--check"], root=self.root, run=run, is_tty=False)
+                gh_git.using(gh=run):
+            code = bootstrap.main(["github", "--check"], root=self.root, is_tty=False)
         self.assertEqual(code, 2)
         self.assertIn("bootstrap github failed: Missing project context", err.getvalue())
 
@@ -1489,21 +1449,36 @@ def sync_pending():
 
 
 class StartSubcommandTest(BootstrapTestCase):
-    """`bootstrap.py start` (T048, T049): the wiring only; the engine has its own tests."""
+    """`bootstrap.py start` (T048, T049): the wiring only; the engine has its own tests.
 
-    def start(self, *args, report=None, run=None, tty=False, prompt=None, **options):
+    `self.root` is a temporary repository on the default tip with its GitHub `origin`, `gh` is
+    answered by `self.github` and the `python3` scripts by `self.scripts`."""
+
+    def setUp(self):
+        self.repository = make_start_repository(self)
+        self.root = self.repository.root
+        self.repository.git("remote", "add", "origin", "https://github.com/acme/widgets.git")
+        self.github = StartGitHub()
+        self.github.branch_tips["main"] = self.repository.head()
+        answered = gh_git.using(gh=self.github)
+        answered.__enter__()
+        self.addCleanup(answered.__exit__, None, None, None)
+        self.scripts = ScriptStandIn(stdout="[dry-run] create Epic 001\n")
+        patched = mock.patch.object(bootstrap_steps, "subprocess", self.scripts)
+        patched.start()
+        self.addCleanup(patched.stop)
+
+    def start(self, *args, report=None, tty=False, prompt=None):
         report = report or sync_pending()
         out, err = io.StringIO(), io.StringIO()
 
         def no_prompt(text):
             raise AssertionError(f"prompt called: {text}")
 
-        run = run or test_bootstrap_start.SyncRun()
         with mock.patch.object(bootstrap_steps, "build_report", return_value=report), \
-                contextlib.redirect_stdout(out), contextlib.redirect_stderr(err), \
-                fake_github.gh_answered_by(run):
-            code = bootstrap.main(["start", *args], root=self.root, run=run, is_tty=tty,
-                                  prompt=prompt or no_prompt, **options)
+                contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = bootstrap.main(["start", *args], root=self.root, is_tty=tty,
+                                  prompt=prompt or no_prompt)
         self.out, self.err = out.getvalue(), err.getvalue()
         return code
 
@@ -1555,8 +1530,7 @@ class StartSubcommandTest(BootstrapTestCase):
         out, err = io.StringIO(), io.StringIO()
         with mock.patch.object(bootstrap_steps, "build_report", side_effect=KeyboardInterrupt), \
                 contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
-            code = bootstrap.main(["start", "--no-input"], root=self.root,
-                                  run=test_bootstrap_start.SyncRun(), is_tty=False)
+            code = bootstrap.main(["start", "--no-input"], root=self.root, is_tty=False)
 
         self.assertEqual(130, code)
         self.assertIn("Interrupted.", err.getvalue())
@@ -1582,28 +1556,26 @@ class StartSubcommandTest(BootstrapTestCase):
         self.assertEqual(["Proceed? [y/N] "], asked)
 
     def test_agents_saves_and_syncs_the_choice_through_the_runner(self):
-        run = test_bootstrap_start.SyncRun(extra={
-            ("git", "config", "--local", "agent-setup.tools"): "",
-            ("python3", "scripts/agent_setup.py", "sync"): ""})
-
-        code = self.start("--no-input", "--agents", "claude,copilot", run=run)
+        code = self.start("--no-input", "--agents", "claude,copilot")
 
         self.assertEqual(0, code)  # without --confirm it ends here, with no preview
         self.assertIn("Go back to your coding agent and tell it the choice is saved.", self.out)
         self.assertNotIn("confirm:", self.out)
-        self.assertIn(("git", "config", "--local", "agent-setup.tools", "claude,copilot"),
-                      run.calls)
-        self.assertIn(("python3", "scripts/agent_setup.py", "sync"), run.calls)
+        self.assertEqual("claude,copilot",
+                         self.repository.git("config", "--local", "--get", "agent-setup.tools"))
+        self.assertEqual([("python3", "scripts/agent_setup.py", "sync")], self.scripts.calls)
         self.assertIn("Coding agents: claude, copilot (saved in git config agent-setup.tools).",
                       self.out)
         self.assertIn("Generating the agent files…", self.out)
         self.assertNotIn("Generating the agent files…", self.err)
 
     def test_agents_with_an_unknown_name_exits_2_and_runs_nothing(self):
-        run = test_bootstrap_start.SyncRun()
+        before = self.repository.snapshot()
 
-        self.assertEqual(2, self.start("--no-input", "--agents", "gemini", run=run))
-        self.assertEqual([], run.calls)
+        self.assertEqual(2, self.start("--no-input", "--agents", "gemini"))
+        self.assertEqual(before, self.repository.snapshot())
+        self.assertEqual([], self.github.gh_calls())
+        self.assertEqual([], self.scripts.calls)
         self.assertIn("claude, copilot, codex", self.err)
 
     def test_the_agents_option_is_listed_in_the_help(self):
@@ -1617,9 +1589,9 @@ class StartSubcommandTest(BootstrapTestCase):
         help_text = " ".join(bootstrap.build_parser().format_help().split())
         self.assertIn("[--full-dry-run]", help_text)
 
-        run = test_bootstrap_start.SyncRun(
-            output="[dry-run] create EPIC: 001 First\n[dry-run] add #5 to project o/1\n")
-        self.assertEqual(3, self.start("--no-input", "--full-dry-run", run=run))
+        self.scripts.stdout = ("[dry-run] create EPIC: 001 First\n"
+                               "[dry-run] add #5 to project o/1\n")
+        self.assertEqual(3, self.start("--no-input", "--full-dry-run"))
         self.assertIn("[dry-run] create EPIC: 001 First", self.out)
         self.assertIn("--confirm first_sync@", self.out)
         self.assertRegex(self.out, r"first_sync@[0-9a-f]{12} --full-dry-run\n")
@@ -1639,20 +1611,19 @@ class StartSubcommandTest(BootstrapTestCase):
         argv = ["--no-input", "--confirm", "bootstrap_issue@0123456789ab", "--issue", "7",
                 "--name", "n", "--owner", "o", "--project-number", "3",
                 "--required-approvals", "1"]
-        runner = test_bootstrap_start.SyncRun(extra={
-            ("git", "remote", "get-url", "origin"): "git@github-work:acme/widgets.git\n",
-            ("git", "remote", "get-url", "--push", "--all", "origin"):
-                "git@github.com:acme/widgets.git\ngit@github.com:other/fork.git\nnot a url\n"})
+        self.repository.git("remote", "set-url", "origin", "git@github-work:acme/widgets.git")
+        for url in ("git@github.com:acme/widgets.git", "git@github.com:other/fork.git",
+                    "not a url"):
+            self.repository.git("remote", "set-url", "--add", "--push", "origin", url)
         prompt = lambda text: "y"  # noqa: E731
         with mock.patch.object(bootstrap_start, "main", return_value=0) as engine:
-            code = bootstrap.main(["start", *argv], root=self.root, run=runner, is_tty=False,
-                                  prompt=prompt)
+            code = bootstrap.main(["start", *argv], root=self.root, is_tty=False, prompt=prompt)
 
         self.assertEqual(0, code)
         (passed,), kwargs = engine.call_args
         self.assertEqual(argv, passed)
         self.assertEqual(self.root, kwargs["root"])
-        self.assertIs(runner, kwargs["run"])
+        self.assertNotIn("run", kwargs)
         self.assertIs(prompt, kwargs["prompt"])
         self.assertIs(False, kwargs["is_tty"])
         self.assertIs(bootstrap.init, kwargs["init"])
@@ -1660,40 +1631,20 @@ class StartSubcommandTest(BootstrapTestCase):
         self.assertIs(bootstrap.toml_string, kwargs["toml_string"])
         # the repository default is what `git remote get-url origin` says, parsed like `init` does
         self.assertEqual(("acme", "widgets"), kwargs["remote_default"]())
-        self.assertIn(("git", "remote", "get-url", "origin"), runner.calls)
         # `git push` goes to every push URL, so all of them are read and parsed, in order
         self.assertEqual([("acme", "widgets"), ("other", "fork"), None],
                          kwargs["push_remote_default"]())
-        self.assertIn(("git", "remote", "get-url", "--push", "--all", "origin"), runner.calls)
 
     def test_an_unreadable_or_empty_push_url_listing_is_one_unknown_remote(self):
-        def failing(argv, cwd=None):
-            raise fake_github.scripted_command_error("no origin", returncode=2)
-
-        self.assertEqual([None], bootstrap.push_remote_defaults(self.root, failing))
-        self.assertEqual([None], bootstrap.push_remote_defaults(self.root, lambda a, cwd=None: ""))
-
-    def test_the_real_runner_gets_the_stream_keeping_dry_run_runner(self):
-        with mock.patch.object(bootstrap_start, "main", return_value=0) as engine:
-            bootstrap.main(["start"], root=self.root, is_tty=False)
-            self.assertIs(bootstrap.run_command, engine.call_args.kwargs["run"])
-            self.assertIs(bootstrap_start.run_captured, engine.call_args.kwargs["run_captured"])
-            self.assertIs(bootstrap_start.run_timed, engine.call_args.kwargs["run_timed"])
-
-            bootstrap.main(["start"], root=self.root, run=test_bootstrap_start.SyncRun(),
-                           is_tty=False)
-            self.assertIsNone(engine.call_args.kwargs["run_captured"])
-            self.assertIsNone(engine.call_args.kwargs["run_timed"])
-
-            injected = object()
-            bootstrap.main(["start"], root=self.root, run=test_bootstrap_start.SyncRun(),
-                           is_tty=False, run_captured=injected)
-            self.assertIs(injected, engine.call_args.kwargs["run_captured"])
+        with mock.patch.object(gh_git, "run_git", return_value=gh_git.Result(0, "", "")):
+            self.assertEqual([None], bootstrap.push_remote_defaults(self.root))
+        self.repository.git("remote", "remove", "origin")
+        self.assertEqual([None], bootstrap.push_remote_defaults(self.root))
 
     def test_the_dry_runs_stderr_is_shown_when_start_runs_through_bootstrap(self):
-        run = test_bootstrap_start.SyncRun(stderr="warning: ignoring a marker\n")
+        self.scripts.stderr = "warning: ignoring a marker\n"
 
-        code = self.start("--no-input", run=run, run_captured=run.captured)
+        code = self.start("--no-input")
 
         self.assertEqual(3, code)
         self.assertIn("warning: ignoring a marker", self.out)
@@ -1701,9 +1652,9 @@ class StartSubcommandTest(BootstrapTestCase):
         self.assertEqual("", self.err)  # a successful run leaves stderr empty
 
     def test_progress_lines_go_to_stdout_in_order_before_the_preview(self):
-        run = test_bootstrap_start.SyncRun(stderr="warning: ignoring a marker\n")
+        self.scripts.stderr = "warning: ignoring a marker\n"
 
-        self.start("--no-input", run=run, run_captured=run.captured)
+        self.start("--no-input")
 
         lines = self.out.splitlines()
         self.assertEqual("Reading the repository and GitHub state…", lines[0])
@@ -1723,7 +1674,7 @@ class StartSubcommandTest(BootstrapTestCase):
                 err = io.StringIO()
                 with mock.patch.object(bootstrap_start, "main", side_effect=error), \
                         contextlib.redirect_stderr(err):
-                    code = bootstrap.main(["start"], root=self.root, run=FakeRun(), is_tty=False)
+                    code = bootstrap.main(["start"], root=self.root, is_tty=False)
 
                 self.assertEqual(2, code)
                 self.assertIn(f"bootstrap start failed: {error}", err.getvalue())
@@ -1761,8 +1712,7 @@ class EscapedMessagesTest(BootstrapTestCase):
         self.target = self.root / "project-context.toml"
 
         self.init("--owner", "acme", "--project-number", "1",
-                  "--required-approvals", "1", run=FakeRun(remote=None), tty=True,
-                  answers=[""])
+                  "--required-approvals", "1", tty=True, answers=[""])
 
         self.assertEqual(1, len(self.prompts))
         self.assertFalse(raw_unsafe(self.prompts[0]), repr(self.prompts[0]))
@@ -1780,7 +1730,7 @@ class EscapedMessagesTest(BootstrapTestCase):
                          mock.patch.object(bootstrap_check, "run_check",
                                            side_effect=ValueError(f"bad {BIDI}\x1b")):
                         code = bootstrap.main([command], root=Path(tempfile.gettempdir()),
-                                              run=FakeRun(), is_tty=False)
+                                              is_tty=False)
 
                 self.assertNotEqual(0, code)
                 self.assertFalse(raw_unsafe(err.getvalue()), repr(err.getvalue()))
@@ -1792,7 +1742,7 @@ class EscapedMessagesTest(BootstrapTestCase):
         with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(err):
             code = bootstrap.main(
                 ["init", "--project-number", "1",
-                 "--owner", "a\\b" + BIDI], root=self.root, run=FakeRun(), is_tty=False)
+                 "--owner", "a\\b" + BIDI], root=self.root, is_tty=False)
 
         self.assertEqual(1, code)
         self.assertIn("--owner: 'a\\\\b" + "\\" + "u202e' must be", err.getvalue())
@@ -1801,8 +1751,7 @@ class EscapedMessagesTest(BootstrapTestCase):
         err = io.StringIO()
         with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(err), \
                 self.assertRaises(SystemExit) as raised:
-            bootstrap.main(["github", "--bogus" + BIDI + "\\"], root=self.root,
-                           run=FakeRun(), is_tty=False)
+            bootstrap.main(["github", "--bogus" + BIDI + "\\"], root=self.root, is_tty=False)
 
         self.assertEqual(2, raised.exception.code)
         self.assertTrue(err.getvalue().endswith(
@@ -1812,7 +1761,7 @@ class EscapedMessagesTest(BootstrapTestCase):
         err = io.StringIO()
         with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(err), \
                 self.assertRaises(SystemExit):
-            bootstrap.main(["x" + BIDI], root=self.root, run=FakeRun(), is_tty=False)
+            bootstrap.main(["x" + BIDI], root=self.root, is_tty=False)
 
         self.assertIn("error: argument command: invalid choice: 'x\\u202e' (choose from",
                       err.getvalue())
@@ -1822,20 +1771,19 @@ class EscapedMessagesTest(BootstrapTestCase):
         with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(err), \
                 self.assertRaises(SystemExit):
             bootstrap.main(["github", "--bogus\nApplied 3 change(s)."], root=self.root,
-                           run=FakeRun(), is_tty=False)
+                           is_tty=False)
 
         self.assertTrue(err.getvalue().endswith(
             "error: unrecognized arguments: --bogus\\nApplied 3 change(s).\n"), err.getvalue())
 
     def test_the_check_json_failure_message_is_escaped(self):
-        def build(root, run, remote_default, push_remote_default=None):
+        def build(root, remote_default, push_remote_default=None):
             raise RuntimeError(f"s{BIDI}\x1b")
 
         err = io.StringIO()
         with mock.patch.object(bootstrap_steps, "build_report", build), \
                 contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(err):
-            code = bootstrap.main(["check", "--json"], root=self.root, run=FakeRun(),
-                                  is_tty=False)
+            code = bootstrap.main(["check", "--json"], root=self.root, is_tty=False)
 
         self.assertEqual(2, code)
         self.assertFalse(raw_unsafe(err.getvalue()), repr(err.getvalue()))

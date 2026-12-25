@@ -1,7 +1,7 @@
 """The repository settings and board half of `fake_github.FakeGitHub`: labels, rulesets, the Actions
 fork-approval policy, secrets and variables, and the project board, as the bootstrap reads and
-writes them. It answers the bootstrap's calls, sent as `run(argv, cwd=None)` or through
-`gh_git.run_gh`, with `gh`'s output text and fails with `gh`'s error texts.
+writes them. It answers the bootstrap's `gh` calls with `gh`'s output text and fails with `gh`'s
+error texts.
 
 Only for tests; import `FakeGitHub` and these helpers from `fake_github`.
 """
@@ -12,7 +12,7 @@ from pathlib import Path
 import bootstrap_github
 import gh_git
 
-# The repository the `run(argv)` answers belong to; its board is owned by `acme`.
+# The repository the settings answers belong to; its board is owned by `acme`.
 SETTINGS_REPO = "acme/widgets"
 
 # The workflows a brand-new board returns, as recorded: every one starts enabled, and
@@ -108,6 +108,12 @@ class FakeRepositorySettings:
         self.org_secrets = []
         self.org_variables = []
         self.org_error = False
+        # When set, the output text of that call instead of the answer from the state above, so a
+        # test can have `gh` reply with an unexpected shape.
+        self.secret_list_reply = None  # `gh secret list`
+        self.variable_list_reply = None  # `gh variable list`
+        self.org_secrets_reply = None  # the organization-secrets listing
+        self.graphql_reply = None  # every `gh api graphql`
         self.fail_mutation = None
         self.next_option = 0
         self.workflows = [{"name": name, "enabled": True}
@@ -183,7 +189,7 @@ class FakeRepositorySettings:
                    or argument.startswith((repository_path, "users/", "orgs/"))
                    for argument in args)
 
-    def _answer_settings(self, argv, check):
+    def _answer_settings(self, argv):
         """The answer of `answer_settings_call` as a `gh` result; a `gh` that never ran stays an
         error, as with the real module."""
         try:
@@ -191,8 +197,7 @@ class FakeRepositorySettings:
         except gh_git.CommandError as error:
             if error.returncode is None:
                 raise
-            return self._result(error.returncode, error.stdout, error.stderr, check=check,
-                                args=tuple(argv[1:]))
+            return self._result(error.returncode, error.stdout, error.stderr)
         return self._result(stdout=output)
 
     def fail_settings_call(self, matching, stderr_text):
@@ -290,18 +295,9 @@ class FakeRepositorySettings:
         if timeout is not None:
             self.timeouts[tuple(argv[:3])] = timeout
 
-    def answer_run_argv(self, argv, cwd):
-        """Answer `run(argv, cwd)`: record the call, apply a write and return `gh`'s output."""
-        argv = list(argv)
-        body = self.body(argv)  # read before the temp file disappears
-        self.calls.append(argv)
-        self.record_request(argv, body, cwd)
-        self.record_write(argv, body)
-        return self.answer_settings_call(argv, body, cwd)
-
     def answer_settings_call(self, argv, body, cwd):
-        """`gh`'s output for a call already recorded, whichever way it came in; a write is
-        applied. Tests override this to change or refuse an answer."""
+        """`gh`'s output for a call already recorded; a write is applied. Tests override this to
+        change or refuse an answer."""
         program, *args = argv
         if program != "gh":
             raise AssertionError(f"unexpected command {argv}")
@@ -323,10 +319,16 @@ class FakeRepositorySettings:
                            args[args.index("--description") + 1])
             return ""
         if args[:2] == ["secret", "list"]:
+            if self.secret_list_reply is not None:
+                return self.secret_list_reply
             return json.dumps([{"name": name} for name in self.secrets])
         if args[:2] == ["variable", "list"]:
+            if self.variable_list_reply is not None:
+                return self.variable_list_reply
             return json.dumps([{"name": name} for name in self.variables])
         if args[:2] == ["api", "graphql"]:
+            if self.graphql_reply is not None:
+                return self.graphql_reply
             return self.graphql(body["query"], body["variables"])
         if args[:1] == ["api"]:
             return self.rest(argv, body)
@@ -429,6 +431,8 @@ class FakeRepositorySettings:
             assert method == "POST", argv
             return self.create_view(route, body)
         if route.endswith("/actions/organization-secrets"):
+            if self.org_secrets_reply is not None:
+                return self.org_secrets_reply
             return self.org_listing("secrets", self.org_secrets)
         if route.endswith("/actions/organization-variables"):
             return self.org_listing("variables", self.org_variables)

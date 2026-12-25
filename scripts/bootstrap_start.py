@@ -12,8 +12,9 @@ per-step work plugs in through `ACTIONS`: one object per confirmable step with t
 - `commit_files(env, step)`: the paths the step will commit, hashed into the digest;
 - `perform(env, step, candidate)`: the confirmed action; raises `StepFailed` to stop.
 
-The `gh` and `git` calls made here go through the injected `run`, and those of `bootstrap_github`
-through `gh_git`. No write command runs before a confirmation: previews and digests only read.
+Every `gh` and `git` call goes through `gh_git`, and the toolkit's `python3` scripts run through
+`bootstrap_steps.run_python_script`. No write command runs before a confirmation:
+previews and digests only read.
 """
 
 import argparse
@@ -25,7 +26,6 @@ import json
 import os
 import re
 import shlex
-import subprocess
 import stat
 import sys
 import time
@@ -175,9 +175,9 @@ def bold_text(text):
 
 @dataclass
 class Env:
-    """What `start` reads and writes through: injected so tests never reach git or GitHub."""
+    """What `start` is given: prompts, output, clock and the report, injected so tests control
+    them. Its `gh` and `git` calls go through `gh_git`."""
     root: Path
-    run: Callable
     remote_default: Callable
     # () -> [(owner, name) or None, ...], from `git remote get-url --push --all origin`;
     # None: the push URLs are not checked
@@ -197,26 +197,19 @@ class Env:
     default_branch: str = None  # from the latest report, set by the driver
     bootstrap_merged: bool = None  # likewise: whether bootstrap is merged on the default branch
     project_scope: str = None  # likewise: `prerequisites` `details.project_scope`, if reported
-    init: Callable = None  # bootstrap.init(args, root, run, is_tty, prompt), injected by `main`
+    init: Callable = None  # bootstrap.init(args, root, is_tty, prompt), injected by `main`
     validate_context: Callable = None  # bootstrap.validate(context); raises ValueError
     toml_string: Callable = None  # bootstrap.toml_string(text): how a string is written
     args: object = None  # the parsed options, set by `run_cli`
     session: dict = field(default_factory=dict)  # values a step gathered, keyed by step id
     clock: Callable = time.time  # seconds since the epoch; injected so polling never waits
     sleep: Callable = time.sleep
-    # (argv, cwd) -> object with returncode, stdout and stderr; used for the sync's dry run only,
-    # which is the one command whose stderr `start` shows. None: go through `run`, stdout only.
-    run_captured: Callable = None
-    # (argv, cwd, timeout) -> stdout like `run`, but raises TimeoutError after `timeout` seconds;
-    # used for the `gh run view` calls that follow the first sync, so a hanging call cannot delay
-    # the "Still running" line. None: go through `run`, with no timeout.
-    run_timed: Callable = None
     _repo: str = None
 
     def __post_init__(self):
         if self.report is None:
             self.report = lambda: bootstrap_steps.build_report(
-                self.root, self.run, self.remote_default, self.push_remote_default)
+                self.root, self.remote_default, self.push_remote_default)
 
     def ask(self, text):
         """The answer to a prompt, after input typed before it was discarded."""
@@ -306,8 +299,8 @@ def _show_confirm(env, step, digest, candidate_number=None):
     env.out(confirm_line(step["id"], digest))
 
 
-def _read(env, argv):
-    return env.run(argv, cwd=env.root).strip()
+def _read(env, *git_args):
+    return gh_git.run_git(*git_args, cwd=env.root).stdout.strip()
 
 
 class RefUnreadable(Exception):
@@ -323,8 +316,8 @@ def _tip(env, branch, strict=False):
     if not branch:
         return NONE
     try:
-        return env.run(["gh", "api", f"repos/{env.repo()}/branches/{quote(branch, safe='/')}",
-                        "--jq", ".commit.sha"]).strip() or NONE
+        return gh_git.run_gh("api", f"repos/{env.repo()}/branches/{quote(branch, safe='/')}",
+                             "--jq", ".commit.sha").stdout.strip() or NONE
     except gh_git.CommandError as error:
         if strict and "HTTP 404" not in error.stderr:
             raise RefUnreadable(f"cannot read the tip of {branch} ({error})") from error
@@ -339,19 +332,19 @@ def read_refs(env, default_branch, step_id=None, candidate=None, strict=False):
     candidate without a branch has none.
     Strict reads raise `RefUnreadable` instead of answering `none` for an error that is not a 404.
     """
-    head = _read(env, ["git", "rev-parse", "HEAD"])
+    head = _read(env, "rev-parse", "HEAD")
     default_tip = _tip(env, default_branch, strict)
     if step_id == ISSUE_STEP:
         branch = (candidate or {}).get("branch")
     else:
-        current = _read(env, ["git", "branch", "--show-current"])
+        current = _read(env, "branch", "--show-current")
         branch = current if bootstrap_steps.BRANCH_PATTERN.match(current) else None
     pr_head = branch_tip = NONE
     if branch:
         try:
-            listing = json.loads(env.run(
-                ["gh", "pr", "list", "--repo", env.repo(), "--head", branch, "--state", "open",
-                 "--json", "headRefOid"]))
+            listing = json.loads(gh_git.run_gh(
+                "pr", "list", "--repo", env.repo(), "--head", branch, "--state", "open",
+                "--json", "headRefOid").stdout)
             pr_head = listing[0]["headRefOid"] if listing else NONE
         except (gh_git.CommandError, ValueError, KeyError, TypeError,
                 IndexError) as error:
@@ -365,11 +358,15 @@ def read_refs(env, default_branch, step_id=None, candidate=None, strict=False):
 
 
 def file_hashes(env, paths):
-    """`git hash-object` of each path in path order, `deleted` for one that is gone."""
+    """The Git blob id of each path in path order, `deleted` for one that is gone."""
     hashes = []
     for path in sorted(paths):
-        if os.path.lexists(Path(env.root) / path):  # a symlink counts even if its target is gone
-            hashes.append(_read(env, ["git", "hash-object", path]))
+        full_path = Path(env.root) / path
+        if full_path.is_symlink():  # Git stores the link target, which may not exist
+            hashes.append(gh_git.run_git("hash-object", "--stdin", input=os.readlink(full_path),
+                                         cwd=env.root).stdout.strip())
+        elif full_path.exists():
+            hashes.append(_read(env, "hash-object", path))
         else:
             hashes.append("deleted")
     return hashes
@@ -449,6 +446,22 @@ def _preview(env, step, candidate, issue):
         env, step, block, action.commit_files(env, step), issue, candidate)
 
 
+def _failure_with_all_stderr(error):
+    """The text of a `gh_git.CommandError` followed by the rest of the program's stderr: its
+    message keeps the first line only, and `git push` or `git switch` name the cause below it."""
+    return "\n".join([str(error), *error.stderr.strip().split("\n")[1:]])
+
+
+GIT_CREDENTIALS_HINT = ("Git needs credentials for this remote: run `gh auth setup-git`, then "
+                        "run start again.")
+
+
+def _git_credentials_hint_line(error):
+    """The hint as a last line of a failure when Git wanted to prompt for credentials, which
+    `gh_git` turns off; else nothing."""
+    return f"\n{GIT_CREDENTIALS_HINT}" if "terminal prompts disabled" in error.stderr else ""
+
+
 def _perform(env, step, candidate):
     """Run the confirmed action and print `Done: <step>: <result>.`; None when it finished, else
     the exit code. The action returns its one-line result, already safe to print (D16)."""
@@ -458,7 +471,7 @@ def _perform(env, step, candidate):
         env.err(error.text())
         return error.code
     except gh_git.CommandError as error:
-        env.err(_shown(f"{step['id']} failed: {error}"))
+        env.err(_shown(f"{step['id']} failed: {_failure_with_all_stderr(error)}"))
         return EXIT_ERROR
     env.out(f"Done: {step['id']}: {(result or 'done').rstrip('.')}.")
     for line in env.action_for(step["id"]).after_done(env, step):
@@ -654,6 +667,7 @@ def _confirm_step(env, args, step, interactive, candidate=None, issue=None):
 AGENTS_HANDLED = "agents_handled"  # `Env.session` key: the choice was saved or asked this run
 GENERATING = "Generating the agent files…"
 AGENTS_SAVED = "Go back to your coding agent and tell it the choice is saved."
+AGENT_SYNC_COMMAND = ["python3", "scripts/agent_setup.py", "sync"]
 
 
 def _parse_agents(value):
@@ -702,9 +716,8 @@ def _apply_agents(env, tools):
     env.session[AGENTS_HANDLED] = True
     env.progress(GENERATING)
     try:
-        env.run(["git", "config", "--local", "agent-setup.tools", ",".join(tools)],
-                cwd=env.root)
-        env.run(["python3", "scripts/agent_setup.py", "sync"], cwd=env.root)
+        gh_git.run_git("config", "--local", "agent-setup.tools", ",".join(tools), cwd=env.root)
+        bootstrap_steps.run_python_script(AGENT_SYNC_COMMAND, env.root, check=True)
     except gh_git.CommandError as error:
         # agent_setup.py prints its errors on stdout, which the CommandError message lacks
         detail = [_printable(line) for line in
@@ -936,11 +949,11 @@ class BootstrapIssueAction(StepAction):
     """Create, develop or check out the bootstrap issue's branch (research D3)."""
 
     def _local_branches(self, env):
-        return env.run(["git", "branch", "--format=%(refname:short)"], cwd=env.root).split()
+        return _read(env, "branch", "--format=%(refname:short)").split()
 
     def _carried_over(self, env):
-        status = env.run(["git", "status", "--porcelain", "-z", "--untracked-files=all"],
-                         cwd=env.root)
+        status = gh_git.run_git("status", "--porcelain", "-z", "--untracked-files=all",
+                                cwd=env.root).stdout
         return bootstrap_steps.changed_entries(status)
 
     def stop(self, env, step):
@@ -984,26 +997,29 @@ class BootstrapIssueAction(StepAction):
         number, branch = candidate["number"], candidate.get("branch")
         if branch is None:
             env.progress("Creating and checking out its branch…")
-            env.run(["gh", "issue", "develop", str(number), "--base", env.default_branch,
-                     "--name", f"{number}-chore-bootstrap", "--checkout", "--repo", env.repo()],
-                    cwd=env.root)
+            # not retried: a second `--checkout` develop could fail on the branch the first made
+            gh_git.run_gh("issue", "develop", str(number), "--base", env.default_branch,
+                          "--name", f"{number}-chore-bootstrap", "--checkout", "--repo",
+                          env.repo(), cwd=env.root, retry=False)
             if created:
                 return f"Created issue #{number} and branch {number}-chore-bootstrap"
             return f"Created branch {number}-chore-bootstrap"
         try:
             if branch not in self._local_branches(env):
                 env.progress(f"Fetching {_printable(branch)}…")
-                env.run(["git", "fetch", "origin", branch], cwd=env.root)
+                gh_git.run_git("fetch", "origin", branch, cwd=env.root)
             env.progress(f"Checking out {_printable(branch)}…")
-            env.run(["git", "switch", branch], cwd=env.root)
+            gh_git.run_git("switch", branch, cwd=env.root)
         except gh_git.CommandError as error:
-            raise StepFailed(f"{ISSUE_STEP} failed: {error}", EXIT_ERROR) from error
+            # Spelled out: check_discoverable_code.py rejects a message opening with a constant.
+            raise StepFailed(f"bootstrap_issue failed: {_failure_with_all_stderr(error)}"
+                             f"{_git_credentials_hint_line(error)}", EXIT_ERROR) from error
         return f"Checked out {_printable(branch)}"
 
     def _create(self, env):
         env.progress("Creating the bootstrap issue…")
-        created = env.run(["gh", "issue", "create", "--title", ISSUE_TITLE, "--body", ISSUE_BODY,
-                           "--repo", env.repo()], cwd=env.root)
+        created = gh_git.run_gh("issue", "create", "--title", ISSUE_TITLE, "--body", ISSUE_BODY,
+                                "--repo", env.repo(), cwd=env.root).stdout
         found = ISSUE_NUMBER.search(created)
         if not found:
             raise StepFailed(
@@ -1261,7 +1277,7 @@ class ProjectContextAction(StepAction):
         written = io.StringIO()
         try:
             with contextlib.redirect_stdout(written):
-                init(arguments, env.root, env.run, False, env.prompt)
+                init(arguments, env.root, False, env.prompt)
         except (ValueError, OSError) as error:
             raise StepFailed(f"{PROJECT_CONTEXT} failed: {error}", EXIT_ERROR) from error
         # init's own next steps are start's job: echo only its "Wrote <path>" line
@@ -1320,7 +1336,7 @@ class GitHubSettingsAction(StepAction):
         default = env.default_branch
         try:
             remote = bootstrap_steps.read_file(
-                env.run, env.repo(), default, bootstrap_steps.CONTEXT_FILE, raw=True)
+                env.repo(), default, bootstrap_steps.CONTEXT_FILE, raw=True)
         except gh_git.CommandError as error:
             raise StepFailed(f"{GITHUB_SETTINGS} failed: cannot read {bootstrap_steps.CONTEXT_FILE}"
                              f" on {default}: {error}", EXIT_ERROR) from error
@@ -1434,7 +1450,7 @@ PULL_REQUEST = "pull_request"
 # `roadmap-write` only ROADMAP.md, so nothing else is added. The brief is committed when it
 # exists and changed; a repository without one is not affected (research D3).
 COMMIT_MESSAGE = ISSUE_TITLE
-PUSH_COMMAND = ["git", "push", "-u", "origin", "HEAD"]
+PUSH_ARGUMENTS = ("push", "-u", "origin", "HEAD")  # of `git`
 NOTES_FILE = "bootstrap-review-notes.md"
 NOTES_IGNORE_ENTRY = f"/{NOTES_FILE}"
 NOTES_LIMIT = 60_000  # characters; GitHub's body limit is 65 536, the margin holds `Closes #<n>`
@@ -1486,7 +1502,7 @@ def read_review_notes(env):
     """The review notes from the fixed file at the repository root, or a ValueError naming the
     reason (never the content). Reads only; nothing is changed."""
     try:
-        top = Path(_read(env, ["git", "rev-parse", "--show-toplevel"]))
+        top = Path(_read(env, "rev-parse", "--show-toplevel"))
     except gh_git.CommandError as error:
         raise ValueError(f"the repository root could not be found ({error})") from error
     path = top / NOTES_FILE
@@ -1526,7 +1542,7 @@ def read_review_notes(env):
                          "(a control or format character other than a line feed)")
     _refuse_publishing_risks(text)
     try:
-        env.run(["git", "check-ignore", "-q", NOTES_FILE], cwd=top)
+        gh_git.run_git("check-ignore", "-q", NOTES_FILE, cwd=top)
     except gh_git.CommandError as error:
         raise ValueError(f"Git does not ignore {NOTES_FILE}; add the line {NOTES_IGNORE_ENTRY} "
                          "to .gitignore so it is never committed") from error
@@ -1591,9 +1607,9 @@ class PullRequestAction(StepAction):
     def _state(self, env):
         """`git status` and the checked-out branch; a failed read stops with exit 2."""
         try:
-            status = env.run(["git", "status", "--porcelain", "-z", "--untracked-files=all"],
-                             cwd=env.root)
-            return status, _read(env, ["git", "branch", "--show-current"])
+            status = gh_git.run_git("status", "--porcelain", "-z", "--untracked-files=all",
+                                    cwd=env.root).stdout
+            return status, _read(env, "branch", "--show-current")
         except gh_git.CommandError as error:
             raise StepFailed(f"{PULL_REQUEST} failed: cannot read the working tree state ({error})",
                              EXIT_ERROR) from error
@@ -1670,8 +1686,8 @@ class PullRequestAction(StepAction):
         """The files changed since the merge base with the default branch, plus the ones that
         will be committed."""
         try:
-            listing = env.run(["git", "diff", "--name-only", "-z", f"{plan['default_tip']}...HEAD"],
-                              cwd=env.root)
+            listing = gh_git.run_git("diff", "--name-only", "-z",
+                                     f"{plan['default_tip']}...HEAD", cwd=env.root).stdout
         except gh_git.CommandError as error:
             raise StepFailed(f"{PULL_REQUEST} failed: cannot list the files ({error}); "
                              "run `git fetch origin` and start again", EXIT_ERROR) from error
@@ -1715,7 +1731,7 @@ class PullRequestAction(StepAction):
             lines.append(f"Will commit {_printable(', '.join(plan['own']))} with the message "
                          f'"{COMMIT_MESSAGE}".')
         if plan["push"]:
-            lines.append(f"Will push the branch with `{' '.join(PUSH_COMMAND)}`.")
+            lines.append(f"Will push the branch with `git {' '.join(PUSH_ARGUMENTS)}`.")
         if plan["open"]:
             lines.append(f"Will open a pull request that closes #{plan['issue']}.")
         if notes is not None:
@@ -1758,24 +1774,26 @@ class PullRequestAction(StepAction):
             if plan["commit"]:
                 files = len(plan["own"])
                 env.progress(f"Committing {files} {'file' if files == 1 else 'files'}…")
-                env.run(["git", "add", "--", *plan["own"]], cwd=env.root)
-                env.run(["git", "commit", "-m", COMMIT_MESSAGE, "--", *plan["own"]], cwd=env.root)
+                gh_git.run_git("add", "--", *plan["own"], cwd=env.root)
+                gh_git.run_git("commit", "-m", COMMIT_MESSAGE, "--", *plan["own"], cwd=env.root)
                 done.append("committed")
             if plan["push"]:
                 env.progress("Pushing the branch…")
-                env.run(PUSH_COMMAND, cwd=env.root)
+                gh_git.run_git(*PUSH_ARGUMENTS, cwd=env.root)
                 done.append("pushed")
             if plan["open"]:
                 env.progress("Opening the pull request…")
-                created = env.run(
-                    ["gh", "pr", "create", "--repo", env.repo(), "--head", plan["branch"],
-                     "--base", env.default_branch, "--title", COMMIT_MESSAGE,
-                     "--body", body], cwd=env.root)
+                created = gh_git.run_gh(
+                    "pr", "create", "--repo", env.repo(), "--head", plan["branch"],
+                    "--base", env.default_branch, "--title", COMMIT_MESSAGE,
+                    "--body", body, cwd=env.root).stdout
                 done.append("opened")
         except gh_git.CommandError as error:
             earlier = (f" (already {' and '.join(done)}; rerunning start does the rest)"
                        if done else "")
-            raise StepFailed(f"{PULL_REQUEST} failed: {error}{earlier}", EXIT_ERROR) from error
+            # Spelled out: check_discoverable_code.py rejects a message opening with a constant.
+            raise StepFailed(f"pull_request failed: {_failure_with_all_stderr(error)}{earlier}"
+                             f"{_git_credentials_hint_line(error)}", EXIT_ERROR) from error
         if plan["open"]:
             url = _printable(created.strip())
             number = re.search(r"/pull/(\d+)$", url)
@@ -1830,7 +1848,7 @@ def origin_mismatch(env, step_id, mismatch):
     reads, or names another repository than `gh` uses; None when they agree. `mismatch` is the
     title for the second case, with `{origin}` and `{target}`."""
     try:
-        reason = bootstrap_steps.origin_url_stop(env.run, env.root, env.repo(), mismatch)
+        reason = bootstrap_steps.origin_url_stop(env.root, env.repo(), mismatch)
     except gh_git.CommandError as error:
         raise StepFailed(f"{step_id} failed: cannot read the origin remote ({error})",
                          EXIT_ERROR) from error
@@ -1843,31 +1861,10 @@ def _lines(text):
     return text.rstrip("\n").split("\n") if text else []
 
 
-def run_timed(argv, cwd=None, timeout=None):
-    """Like `bootstrap.run_command`, but gives up after `timeout` seconds with `TimeoutError`."""
-    try:
-        done = subprocess.run(argv, cwd=cwd, capture_output=True, text=True, check=False,
-                              timeout=timeout)
-    except subprocess.TimeoutExpired as error:
-        raise TimeoutError(f"{argv[0]} did not answer within {timeout} seconds") from error
-    except OSError as error:
-        raise bootstrap_github.runner_command_error(
-            argv, f"cannot run {argv[0]}: {error}") from error
-    if done.returncode != 0:
-        raise bootstrap_github.runner_command_error(
-            argv, done.stderr.strip() or f"{' '.join(argv[:3])} failed",
-            done.returncode, done.stdout, done.stderr)
-    return done.stdout
-
-
-def run_captured(argv, cwd=None):
-    """Run `argv` and keep what it printed on both streams, whatever its exit code."""
-    try:
-        done = subprocess.run(argv, cwd=cwd, capture_output=True, text=True, check=False)
-    except OSError as error:
-        raise bootstrap_github.runner_command_error(
-            argv, f"cannot run {argv[0]}: {error}") from error
-    return SimpleNamespace(returncode=done.returncode, stdout=done.stdout, stderr=done.stderr)
+def is_gh_timeout(error):
+    """Whether the `gh_git.CommandError` `error` means a `gh` call timed out (`timeout=`), not
+    that it failed or that `gh` could not start."""
+    return error.returncode is None and " failed: timed out after " in str(error)
 
 
 def _runs_hint(repo):
@@ -1931,9 +1928,9 @@ class FirstSyncAction(StepAction):
         default = env.default_branch
         try:
             tip = _tip(env, default, strict=True)
-            head = _read(env, ["git", "rev-parse", "HEAD"])
-            status = env.run(["git", "status", "--porcelain", "-z", "--untracked-files=all",
-                              "--", *bootstrap_steps.SYNC_INPUT_PATHS], cwd=env.root)
+            head = _read(env, "rev-parse", "HEAD")
+            status = gh_git.run_git("status", "--porcelain", "-z", "--untracked-files=all", "--",
+                                    *bootstrap_steps.SYNC_INPUT_PATHS, cwd=env.root).stdout
         except RefUnreadable as error:
             raise StepFailed(f"{FIRST_SYNC} failed: {error}", EXIT_ERROR) from error
         except gh_git.CommandError as error:
@@ -1971,7 +1968,7 @@ class FirstSyncAction(StepAction):
             skip, note = True, None  # no board: no credential or owner read, no board note
         else:
             credential = bootstrap_steps.detect_board_credential(
-                env.repo(), env.run, owner_type=_owner_type(env, env.repo().split("/", 1)[0]))
+                env.repo(), owner_type=_owner_type(env, env.repo().split("/", 1)[0]))
             skip = credential.state != "done"
             details = getattr(credential, "details", None) or {}
             app_on_personal = (details.get("owner_type") == "User"
@@ -1981,15 +1978,7 @@ class FirstSyncAction(StepAction):
                     if credential.state == "not_checked" or app_on_personal else None)
         argv = SYNC_COMMAND + (["--skip-project"] if skip else [])
         try:
-            if env.run_captured is None:
-                try:
-                    done = SimpleNamespace(returncode=0, stdout=env.run(argv, cwd=env.root),
-                                           stderr="")
-                except gh_git.CommandError as error:
-                    done = SimpleNamespace(returncode=error.returncode, stdout=error.stdout,
-                                           stderr=str(error))
-            else:
-                done = env.run_captured(argv, cwd=env.root)
+            done = bootstrap_steps.run_python_script(argv, env.root)
         except gh_git.CommandError as error:  # the command could not be started
             done = SimpleNamespace(returncode=None, stdout="", stderr=str(error))
         return (done.returncode, _lines(done.stdout or ""), _lines(done.stderr or ""), argv, note)
@@ -2052,10 +2041,10 @@ class FirstSyncAction(StepAction):
     def _run_ids(self, env, repo, login):
         """The IDs of the sync workflow's dispatched runs by `login`; ValueError, KeyError or
         TypeError when the listing is not what `gh run list --json databaseId` prints."""
-        runs = json.loads(env.run(
-            ["gh", "run", "list", "--repo", repo, "--workflow", SYNC_WORKFLOW,
-             "--event", "workflow_dispatch", "--user", login, "--limit", RUN_LIMIT,
-             "--json", "databaseId"]))
+        runs = json.loads(gh_git.run_gh(
+            "run", "list", "--repo", repo, "--workflow", SYNC_WORKFLOW,
+            "--event", "workflow_dispatch", "--user", login, "--limit", RUN_LIMIT,
+            "--json", "databaseId").stdout)
         return {int(run["databaseId"]) for run in runs}
 
     def _find_run(self, env, repo, login, known):
@@ -2076,16 +2065,15 @@ class FirstSyncAction(StepAction):
     def _view(self, env, repo, run_id, timeout=None):
         """The run's `{status, conclusion, url}` from `gh run view`; ValueError, KeyError,
         TypeError or AttributeError when it is not what `--json` prints. A view that does not
-        answer within `timeout` seconds (with `env.run_timed`) counts as still running."""
-        argv = ["gh", "run", "view", str(run_id), "--repo", repo,
-                "--json", "status,conclusion,url"]
-        if env.run_timed is None:
-            text = env.run(argv, cwd=env.root)
-        else:
-            try:
-                text = env.run_timed(argv, cwd=env.root, timeout=timeout)
-            except TimeoutError:
-                return "in_progress", None, None
+        answer within `timeout` seconds counts as still running."""
+        try:
+            text = gh_git.run_gh("run", "view", str(run_id), "--repo", repo,
+                                 "--json", "status,conclusion,url", cwd=env.root,
+                                 timeout=timeout).stdout
+        except gh_git.CommandError as error:
+            if not is_gh_timeout(error):
+                raise
+            return "in_progress", None, None
         shown = json.loads(text)
         return shown["status"], shown.get("conclusion"), shown.get("url")
 
@@ -2094,16 +2082,10 @@ class FirstSyncAction(StepAction):
         (the injected clock, so tests never wait); CommandError or ValueError on a failure."""
         started = last = env.clock()
         announced = linked = False  # the run announced; its URL printed
-        timed = env.run_timed is not None
-        # without a timeout: the longest `gh run view` so far; the next may take as long
-        slowest = 0
         while True:
-            asked = env.clock()
             # a view ends a second before the next heartbeat is due (but gets at least one second)
             status, conclusion, url = self._view(
-                env, repo, run_id, max(1, last + STILL_RUNNING_EVERY - 1 - asked))
-            if not timed:
-                slowest = max(slowest, env.clock() - asked)
+                env, repo, run_id, max(1, last + STILL_RUNNING_EVERY - 1 - env.clock()))
             if not announced or (url and not linked):
                 # the run once it is found, and its URL once, as soon as a view returns it
                 env.progress(f"Run {run_id}: {_printable(str(url))}" if url
@@ -2116,9 +2098,9 @@ class FirstSyncAction(StepAction):
                                      if conclusion else "it finished without a conclusion")
                 return
             now = env.clock()
-            # print when the next look (one poll plus a view) would pass the limit; a timed view
-            # is cut off at the limit, so one second of slack is enough
-            if now - last + FOLLOW_POLL + (1 if timed else slowest) > STILL_RUNNING_EVERY:
+            # print when the next look (one poll plus a view) would pass the limit; a view is cut
+            # off at the limit, so one second of slack is enough
+            if now - last + FOLLOW_POLL + 1 > STILL_RUNNING_EVERY:
                 last = now
                 minutes, seconds = divmod(int(now - started), 60)
                 env.progress(f"Still running ({minutes} min {seconds} s)…")
@@ -2127,15 +2109,15 @@ class FirstSyncAction(StepAction):
     def perform(self, env, step, candidate=None):
         repo = env.repo()
         try:  # nothing is dispatched yet: a plain failure
-            login = env.run(["gh", "api", "user", "--jq", ".login"]).strip()
+            login = gh_git.run_gh("api", "user", "--jq", ".login").stdout.strip()
             known = self._run_ids(env, repo, login)
         except (gh_git.CommandError, ValueError, KeyError, TypeError) as error:
             raise StepFailed(f"{FIRST_SYNC} failed: {display_text.inline(error)}",
                              EXIT_ERROR) from error
         env.progress("Starting the sync workflow on GitHub…")
         try:
-            env.run(["gh", "workflow", "run", SYNC_WORKFLOW, "--repo", repo, "-f", "apply=true"],
-                    cwd=env.root)
+            gh_git.run_gh("workflow", "run", SYNC_WORKFLOW, "--repo", repo, "-f", "apply=true",
+                          cwd=env.root)
         except gh_git.CommandError as error:
             raise StepFailed(f"{FIRST_SYNC} failed: {display_text.inline(error)}",
                              EXIT_ERROR) from error
@@ -2265,24 +2247,16 @@ def _report_exit(env, code):
     return EXIT_OK
 
 
-def _no_runner(argv, cwd=None):
-    raise ValueError("start needs a command runner; `bootstrap.py start` supplies one")
-
-
-def main(argv=None, *, root, run=None, remote_default=None, is_tty=None, prompt=input,
-         init=None, validate=None, toml_string=None, run_captured=None,
-         push_remote_default=None, run_timed=None):
-    """Entry point for `bootstrap.py start`, which supplies everything it runs through: the
-    command runner (`run`, as in `bootstrap.main`), `run_captured` (the dry run's runner that
-    keeps stderr; None means stdout only), the repository default, and `init`, `validate` and
-    `toml_string` for the `project_context` step. This module never imports `bootstrap`."""
+def main(argv=None, *, root, remote_default=None, is_tty=None, prompt=input,
+         init=None, validate=None, toml_string=None, push_remote_default=None):
+    """Entry point for `bootstrap.py start`, which supplies the repository default, and `init`,
+    `validate` and `toml_string` for the `project_context` step. This module never imports
+    `bootstrap`."""
     root = Path(root)
-    runner = run or _no_runner
-    env = Env(root=root, run=runner, is_tty=sys.stdin.isatty() if is_tty is None else is_tty,
+    env = Env(root=root, is_tty=sys.stdin.isatty() if is_tty is None else is_tty,
               remote_default=remote_default or (lambda: None),
               push_remote_default=push_remote_default,
-              prompt=prompt, init=init, validate_context=validate, toml_string=toml_string,
-              run_captured=run_captured, run_timed=run_timed)
+              prompt=prompt, init=init, validate_context=validate, toml_string=toml_string)
     given = sys.argv[1:] if argv is None else argv
     try:
         return run_cli(env, given)

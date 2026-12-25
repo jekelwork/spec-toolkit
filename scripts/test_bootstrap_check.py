@@ -1,5 +1,6 @@
 import contextlib
 import io
+import json
 from pathlib import Path
 import re
 import shutil
@@ -12,9 +13,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import bootstrap  # noqa: E402
 import bootstrap_check  # noqa: E402
+from bootstrap_start_testing import StartGitHub, make_start_repository  # noqa: E402
 from display_text_testing import raw_unsafe  # noqa: E402
 import fake_github  # noqa: E402
-from fake_github import FakeGitHub, gh_answered_by  # noqa: E402
+from fake_github import FakeGitHub  # noqa: E402
 import gh_git  # noqa: E402
 from test_bootstrap_github import APP_ON_PERSONAL, CONTEXT, RECOMMENDED  # noqa: E402
 
@@ -25,31 +27,30 @@ ROADMAP = (
 )
 
 
-class CheckGitHub(FakeGitHub):
-    """FakeGitHub plus `gh auth status`, and switches for a missing or logged-out gh."""
+AUTH_STATUS_CALL = ("auth", "status", "--active", "--hostname", "github.com")
+
+
+class CheckGitHub(StartGitHub):
+    """The `gh` fake of `acme/widgets` with switches for a missing, old or logged-out gh."""
 
     def __init__(self, *args, gh="ok", **kwargs):
         super().__init__(*args, **kwargs)
         self.gh = gh
 
+    def serves_settings_call(self, args):
+        return self.gh == "missing" or super().serves_settings_call(args)
+
     def answer_settings_call(self, argv, body, cwd):
-        if argv[0] == "gh" and self.gh == "missing":
+        if self.gh == "missing":
             raise fake_github.scripted_command_error(
                 "cannot run gh: No such file or directory", returncode=None)
         if argv[:3] == ["gh", "auth", "status"]:
-            assert argv[3:] == ["--active", "--hostname", "github.com"], argv
             if self.gh == "old":
                 raise fake_github.scripted_command_error(
                     "unknown flag: --active\nUsage: gh auth status")
             if self.gh == "logged-out":
                 raise fake_github.scripted_command_error(
                     "You are not logged into any GitHub hosts.")
-            # the shape gh 2.x prints to stdout, with the line the scope check reads
-            return ("github.com\n  ✓ Logged in to github.com account tester (keyring)\n"
-                    "  - Active account: true\n"
-                    "  - Token scopes: 'gist', 'project', 'repo'\n")
-        if argv[:3] == ["git", "remote", "get-url"]:
-            raise fake_github.scripted_command_error("No such remote 'origin'")
         return super().answer_settings_call(argv, body, cwd)
 
 
@@ -60,9 +61,7 @@ def snapshot(root):
 
 class CheckTestCase(unittest.TestCase):
     def setUp(self):
-        directory = tempfile.TemporaryDirectory()
-        self.addCleanup(directory.cleanup)
-        self.root = Path(directory.name)
+        self.root = make_start_repository(self).root  # no `origin`
         (self.root / ".claude" / "agents").mkdir(parents=True)
         (self.root / ".claude" / "agents" / "a.md").write_text("x")
         files = ({Path(".claude/agents/a.md"): "x"}, [])
@@ -79,28 +78,29 @@ class CheckTestCase(unittest.TestCase):
         if roadmap:
             (self.root / "ROADMAP.md").write_text(ROADMAP)
 
-    def check(self, run=None, *args, command=("check",)):
-        run = run or CheckGitHub()
+    def check(self, github=None, *args, command=("check",)):
+        github = github or CheckGitHub()
         out, err = io.StringIO(), io.StringIO()
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err), \
-                gh_answered_by(run):
-            code = bootstrap.main([*command, *args], root=self.root, run=run, is_tty=False)
+                gh_git.using(gh=github):
+            code = bootstrap.main([*command, *args], root=self.root, is_tty=False)
         self.out = out.getvalue()
-        self.run = run
+        self.github = github
         return code
 
     def configured_github(self, secrets=("PROJECT_BOARD_TOKEN",)):
-        run = CheckGitHub()
-        run.secrets = list(secrets)
-        with contextlib.redirect_stdout(io.StringIO()), gh_answered_by(run):
+        github = CheckGitHub()
+        github.secrets = list(secrets)
+        with contextlib.redirect_stdout(io.StringIO()), gh_git.using(gh=github):
             self.assertEqual(
-                bootstrap.main(["github", "--apply"], root=self.root, run=run, is_tty=False), 0)
-        run.writes.clear()
-        run.calls.clear()
-        return run
+                bootstrap.main(["github", "--apply"], root=self.root, is_tty=False), 0)
+        github.writes.clear()
+        github.calls.clear()
+        return github
 
     def line(self, text):
-        return next(line for line in self.out.splitlines() if text in line)
+        """The first step line containing `text`; the header, which names the root, is skipped."""
+        return next(line for line in self.out.splitlines()[1:] if text in line)
 
 
 class StateTest(CheckTestCase):
@@ -113,7 +113,7 @@ class StateTest(CheckTestCase):
         for action in ("bootstrap.py init", "speckit-constitution", "roadmap-write"):
             self.assertIn(action, self.out)
         self.assertIn("–", self.line("GitHub settings"))  # needs project-context.toml first
-        self.assertEqual(self.run.calls, [])
+        self.assertEqual(self.github.calls, [])
 
     def test_partial_setup_reports_each_step_and_fails(self):
         self.write(approvals=2, roadmap=False)
@@ -236,16 +236,19 @@ class GitHubStepTest(CheckTestCase):
         self.assertEqual(self.check(CheckGitHub(gh="missing")), 0)
         self.assertIn("–", self.line("GitHub settings"))
         self.assertIn("gh", self.line("GitHub settings"))
+        self.assertEqual([AUTH_STATUS_CALL], self.github.gh_calls())
 
     def test_gh_not_logged_in_skips_with_a_note(self):
         self.write()
         self.assertEqual(self.check(CheckGitHub(gh="logged-out")), 0)
         self.assertIn("gh auth login", self.out)
         self.assertIn("–", self.line("GitHub settings"))
+        self.assertEqual([AUTH_STATUS_CALL], self.github.gh_calls())
 
     def test_an_old_gh_asks_for_an_upgrade_not_a_login(self):
         self.write()
         self.assertEqual(self.check(CheckGitHub(gh="old")), 0)
+        self.assertEqual([AUTH_STATUS_CALL], self.github.gh_calls())
         self.assertIn("2.40", self.out)
         self.assertNotIn("not logged in", self.line("GitHub settings"))
 
@@ -468,14 +471,11 @@ class HostileTextTest(CheckTestCase):
 
     def test_a_gh_error_is_escaped_in_the_next_action(self):
         self.write()
-        run = CheckGitHub(gh="logged-out")
+        github = CheckGitHub()
+        github.fail_settings_call(lambda argv, body: argv[1:3] == ["auth", "status"],
+                                  f"denied {BIDI}\x1b{CSI} \\")
 
-        def hostile(argv, cwd=None):
-            if argv[:3] == ["gh", "auth", "status"]:
-                raise fake_github.scripted_command_error(f"denied {BIDI}\x1b{CSI} \\")
-            return run(argv, cwd)
-
-        self.check(hostile)
+        self.check(github)
 
         self.assertFalse(raw_unsafe(self.out), repr(self.out))
         self.assertIn("denied \\u202e\\x1b\\x1b[2K \\\\", self.out)
@@ -512,15 +512,11 @@ class HostileTextTest(CheckTestCase):
 
     def test_an_old_gh_is_recognised_on_a_later_stderr_line(self):
         self.write()
-        run = CheckGitHub()
+        github = CheckGitHub()
+        github.fail_settings_call(lambda argv, body: argv[1:3] == ["auth", "status"],
+                                  "error:\nunknown flag: --active")
 
-        def old_gh(argv, cwd=None):
-            if argv[:3] == ["gh", "auth", "status"]:
-                raise gh_git.CommandError("gh auth status failed", "gh auth status", 1,
-                                          stderr="error:\nunknown flag: --active")
-            return run(argv, cwd)
-
-        self.assertEqual(0, self.check(old_gh))
+        self.assertEqual(0, self.check(github))
 
         self.assertIn("gh 2.40 or newer is needed", self.line("GitHub settings"))
 

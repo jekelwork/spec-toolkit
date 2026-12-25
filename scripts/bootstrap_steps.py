@@ -1,14 +1,14 @@
 """The guided-bootstrap step catalogue and the repository context read once per run.
 
-A `gh` call made here goes through the injected `run`, and one made by `bootstrap_github` through
-`gh_git`, so a test fakes both and never reaches GitHub. Nothing here ever runs `git fetch`
-(research D2).
+Every `gh` and `git` call goes through `gh_git`, so a test fakes `gh` with `gh_git.using` and
+never reaches GitHub. Nothing here ever runs `git fetch` (research D2).
 """
 
 import importlib.util
 import json
 import re
 import shlex
+import subprocess
 import sys
 from collections import namedtuple
 from dataclasses import asdict, dataclass, field, replace
@@ -103,26 +103,47 @@ class RepositoryContext:
     error: str | None = None  # first line of the read error that made a field null
 
 
-def read_file(run, repo, branch, path, raw=False):
-    """The file's text (raw content when asked) on `branch`, None on a 404; others propagate."""
-    url = f"repos/{repo}/contents/{path}?ref={quote(branch, safe='/')}"
-    argv = ["gh", "api", "-H", RAW_ACCEPT, url] if raw else ["gh", "api", url]
+def run_python_script(argv, cwd, check=False):
+    """Runs a `python3` toolkit script and returns `returncode`, `stdout` and `stderr`, with
+    tokens masked as `gh_git` does; with `check`, a non-zero exit raises `gh_git.CommandError`,
+    as does a script that cannot start."""
+    command = " ".join(argv[:2])
     try:
-        return run(argv)
+        done = subprocess.run(argv, cwd=cwd, capture_output=True, text=True, check=False)
+    except OSError as error:
+        raise gh_git.CommandError(
+            f"cannot run {argv[0]}: {gh_git.mask_tokens(str(error))}", command) from error
+    stdout, stderr = gh_git.mask_tokens(done.stdout), gh_git.mask_tokens(done.stderr)
+    if check and done.returncode != 0:
+        reason = stderr.strip() or f"exit {done.returncode}"
+        raise gh_git.CommandError(
+            f"python3 {' '.join(argv[1:])} failed: {reason}", command, done.returncode,
+            stdout, stderr)
+    return SimpleNamespace(returncode=done.returncode, stdout=stdout, stderr=stderr)
+
+
+def read_file(repo, branch, path, raw=False):
+    """The file's text (raw content when asked) on `branch`, with CRLF turned into LF so it
+    compares equal to a local text; None on a 404; other failures propagate."""
+    url = f"repos/{repo}/contents/{path}?ref={quote(branch, safe='/')}"
+    arguments = ("api", "-H", RAW_ACCEPT, url) if raw else ("api", url)
+    try:
+        return gh_git.run_gh(*arguments).stdout.replace("\r\n", "\n")
     except gh_git.CommandError as error:
         if "HTTP 404" in error.stderr:
             return None
         raise
 
 
-def read_repository_context(repo, run):
+def read_repository_context(repo):
     """Read the default branch, whether bootstrap is merged there and its tip (research D2).
 
     `project-context.toml` is read as raw text in the same call that proves it exists, so the
     validation and the approval count reuse that one read; a read error keeps its first line.
     """
     try:
-        view = json.loads(run(["gh", "repo", "view", repo, "--json", "defaultBranchRef"]))
+        view = json.loads(
+            gh_git.run_gh("repo", "view", repo, "--json", "defaultBranchRef").stdout)
         branch = view["defaultBranchRef"]["name"]
     except gh_git.CommandError as error:
         return RepositoryContext(None, None, None, error=bootstrap_check.first_line(error))
@@ -133,7 +154,7 @@ def read_repository_context(repo, run):
     missing, error_line, text = False, None, None
     for path in MERGE_MARKERS:
         try:
-            found = read_file(run, repo, branch, path, raw=path == CONTEXT_FILE)
+            found = read_file(repo, branch, path, raw=path == CONTEXT_FILE)
         except gh_git.CommandError as error:
             error_line = error_line or bootstrap_check.first_line(error)
             continue
@@ -143,8 +164,8 @@ def read_repository_context(repo, run):
     # one missing file proves bootstrap is not merged, even when another read failed
     merged = False if missing else (None if error_line else True)
     try:
-        tip = run(["gh", "api", f"repos/{repo}/branches/{quote(branch, safe='/')}",
-                   "--jq", ".commit.sha"]).strip() or None
+        tip = gh_git.run_gh("api", f"repos/{repo}/branches/{quote(branch, safe='/')}",
+                            "--jq", ".commit.sha").stdout.strip() or None
     except gh_git.CommandError:
         tip = None
     return RepositoryContext(branch, merged, tip, text, error_line)
@@ -227,13 +248,13 @@ def saved_agent_tools(root):
     return known + unknown
 
 
-def detect_prerequisites(root, run):
+def detect_prerequisites(root):
     """`gh` is logged in, has the `project` scope when readable and a board is on (a missing scope
     is only a note without one), and agent files are current (D10)."""
     doc = "docs/bootstrap.md#prerequisites"
     tools = saved_agent_tools(root)
     try:
-        output = run(["gh", "auth", "status", "--active", "--hostname", "github.com"])
+        output = gh_git.run_gh("auth", "status", "--active", "--hostname", "github.com").stdout
     except gh_git.CommandError as error:
         if bootstrap_check.gh_too_old(error):
             return make_step(
@@ -354,14 +375,14 @@ MISMATCH_SYNC = "the dry run reads {origin} but the apply would run on {target}"
 mask_url_credentials = project_context.mask_url_credentials
 
 
-def origin_url_stop(run, root, repo, mismatch):
+def origin_url_stop(root, repo, mismatch):
     """The first sync's stop for `origin`, shared by `start` and detection. The dry run reads
     `remote.origin.url` itself with the sync's narrower `ORIGIN_URL`: a stop reason
     (`{"title", "text", "command"}`) when origin is not in a form that pattern reads, or names
     another repository than `repo` (the one `gh` uses); None when they agree. `mismatch` is the
     title for the second case, with `{origin}` and `{target}`. Raises `CommandError` when the
     URL cannot be read."""
-    url = run(["git", "config", "--get", "remote.origin.url"], cwd=root).strip()
+    url = gh_git.run_git("config", "--get", "remote.origin.url", cwd=root).stdout.strip()
     found = ORIGIN_URL.match(url)
     if not found:
         ssh = url.startswith(("ssh://", "git@"))  # keep the kind of URL the user has
@@ -405,24 +426,26 @@ def changed_paths(status_output):
     return [path for _, path in changed_entries(status_output)]
 
 
-def other_changes(root, run):
+def other_changes(root):
     """Uncommitted paths that are not bootstrap files, as (changed tracked, untracked): the
     untracked ones stay in the working tree when the branch is checked out (research D19)."""
-    status = run(["git", "status", "--porcelain", "-z", "--untracked-files=all"], cwd=root)
+    status = gh_git.run_git("status", "--porcelain", "-z", "--untracked-files=all",
+                            cwd=root).stdout
     others = [(xy, path) for xy, path in changed_entries(status) if path not in BOOTSTRAP_FILES]
     return ([path for xy, path in others if xy != "??"],
             [path for xy, path in others if xy == "??"])
 
 
-def issue_candidates(root, run, repo):
+def issue_candidates(root, repo):
     """Open bootstrap issues as `{number, title, branch}` (research D3), and the current branch."""
-    login = run(["gh", "api", "user", "--jq", ".login"]).strip()
-    issues = json.loads(run(["gh", "issue", "list", "--repo", repo, "--state", "open",
-                             "--limit", "1000", "--json", "number,title,body,author"]))
-    current = run(["git", "branch", "--show-current"], cwd=root).strip()
-    local = run(["git", "branch", "--format=%(refname:short)"], cwd=root).split()
-    remote = run(["gh", "api", "--paginate", f"repos/{repo}/branches",
-                  "--jq", ".[].name"]).split()
+    login = gh_git.run_gh("api", "user", "--jq", ".login").stdout.strip()
+    issues = json.loads(gh_git.run_gh(
+        "issue", "list", "--repo", repo, "--state", "open", "--limit", "1000",
+        "--json", "number,title,body,author").stdout)
+    current = gh_git.run_git("branch", "--show-current", cwd=root).stdout.strip()
+    local = gh_git.run_git("branch", "--format=%(refname:short)", cwd=root).stdout.split()
+    remote = gh_git.run_gh("api", "--paginate", f"repos/{repo}/branches",
+                           "--jq", ".[].name").stdout.split()
     branches = {}
     for name in [current, *local, *remote]:
         match = BRANCH_PATTERN.match(name)
@@ -441,14 +464,14 @@ def issue_candidates(root, run, repo):
     return candidates, current, set(local)
 
 
-def detect_bootstrap_issue(root, run, repo, ctx, origin=None):
+def detect_bootstrap_issue(root, repo, ctx, origin=None):
     """Which bootstrap issue the engine would use, and whether its branch is checked out (D3)."""
     if ctx.bootstrap_merged:
         return make_step("bootstrap_issue", "done",
                          f"Bootstrap is on {ctx.default_branch}; the issue no longer matters")
     try:
-        candidates, current, local = issue_candidates(root, run, repo)
-        tracked, untracked = other_changes(root, run)
+        candidates, current, local = issue_candidates(root, repo)
+        tracked, untracked = other_changes(root)
     except (gh_git.CommandError, ValueError, KeyError, TypeError) as error:
         return make_step("bootstrap_issue", "not_checked",
                          f"Bootstrap issue could not be checked: {bootstrap_check.first_line(error)}",
@@ -606,21 +629,22 @@ def detect_roadmap(root, ctx):
                      action=action("Run the roadmap-write skill.", doc=ROADMAP_DOC))
 
 
-def ruleset_warning(repo, run):
+def ruleset_warning(repo):
     """Why rulesets may not work on a private repository, else None (research D14).
 
     Read-only: the visibility, then the same rulesets GET `github` uses. A refusal goes through
     `denied_hint`; a 404 or any other error is only "could not confirm".
     """
     try:
-        visibility = json.loads(run(["gh", "repo", "view", repo, "--json", "visibility"]))
+        visibility = json.loads(
+            gh_git.run_gh("repo", "view", repo, "--json", "visibility").stdout)
         private = str(visibility.get("visibility", "")).upper() == "PRIVATE"
     except (gh_git.CommandError, ValueError, AttributeError):
         return None
     if not private:
         return None
     try:
-        run(["gh", "api", f"repos/{repo}/rulesets?includes_parents=false&per_page=100"])
+        gh_git.run_gh("api", f"repos/{repo}/rulesets?includes_parents=false&per_page=100")
     except gh_git.CommandError as error:
         if "HTTP 403" in error.stderr:
             return bootstrap_github.denied_hint(error)
@@ -629,7 +653,7 @@ def ruleset_warning(repo, run):
     return None
 
 
-def detect_github_settings(root, run, repo, ctx, warning):
+def detect_github_settings(root, repo, ctx, warning):
     """Labels, board, views, ruleset and fork approval against `project-context.toml` (D2, D14).
 
     The approval count comes from the default branch's file once bootstrap is merged, so an
@@ -707,7 +731,7 @@ UNKNOWN_OWNER_HINT = ("On an organization, a GitHub App is the safer choice (see
 APP_ON_PERSONAL = "a GitHub App cannot reach a board owned by a personal account"
 
 
-def detect_board_credential(repo, run, owner_type=None, project_name=""):
+def detect_board_credential(repo, owner_type=None, project_name=""):
     """Which board credential is configured, from secret names only (FR-008, research D6).
 
     Non-blocking: not configured is `optional`. Values are never read, and `details.secrets`
@@ -932,7 +956,7 @@ def _board_title_and_action(owner, number, linked, auto):
     return title, " ".join(parts)
 
 
-def detect_board_workflows(root, run, ctx):
+def detect_board_workflows(root, ctx):
     """The board's built-in workflows (FR-009, research D6); never blocks.
 
     "Pull request linked to issue" off and "Auto-add to project" off or not listed are `manual`;
@@ -989,17 +1013,17 @@ class PullRequests:
     current: str = ""  # the checked-out branch, read once per run
 
 
-def read_pull_requests(root, run, repo):
+def read_pull_requests(root, repo):
     """List the bootstrap pull requests, then view the chosen open one (D2).
 
     The listing leaves out the status checks; `gh pr view` adds `headRefOid` and
     `statusCheckRollup` for the one open pull request only.
     """
     try:
-        listing = json.loads(run(
-            ["gh", "pr", "list", "--repo", repo, "--state", "all", "--limit", "200", "--json",
-             "number,title,state,headRefName,headRefOid,isCrossRepository"]))
-        current = run(["git", "branch", "--show-current"], cwd=root).strip()
+        listing = json.loads(gh_git.run_gh(
+            "pr", "list", "--repo", repo, "--state", "all", "--limit", "200", "--json",
+            "number,title,state,headRefName,headRefOid,isCrossRepository").stdout)
+        current = gh_git.run_git("branch", "--show-current", cwd=root).stdout.strip()
         found = PullRequests(current=current)
         ours = [item for item in listing
                 if isinstance(item, dict) and not item.get("isCrossRepository")  # a fork's branch
@@ -1014,9 +1038,9 @@ def read_pull_requests(root, run, repo):
             elif item.get("state") == "MERGED" and found.merged is None:
                 found.merged = item
         if found.open is not None:
-            found.open = {**found.open, **json.loads(run(
-                ["gh", "pr", "view", str(found.open["number"]), "--repo", repo, "--json",
-                 "headRefOid,statusCheckRollup"]))}
+            found.open = {**found.open, **json.loads(gh_git.run_gh(
+                "pr", "view", str(found.open["number"]), "--repo", repo, "--json",
+                "headRefOid,statusCheckRollup").stdout)}
     except gh_git.CommandError as error:
         return PullRequests(error=bootstrap_check.first_line(error))
     except (ValueError, TypeError, KeyError):
@@ -1044,31 +1068,31 @@ def _failing_checks(item):
     return names
 
 
-def _ancestry(run, root, commit, ref):
+def _ancestry(root, commit, ref):
     """True when `ref` contains `commit`, False when not, None when git cannot tell (exit 128:
     `commit` or `ref` is not in this clone)."""
     try:
-        run(["git", "merge-base", "--is-ancestor", commit, ref], cwd=root)
+        gh_git.run_git("merge-base", "--is-ancestor", commit, ref, cwd=root)
     except gh_git.CommandError as error:
         return None if error.returncode == 128 else False
     return True
 
 
-def _contains(run, root, commit, ref):
+def _contains(root, commit, ref):
     """`_ancestry` is True; "cannot tell" counts as no."""
-    return _ancestry(run, root, commit, ref) is True
+    return _ancestry(root, commit, ref) is True
 
 
-def _behind_default(root, run, ctx):
+def _behind_default(root, ctx):
     """None when HEAD contains the default branch tip, else (title, action) for the fix (D4)."""
     if ctx.default_tip is None or ctx.default_branch is None:
         return ("the default branch tip could not be read",
                 action("Fix the cause, then run the check again.", RERUN, PR_DOC))
-    if _contains(run, root, ctx.default_tip, "HEAD"):
+    if _contains(root, ctx.default_tip, "HEAD"):
         return None
     pull = f"git pull origin {shlex.quote(ctx.default_branch)}"
     try:
-        run(["git", "cat-file", "-e", f"{ctx.default_tip}^{{commit}}"], cwd=root)
+        gh_git.run_git("cat-file", "-e", f"{ctx.default_tip}^{{commit}}", cwd=root)
         command = pull
     except gh_git.CommandError:
         command = f"git fetch origin && {pull}"  # the tip is not in this clone yet
@@ -1087,7 +1111,7 @@ def _not_checked(step_id, reason, doc, fix=None, details=None):
                      details=details)
 
 
-def detect_pull_request(root, run, repo, ctx, prs, origin=None):
+def detect_pull_request(root, repo, ctx, prs, origin=None):
     """The bootstrap pull request: four ordered states with an open PR, three without (D2, D7)."""
     if ctx.bootstrap_merged:
         return make_step("pull_request", "done",
@@ -1095,28 +1119,30 @@ def detect_pull_request(root, run, repo, ctx, prs, origin=None):
     if prs.error:
         return _not_checked("pull_request", prs.error, PR_DOC)
     try:
-        return _pull_request_step(root, run, repo, ctx, prs, origin)
+        return _pull_request_step(root, repo, ctx, prs, origin)
     except gh_git.CommandError as error:
         return _not_checked("pull_request", bootstrap_check.first_line(error), PR_DOC)
 
 
-def _pull_request_step(root, run, repo, ctx, prs, origin=None):
+def _pull_request_step(root, repo, ctx, prs, origin=None):
     current = prs.current
-    status = run(["git", "status", "--porcelain", "-z", "--untracked-files=all"], cwd=root)
+    status = gh_git.run_git("status", "--porcelain", "-z", "--untracked-files=all",
+                            cwd=root).stdout
     paths = changed_paths(status)
     own = [path for path in paths if path in BOOTSTRAP_FILES]
     others = [path for path in paths if path not in BOOTSTRAP_FILES]
     note = f"; other uncommitted files, not committed: {', '.join(others)}" if others else ""
     if prs.open is None:
-        return _without_open_pull_request(root, run, repo, ctx, prs, current, own, note, origin)
+        return _without_open_pull_request(root, repo, ctx, prs, current, own, note, origin)
 
     number, branch, oid = prs.open["number"], prs.open["headRefName"], prs.open["headRefOid"]
     details = {"pull_request": {"number": number, "branch": branch}}
     if current != branch:  # (1)
-        local = branch in run(["git", "branch", "--format=%(refname:short)"], cwd=root).split()
+        local = branch in gh_git.run_git(
+            "branch", "--format=%(refname:short)", cwd=root).stdout.split()
         left_out, unproven = bool(own), False
         if local and not own:
-            held = _ancestry(run, root, branch, oid)  # exit 128 (head not here) counts as no
+            held = _ancestry(root, branch, oid)  # exit 128 (head not here) counts as no
             unproven = held is None
             left_out = not held
         if left_out:
@@ -1131,20 +1157,20 @@ def _pull_request_step(root, run, repo, ctx, prs, origin=None):
         return make_step("pull_request", "done",
                          f"PR #{number} is open on {branch}; nothing local is left out",
                          details=details)
-    if not _contains(run, root, oid, "HEAD"):  # (2)
+    if not _contains(root, oid, "HEAD"):  # (2)
         return make_step(
             "pull_request", "todo",
             f"HEAD does not contain PR #{number}'s head commit; someone else pushed",
             action=action(f"Bring {branch} up to date with GitHub.",
                           f"git pull --rebase origin {shlex.quote(branch)}", PR_DOC),
             details=details)
-    ahead = run(["git", "rev-parse", "HEAD"], cwd=root).strip() != oid
+    ahead = gh_git.run_git("rev-parse", "HEAD", cwd=root).stdout.strip() != oid
     if own or ahead:  # (3)
         parts = ([f"uncommitted: {', '.join(own)}"] if own else []) + (
             ["commits not on GitHub"] if ahead else [])
         title = f"PR #{number} is open; to push: {'; '.join(parts)}{note}"
         return _offer("pull_request", title, "Commit and push the missing parts.", ctx, root,
-                      run, details, repo, origin)
+                      details, repo, origin)
     return make_step("pull_request", "done", f"PR #{number} is open and up to date",
                      details=details)
 
@@ -1161,10 +1187,10 @@ def _stopped(step_id, title, reason, doc, details):
                      action=action(reason["text"], reason["command"], doc), details=details)
 
 
-def _offer(step_id, title, text, ctx, root, run, details, repo=None, origin=None):
+def _offer(step_id, title, text, ctx, root, details, repo=None, origin=None):
     """A todo that `start` performs, unless the branch is behind the default branch (D7) or
     `origin` is not the repository `gh` uses (`start` stops there too)."""
-    behind = _behind_default(root, run, ctx)
+    behind = _behind_default(root, ctx)
     if behind:
         return make_step(step_id, "todo", f"{title}; {behind[0]}", action=behind[1],
                          details=details)
@@ -1175,7 +1201,7 @@ def _offer(step_id, title, text, ctx, root, run, details, repo=None, origin=None
                      details=details)
 
 
-def _without_open_pull_request(root, run, repo, ctx, prs, current, own, note, origin=None):
+def _without_open_pull_request(root, repo, ctx, prs, current, own, note, origin=None):
     details = {}
     earlier = prs.merged if ctx.bootstrap_merged is False and prs.merged else prs.closed
     title = "No bootstrap pull request yet"
@@ -1191,25 +1217,26 @@ def _without_open_pull_request(root, run, repo, ctx, prs, current, own, note, or
             action=action("Check out the bootstrap issue's branch (the bootstrap_issue step).",
                           None, PR_DOC), details=details)
     try:
-        tip = run(["gh", "api", f"repos/{repo}/branches/{quote(current, safe='/')}",
-                   "--jq", ".commit.sha"], cwd=None).strip() or None
+        tip = gh_git.run_gh("api", f"repos/{repo}/branches/{quote(current, safe='/')}",
+                            "--jq", ".commit.sha").stdout.strip() or None
     except gh_git.CommandError as error:
         if "HTTP 404" not in error.stderr:  # any other error is not "not pushed"
             raise  # detect_pull_request turns it into `not_checked`
         tip = None  # the branch is not pushed yet
-    if tip and not _contains(run, root, tip, "HEAD"):
+    if tip and not _contains(root, tip, "HEAD"):
         return make_step(
             "pull_request", "todo", f"{title}; HEAD does not contain {current} on GitHub",
             action=action(f"Bring {current} up to date with GitHub.",
                           f"git pull --rebase origin {shlex.quote(current)}", PR_DOC),
             details=details)
-    if not own and run(["git", "rev-parse", "HEAD"], cwd=root).strip() == ctx.default_tip:
+    if not own and gh_git.run_git(
+            "rev-parse", "HEAD", cwd=root).stdout.strip() == ctx.default_tip:
         return make_step(  # nothing to put in a pull request
             "pull_request", "todo", f"{title}; nothing is committed beyond {ctx.default_branch}",
             action=action("Commit the bootstrap files first, then open the pull request.", None,
                           PR_DOC), details=details)
     return _offer("pull_request", f"{title}{note}", "Push the branch and open the pull request.",
-                  ctx, root, run, details, repo, origin)
+                  ctx, root, details, repo, origin)
 
 
 def _update_default_branch(default):
@@ -1278,7 +1305,7 @@ def _load_roadmap_sync():
 NO_PENDING = {"pending_changes": None}  # the dry run did not run: nothing is known to be pending
 
 
-def detect_first_sync(root, run, repo, ctx, skip_project=False, check_origin=False):
+def detect_first_sync(root, repo, ctx, skip_project=False, check_origin=False):
     """Every `planned` roadmap entry has its Epic, planning issue and Phase 1 issue (research D5).
 
     The lookups reuse the sync's own code, which ends the process on bad input; that is caught
@@ -1297,7 +1324,7 @@ def detect_first_sync(root, run, repo, ctx, skip_project=False, check_origin=Fal
             action=action("Merge the bootstrap pull request first (the merge step).", None,
                           SYNC_DOC), details=dict(NO_PENDING))
     try:
-        return _first_sync_step(root, run, repo, ctx, skip_project, check_origin)
+        return _first_sync_step(root, repo, ctx, skip_project, check_origin)
     except SystemExit as error:
         message = error.code if isinstance(error.code, str) else f"exit code {error.code}"
         return _not_checked("first_sync", bootstrap_check.first_line(message), SYNC_DOC,
@@ -1307,37 +1334,13 @@ def detect_first_sync(root, run, repo, ctx, skip_project=False, check_origin=Fal
                             details=dict(NO_PENDING))
 
 
-def _sync_gh_through(run):
-    """A stand-in for `project_board.sync.gh` that goes through `run`.
-
-    Only `load_issues` calls it, and it never passes `check=False`, so a failure always ends the
-    process the way the sync's own `gh` does. `check` and `env` are unused but kept so the
-    signature matches the function it replaces.
-    """
-    def gh(*args, check=True, env=None):
-        try:
-            return SimpleNamespace(stdout=run(["gh", *args]), returncode=0, stderr="")
-        except gh_git.CommandError as error:
-            sys.exit(f"gh {' '.join(args)} failed: {str(error).strip()}")
-    return gh
-
-
-def _missing_issues(run, repo, text):
-    """{roadmap ID: [what is missing]} for every planned entry, by the sync's own lookups.
-
-    The sync's `load_issues` runs with its `gh` swapped for one that goes through `run`, so
-    every call stays injectable; the swap lasts only for that call.
-    """
+def _missing_issues(repo, text):
+    """{roadmap ID: [what is missing]} for every planned entry, by the sync's own lookups."""
     entries = roadmap_issues.parse_roadmap(text)
     planned = [entry for entry in entries.values() if entry["status"] == "planned"]
     if not planned:
         return {}, 0
-    original = project_board.sync.gh
-    project_board.sync.gh = _sync_gh_through(run)
-    try:
-        issues = project_board.sync.load_issues(f"repos/{repo}")
-    finally:
-        project_board.sync.gh = original
+    issues = project_board.sync.load_issues(f"repos/{repo}")
     roadmap_sync = _load_roadmap_sync()
     missing = {}
     for entry in planned:
@@ -1351,23 +1354,23 @@ def _missing_issues(run, repo, text):
     return missing, len(planned)
 
 
-def _first_sync_step(root, run, repo, ctx, skip_project, check_origin=False):
-    text = read_file(run, repo, ctx.default_branch, "ROADMAP.md", raw=True)
+def _first_sync_step(root, repo, ctx, skip_project, check_origin=False):
+    text = read_file(repo, ctx.default_branch, "ROADMAP.md", raw=True)
     if text is None:
         return _not_checked("first_sync", f"ROADMAP.md was not found on {ctx.default_branch}",
                             SYNC_DOC, details=dict(NO_PENDING))
-    missing, planned = _missing_issues(run, repo, text)
+    missing, planned = _missing_issues(repo, text)
     # the preview must read what the dispatched workflow will check out (D5)
-    head = run(["git", "rev-parse", "HEAD"], cwd=root).strip()
-    dirty = changed_paths(run(
-        ["git", "status", "--porcelain", "-z", "--", *SYNC_INPUT_PATHS], cwd=root))
+    head = gh_git.run_git("rev-parse", "HEAD", cwd=root).stdout.strip()
+    dirty = changed_paths(gh_git.run_git(
+        "status", "--porcelain", "-z", "--", *SYNC_INPUT_PATHS, cwd=root).stdout)
     on_tip = ctx.default_tip is not None and head == ctx.default_tip
     pending, dry_error, origin_reason = None, None, None
     skip_dry_run = False
     if check_origin and on_tip and not dirty:
         # as `start` does: a bad origin never runs the sync, whose own error would show the URL
         try:
-            origin_reason = origin_url_stop(run, root, repo, MISMATCH_SYNC)
+            origin_reason = origin_url_stop(root, repo, MISMATCH_SYNC)
         except gh_git.CommandError:
             if missing:
                 raise
@@ -1375,7 +1378,7 @@ def _first_sync_step(root, run, repo, ctx, skip_project, check_origin=False):
     if on_tip and not dirty and not origin_reason and not skip_dry_run:
         argv = ["python3", SYNC_SCRIPT] + (["--skip-project"] if skip_project else [])
         try:
-            output = run(argv, cwd=root)
+            output = run_python_script(argv, root, check=True).stdout
             pending = sum(1 for line in output.splitlines() if line.startswith("[dry-run]"))
         except gh_git.CommandError as error:
             # the sync prints its blocked-entry report to stdout, so read both streams
@@ -1511,22 +1514,31 @@ AGENTS_PREFIX = f"{ENGINE_COMMAND_PREFIX}start --no-input {REPORT_EXIT} --agents
 PREVIEW_FLAGS = {"first_sync": "--full-dry-run", "pull_request": "--review-notes"}
 SAFE_BRANCH = re.compile(r"[A-Za-z0-9._/][A-Za-z0-9._/-]*\Z")
 ANY = None  # in an allowed shape: one argument that does not start with `-`
+
+
+def _shape(text):
+    """The words of an allowed command; `*` stands for `ANY`.
+
+    It exists because the guard (`test_gh_git_guard`) reads a tuple literal starting with "git" as
+    a process start; so it must never be used to build the argv of a process."""
+    return tuple(ANY if word == "*" else word for word in text.split())
+
 # The only `action.command` shapes (as shlex words) the guide may run after a yes: the shapes of
 # the ones the engine emits that the skill does not reserve for the user. Everything else is the
 # user's, so a new command is the user's until it is added here.
 AGENT_COMMANDS = (
-    ("python3", "scripts/agent_setup.py", "sync"),  # detect_prerequisites
-    ("python3", "scripts/agent_setup.py", "check"),  # detect_prerequisites
-    ("python3", "scripts/bootstrap.py", "check"),  # the "run the check again" actions
-    ("python3", "scripts/bootstrap.py", "github"),  # github_settings: the preview
-    ("python3", "scripts/bootstrap.py", "github", "--check"),  # github_settings
-    ("gh", "repo", "set-default", ANY),  # repository_mismatch
-    ("git", "remote", "-v"),  # OriginReads.stop
-    ("git", "remote", "get-url", "--push", "--all", "origin"),  # OriginReads.stop
-    ("git", "remote", "set-url", "origin", ANY),  # origin_url_stop
-    ("gh", "issue", "develop", ANY, "--base", ANY, "--name", ANY, "--checkout"),  # bootstrap_issue
-    ("git", "switch", ANY),  # bootstrap_issue, pull_request
-    ("git", "fetch", "origin", ANY, "&&", "git", "switch", ANY),  # bootstrap_issue
+    _shape("python3 scripts/agent_setup.py sync"),  # detect_prerequisites
+    _shape("python3 scripts/agent_setup.py check"),  # detect_prerequisites
+    _shape("python3 scripts/bootstrap.py check"),  # the "run the check again" actions
+    _shape("python3 scripts/bootstrap.py github"),  # github_settings: the preview
+    _shape("python3 scripts/bootstrap.py github --check"),  # github_settings
+    _shape("gh repo set-default *"),  # repository_mismatch
+    _shape("git remote -v"),  # OriginReads.stop
+    _shape("git remote get-url --push --all origin"),  # OriginReads.stop
+    _shape("git remote set-url origin *"),  # origin_url_stop
+    _shape("gh issue develop * --base * --name * --checkout"),  # bootstrap_issue
+    _shape("git switch *"),  # bootstrap_issue, pull_request
+    _shape("git fetch origin * && git switch *"),  # bootstrap_issue
 )
 
 
@@ -1595,7 +1607,7 @@ def commands_report(steps, next_step, default_branch):
     }
 
 
-def build_report(root, run, remote_default, push_remote_default=None):
+def build_report(root, remote_default, push_remote_default=None):
     """The `check --json` document: every step recomputed, nothing written (contract check-json).
 
     Reads the repository context and the pull requests once, and the ruleset warning once for
@@ -1604,7 +1616,7 @@ def build_report(root, run, remote_default, push_remote_default=None):
     error outside the steps (for example an unreadable `root`) propagates.
     """
     prerequisites = _guarded(
-        "prerequisites", lambda: detect_prerequisites(root, run), "docs/bootstrap.md#prerequisites")
+        "prerequisites", lambda: detect_prerequisites(root), "docs/bootstrap.md#prerequisites")
     # `project_scope` is only set once `gh auth status` succeeded; without a usable gh every
     # GitHub step is not_checked for that reason and no further gh call is made
     gh_usable = "project_scope" in (prerequisites.details or {})
@@ -1620,8 +1632,8 @@ def build_report(root, run, remote_default, push_remote_default=None):
         ctx = RepositoryContext(None, None, None, error=reason)
         warning, prs = None, PullRequests(error=reason)
     else:
-        ctx = read_repository_context(repo, run)
-        warning, prs = ruleset_warning(repo, run), read_pull_requests(root, run, repo)
+        ctx = read_repository_context(repo)
+        warning, prs = ruleset_warning(repo), read_pull_requests(root, repo)
 
     # an unusable gh is fixed by the prerequisites step's action; other causes keep the generic one
     fix = None if gh_usable else prerequisites.action
@@ -1644,11 +1656,11 @@ def build_report(root, run, remote_default, push_remote_default=None):
                       if repo else None)
         credential = with_board_flag(needing_repo(
             "board_credential", CREDENTIALS_DOC,
-            lambda: detect_board_credential(repo, run, owner_type=owner_type,
+            lambda: detect_board_credential(repo, owner_type=owner_type,
                                             project_name=_project_name(root, ctx))), board)
         # needs only the owner and number from the context, not the repository
         workflows = with_board_flag(
-            _guarded("board_workflows", lambda: detect_board_workflows(root, run, ctx),
+            _guarded("board_workflows", lambda: detect_board_workflows(root, ctx),
                      SETTINGS_DOC) if gh_usable
             else _not_checked("board_workflows", reason, SETTINGS_DOC, fix,
                               _unchecked_details("board_workflows")), board)
@@ -1656,7 +1668,7 @@ def build_report(root, run, remote_default, push_remote_default=None):
         "prerequisites": prerequisites,
         "bootstrap_issue": needing_repo(
             "bootstrap_issue", ISSUE_DOC,
-            lambda: detect_bootstrap_issue(root, run, repo, ctx, origin=origin)),
+            lambda: detect_bootstrap_issue(root, repo, ctx, origin=origin)),
         "project_context": _guarded(
             "project_context", lambda: detect_project_context(root, ctx, warning), CONTEXT_DOC),
         "project_brief": _guarded(
@@ -1666,17 +1678,17 @@ def build_report(root, run, remote_default, push_remote_default=None):
         "roadmap": _guarded("roadmap", lambda: detect_roadmap(root, ctx), ROADMAP_DOC),
         "github_settings": needing_repo(
             "github_settings", SETTINGS_DOC,
-            lambda: detect_github_settings(root, run, repo, ctx, warning)),
+            lambda: detect_github_settings(root, repo, ctx, warning)),
         "board_credential": credential,
         "board_workflows": workflows,
         "pull_request": needing_repo(
             "pull_request", PR_DOC,
-            lambda: detect_pull_request(root, run, repo, ctx, prs, origin=origin)),
+            lambda: detect_pull_request(root, repo, ctx, prs, origin=origin)),
         "merge": needing_repo("merge", PR_DOC, lambda: detect_merge(ctx, prs)),
         # without a board or a configured board credential the sync runs with --skip-project
         "first_sync": needing_repo(
             "first_sync", SYNC_DOC, lambda: detect_first_sync(
-                root, run, repo, ctx, skip_project=board is False or credential.state != "done",
+                root, repo, ctx, skip_project=board is False or credential.state != "done",
                 check_origin=True)),
     }
     steps = [found[entry.id] for entry in CATALOGUE]

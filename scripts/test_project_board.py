@@ -1,4 +1,5 @@
 import contextlib
+import io
 import json
 from pathlib import Path
 import sys
@@ -37,6 +38,29 @@ class ProjectItemTest(ProjectBoardTest):
 
         self.assertEqual(["api"], [call.args[0] for call in fake.recorded_calls])
         self.assertEqual({True}, {call.board for call in fake.recorded_calls})
+
+    def test_every_call_of_adding_writing_and_removing_an_item_is_marked_board(self):
+        fake = self.use(FakeGitHub())
+        fake.add_issue(4, "body")
+        project = project_board.Project("example-org", 123)
+
+        with contextlib.redirect_stdout(io.StringIO()):
+            project_board.ensure_planned(OWNER, REPO, project, fake.issues[4], True, None)
+            project.set_number("PVTI_4", 3)
+            project_board.ensure_removed(OWNER, REPO, project, fake.issues[4], True, None)
+
+        self.assertEqual({("api", "graphql")}, {call.args[:2] for call in fake.recorded_calls})
+        self.assertEqual({True}, {call.board for call in fake.recorded_calls})
+
+    def test_a_failed_item_read_names_the_issue(self):
+        fake = self.use(FakeGitHub())
+        fake.fail_on = lambda args: True
+
+        with self.assertRaises(gh_git.CommandError) as raised:
+            self.item(fake, 4)
+
+        self.assertEqual("the board item of issue #4 failed: simulated failure",
+                         str(raised.exception))
 
     def test_the_board_helper_that_read_the_token_itself_is_gone(self):
         self.assertFalse(hasattr(project_board, "project_gh"))
@@ -164,9 +188,7 @@ class AddIssueToProjectTest(ProjectBoardTest):
 
         def dispatch(args):
             if any("addProjectV2ItemById" in a for a in args):
-                return fake._result(
-                    1, stderr="gh: Resource not accessible", args=args, check=fake._check
-                )
+                return fake._result(1, stderr="gh: Resource not accessible")
             return original(args)
 
         with patch.object(fake, "_dispatch", dispatch):
@@ -363,7 +385,7 @@ class ProjectStatusTest(ProjectBoardTest):
         def dispatch(args):
             for marker, (code, out, err) in answers.items():
                 if any(marker in a for a in args):
-                    return fake._result(code, stdout=out, stderr=err, check=False)
+                    return fake._result(code, stdout=out, stderr=err)
             return original(args)
 
         patcher = patch.object(fake, "_dispatch", dispatch)
@@ -422,7 +444,7 @@ class ProjectStatusTest(ProjectBoardTest):
 
         def dispatch(args):
             if any("user(login" in a for a in args):
-                return fake._result(1, stdout=no_project, check=False)
+                return fake._result(1, stdout=no_project)
             return original(args)
 
         with patch.object(fake, "_dispatch", dispatch):
@@ -451,7 +473,7 @@ class ProjectStatusTest(ProjectBoardTest):
                     '{"data":{"repository":null},'
                     '"errors":[{"type":"NOT_FOUND","path":["repository"]}]}'
                 )
-                return fake._result(1, stdout=body, check=False)
+                return fake._result(1, stdout=body)
             return original(args)
 
         with patch.object(fake, "_dispatch", dispatch):
@@ -479,7 +501,7 @@ class ProjectStatusTest(ProjectBoardTest):
         def dispatch(args):
             if any("issue(number: $number) { id }" in a for a in args):
                 body = '{"message":"Bad credentials","status":"401"}'
-                return fake._result(1, stdout=body, check=False)
+                return fake._result(1, stdout=body)
             return original(args)
 
         with patch.object(fake, "_dispatch", dispatch):
@@ -576,7 +598,7 @@ class ProjectStatusTest(ProjectBoardTest):
 
         def dispatch(args):
             if any("singleSelectOptionId" in a for a in args):
-                return fake._result(1, stdout='{"message":"Bad credentials"}', check=False)
+                return fake._result(1, stdout='{"message":"Bad credentials"}')
             return original(args)
 
         with patch.object(fake, "_dispatch", dispatch):
