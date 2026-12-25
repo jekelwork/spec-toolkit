@@ -479,6 +479,15 @@ class FakeGitHub(FakeRepositorySettings):
             )
         return None
 
+    def _emit_issue_listing(self, args, only_open=False):
+        """Answer the REST issue listing, with the call's `--jq`; like the real endpoint it lists
+        pull requests too, marked by a `pull_request` key."""
+        listing = [self.raw_issue(issue) for issue in self.issues.values()
+                   if issue["state"] == "open" or not only_open]
+        listing += [self.raw_pull_request(pr) for pr in self.pull_requests.values()]
+        listing.sort(key=lambda item: item["number"])
+        return self._emit(args, listing, listing=True)
+
     def _project_lookup(self, query, fields):
         """Answer the per-owner-type projectV2 lookup like GitHub does (never a combined one)."""
         if "user(login" in query and "organization(login" in query:
@@ -671,13 +680,8 @@ class FakeGitHub(FakeRepositorySettings):
             encoded = base64.b64encode(text.encode("utf-8")).decode("ascii")
             return self._emit(args, {"type": "file", "encoding": "base64", "content": encoded})
         if path.startswith((f"{API}/issues?state=all", f"{API}/issues?state=open")):
-            # The real endpoint lists pull requests too, marked by a `pull_request` key.
-            only_open = path.startswith(f"{API}/issues?state=open")
-            listing = [self.raw_issue(issue) for issue in self.issues.values()
-                       if issue["state"] == "open" or not only_open]
-            listing += [self.raw_pull_request(pr) for pr in self.pull_requests.values()]
-            listing.sort(key=lambda item: item["number"])
-            return self._emit(args, listing, listing=True)
+            return self._emit_issue_listing(args,
+                                            only_open=path.startswith(f"{API}/issues?state=open"))
         permission = re.match(rf"{API}/collaborators/([^/]+)/permission$", path)
         if permission:
             role = self.permissions.get(permission.group(1), "read")

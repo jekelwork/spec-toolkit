@@ -458,6 +458,18 @@ class RateLimitRetryTests(unittest.TestCase):
 
         self.assertEqual(len(spawn.calls), 1)
 
+    def test_gh_does_not_retry_an_ordinary_permission_http_403(self):
+        runner, spawn, sleeps = make_runner(
+            completed(1, b"", b"HTTP 403: Resource not accessible by integration"))
+
+        error, _ = self.call_capturing_stderr(runner, "issue", "list")
+
+        self.assertIsInstance(error, gh_git.CommandError)
+        self.assertEqual(str(error),
+                         "gh issue list failed: HTTP 403: Resource not accessible by integration")
+        self.assertEqual(len(spawn.calls), 1)
+        self.assertEqual(sleeps, [])
+
     def test_gh_does_not_retry_a_succeeded_call_whose_stderr_mentions_a_limit(self):
         runner, spawn, _ = make_runner(completed(0, b"", b"HTTP 429 seen earlier"))
 

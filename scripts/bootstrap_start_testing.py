@@ -22,9 +22,6 @@ import gh_git
 REPOSITORY = fake_github.SETTINGS_REPO
 SYNC_RUN_URL = f"https://github.com/{REPOSITORY}/actions/runs/4242"
 MISSING_COMMIT_SHA = "f" * 40  # a commit no temporary repository holds
-# The fields the `--jq` filter of the sync's issue listing keeps, besides `parent`.
-_LISTED_ISSUE_FIELDS = ("number", "id", "node_id", "title", "body", "state", "state_reason",
-                        "author", "author_association", "assignees", "labels")
 
 
 class StartGitHub(fake_github.FakeGitHub):
@@ -99,7 +96,9 @@ class StartGitHub(fake_github.FakeGitHub):
             return self._file_contents(args[-1].removeprefix(contents_route))
         issues_route = f"repos/{self.repository_name}/issues?state=all"
         if args[:2] == ["api", "--paginate"] and args[2].startswith(issues_route):
-            return self._listed_issues()
+            if self.issue_listing_reply is not None:
+                return self.issue_listing_reply
+            return self._emit_issue_listing(args).stdout
         if args[:2] == ["project", "create"]:
             if self.project_create_reply is not None:
                 return self.project_create_reply
@@ -152,15 +151,6 @@ class StartGitHub(fake_github.FakeGitHub):
             {"number": issue["number"], "title": issue["title"], "body": issue["body"],
              "author": {"login": issue["author"]}}
             for issue in self.issues.values() if issue["state"] == "open"])
-
-    def _listed_issues(self):
-        """The REST issue listing after its `--jq` filter: one JSON object on each line."""
-        if self.issue_listing_reply is not None:
-            return self.issue_listing_reply
-        return "".join(json.dumps(
-            {name: issue[name] for name in _LISTED_ISSUE_FIELDS}
-            | {"parent": self.parents.get(number)}) + "\n"
-            for number, issue in self.issues.items())
 
     def _view_pull_request(self, args):
         item = next(item for item in self.listed_pull_requests
