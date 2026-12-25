@@ -13,8 +13,8 @@ per-step work plugs in through `ACTIONS`: one object per confirmable step with t
 - `perform(env, step, candidate)`: the confirmed action; raises `StepFailed` to stop.
 
 The `gh` and `git` calls made here and in `bootstrap_github` go through `gh_git`; the injected
-`run` is only passed on to `bootstrap_steps` and `init`. No write command runs before a
-confirmation: previews and digests only read.
+`run` is only passed on to `bootstrap_steps`. No write command runs before a confirmation:
+previews and digests only read.
 """
 
 import argparse
@@ -176,7 +176,7 @@ def bold_text(text):
 
 @dataclass
 class Env:
-    """What `start` is given: prompts, output, clock and the report and `init` runner, injected so
+    """What `start` is given: prompts, output, clock and the report and its runner, injected so
     tests control them. Its own `gh` and `git` calls go through `gh_git`."""
     root: Path
     run: Callable
@@ -199,7 +199,7 @@ class Env:
     default_branch: str = None  # from the latest report, set by the driver
     bootstrap_merged: bool = None  # likewise: whether bootstrap is merged on the default branch
     project_scope: str = None  # likewise: `prerequisites` `details.project_scope`, if reported
-    init: Callable = None  # bootstrap.init(args, root, run, is_tty, prompt), injected by `main`
+    init: Callable = None  # bootstrap.init(args, root, is_tty, prompt), injected by `main`
     validate_context: Callable = None  # bootstrap.validate(context); raises ValueError
     toml_string: Callable = None  # bootstrap.toml_string(text): how a string is written
     args: object = None  # the parsed options, set by `run_cli`
@@ -1278,7 +1278,7 @@ class ProjectContextAction(StepAction):
         written = io.StringIO()
         try:
             with contextlib.redirect_stdout(written):
-                init(arguments, env.root, env.run, False, env.prompt)
+                init(arguments, env.root, False, env.prompt)
         except (ValueError, OSError) as error:
             raise StepFailed(f"{PROJECT_CONTEXT} failed: {error}", EXIT_ERROR) from error
         # init's own next steps are start's job: echo only its "Wrote <path>" line
@@ -2271,7 +2271,7 @@ def _no_runner(argv, cwd=None):
 def main(argv=None, *, root, run=None, remote_default=None, is_tty=None, prompt=input,
          init=None, validate=None, toml_string=None, push_remote_default=None):
     """Entry point for `bootstrap.py start`, which supplies everything it runs through: the
-    command runner of the report and `init` (`run`, as in `bootstrap.main`), the repository
+    command runner of the report (`run`, which is `bootstrap.run_for_steps`), the repository
     default, and `init`, `validate` and `toml_string` for the `project_context` step. This
     module never imports `bootstrap`."""
     root = Path(root)

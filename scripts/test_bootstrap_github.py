@@ -14,6 +14,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import bootstrap  # noqa: E402
 import bootstrap_github  # noqa: E402
+from bootstrap_start_testing import StartGitHub  # noqa: E402
 from display_text_testing import raw_unsafe  # noqa: E402
 import fake_github  # noqa: E402
 from fake_github import (  # noqa: E402
@@ -49,7 +50,7 @@ class GitHubTestCase(unittest.TestCase):
         out, err = io.StringIO(), io.StringIO()
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err), \
                 gh_answered_by(run):
-            code = bootstrap.main(["github", *args], root=self.root, run=run, is_tty=False)
+            code = bootstrap.main(["github", *args], root=self.root, is_tty=False)
         return code, out.getvalue(), err.getvalue()
 
     def managed(self, run):
@@ -250,8 +251,7 @@ class NoBoardCheckTest(GitHubTestCase):
             with self.subTest(args=args):
                 err = io.StringIO()
                 with self.assertRaises(SystemExit) as raised, contextlib.redirect_stderr(err):
-                    bootstrap.main(["github", *args], root=self.root, run=FakeGitHub(),
-                                   is_tty=False)
+                    bootstrap.main(["github", *args], root=self.root, is_tty=False)
                 self.assertEqual(raised.exception.code, 2)
                 self.assertIn("--no-board", err.getvalue())
 
@@ -2266,11 +2266,13 @@ class EscapingTest(GitHubTestCase):
 
     def test_a_line_feed_in_gh_project_create_output_stays_on_one_line(self):
         err = io.StringIO()
-        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(err):
+        github = StartGitHub()
+        github.project_create_reply = "x\nApplied 3 change(s)."
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(err), \
+                gh_git.using(gh=github):
             code = bootstrap.main(
                 ["init", "--owner", "acme", "--create-board",
-                 "--required-approvals", "1"], root=self.root,
-                run=lambda argv, cwd=None: "x\nApplied 3 change(s).", is_tty=False)
+                 "--required-approvals", "1"], root=self.root, is_tty=False)
 
         self.assertEqual(1, code)
         self.assertEqual(1, len(err.getvalue().strip().splitlines()), err.getvalue())

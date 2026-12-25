@@ -42,7 +42,7 @@ class OpenDecisionsTest(unittest.TestCase):
         for patcher in (
             patch.object(start_work, "origin_url", side_effect=lambda root: self.origin_url),
             patch.object(start_work.bootstrap, "remote_defaults",
-                         side_effect=lambda root, run: self.origin_repo),
+                         side_effect=lambda root: self.origin_repo),
         ):
             patcher.start()
         self.addCleanup(patch.stopall)

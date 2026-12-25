@@ -28,8 +28,7 @@ import project_board  # noqa: E402
 import pr_conventions  # noqa: E402
 import project_context  # noqa: E402
 import roadmap_issues  # noqa: E402
-from test_bootstrap import ReadingRun  # noqa: E402
-from test_bootstrap_check import CONTEXT as CHECK_CONTEXT, ROADMAP  # noqa: E402
+from test_bootstrap_check import CONTEXT as CHECK_CONTEXT, ROADMAP, CheckGitHub  # noqa: E402
 import fake_github  # noqa: E402
 from fake_github import FakeGitHub, gh_answered_by  # noqa: E402
 from test_bootstrap_github import CONTEXT  # noqa: E402
@@ -363,36 +362,45 @@ def gh_error(text, stdout="", returncode=1):
     return fake_github.scripted_command_error(text, stdout=stdout, returncode=returncode)
 
 
-class RunCommandTest(unittest.TestCase):
+class RunForStepsTest(unittest.TestCase):
+    """The errors of the runner `bootstrap.py` hands to `bootstrap_steps`."""
+
+    @staticmethod
+    def failing_gh(prefix, stderr_text):
+        """`gh_git.using` a fake whose `gh` call starting with `prefix` fails."""
+        github = FakeGitHub()
+        github.fail_settings_call(lambda argv, body: argv[1:3] == prefix, stderr_text)
+        return gh_git.using(gh=github)
+
     def test_a_failure_keeps_stdout_and_the_exit_code_and_the_message(self):
         done = mock.Mock(returncode=3, stdout="[skip] blocked\n", stderr="")
-        with mock.patch.object(bootstrap.subprocess, "run", return_value=done):
+        with mock.patch.object(bootstrap.bootstrap_start.subprocess, "run", return_value=done):
             with self.assertRaises(gh_git.CommandError) as raised:
-                bootstrap.run_command(["python3", "x.py", "--flag"])
+                bootstrap.run_for_steps(["python3", "x.py", "--flag"])
 
-        self.assertEqual("python3 x.py --flag failed", str(raised.exception))
+        self.assertEqual("python3 x.py --flag failed: exit 3", str(raised.exception))
         self.assertEqual("python3 x.py", raised.exception.command)
         self.assertEqual("[skip] blocked\n", raised.exception.stdout)
         self.assertEqual(3, raised.exception.returncode)
 
-    def test_stderr_stays_the_message_and_is_kept_whole(self):
-        done = mock.Mock(returncode=1, stdout="out", stderr="boom\nhint\n")
-        with mock.patch.object(bootstrap.subprocess, "run", return_value=done):
+    def test_the_message_names_the_call_and_stderr_is_kept_whole(self):
+        with self.failing_gh(["issue", "list"], "boom\nhint\n"):
             with self.assertRaises(gh_git.CommandError) as raised:
-                bootstrap.run_command(["gh", "issue", "list", "--repo", "acme/widgets"])
+                bootstrap.run_for_steps(["gh", "issue", "list", "--repo", "acme/widgets"])
 
-        self.assertEqual("boom\nhint", str(raised.exception))
+        self.assertEqual("gh issue list failed: boom", str(raised.exception))
         self.assertEqual("boom\nhint\n", raised.exception.stderr)
         self.assertEqual("gh issue list", raised.exception.command)
 
     def test_a_token_in_the_output_of_a_failed_command_is_masked(self):
         token = "ghp_" + "a" * 36
-        done = mock.Mock(returncode=1, stdout=f"out {token}", stderr=f"bad {token}\n")
-        with mock.patch.object(bootstrap.subprocess, "run", return_value=done):
+        done = mock.Mock(returncode=1, stdout=f"out {token}".encode(),
+                         stderr=f"bad {token}\n".encode())
+        with mock.patch.object(gh_git.subprocess, "run", return_value=done):
             with self.assertRaises(gh_git.CommandError) as raised:
-                bootstrap.run_command(["gh", "auth", "status"])
+                bootstrap.run_for_steps(["git", "status"], cwd=".")
 
-        self.assertEqual("bad ***", str(raised.exception))
+        self.assertEqual("git status failed: bad ***", str(raised.exception))
         self.assertEqual("out ***", raised.exception.stdout)
         self.assertEqual("bad ***\n", raised.exception.stderr)
 
@@ -1330,8 +1338,7 @@ class GitHubSettingsTest(LocalFilesTestCase):
         self.addCleanup(other.cleanup)
         (Path(other.name) / "project-context.toml").write_text(CONTEXT.format(approvals=approvals))
         with mock.patch("sys.stdout"), gh_answered_by(run):
-            code = bootstrap.main(["github", "--apply"], root=Path(other.name), run=run,
-                                  is_tty=False)
+            code = bootstrap.main(["github", "--apply"], root=Path(other.name), is_tty=False)
         self.assertEqual(0, code)
         run.writes.clear()
 
@@ -3085,6 +3092,67 @@ DETECTORS = {
 CONFIRMING = [entry.id for entry in bootstrap_steps.CATALOGUE if entry.needs_confirmation]
 
 
+class ReadingRun(CheckGitHub):
+    """A gh and git that answer every read, so the real builder runs past its first calls.
+
+    Commands outside the answers below are recorded and then fail, so nothing a builder adds
+    can go unseen by the allowlist.
+    """
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.extra_calls = []
+        self.bodies = {}  # call index -> body, read before the temp file goes
+
+    @staticmethod
+    def repository_answer(argv):
+        """What each read of a repository with bootstrap merged returns, in gh's output shape
+        (a listing of branch names with --jq, the issue listing as one JSON object per line)."""
+        joined = " ".join(argv)
+        if argv[:3] == ["gh", "repo", "view"] and "defaultBranchRef" in argv:
+            return '{"defaultBranchRef": {"name": "main"}}'
+        if argv[:3] == ["gh", "pr", "list"]:
+            return "[]"
+        if argv[:2] == ["gh", "api"] and "--paginate" in argv:
+            return "" if "/issues?" in joined else "main\n"  # no issues yet
+        if argv[:2] == ["gh", "api"] and "/contents/" in argv[-1]:
+            path = argv[-1].split("/contents/")[1].split("?")[0]
+            return {"project-context.toml": CHECK_CONTEXT.format(approvals=1),
+                    "ROADMAP.md": ROADMAP,
+                    ".specify/memory/constitution.md": "# Constitution\n",
+                    }.get(path)  # any other path is unanswered, so the parent fake rejects it
+        if argv[:2] == ["gh", "api"] and "/branches/" in joined:
+            return "abc\n"
+        if argv[:3] == ["git", "rev-parse", "HEAD"]:
+            return "abc\n"
+        if argv[:4] == ["git", "config", "--get", "remote.origin.url"]:
+            return "https://github.com/acme/widgets.git\n"
+        if argv[0] == "python3":  # the first-sync dry run: nothing pending
+            return ""
+        return None
+
+    def answer_settings_call(self, argv, body, cwd):
+        self.bodies[len(self.calls) - 1] = body  # the call is already in `calls`
+        answers = (
+            (["git", "remote", "get-url"], "https://github.com/acme/widgets.git\n"),
+            (["gh", "api", "user"], "tester\n"),
+            (["gh", "issue", "list"], "[]"),
+            (["git", "branch", "--show-current"], "main\n"),
+            (["git", "branch", "--format=%(refname:short)"], "main\n"),
+            (["git", "status", "--porcelain"], ""),
+        )
+        for prefix, answer in answers:
+            if argv[: len(prefix)] == prefix:
+                return answer
+        answer = self.repository_answer(argv)
+        if answer is not None:
+            return answer
+        try:
+            return super().answer_settings_call(argv, body, cwd)
+        except AssertionError:  # an unanswered command: already recorded by FakeGitHub
+            raise fake_github.scripted_command_error(f"unanswered command {argv}")
+
+
 class SetUpRepositoryRun(ReadingRun):
     """A gh and git for a repository whose bootstrap is merged: every read has an answer."""
 
@@ -3136,13 +3204,12 @@ class RealDetectorsTest(unittest.TestCase):
     def test_the_views_add_no_field_to_the_check_json_and_keep_the_format_version(self):
         root, run = self.set_up_root(), SetUpRepositoryRun()
         with mock.patch("sys.stdout"), gh_answered_by(run):
-            self.assertEqual(0, bootstrap.main(["github", "--apply"], root=root, run=run,
-                                               is_tty=False))
+            self.assertEqual(0, bootstrap.main(["github", "--apply"], root=root, is_tty=False))
         run.board["views"] = [FakeGitHub.view("View 1")]  # the only drift: the views
         out, err = io.StringIO(), io.StringIO()
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err), \
                 gh_answered_by(run):
-            bootstrap.main(["check", "--json"], root=root, run=run, is_tty=False)
+            bootstrap.main(["check", "--json"], root=root, is_tty=False)
 
         document = json.loads(out.getvalue(), strict=True)
 
@@ -3448,7 +3515,7 @@ class DocumentedStatusTest(unittest.TestCase):
         with mock.patch.object(bootstrap_steps, "build_report", **patch):
             with contextlib.redirect_stdout(io.StringIO()), \
                     contextlib.redirect_stderr(io.StringIO()):
-                return bootstrap.main(["check", "--json"], root=".", run=None)
+                return bootstrap.main(["check", "--json"], root=".")
 
     def exit_code_of(self, meaning):
         """The code the engine gives for what a documented meaning names: results, or no report."""
@@ -4691,8 +4758,7 @@ class EscapeReportTest(unittest.TestCase):
         with mock.patch.object(bootstrap_steps, "build_report",
                                lambda *args, **kwargs: self.report()), \
                 contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
-            bootstrap.main(["check", "--json"], root=Path("."), run=lambda *a, **k: "",
-                           is_tty=False)
+            bootstrap.main(["check", "--json"], root=Path("."), is_tty=False)
 
         document = json.loads(out.getvalue())
         self.assertEqual(self.SHOWN, document["steps"][0]["title"])

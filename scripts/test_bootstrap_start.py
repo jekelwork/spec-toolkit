@@ -2437,13 +2437,13 @@ class ProjectContextActionTest(RepositoryStartTestCase):
 
         bootstrap_start.ACTIONS[PROJECT_CONTEXT].perform(env, step(PROJECT_CONTEXT))
 
-        (namespace, root, run, tty, _), = calls
+        (namespace, root, tty, _), = calls
         self.assertFalse(namespace.force)
         self.assertTrue(namespace.yes)
-        self.assertEqual((self.root, env.run, False), (root, run, tty))
+        self.assertEqual((self.root, False), (root, tty))
 
     def test_only_the_wrote_line_of_inits_output_is_the_result(self):
-        def noisy(args, root, run, is_tty, prompt):
+        def noisy(args, root, is_tty, prompt):
             print("Debug noise")
             print(f"Wrote {root / 'project-context.toml'}")
             print()
@@ -2940,7 +2940,7 @@ class GitHubSettingsActionTest(RepositoryStartTestCase):
         """What `bootstrap.py github` prints for the same state, and nothing else."""
         text = io.StringIO()
         with contextlib.redirect_stdout(text):
-            bootstrap.main(["github"], root=self.root, run=self.github, is_tty=False)
+            bootstrap.main(["github"], root=self.root, is_tty=False)
         return text.getvalue()
 
     def test_the_action_is_registered(self):
@@ -2980,7 +2980,7 @@ class GitHubSettingsActionTest(RepositoryStartTestCase):
 
     def test_a_preview_with_nothing_to_change_has_no_manual_step_either(self):
         with contextlib.redirect_stdout(io.StringIO()):
-            bootstrap.main(["github", "--apply"], root=self.root, run=self.github, is_tty=False)
+            bootstrap.main(["github", "--apply"], root=self.root, is_tty=False)
 
         _, env = self.preview()
 
@@ -3945,14 +3945,13 @@ class PullRequestActionTest(RepositoryStartTestCase):
 
     def test_the_origin_is_read_for_every_accepted_form(self):
         self.change_own_files()
-        run = self.repository.command_runner(self.github)
         for url in ("https://github.com/Acme/Widgets.git", "git@github-work:acme/widgets.git"):
             with self.subTest(url=url):
                 self.repository.git("remote", "set-url", "origin", url)
 
                 code, _ = self.start(
                     arguments(no_input=True),
-                    remote=lambda: bootstrap.remote_defaults(self.root, run))
+                    remote=lambda: bootstrap.remote_defaults(self.root))
 
                 self.assertEqual(3, code)
 
@@ -3976,11 +3975,10 @@ class PullRequestActionTest(RepositoryStartTestCase):
     def test_a_failing_origin_read_through_the_real_wiring_stops_as_not_github(self):
         self.change_own_files()
         self.repository.git("remote", "remove", "origin")
-        run = self.repository.command_runner(self.github)
         before = self.repository.snapshot()
 
         code, env = self.start(arguments(no_input=True),
-                               remote=lambda: bootstrap.remote_defaults(self.root, run))
+                               remote=lambda: bootstrap.remote_defaults(self.root))
 
         self.assertEqual(1, code)
         self.assertIn("the origin remote is not a GitHub repository", output(env))

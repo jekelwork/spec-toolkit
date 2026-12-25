@@ -27,11 +27,12 @@ class StartGitHub(fake_github.FakeGitHub):
     branch tips, open pull requests, the bootstrap issue, a new board and the sync workflow's
     runs."""
 
-    def __init__(self):
-        super().__init__()
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
         self.repository_name = REPOSITORY  # what `gh repo view` answers, with the same branches
         self.issue_create_reply = None  # `gh issue create`'s output instead of the issue's URL
         self.next_project_number = 5
+        self.project_create_reply = None  # `gh project create`'s output instead of the number
         self.branch_tips = {}  # branch name -> commit SHA on GitHub; a branch not listed is a 404
         self.open_pr_heads = {}  # branch name -> head SHA of its open pull request
         self.next_issue_number = 12
@@ -52,7 +53,8 @@ class StartGitHub(fake_github.FakeGitHub):
 
     def serves_settings_call(self, args):
         route = f"repos/{self.repository_name}/"
-        return (any(argument.startswith(route) for argument in args)
+        return (tuple(args[:2]) == ("project", "create")
+                or any(argument.startswith(route) for argument in args)
                 or super().serves_settings_call(args))
 
     def answer_settings_call(self, argv, body, cwd):
@@ -72,6 +74,8 @@ class StartGitHub(fake_github.FakeGitHub):
                 raise AssertionError(f"unexpected issue listing {argv}")
             return ""
         if args[:2] == ["project", "create"]:
+            if self.project_create_reply is not None:
+                return self.project_create_reply
             return json.dumps({"number": self.next_project_number})
         if args[:2] == ["pr", "list"]:
             head = self.open_pr_heads.get(args[args.index("--head") + 1])
