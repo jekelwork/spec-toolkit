@@ -176,13 +176,13 @@ quickstart step 4 grep prints nothing; the toolkit export gives the same files a
 - [ ] T042 [P] [US1] Implement T041 in `scripts/pr_ready.py` and `scripts/agent_setup.py`: `pr_ready.git`/`git_output` and `agent_setup.run_git` go (depends on T041).
 - [ ] T043 [P] [US1] Write failing tests in `scripts/test_project_context.py`, `scripts/test_check_spec_pr_phases.py` and `scripts/test_check_discoverable_code.py`: remove `project_context.py`, `check_spec_pr_phases.py` and `check_discoverable_code.py` (added by 023 after the inventory) from `NOT_YET_MOVED`; assert that `check_discoverable_code.py`'s `git` calls go through `gh_git.run_git(..., cwd=root, check=False)`, so a missing base baseline and an unreadable base ref give unchanged results; assert that `project_context.py` reads `git` listings with `errors="surrogateescape"` (data-model.md `Call.errors`) and that `check_spec_pr_phases.py` passes `cwd=Path.cwd()`, with unchanged results (depends on T038).
 - [ ] T044 [P] [US1] Implement T043 in `scripts/project_context.py`, `scripts/check_spec_pr_phases.py` and `scripts/check_discoverable_code.py`, whose `run_git` helper goes (research R8) (depends on T043).
-- [ ] T052 [P] [US1] Write failing tests in `scripts/test_project_board.py`: importing `project_board.py` does not load `sync-task-issues.py` (today `_load_sync` does, for its importers `roadmap_status.py`, `sync-roadmap-issues.py`, `sync-project-status.py` and `bootstrap_steps.py`), and those importers' results are unchanged (found in the Phase 2 review) (depends on T038).
+- [ ] T052 [P] [US1] Write failing tests in `scripts/test_project_board.py`: importing `project_board.py` does not load `sync-task-issues.py` (today `_load_sync` does, for its importers `roadmap_status.py`, `sync-roadmap-issues.py`, `sync-project-status.py` and `bootstrap_steps.py`), and those importers' existing tests still pass (found in the Phase 2 review) (depends on T038).
 - [ ] T053 [P] [US1] Implement T052: one small shared loader those importers use, and `_load_sync` goes from `scripts/project_board.py` (depends on T052).
 - [ ] T045 [US1] Delete `NOT_YET_MOVED` (data-model.md `Guard list`) and its stale-entry check from `scripts/test_gh_git_guard.py`, and show the guard failing with a planted `subprocess.run(["git", "status"])` in any script not on `SELF_CONTAINED` (FR-010; quickstart step 1) (depends on T040, T042, T044).
 
 ### Documentation and wrap-up
 
-- [ ] T046 [P] Update the text Phase 3 makes false: `scripts/README.md` and `docs/rule-map.md` (the guard has no `NOT_YET_MOVED` list; `SELF_CONTAINED` stays) and every doc that names a removed `git` helper (depends on T045).
+- [ ] T046 [P] Update the text Phase 3 makes false: `scripts/README.md` and `docs/rule-map.md` (the guard has no `NOT_YET_MOVED` list; `SELF_CONTAINED` stays) and every doc that names a removed `git` helper, and the new loader from T053 (depends on T045, T053).
 - [ ] T047 Run the full `scripts/` suite, `python3 scripts/repository_checks.py`, `python3 scripts/check_tasks_order.py specs/022-one-command-module-for-gh-and-git/tasks.md` and quickstart steps 1–4 (step 4 now over every test file); compare `python3 scripts/export_toolkit.py --check` with the result before the Phase; run quickstart step 5 for this Phase on a scratch pilot repository (a toolkit export and `python3 scripts/pr_ready.py` on a branch, compared with the same runs before the Phase: same files, checks and messages, apart from wording; SC-006); get the `critical-review` review of the Phase diff; check neutrality of the published files in the Phase diff as in T026; record the results for the Phase pull request (depends on T046).
 
 ---
@@ -201,7 +201,7 @@ quickstart step 4 grep prints nothing; the toolkit export gives the same files a
 - **Within Phase 2**: T027 first. Pull request A: T049 → T050 → T028 → T029 → T051. Pull request B,
   after A merges: T030 → T031 → T032 → T033 → T034 → T035 → T036 → T037.
 - **Within Phase 3**: T038 first. T039 → T040, T041 → T042 and T043 → T044 in any order; T045 after
-  all three; T052 → T053 any time before T047; T046 → T047 last.
+  all three; T052 → T053 any time before T046; T046 → T047 last.
 - **Test before implementation**: every implementation task depends on the test task before it and
   is done only after that test was seen failing.
 
