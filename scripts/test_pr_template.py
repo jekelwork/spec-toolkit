@@ -29,6 +29,7 @@ MERGE_DANGER_RULE_PHRASES = (
     "the door is one-way when the diff touches a path of an irreversible failure",
     "Keep security details out of every Merge danger line",
     "docs/review-and-approvals.md#merge-danger",
+    "Write an irreversible failure as its `outcome`",
 )
 
 

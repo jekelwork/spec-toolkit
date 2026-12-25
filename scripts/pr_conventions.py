@@ -458,6 +458,55 @@ def check_rule_change(
     )
 
 
+def load_irreversible_failure_names(root: Path) -> list[tuple[str, str]]:
+    """Loads (name, outcome) of each irreversible failure in root's project-context.toml.
+
+    Returns an empty list when the file, the section or any entry is unusable: validating the
+    file is project_context.py's job, not this check's.
+    """
+    # Imported here: the pre-push hook may run this module on a Python older than 3.11.
+    import tomllib
+
+    try:
+        context = tomllib.loads((root / "project-context.toml").read_text(encoding="utf-8"))
+        failures = [
+            (entry["name"], entry["outcome"])
+            for entry in context["blast_radius"]["irreversible_failures"]
+        ]
+    except (OSError, ValueError, KeyError, TypeError):
+        return []
+    if not all(isinstance(text, str) and text for failure in failures for text in failure):
+        return []
+    return failures
+
+
+MERGE_DANGER_HEADING = re.compile(r"^ {0,3}## +Merge danger\b", re.IGNORECASE)
+LEVEL_TWO_HEADING = re.compile(r"^ {0,3}## ")
+
+
+def check_merge_danger_failure_names(body: str, failures: Iterable[tuple[str, str]]) -> None:
+    """Checks that the Merge danger section uses no internal irreversible failure name.
+
+    failures holds trusted (name, outcome) pairs from the base commit; the error names them and
+    never echoes the untrusted body.
+    """
+    section_lines = []
+    in_section = False
+    for line in visible_pr_body_lines(body):
+        if LEVEL_TWO_HEADING.match(line):
+            in_section = bool(MERGE_DANGER_HEADING.match(line))
+        if in_section:
+            section_lines.append(line)
+    section = "\n".join(section_lines)
+    for name, outcome in failures:
+        if re.search(rf"(?<![\w-]){re.escape(name)}(?![\w-])", section, re.IGNORECASE):
+            raise ConventionError(
+                f"Merge danger check failed: the Merge danger section uses the internal name "
+                f"'{name}'. Write what it means instead, for example: {outcome}. See "
+                "docs/review-and-approvals.md#merge-danger."
+            )
+
+
 def generated_skill_paths(root: Path) -> set[str]:
     """Returns the files listed in the Spec Kit manifests under .specify/integrations."""
     paths: set[str] = set()
@@ -494,7 +543,8 @@ def parse_arguments() -> argparse.Namespace:
 
     door_parser = subparsers.add_parser(
         "check-merge-danger",
-        help="Fail when the PR body has no 'Door: one-way' or 'Door: two-way' line.",
+        help="Fail when the PR body has no 'Door: one-way' or 'Door: two-way' line, or its "
+        "Merge danger section uses an irreversible failure's name.",
     )
     door_parser.add_argument("branch")
     door_parser.add_argument("--body-file", required=True, type=Path)
@@ -572,6 +622,8 @@ def main() -> None:
             body = args.body_file.read_text(encoding="utf-8")
             root = Path(__file__).resolve().parent.parent
             door = check_merge_danger_door(body, args.branch, base_is_bootstrapped(root))
+            if door:
+                check_merge_danger_failure_names(body, load_irreversible_failure_names(root))
             print(f"Door: {door}" if door else "Skipped: the bootstrap pull request is exempt.")
             return
 
