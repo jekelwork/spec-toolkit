@@ -911,12 +911,6 @@ class AutonomyHookSettingsTest(RepoTestCase):
                 self.assertIn(".claude/settings.json", self.files(run.repo))
                 self.assertEqual(harness.check_integrity(run), [])
 
-    def test_it_is_the_file_the_real_export_writes(self):
-        export = harness._export_toolkit()
-        tree = export.read_tree(self.source, self.head)
-        entries, _ = export.add_autonomy_claude_settings(self.source, tree, [])
-        self.assertEqual(entries[".claude/settings.json"][1], self.build().settings_expected)
-
     def test_any_other_content_or_settings_file_is_tampering(self):
         run = self.build()
         claude = run.repo / ".claude"

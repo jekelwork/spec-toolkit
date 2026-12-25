@@ -14,6 +14,7 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+import agent_hook_files  # noqa: E402
 import autonomy_hook_command  # noqa: E402
 from skill_text_helpers import BOOTSTRAP_GUIDE_REFERENCES  # noqa: E402
 
@@ -1397,6 +1398,32 @@ class AgentSetupTest(unittest.TestCase):
                 self.assertIn(CLAUDE_SETTINGS, problem)
                 self.assertEqual((1, f"::error::{problem}\n"), (code, output))
                 self.assertEqual(text, (self.root / CLAUDE_SETTINGS).read_text(encoding="utf-8"))
+
+
+class AutonomySettingsTextTest(unittest.TestCase):
+    AUTONOMY = {"type": "command", "command": f"{agent_hook_files.AUTONOMY_HOOK_MARKER} v1"}
+    OWN = {"type": "command", "command": "true"}
+
+    def test_only_the_autonomy_hooks_stay_with_their_matcher(self):
+        settings = {
+            "permissions": {"allow": ["Bash(*)"]},
+            "hooks": {
+                "PreToolUse": [
+                    {"matcher": "Bash", "hooks": [self.OWN]},
+                    {"matcher": "*", "hooks": [self.OWN, self.AUTONOMY]},
+                ],
+                "Stop": [{"hooks": [self.OWN]}],
+            },
+        }
+        self.assertEqual(
+            json.loads(agent_hook_files.autonomy_settings_text(settings)),
+            {"hooks": {"PreToolUse": [{"matcher": "*", "hooks": [self.AUTONOMY]}]}},
+        )
+
+    def test_without_an_autonomy_hook_there_is_no_text(self):
+        for settings in ({}, {"hooks": {"Stop": [{"hooks": [self.OWN]}]}}):
+            with self.subTest(settings=settings):
+                self.assertIsNone(agent_hook_files.autonomy_settings_text(settings))
 
 
 class GuideReferencesViaToolEntryPointTest(unittest.TestCase):

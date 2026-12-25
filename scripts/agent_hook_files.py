@@ -82,6 +82,16 @@ def find_autonomy_groups(hooks):
     ]
 
 
+def autonomy_settings_text(settings):
+    """Returns the `.claude/settings.json` text holding only the autonomy hooks of `settings`,
+    or None when it has none."""
+    hooks = {}
+    for event, group in find_autonomy_groups(settings.get("hooks", {})):
+        autonomy = [hook for hook in group_hooks(group) if is_autonomy_hook(hook)]
+        hooks.setdefault(event, []).append({**group, "hooks": autonomy})
+    return json_file_text({"hooks": hooks}) if hooks else None
+
+
 def without_autonomy_hooks(hooks):
     """Returns `hooks` without the autonomy hooks and without what they leave empty."""
     kept = {}

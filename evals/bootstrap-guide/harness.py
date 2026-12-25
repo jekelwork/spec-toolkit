@@ -1753,6 +1753,8 @@ def _copy_toolkit(source, toolkit_ref, repo, include_untracked):
         _write_entry(repo, path, kind, data)
     settings = _autonomy_settings(export, entries)
     name = export.agent_hook_files.CLAUDE_SETTINGS.as_posix()
+    # A manifest that includes the settings file keeps its own copy, which the agent config
+    # check then refuses unless it is exactly `settings`: the safe result.
     if settings is not None and name not in chosen:
         _write_entry(repo, name, "file", settings)
         chosen.add(name)
@@ -1763,24 +1765,18 @@ def _autonomy_settings(export, entries):
     """The bytes of `.claude/settings.json` as the real export writes it: the source's settings
     cut down to their autonomy hooks, or None when it has none.
 
-    Mirrors `export_toolkit.add_autonomy_claude_settings`, which reads only a commit's blobs
-    while a run is also built from the working tree; a test keeps the two equal.
+    Reads the entry itself: `export_toolkit.add_autonomy_claude_settings` reads only a commit's
+    blobs, while a run is also built from the working tree.
     """
     hook_files = export.agent_hook_files
     path = hook_files.CLAUDE_SETTINGS.as_posix()
     if path not in entries:
         return None
-    hooks = {}
     try:
-        source = json.loads(entries[path]()[1])
-        for event, group in hook_files.find_autonomy_groups(source.get("hooks", {})):
-            autonomy = [h for h in hook_files.group_hooks(group) if hook_files.is_autonomy_hook(h)]
-            hooks.setdefault(event, []).append({**group, "hooks": autonomy})
+        text = hook_files.autonomy_settings_text(json.loads(entries[path]()[1]))
     except (export.ExportError, OSError, ValueError, AttributeError, TypeError) as error:
         raise RepoBuildError(f"cannot read the hooks of {path}: {error}") from error
-    if not hooks:
-        return None
-    return hook_files.json_file_text({"hooks": hooks}).encode("utf-8")
+    return None if text is None else text.encode("utf-8")
 
 
 def _init_repo(repo):

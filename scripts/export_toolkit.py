@@ -232,23 +232,13 @@ def add_autonomy_claude_settings(repo, entries, included):
     path = agent_hook_files.CLAUDE_SETTINGS.as_posix()
     if path not in entries or path in included:
         return entries, included
-    hooks = {}
     try:
         settings = json.loads(blob(repo, entries[path][1]))
-        for event, groups in settings.get("hooks", {}).items():
-            for group in groups:
-                autonomy = [
-                    hook
-                    for hook in agent_hook_files.group_hooks(group)
-                    if agent_hook_files.is_autonomy_hook(hook)
-                ]
-                if autonomy:
-                    hooks.setdefault(event, []).append({**group, "hooks": autonomy})
+        text = agent_hook_files.autonomy_settings_text(settings)
     except (ValueError, AttributeError, TypeError) as error:
         raise ExportError(f"cannot read the hooks of {path} at the exported ref: {error}") from error
-    if not hooks:
+    if text is None:
         return entries, included
-    text = agent_hook_files.json_file_text({"hooks": hooks})
     entries = {**entries, path: ("100644", text.encode("utf-8"))}
     return entries, sorted([*included, path])
 
