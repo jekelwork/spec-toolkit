@@ -131,7 +131,7 @@ are recorded; `security-auditor` reviewed the Phase diff.
 - [X] T035 [US3] Implement T034 in `scripts/agent_setup.py` and run `python3 scripts/agent_setup.py sync` to write the three hook files; until this Phase merges, the loader finds no `autonomy_hooks.py` on `origin/main` and denies every call, so no agent session is started in this worktree and T041's walkthrough runs in a scratch clone whose `origin/main` has the Phase (depends on T034).
 - [X] T036 [US3] Write failing tests in `scripts/test_export_toolkit.py` and `scripts/test_fresh_export.py` (research R11): `scripts/toolkit-export.toml` publishes `.codex/hooks.json` and `.github/hooks/autonomy.json`; the export writes the published `.claude/settings.json` from `agent_setup.py`'s generator with the autonomy hooks alone and no Langfuse hook; in a fresh export all three hook files exist and `agent_setup.py check` passes (depends on T035).
 - [X] T037 [US3] Implement T036 in `scripts/export_toolkit.py` and `scripts/toolkit-export.toml` (depends on T036).
-- [ ] T038 [US3] Add the hook modules and the generated hook files to this repository's `protection-weakened` paths in `project-context.toml` and to the commented block in `project-context.example.toml` (research R7) (depends on T037).
+- [X] T038 [US3] Add the hook modules and the generated hook files to this repository's `protection-weakened` paths in `project-context.toml` and to the commented block in `project-context.example.toml` (research R7) (depends on T037).
 
 ### Documentation (US3)
 
