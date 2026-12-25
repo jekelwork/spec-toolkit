@@ -1,6 +1,6 @@
 ---
 name: blast-radius-plan
-description: Write the Blast radius section into a feature's plan.md after planning. Use for the blast-radius.plan after_plan hook or when asked to add or refresh that section.
+description: Write the Blast radius section into a feature's plan.md. The after_plan hook `blast-radius.plan`.
 ---
 
 # Write the Blast radius section into plan.md

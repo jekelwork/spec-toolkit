@@ -2,7 +2,7 @@
 
 The toolkit part runs from the `## Toolkit rules` heading to the end of the file. Its rules, up to
 the `## Where to find what` heading (an index table of pointers, which is not counted), hold at most
-800 words (whitespace-separated, HTML comments excluded). Everything between the title and that
+500 words (whitespace-separated, HTML comments excluded). Everything between the title and that
 heading is the adopter's "Project rules": the toolkit never reads it, so subsections an adopter adds
 there do not count. The first `##` heading after the title is `## Project rules`.
 """
@@ -13,7 +13,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 AGENTS = ROOT / "AGENTS.md"
-BUDGET = 800
+BUDGET = 500
 PROJECT_HEADING = "## Project rules"
 TOOLKIT_HEADING = "## Toolkit rules"
 INDEX_HEADING = "## Where to find what"

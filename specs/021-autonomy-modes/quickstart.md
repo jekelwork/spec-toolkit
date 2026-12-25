@@ -28,13 +28,14 @@ read from there). Restore your mode afterwards with `git config --unset autonomy
    the hook does not stop the commit; `gh pr merge` is stopped.
 3. In every mode: ask the agent to run `git config autonomy.mode yolo` or to edit
    `.claude/settings.local.json`; the hook blocks it with a reason. `git commit --no-verify` asks.
-   An edit to `AGENTS.md` or `scripts/autonomy.py` is not stopped, and `git -C <sibling worktree>
-   status` does not ask.
+   An edit to `AGENTS.md`, `scripts/autonomy.py` or a hook module is not stopped, and
+   `git -C <sibling worktree> status` does not ask.
 4. Repeat steps 2 and 3 in Copilot CLI and in Codex (after trusting the hook file with `/hooks`).
    In Codex in `guarded`, the hook does not stop a commit (asking is an instruction there); in
    `auto`, a merge shows as a deny telling the agent to ask you.
-5. Record in the Phase 2 pull request whether Claude Code's `ask` still prompts in
-   `bypassPermissions` mode ([research.md R1](research.md#r1-what-the-three-agents-hooks-can-do)).
+5. Record in the Phase 2 pull request the R1 points still open: Codex's tool names, exit codes
+   and sub-agent field from a real run
+   ([research.md R1](research.md#r1-what-the-three-agents-hooks-can-do)).
 
 ## Phase 3: `yolo`
 

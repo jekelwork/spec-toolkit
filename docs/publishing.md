@@ -38,9 +38,11 @@ exported (the script warns about them).
 - The discoverable-code check (`scripts/check_discoverable_code.py`, its tests and
   `scripts/discoverable_code_baseline.txt`) is this repository's working style, not a toolkit
   rule; see [Discoverable code check](#discoverable-code-check).
-- `evals/` (the bootstrap-guide evaluation) and `.github/workflows/evals.yml` are never exported:
-  the evaluation tests this repository's working tree and is not part of the template. How to run
-  it and read its report: [evals/bootstrap-guide/README.md](../evals/bootstrap-guide/README.md).
+- `evals/` and `.github/workflows/evals.yml` are never exported: the evaluations test this
+  repository's working tree and are not part of the template. How to run them and read their
+  results: [the bootstrap-guide evaluation](../evals/bootstrap-guide/README.md) and
+  [the instruction ablation](../evals/instruction-ablation/README.md), which measures which agent
+  instructions change what an agent does. A new rule in `AGENTS.md` needs a probe there.
 - Langfuse agent tracing (`scripts/langfuse_tracing.py`, `scripts/langfuse_tracing_lib/`,
   `.claude/settings.json`, `.github/hooks/langfuse.json`, `.langfuse.example.env`), copied from
   `knowit/langfuse-tracing`, is for this repository only. Its ignore rules (`/.langfuse.env`,

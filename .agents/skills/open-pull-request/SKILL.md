@@ -1,6 +1,6 @@
 ---
 name: open-pull-request
-description: Prepare and open a pull request. Use before creating or opening any pull request, and when a pull request needs its body, review, issue link or approvals checked. Covers the pr_ready.py check, the final code-reviewer review, filling the template (Door and Rule change lines), moving decided items into the body and linking the issue.
+description: Prepare and open a pull request. Use before opening any pull request, and when an open one needs its body, review, issue link or approvals checked.
 ---
 
 # Open a pull request
