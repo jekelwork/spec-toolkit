@@ -57,6 +57,7 @@ from pathlib import Path, PurePosixPath
 # tampering, so importing the sibling module must not write __pycache__.
 sys.dont_write_bytecode = True
 import spec_kit_hooks  # noqa: E402
+from toml_text import toml_string  # noqa: E402
 
 SPECIFY_DIR = Path(".specify")
 # The only integration: it generates the Spec Kit skills into .agents/skills/, which all tools read.
@@ -223,11 +224,6 @@ def read_frontmatter(path):
             key = name.strip()
             fields[key] = value.strip()
     raise ValueError("unterminated frontmatter")
-
-
-def toml_string(value):
-    # JSON string escapes are a subset of TOML basic string escapes.
-    return json.dumps(value, ensure_ascii=False)
 
 
 def plain_value(value):

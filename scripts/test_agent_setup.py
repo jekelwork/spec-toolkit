@@ -291,6 +291,37 @@ class AgentSetupTest(unittest.TestCase):
         ):
             self.assertTrue((self.root / path).is_file(), path)
 
+    def test_sync_writes_todays_agent_definitions_byte_for_byte_as_before(self):
+        import tomllib
+
+        shutil.rmtree(self.root / "agent-definitions")
+        shutil.copytree(SCRIPT_PATH.parents[1] / "agent-definitions", self.root / "agent-definitions")
+        self.sync()
+
+        pointers = sorted((self.root / ".codex/agents").glob("*.toml"))
+        self.assertTrue(pointers)
+        for pointer in pointers:
+            content = pointer.read_bytes().decode("utf-8")
+            fields = tomllib.loads(content)
+            source = self.root / "agent-definitions" / f"{pointer.stem}.md"
+            self.assertIn(f"\ndescription: {fields['description']}\n", source.read_text(encoding="utf-8"))
+            self.assertEqual(pointer.stem, fields["name"])
+            # json.dumps is how these strings were written before toml_text (023 research D14).
+            for key in ("name", "description", "model", "model_reasoning_effort"):
+                if key in fields:
+                    written = json.dumps(fields[key], ensure_ascii=False)
+                    self.assertIn(f"\n{key} = {written}\n".encode(), pointer.read_bytes(), pointer.name)
+
+    def test_codex_pointer_escapes_delete_in_a_description(self):
+        import tomllib
+
+        write(self.root, SOURCE, AGENT.replace("before merge.", "before\x7fmerge."))
+        self.sync()
+
+        content = (self.root / ".codex/agents/code-reviewer.toml").read_text(encoding="utf-8")
+        self.assertNotIn("\x7f", content)
+        self.assertEqual('Reviews "diffs" before\x7fmerge.', tomllib.loads(content)["description"])
+
     def test_codex_pointer_is_valid_toml_with_settings(self):
         import tomllib
 
