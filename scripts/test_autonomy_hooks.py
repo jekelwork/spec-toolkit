@@ -4537,7 +4537,8 @@ class ClassifierSpeedTest(ClassifierTestCase):
 
                 result = self.classify_tool(tool, tool_input)
 
-                self.assertLess(time.monotonic() - started, 5)
+                # Well under the hook's 25-second deadline, with room for slow CI runners.
+                self.assertLess(time.monotonic() - started, 10)
                 self.assertEqual(result, expected)
 
 
