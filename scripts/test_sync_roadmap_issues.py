@@ -2007,39 +2007,6 @@ class RoadmapIssueSyncTest(unittest.TestCase):
 
         self.assertEqual(7, found["number"])
 
-    def test_rate_limit_response_is_retried_with_backoff(self):
-        from subprocess import CompletedProcess
-
-        responses = [
-            CompletedProcess(["gh"], 1, b"", b"HTTP 429: secondary rate limit"),
-            CompletedProcess(["gh"], 0, b"ok", b""),
-        ]
-        spawn = unittest.mock.Mock(side_effect=responses)
-        sleeps = []
-        runner = gh_git.Runner(spawn=spawn, sleep=sleeps.append)
-        stderr = io.StringIO()
-        with gh_git.using(gh=runner.gh), contextlib.redirect_stderr(stderr):
-            result = sync_task_issues.gh("api", "repos/o/r/issues")
-
-        self.assertEqual("ok", result.stdout)
-        self.assertEqual(2, spawn.call_count)
-        self.assertEqual([60], sleeps)
-        self.assertIn("waiting 60s before retry 1/5", stderr.getvalue())
-
-    def test_permission_403_is_not_retried(self):
-        from subprocess import CompletedProcess
-
-        response = CompletedProcess(
-            ["gh"], 1, b"", b"HTTP 403: Resource not accessible by integration"
-        )
-        spawn = unittest.mock.Mock(return_value=response)
-        runner = gh_git.Runner(spawn=spawn, sleep=lambda seconds: None)
-        with gh_git.using(gh=runner.gh):
-            result = sync_task_issues.gh("api", "repos/o/r/issues", check=False)
-
-        self.assertEqual(1, spawn.call_count)
-        self.assertEqual(1, result.returncode)
-
 
 WRAPPED_ENTRY = """### 910 — Wrapped Feature  [status: planned]
 

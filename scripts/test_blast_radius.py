@@ -3483,7 +3483,7 @@ class RecheckTest(unittest.TestCase):
 
         def broken(args):
             if args[:2] == ["api", "graphql"]:
-                return self.fake._result(0, stdout="{}", check=False, args=tuple(args))
+                return self.fake._result(0, stdout="{}")
             return original(args)
 
         for args in (("--feature", FEATURE), ("--issue", "5")):

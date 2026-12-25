@@ -58,26 +58,6 @@ def dry_run(message):
     print(f"[dry-run] {message}")
 
 
-def gh(*args, check=True, board=False):
-    """Run `gh` through `gh_git` and exit with `gh <args> failed: <stderr>` when it fails.
-
-    `board=True` marks a board call (`gh_git` gives it the board credential). Stays a thin caller
-    until Phase 2, because `bootstrap_steps.py` still swaps this function."""
-    try:
-        return gh_git.run_gh(*args, check=check, board=board)
-    except gh_git.CommandError as error:
-        reason = error_reason(error)
-        sys.exit(f"gh {gh_git.mask_tokens(' '.join(args))} failed: {reason}")
-
-
-def error_reason(error):
-    """Why a `gh_git.CommandError` failed: the full stderr, `exit <code>` when stderr is empty,
-    or the error's own text when the program could not start or timed out."""
-    if error.returncode is None:
-        return str(error)
-    return error.stderr.strip() or f"exit {error.returncode}"
-
-
 def command_error_text(error):
     """The exit message of a `main` for a `CommandError` it did not see the arguments of:
     `<what or command> failed: <first stderr line or exit N>` (`gh_git` keeps the arguments out
@@ -198,12 +178,13 @@ ISSUE_FIELDS = (
 
 
 def load_issues(api):
-    output = gh(
+    output = gh_git.run_gh(
         "api",
         "--paginate",
         f"{api}/issues?state=all&per_page=100",
         "--jq",
         f".[] | select(.pull_request == null) | {ISSUE_FIELDS}",
+        what="the issue list",
     ).stdout
     return [json.loads(line) for line in output.splitlines()]
 
@@ -219,7 +200,7 @@ def fetch_issue(api, number):
     Unlike the listing, a read by number is not subject to the search index lag, so it sees an issue
     right after it was created.
     """
-    result = gh("api", f"{api}/issues/{number}", "--jq", ISSUE_FIELDS, check=False)
+    result = gh_git.run_gh("api", f"{api}/issues/{number}", "--jq", ISSUE_FIELDS, check=False)
     if result.returncode != 0 or not result.stdout.strip():
         return None
     return json.loads(result.stdout)
@@ -305,8 +286,9 @@ def reused_retired_phases(phase_issues, feature):
 
 def active_phase_work(api):
     """Return (phase branches as (issue, phase number) pairs, open pull requests)."""
-    branch_names = gh(
-        "api", "--paginate", f"{api}/branches?per_page=100", "--jq", ".[].name"
+    branch_names = gh_git.run_gh(
+        "api", "--paginate", f"{api}/branches?per_page=100", "--jq", ".[].name",
+        what="the branch list",
     ).stdout.split()
     branches = set()
     for name in branch_names:
@@ -317,7 +299,8 @@ def active_phase_work(api):
         if metadata.branch_type == "phase":
             branches.add((metadata.issue_number, metadata.phase_number))
     pages = json.loads(
-        gh("api", "--paginate", "--slurp", f"{api}/pulls?state=open&per_page=100").stdout or "[]"
+        gh_git.run_gh("api", "--paginate", "--slurp", f"{api}/pulls?state=open&per_page=100",
+                      what="the open pull requests").stdout or "[]"
     )
     pull_requests = [pr for page in pages for pr in page]
     return branches, pull_requests
@@ -413,7 +396,7 @@ def create_issue(repository, title, body, labels):
         with tempfile.NamedTemporaryFile("w", suffix=".md", delete=False) as file:
             file.write(body)
             path = file.name
-        return gh(
+        return gh_git.run_gh(
             "issue",
             "create",
             "--repo",
@@ -423,6 +406,7 @@ def create_issue(repository, title, body, labels):
             "--body-file",
             path,
             *label_args,
+            what="creating an issue",
         ).stdout.strip()
     finally:
         if path:
@@ -465,7 +449,7 @@ def phase_complete(feature, phase):
 
 
 def current_parent_number(api, issue):
-    result = gh(
+    result = gh_git.run_gh(
         "api",
         f"{api}/issues/{issue['number']}/parent",
         "--jq",
@@ -482,12 +466,13 @@ def current_parent_number(api, issue):
 
 
 def current_blocker_numbers(api, issue):
-    result = gh(
+    result = gh_git.run_gh(
         "api",
         "--paginate",
         f"{api}/issues/{issue['number']}/dependencies/blocked_by",
         "--jq",
         ".[].number",
+        what=f"the blockers of #{issue['number']}",
     )
     return {int(number) for number in result.stdout.split()}
 
@@ -509,7 +494,7 @@ def sync_parent(api, parent, child, parent_label, child_label, apply, parent_cac
         return "planned"
     if not parent or not child:
         sys.exit(f"Missing issue while linking {parent_label} <- {child_label}")
-    gh(
+    gh_git.run_gh(
         "api",
         "-X",
         "POST",
@@ -519,6 +504,7 @@ def sync_parent(api, parent, child, parent_label, child_label, apply, parent_cac
         *(["-F", "replace_parent=true"] if replace else []),
         "--jq",
         ".number",
+        what=f"linking #{child['number']} under #{parent['number']}",
     )
     if replace:
         print(f"{child_label} moved from #{existing_parent} into {parent_label}")
@@ -562,7 +548,7 @@ def close_completed_issues(api, completed, apply, state_changes=None):
         if not apply:
             dry_run(f"close #{issue['number']} ({label})")
             continue
-        gh(
+        gh_git.run_gh(
             "api",
             "-X",
             "PATCH",
@@ -573,6 +559,7 @@ def close_completed_issues(api, completed, apply, state_changes=None):
             "state_reason=completed",
             "--jq",
             ".number",
+            what=f"closing #{issue['number']} as completed",
         )
         issue["state"] = "closed"
         issue["state_reason"] = "completed"
@@ -599,7 +586,7 @@ def reopen_incomplete_phases(api, feature, phase_issues, apply, state_changes=No
         if not apply:
             dry_run(f"reopen #{issue['number']} ({phase['title']} has unchecked tasks)")
             continue
-        gh(
+        gh_git.run_gh(
             "api",
             "-X",
             "PATCH",
@@ -608,6 +595,7 @@ def reopen_incomplete_phases(api, feature, phase_issues, apply, state_changes=No
             "state=open",
             "--jq",
             ".number",
+            what=f"reopening #{issue['number']}",
         )
         issue["state"] = "open"
         issue["state_reason"] = None
@@ -632,7 +620,7 @@ def reopen_incomplete_epic(api, epic, all_complete, apply, state_changes=None):
     if not apply:
         dry_run(f"reopen epic #{epic['number']} (tasks.md has incomplete Phases)")
         return True
-    gh(
+    gh_git.run_gh(
         "api",
         "-X",
         "PATCH",
@@ -641,6 +629,7 @@ def reopen_incomplete_epic(api, epic, all_complete, apply, state_changes=None):
         "state=open",
         "--jq",
         ".number",
+        what=f"reopening #{epic['number']}",
     )
     epic["state"] = "open"
     epic["state_reason"] = None
@@ -658,7 +647,7 @@ def update_issue_content(api, issue, label, title, body, apply, allow_closed=Fal
         suffix = f": title → {title}" if issue["title"] != title else ""
         dry_run(f"update #{issue['number']} ({label}){suffix}")
         return True
-    gh(
+    gh_git.run_gh(
         "api",
         "-X",
         "PATCH",
@@ -669,6 +658,7 @@ def update_issue_content(api, issue, label, title, body, apply, allow_closed=Fal
         f"body={body}",
         "--jq",
         ".number",
+        what=f"updating #{issue['number']}",
     )
     print(f"#{issue['number']} ({label}) updated")
     return True
@@ -719,7 +709,7 @@ def retire_removed_phases(api, removed, apply, state_changes=None):
                     if not apply:
                         dry_run(f"mark #{issue['number']} ({key}) as retired")
                     else:
-                        gh(
+                        gh_git.run_gh(
                             "api",
                             "-X",
                             "PATCH",
@@ -728,6 +718,7 @@ def retire_removed_phases(api, removed, apply, state_changes=None):
                             f"body={body}",
                             "--jq",
                             ".number",
+                            what=f"marking #{issue['number']} as retired",
                         )
                         issue["body"] = body
                         print(f"#{issue['number']} ({key}) marked as retired")
@@ -741,14 +732,13 @@ def retire_removed_phases(api, removed, apply, state_changes=None):
             "as not planned. Phase numbers are never reused."
         )
         github_issue_comments.ensure_issue_comment(
-            gh,
             api,
             issue["number"],
             comment,
             f"<!-- speckit-phase-retirement: {key} -->",
             apply,
         )
-        gh(
+        gh_git.run_gh(
             "api",
             "-X",
             "PATCH",
@@ -761,6 +751,7 @@ def retire_removed_phases(api, removed, apply, state_changes=None):
             "state_reason=not_planned",
             "--jq",
             ".number",
+            what=f"closing #{issue['number']} as not planned",
         )
         issue["body"] = f"{(issue.get('body') or '').rstrip()}\n\n{PHASE_RETIRED_MARKER}\n"
         issue["state"] = "closed"

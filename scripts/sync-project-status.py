@@ -369,9 +369,9 @@ def reconcile(
 
     `write_labels` writes each Epic's and Phase's status label, `update_board` sets the board
     Status. With both, every label is written first, and a failing board call is reported on
-    stderr without undoing the labels (the return value is then False). Only `SystemExit` from the
-    board part is caught, because `project_board` fails with `sys.exit`. With only the board, a
-    failing board call stops the script as it always did.
+    stderr without undoing the labels (the return value is then False). Only `SystemExit` (from
+    `project_board`'s `sys.exit`) and `gh_git.CommandError` (a failed call) from the board part
+    are caught. With only the board, a failing board call stops the script as it always did.
 
     `state_overrides` maps an issue number to the (state, state_reason) it has or is about to
     have, for a caller that just changed it (or previews the change in a dry run).
@@ -494,10 +494,11 @@ def reconcile(
     try:
         for issue in ordered_issues:
             update_board_status(issue)
-    except SystemExit as failure:
+    except (SystemExit, gh_git.CommandError) as failure:
         if not write_labels:
             raise
-        print(f"Board update failed: {failure.code or 'unknown error'}", file=sys.stderr)
+        reason = failure.code if isinstance(failure, SystemExit) else str(failure)
+        print(f"Board update failed: {reason or 'unknown error'}", file=sys.stderr)
         return False
     return True
 

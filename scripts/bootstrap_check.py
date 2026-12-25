@@ -1,9 +1,8 @@
 """The `bootstrap.py check` subcommand: a read-only status report for a bootstrapping repository.
 
 It lists each setup step with a mark and the next action, and never changes anything locally or
-on GitHub. GitHub settings come from the `github --check` logic, whose `gh` calls go through
-`gh_git`; the calls made here go through the injected `run`. A test fakes both and never reaches
-GitHub.
+on GitHub. GitHub settings come from the `github --check` logic; its `gh` calls and the ones made
+here go through `gh_git`. A test installs a fake `gh` and never reaches GitHub.
 """
 
 import argparse
@@ -90,13 +89,13 @@ def check_roadmap_step(root):
     return Step(OK, f"ROADMAP.md is valid ({len(entries)} entries)")
 
 
-def github_steps(root, run, remote_default, context):
+def github_steps(root, remote_default, context):
     """Return (settings step, credential step) from the read-only `github --check` logic."""
     unchecked = Step(SKIP, "Board credential not checked (optional)")
     if context is None:
         return Step(SKIP, "GitHub settings not checked: project-context.toml comes first"), unchecked
     try:
-        run(["gh", "auth", "status", "--active", "--hostname", "github.com"])
+        gh_git.run_gh("auth", "status", "--active", "--hostname", "github.com")
     except gh_git.CommandError as error:
         if gh_too_old(error):
             return Step(SKIP, "GitHub settings not checked: gh 2.40 or newer is needed",
@@ -180,10 +179,10 @@ def check_agents(root):
     return Step(OK, "Agent files are generated and up to date")
 
 
-def run_check(args, root, run, remote_default, out=print):
+def run_check(args, root, remote_default, out=print):
     """Print the report and return 0 when every required step passes, else 1."""
     context_step, context = check_context(root)
-    settings, credential = github_steps(root, run, remote_default, context)
+    settings, credential = github_steps(root, remote_default, context)
     steps = [
         context_step,
         check_project_brief(root),

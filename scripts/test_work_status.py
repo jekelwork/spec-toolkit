@@ -71,7 +71,7 @@ class WorkStatusTest(unittest.TestCase):
             patch.object(start_work, "origin_url",
                          side_effect=lambda root: "https://github.com/o/r.git"),
             patch.object(start_work.bootstrap, "remote_defaults",
-                         side_effect=lambda root, run: self.origin_repo),
+                         side_effect=lambda root: self.origin_repo),
         ):
             patcher.start()
         self.addCleanup(patch.stopall)

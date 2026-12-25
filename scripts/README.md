@@ -55,7 +55,8 @@ latter) and, in a terminal, asks `Proceed? [y/N]`. Without a terminal or with
 full command (`--confirm <step-id>@<digest>`, plus `--issue N` when several bootstrap issues are
 listed, and the same `init` flags: `--name`, `--owner`, `--project-number` or
 `--create-board`, `--required-approvals`). Progress and every other non-error output go to stdout
-and only errors to stderr, and a performed step prints `Done: <step>: <result>.`. The
+and only errors to stderr (except the rate-limit wait line below), and a performed step prints
+`Done: <step>: <result>.`. The
 `first_sync` preview is a count summary of the dry run; `--full-dry-run` adds the full dry run and
 is carried in the confirming command, and the digest covers the full dry run either way. Untracked
 files do not stop `bootstrap_issue`; a changed tracked file does (commit, stash or revert it).
@@ -118,10 +119,16 @@ printed commands are shell-quoted. Exit codes: 0 complete, 1 stopped or declined
 the preview or next step changed, 130 interrupted. The order of the `--confirm` checks, the trust
 model (it guards against mistakes, not against someone who holds the GitHub rights) and the
 first-sync preview are in
-[Guided path with start](../docs/bootstrap.md#guided-path-with-start). The git and `gh` calls go
-through the same injectable runner as `check` and `github`, `start` runs no write command before a
-confirmation, and the tests (`test_bootstrap_start.py`, `test_bootstrap_steps.py`) use a fake that
-never reaches GitHub.
+[Guided path with start](../docs/bootstrap.md#guided-path-with-start). As in `check` and `github`,
+the `git` and `gh` calls go through [`gh_git.py`](#gh_gitpy). `start` runs no write command before a
+confirmation, and the tests (`test_bootstrap_start.py`, `test_bootstrap_steps.py`) use the fake
+from `fake_github.py`, so they never reach GitHub.
+
+When GitHub rate-limits a `gh` call, `bootstrap.py` prints
+`GitHub rate limit; waiting 60s before retry <n>/5` on stderr and tries again, at most 5 times
+([`gh_git.py`](#gh_gitpy) lists the calls it does not retry). Its `git fetch` and `git push` never
+prompt for credentials (`GIT_TERMINAL_PROMPT=0`); when one needs them, `start` suggests
+`gh auth setup-git`.
 
 `init` writes `project-context.toml`: the name defaults from the `origin` remote, it prompts in a
 terminal, and with `--yes` or without a terminal it fails naming a missing flag. Without a board
@@ -324,13 +331,15 @@ token-shaped strings and credentials in a URL are masked in every message. Optio
 - `input="text"`: the text goes to standard input, never the command line.
 - `retry=False`: no rate-limit retry. Otherwise a rate-limited call waits 60 seconds and repeats,
   at most 5 times, except `issue create`, `pr create` and anything with `--project`,
-  `--add-project` or `--remove-project`.
+  `--add-project` or `--remove-project`. Each wait prints
+  `GitHub rate limit; waiting 60s before retry <n>/5` on stderr.
 - `board=True`: only for `api graphql` and `project` calls; it uses `BOARD_GH_TOKEN` when set.
   Only this module reads that variable.
 - `cwd=` and `timeout=`.
 
 `gh_git.run_git` needs `cwd=` and takes `check`, `input`, `isolated`, `binary` and `errors`
-(`errors="replace"` for output that may not be UTF-8).
+(`errors="replace"` for output that may not be UTF-8). It sets `GIT_TERMINAL_PROMPT=0`, so `git`
+never prompts for credentials.
 
 Tests never start the real `gh`. The module is in test mode when `unittest` is loaded or
 `GH_GIT_TEST=1`, and then a real `gh` call fails with `cannot run gh: test mode refuses the real
@@ -589,6 +598,9 @@ point at a removed checkout.
 Branch names: `<issue>-phase-<N>-<slug>` for a Phase, `<issue>-<type>-<slug>` for a typed issue,
 `<issue>-spec-<ID>-<slug>` for a planning issue; the slug is the lowercase title with other
 characters turned into hyphens. The name is checked with `pr_conventions.py`.
+
+`git fetch` never prompts for credentials here (`GIT_TERMINAL_PROMPT=0`), so Git must have them
+already, for example from `gh auth setup-git`.
 
 Everything is checked before the first change (it only runs `git fetch origin`, and reads the
 roadmap from `origin/main`). Exit `1`, nothing changed, the message names the rule and the fix:

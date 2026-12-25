@@ -6,8 +6,8 @@ provides a fixture ROADMAP.md with a made-up roadmap ID, so the tests never depe
 repository data.
 
 `with gh_git.using(gh=FakeGitHub(...)):` makes it the `gh` runner of `gh_git`; see
-`FakeGitHub.__call__`. The bootstrap also calls it as `run(argv, cwd=None)`; those answers and
-the repository settings state are in `fake_github_settings.py`.
+`FakeGitHub.__call__`. The bootstrap's answers and the repository settings state are in
+`fake_github_settings.py`.
 """
 
 import base64
@@ -17,7 +17,6 @@ from pathlib import Path
 import re
 import shutil
 import subprocess
-import sys
 from types import SimpleNamespace
 from typing import NamedTuple
 from urllib.parse import unquote
@@ -152,7 +151,6 @@ class FakeGitHub(FakeRepositorySettings):
         self.hidden_items = set()
         names = ("Backlog", "Planned", "In progress", "In review", "Done")
         self.option_ids = {name: f"opt-{name}" for name in names}
-        self._check = True
         for issue in issues:
             self.add_issue(**issue)
 
@@ -255,23 +253,15 @@ class FakeGitHub(FakeRepositorySettings):
     # -- gh entry point ------------------------------------------------------------
     def __call__(self, *args, check=True, board=False, retry=True, cwd=None, input=None,
                  json=False, what=None, timeout=None):
-        """Answer a `gh` call with the keyword arguments of `gh_git.run_gh`. Installed with
-        `gh_git.using(gh=fake)` it behaves like the module's runner: the module's refusals, its
-        rate-limit retry (`answer_rate_limit`), `CommandError` on a failure, parsed JSON for
-        `json=True`. Called any other way (patched in as `sync.gh`, the one positional caller
-        left until Phase 2) it exits with `gh <args> failed: <stderr>` as the sync helper does.
+        """Answer a `gh` call with the keyword arguments of `gh_git.run_gh`, like the module's
+        runner (install it with `gh_git.using(gh=fake)`): the module's refusals, its rate-limit
+        retry (`answer_rate_limit`), `CommandError` on a failure, parsed JSON for `json=True`.
         `cwd`, `timeout` and an `--input -` body are recorded (see `record_request`); `input` is
         also the text of a `-F key=@-` field.
-
-        Called with one argv list, `fake(argv, cwd=None)`, it is the bootstrap's `run` instead:
-        see `answer_run_argv`.
 
         One fake answers for one repository: `o/r` for the issue syncs, or the settings
         repository `acme/widgets` for the bootstrap (see `serves_settings_call`), whose calls are
         recorded in `calls` as the argv list `["gh", ...]`."""
-        if args and isinstance(args[0], (list, tuple)):
-            argv, *positional_cwd = args
-            return self.answer_run_argv(argv, positional_cwd[0] if positional_cwd else cwd)
         gh_git.refuse_unsafe_call(args, what, board, input)
         self._input = input
         self._cwd = cwd
@@ -285,41 +275,36 @@ class FakeGitHub(FakeRepositorySettings):
         self.record_write(argv, body)
         if self.before_call:
             self.before_call(args)
-        # Temporary: this switch between the legacy positional form and the module's form goes
-        # in Phase 2, when the last script that patches the fake in as `sync.gh` moves.
-        if gh_git.RUNNER.gh is not self:
-            return self._answer(args, check)
         result = gh_git.retry_rate_limited(lambda: self._attempt(args), args, retry, self._wait)
         if check and result.returncode != 0:
             raise gh_git.command_failed("gh", args, what, result)
         return gh_git.parse_json_output(args, what, result) if json else result
 
     def answer_rate_limit(self, times=1):
-        """Answer the next `times` attempts (of calls made through `gh_git.using`) with a
-        rate-limit error, which the module retries; `waits` records the 60 s waits."""
+        """Answer the next `times` attempts with a rate-limit error, which the module retries;
+        `waits` records the 60 s waits."""
         self.rate_limited_answers = times
 
     def _wait(self, seconds):
         self.waits.append(seconds)
 
     def _attempt(self, args):
-        """One request made through `gh_git.using`: a rate-limit answer or the real answer."""
+        """One request: a rate-limit answer or the real answer."""
         if self.rate_limited_answers > 0:
             self.rate_limited_answers -= 1
             return gh_git.Result(1, "", "HTTP 429: Too Many Requests")
-        answer = self._answer(args, check=False)
+        answer = self._answer(args)
         return gh_git.Result(answer.returncode, answer.stdout, gh_git.mask_tokens(answer.stderr))
 
-    def _answer(self, args, check):
+    def _answer(self, args):
         if self.unauthenticated:
             # Like gh: exit 4 and no "gh:" prefix.
             return self._result(4, stderr="To get started with GitHub CLI, please run:  "
-                                          "gh auth login", check=check, args=args)
+                                          "gh auth login")
         if self.fail_on and self.fail_on(args):
-            return self._result(1, stderr="simulated failure", check=check, args=args)
-        self._check = check
+            return self._result(1, stderr="simulated failure")
         if self.serves_settings_call(args):
-            return self._answer_settings(["gh", *args], check)
+            return self._answer_settings(["gh", *args])
         handler = self._dispatch(list(args))
         if handler is None:
             raise AssertionError(f"Unexpected gh call: {args}")
@@ -388,14 +373,11 @@ class FakeGitHub(FakeRepositorySettings):
                 # A filter that does not compile is a bug in the caller, not a failed request.
                 raise AssertionError(f"jq filter does not compile: {jq!r}: {run.stderr.strip()}")
             if run.returncode != 0:
-                return self._result(1, stderr=f"jq failed: {run.stderr}", args=args,
-                                    check=self._check)
+                return self._result(1, stderr=f"jq failed: {run.stderr}")
             out += run.stdout
         return self._result(stdout=out)
 
-    def _result(self, returncode=0, stdout="", stderr="", check=True, args=()):
-        if check and returncode != 0:
-            sys.exit(f"gh {' '.join(args)} failed: {stderr}")
+    def _result(self, returncode=0, stdout="", stderr=""):
         return SimpleNamespace(returncode=returncode, stdout=stdout, stderr=stderr)
 
     def _option(self, args, flag):
@@ -474,7 +456,7 @@ class FakeGitHub(FakeRepositorySettings):
             name = args[2]
             if self.find_label(name):
                 return self._result(
-                    1, check=self._check, args=args,
+                    1,
                     stderr=f'label with name "{name}" already exists; use `--force` to update '
                            "its color and description",
                 )
@@ -487,14 +469,22 @@ class FakeGitHub(FakeRepositorySettings):
                 1,
                 stderr="error: your authentication token is missing required scopes "
                        "[read:org read:discussion]",
-                check=self._check, args=args,
             )
         return None
+
+    def _emit_issue_listing(self, args, only_open=False):
+        """Answer the REST issue listing, with the call's `--jq`; like the real endpoint it lists
+        pull requests too, marked by a `pull_request` key."""
+        listing = [self.raw_issue(issue) for issue in self.issues.values()
+                   if issue["state"] == "open" or not only_open]
+        listing += [self.raw_pull_request(pr) for pr in self.pull_requests.values()]
+        listing.sort(key=lambda item: item["number"])
+        return self._emit(args, listing, listing=True)
 
     def _project_lookup(self, query, fields):
         """Answer the per-owner-type projectV2 lookup like GitHub does (never a combined one)."""
         if "user(login" in query and "organization(login" in query:
-            return self._result(1, stderr="combined owner lookup needs read:org", check=self._check)
+            return self._result(1, stderr="combined owner lookup needs read:org")
         kind = "user" if "user(login" in query else "organization"
         found = (
             kind == self.project_owner_kind
@@ -503,7 +493,7 @@ class FakeGitHub(FakeRepositorySettings):
         )
         if not found:
             body = {"data": {kind: None}, "errors": [{"type": "NOT_FOUND", "path": [kind]}]}
-            return self._result(1, stdout=json.dumps(body), stderr="not found", check=False)
+            return self._result(1, stdout=json.dumps(body), stderr="not found")
         options = [{"id": option_id, "name": name} for name, option_id in self.option_ids.items()]
         nodes = [{"id": "PVTSSF_status", "name": "Status", "options": options}]
         if self.has_roadmap_order:
@@ -532,7 +522,7 @@ class FakeGitHub(FakeRepositorySettings):
                                                    "invalid value"}]}
                     return self._result(1, stdout=json.dumps(body),
                                         stderr=f"gh: Variable ${name} of type Int! was provided "
-                                               "invalid value", check=self._check, args=args)
+                                               "invalid value")
             repository = "repository(owner:" in query
             if repository and "owner" in fields and (fields["owner"], fields.get(
                     "name", fields.get("repo"))) != (OWNER, REPO):
@@ -541,8 +531,7 @@ class FakeGitHub(FakeRepositorySettings):
                 body = {"data": {"repository": None},
                         "errors": [{"type": "NOT_FOUND", "path": ["repository"],
                                     "message": message}]}
-                return self._result(1, stdout=json.dumps(body), stderr=f"gh: {message}",
-                                    check=self._check, args=args)
+                return self._result(1, stdout=json.dumps(body), stderr=f"gh: {message}")
             if "lastEditedAt" in query:
                 edited = self.issues[int(fields["number"])].get("last_edited_at")
                 issue = {"lastEditedAt": edited}
@@ -557,7 +546,7 @@ class FakeGitHub(FakeRepositorySettings):
                     body = {"data": {"addProjectV2ItemById": None},
                             "errors": [{"type": "UNPROCESSABLE", "message": message}]}
                     return self._result(1, stdout=json.dumps(body),
-                                        stderr=f"gh: {message}", args=args, check=self._check)
+                                        stderr=f"gh: {message}")
                 item = self.project_items.setdefault(
                     number, {"id": f"PVTI_{number}", "status": None, "order": None}
                 )
@@ -588,7 +577,7 @@ class FakeGitHub(FakeRepositorySettings):
                 if number not in self.issues:
                     body = {"data": {"repository": {"issue": None}},
                             "errors": [{"type": "NOT_FOUND", "path": ["repository", "issue"]}]}
-                    return self._result(1, stdout=json.dumps(body), stderr="not found", check=False)
+                    return self._result(1, stdout=json.dumps(body), stderr="not found")
                 return self._result(stdout=json.dumps(
                     {"data": {"repository": {"issue": {"id": f"I_{number}"}}}}))
             if "singleSelectOptionId" in query:
@@ -596,7 +585,7 @@ class FakeGitHub(FakeRepositorySettings):
                 if not isinstance(fields["optionId"], str):
                     body = {"errors": [{"message": "Variable $optionId of type String! was "
                                                    "provided invalid value"}]}
-                    return self._result(1, stdout=json.dumps(body), check=False)
+                    return self._result(1, stdout=json.dumps(body))
                 item = next(item for item in self.project_items.values() if item["id"] == item_id)
                 item["status"] = next(
                     name for name, option_id in self.option_ids.items()
@@ -657,8 +646,7 @@ class FakeGitHub(FakeRepositorySettings):
         if pull and method == "GET":
             pr = self.pull_requests.get(int(pull.group(1)))
             if pr is None:
-                return self._result(1, stderr="gh: Not Found (HTTP 404)", args=args,
-                                    check=self._check)
+                return self._result(1, stderr="gh: Not Found (HTTP 404)")
             if pull.group(2):
                 return self._emit(args, pr["files"], listing=True)
             changed = pr["changed_files"] if pr["changed_files"] is not None else len(pr["files"])
@@ -678,18 +666,12 @@ class FakeGitHub(FakeRepositorySettings):
                 return self._emit(args, self.contents_payloads[key])
             text = self.files.get(key)
             if text is None:
-                return self._result(1, stderr="gh: Not Found (HTTP 404)", args=args,
-                                    check=self._check)
+                return self._result(1, stderr="gh: Not Found (HTTP 404)")
             encoded = base64.b64encode(text.encode("utf-8")).decode("ascii")
             return self._emit(args, {"type": "file", "encoding": "base64", "content": encoded})
         if path.startswith((f"{API}/issues?state=all", f"{API}/issues?state=open")):
-            # The real endpoint lists pull requests too, marked by a `pull_request` key.
-            only_open = path.startswith(f"{API}/issues?state=open")
-            listing = [self.raw_issue(issue) for issue in self.issues.values()
-                       if issue["state"] == "open" or not only_open]
-            listing += [self.raw_pull_request(pr) for pr in self.pull_requests.values()]
-            listing.sort(key=lambda item: item["number"])
-            return self._emit(args, listing, listing=True)
+            return self._emit_issue_listing(args,
+                                            only_open=path.startswith(f"{API}/issues?state=open"))
         permission = re.match(rf"{API}/collaborators/([^/]+)/permission$", path)
         if permission:
             role = self.permissions.get(permission.group(1), "read")
@@ -701,8 +683,7 @@ class FakeGitHub(FakeRepositorySettings):
             number, index = divmod(int(comment_path.group(1)), 1000)
             comments = self.comments.get(number, [])
             if not 1 <= index <= len(comments) or comments[index - 1] is None:
-                return self._result(1, stderr="gh: Not Found (HTTP 404)", args=args,
-                                    check=self._check)
+                return self._result(1, stderr="gh: Not Found (HTTP 404)")
             if method == "DELETE":
                 comments[index - 1] = None
                 return self._result(stdout="")
@@ -724,12 +705,11 @@ class FakeGitHub(FakeRepositorySettings):
             # Like gh: the message on stderr, the error body on stdout.
             return self._result(1, stdout=json.dumps({"message": "No parent issue found",
                                                       "status": "404"}),
-                                stderr="gh: No parent issue found (HTTP 404)", check=False)
+                                stderr="gh: No parent issue found (HTTP 404)")
         if rest == "/sub_issues" and method == "POST":
             child = self.by_id(fields["sub_issue_id"])
             if child["number"] in self.parents and fields.get("replace_parent") is not True:
-                return self._result(1, stderr="already has a parent (HTTP 422)", args=args,
-                                    check=self._check)
+                return self._result(1, stderr="already has a parent (HTTP 422)")
             self.parents[child["number"]] = number
             if self.auto_add_sub_issues and number in self.project_items:
                 self.pending_auto_adds.add(child["number"])
@@ -760,8 +740,7 @@ class FakeGitHub(FakeRepositorySettings):
             if number not in self.issues and number in self.pull_requests:
                 return self._emit(args, self.raw_pull_request(self.pull_requests[number]))
             if number not in self.issues:
-                return self._result(1, stderr="gh: Not Found (HTTP 404)", args=args,
-                                    check=self._check)
+                return self._result(1, stderr="gh: Not Found (HTTP 404)")
             return self._emit(args, self.raw_issue(self.issues[number]))
         if rest == "" and method == "PATCH":
             issue = self.issues[number]
@@ -772,28 +751,3 @@ class FakeGitHub(FakeRepositorySettings):
                 issue["state_reason"] = None
             return self._emit(args, self.raw_issue(issue))
         return None
-
-
-class ForwardingFakeGitHub(FakeGitHub):
-    """Answers every `gh_git` call with a test's stand-in `run(argv, cwd=None)`, so a stand-in
-    that scripts a bootstrap read also answers the calls made through `gh_git`. A request body on
-    standard input is not passed on."""
-
-    def __init__(self, run_stand_in):
-        super().__init__()
-        self.run_stand_in = run_stand_in
-
-    def serves_settings_call(self, args):
-        return True
-
-    def answer_settings_call(self, argv, body, cwd):
-        if cwd is None:
-            return self.run_stand_in(argv)
-        return self.run_stand_in(argv, cwd=cwd)
-
-
-def gh_answered_by(run):
-    """`gh_git.using` for a test whose `run` answers `gh`: a `FakeGitHub` answers itself, any
-    other stand-in `run(argv, cwd=None)` answers through a `ForwardingFakeGitHub`."""
-    fake = run if isinstance(run, FakeGitHub) else ForwardingFakeGitHub(run)
-    return gh_git.using(gh=fake)

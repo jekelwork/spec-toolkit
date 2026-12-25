@@ -142,11 +142,12 @@ class StartWorkTest(unittest.TestCase):
         self.render = patch.object(blast_radius, "render_markdown",
                                    side_effect=fake_markdown.render_markdown_offline).start()
         self.enterContext(gh_git.using(gh=self.fake))
+        self.remote_defaults = patch.object(
+            start_work.bootstrap, "remote_defaults",
+            side_effect=lambda root: self.origin_repo).start()
         for patcher in (
             patch.object(roadmap_status.sync, "origin_repo", return_value=("o", "r")),
             patch.object(start_work, "origin_url", side_effect=lambda root: self.origin_url),
-            patch.object(start_work.bootstrap, "remote_defaults",
-                         side_effect=lambda root, run: self.origin_repo),
             patch.object(roadmap_status.sync, "load_issues", side_effect=lambda api: self.epics),
         ):
             patcher.start()
@@ -214,6 +215,11 @@ class StartWorkTest(unittest.TestCase):
         return self.base / f"proj-{number}"
 
     # -- refusals before any change --------------------------------------------------------------
+
+    def test_the_origin_check_gets_the_remote_defaults_without_a_runner(self):
+        self.assertStarted(self.typed())
+
+        self.remote_defaults.assert_called_with(self.root)
 
     def test_uncommitted_changes_are_refused(self):
         number = self.typed()

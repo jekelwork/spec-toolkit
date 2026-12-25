@@ -403,7 +403,7 @@ def check_host(root, api_url):
 
 def check_origin(root, repo):
     """`origin` must name the repository `gh` uses, as in bootstrap (docs/bootstrap.md)."""
-    reads = bootstrap_steps.OriginReads(lambda: bootstrap.remote_defaults(root, bootstrap.run_command))
+    reads = bootstrap_steps.OriginReads(lambda: bootstrap.remote_defaults(root))
     stop = reads.stop(repo, bootstrap_steps.MISMATCH_ISSUE)
     if stop:
         raise Refused(f"{stop['title']}. {stop['text']} Try: {stop['command']}")
