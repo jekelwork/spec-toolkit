@@ -1515,7 +1515,10 @@ ANY = None  # in an allowed shape: one argument that does not start with `-`
 
 
 def _shape(text):
-    """The words of an allowed command; `*` stands for `ANY`."""
+    """The words of an allowed command; `*` stands for `ANY`.
+
+    It exists because the guard (`test_gh_git_guard`) reads a tuple literal starting with "git" as
+    a process start; so it must never be used to build the argv of a process."""
     return tuple(ANY if word == "*" else word for word in text.split())
 
 # The only `action.command` shapes (as shlex words) the guide may run after a yes: the shapes of

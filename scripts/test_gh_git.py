@@ -1295,21 +1295,6 @@ class FakeGitHubBootstrapCommandsTests(unittest.TestCase):
 
         self.assertEqual(self.fake.area_log, [])
 
-    def test_a_stand_in_run_can_answer_the_calls_made_through_gh_git(self):
-        seen = []
-
-        def stand_in(argv, cwd=None):
-            seen.append((argv, cwd))
-            return '{"nameWithOwner": "example/name"}'
-
-        with gh_git.using(gh=fake_github.ForwardingFakeGitHub(stand_in)):
-            answer = gh_git.run_gh("repo", "view", "--json", "nameWithOwner", json=True,
-                                   cwd="/example/repo")
-
-        self.assertEqual(answer, {"nameWithOwner": "example/name"})
-        self.assertEqual(seen, [(["gh", "repo", "view", "--json", "nameWithOwner"],
-                                 "/example/repo")])
-
 
 class ModuleFunctionTests(unittest.TestCase):
     def test_git_function_runs_real_git_in_the_given_directory(self):

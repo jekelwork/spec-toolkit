@@ -108,6 +108,12 @@ class FakeRepositorySettings:
         self.org_secrets = []
         self.org_variables = []
         self.org_error = False
+        # When set, the output text of that call instead of the answer from the state above, so a
+        # test can have `gh` reply with an unexpected shape.
+        self.secret_list_reply = None  # `gh secret list`
+        self.variable_list_reply = None  # `gh variable list`
+        self.org_secrets_reply = None  # the organization-secrets listing
+        self.graphql_reply = None  # every `gh api graphql`
         self.fail_mutation = None
         self.next_option = 0
         self.workflows = [{"name": name, "enabled": True}
@@ -314,10 +320,16 @@ class FakeRepositorySettings:
                            args[args.index("--description") + 1])
             return ""
         if args[:2] == ["secret", "list"]:
+            if self.secret_list_reply is not None:
+                return self.secret_list_reply
             return json.dumps([{"name": name} for name in self.secrets])
         if args[:2] == ["variable", "list"]:
+            if self.variable_list_reply is not None:
+                return self.variable_list_reply
             return json.dumps([{"name": name} for name in self.variables])
         if args[:2] == ["api", "graphql"]:
+            if self.graphql_reply is not None:
+                return self.graphql_reply
             return self.graphql(body["query"], body["variables"])
         if args[:1] == ["api"]:
             return self.rest(argv, body)
@@ -420,6 +432,8 @@ class FakeRepositorySettings:
             assert method == "POST", argv
             return self.create_view(route, body)
         if route.endswith("/actions/organization-secrets"):
+            if self.org_secrets_reply is not None:
+                return self.org_secrets_reply
             return self.org_listing("secrets", self.org_secrets)
         if route.endswith("/actions/organization-variables"):
             return self.org_listing("variables", self.org_variables)

@@ -760,28 +760,3 @@ class FakeGitHub(FakeRepositorySettings):
                 issue["state_reason"] = None
             return self._emit(args, self.raw_issue(issue))
         return None
-
-
-class ForwardingFakeGitHub(FakeGitHub):
-    """Answers every `gh_git` call with a test's stand-in `run(argv, cwd=None)`, so a stand-in
-    that scripts a bootstrap read also answers the calls made through `gh_git`. A request body on
-    standard input is not passed on."""
-
-    def __init__(self, run_stand_in):
-        super().__init__()
-        self.run_stand_in = run_stand_in
-
-    def serves_settings_call(self, args):
-        return True
-
-    def answer_settings_call(self, argv, body, cwd):
-        if cwd is None:
-            return self.run_stand_in(argv)
-        return self.run_stand_in(argv, cwd=cwd)
-
-
-def gh_answered_by(run):
-    """`gh_git.using` for a test whose `run` answers `gh`: a `FakeGitHub` answers itself, any
-    other stand-in `run(argv, cwd=None)` answers through a `ForwardingFakeGitHub`."""
-    fake = run if isinstance(run, FakeGitHub) else ForwardingFakeGitHub(run)
-    return gh_git.using(gh=fake)
