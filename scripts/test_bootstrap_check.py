@@ -31,44 +31,26 @@ AUTH_STATUS_CALL = ("auth", "status", "--active", "--hostname", "github.com")
 
 
 class CheckGitHub(StartGitHub):
-    """The `gh` fake of `acme/widgets` plus `gh auth status`, with switches for a missing or
-    logged-out gh, and the reads the report's other steps make of a repository with no pull
-    request and no issue."""
+    """The `gh` fake of `acme/widgets` with switches for a missing, old or logged-out gh."""
 
     def __init__(self, *args, gh="ok", **kwargs):
         super().__init__(*args, **kwargs)
         self.gh = gh
 
     def serves_settings_call(self, args):
-        return (self.gh == "missing"
-                or tuple(args[:2]) in (("auth", "status"), ("issue", "list"))
-                or super().serves_settings_call(args))
+        return self.gh == "missing" or super().serves_settings_call(args)
 
     def answer_settings_call(self, argv, body, cwd):
         if self.gh == "missing":
             raise fake_github.scripted_command_error(
                 "cannot run gh: No such file or directory", returncode=None)
-        if argv[:3] == ["gh", "repo", "view"] and "defaultBranchRef" in argv:
-            return json.dumps({"defaultBranchRef": {"name": "main"}})
-        if argv[:3] == ["gh", "pr", "list"] and "--head" not in argv:
-            return "[]"
-        if argv[:3] == ["gh", "issue", "list"]:
-            return "[]"
-        if argv[:3] == ["gh", "api", "--paginate"] and argv[3].startswith(
-                f"repos/{self.repository_name}/branches"):
-            return "".join(f"{branch}\n" for branch in self.branch_tips)
         if argv[:3] == ["gh", "auth", "status"]:
-            assert argv[3:] == ["--active", "--hostname", "github.com"], argv
             if self.gh == "old":
                 raise fake_github.scripted_command_error(
                     "unknown flag: --active\nUsage: gh auth status")
             if self.gh == "logged-out":
                 raise fake_github.scripted_command_error(
                     "You are not logged into any GitHub hosts.")
-            # the shape gh 2.x prints to stdout, with the line the scope check reads
-            return ("github.com\n  ✓ Logged in to github.com account tester (keyring)\n"
-                    "  - Active account: true\n"
-                    "  - Token scopes: 'gist', 'project', 'repo'\n")
         return super().answer_settings_call(argv, body, cwd)
 
 

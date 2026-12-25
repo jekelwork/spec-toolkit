@@ -8,7 +8,6 @@ import re
 import shutil
 import subprocess
 import tempfile
-import urllib.parse
 from pathlib import Path
 from types import SimpleNamespace
 import sys
@@ -30,7 +29,8 @@ import pr_conventions  # noqa: E402
 import project_context  # noqa: E402
 import roadmap_issues  # noqa: E402
 from test_bootstrap_check import CONTEXT as CHECK_CONTEXT, ROADMAP, CheckGitHub  # noqa: E402
-from bootstrap_start_testing import ScriptStandIn, make_start_repository  # noqa: E402
+from bootstrap_start_testing import (  # noqa: E402
+    ScriptStandIn, StartGitHub, make_start_repository)
 import fake_github  # noqa: E402
 from fake_github import FakeGitHub, gh_answered_by  # noqa: E402
 from test_bootstrap_github import CONTEXT  # noqa: E402
@@ -117,83 +117,51 @@ class CatalogueTest(unittest.TestCase):
         self.assertIsNone(step.action)
 
 
-class FakeRepo:
-    """Stands in for gh: answers the repository-context reads and records every call."""
-
-    def __init__(self, default="main", present=None, error_on=None, no_default=False,
-                 tip_error=False, view_output=None, tip_output="abc123\n",
-                 context_text="[project]\n", error_message="HTTP 500: server error"):
-        self.calls = []
-        self.default = default
-        self.present = bootstrap_steps.MERGE_MARKERS if present is None else present
-        self.error_on = error_on
-        self.no_default = no_default
-        self.tip_error = tip_error
-        self.view_output = view_output
-        self.tip_output = tip_output
-        self.context_text = context_text
-        self.error_message = error_message
-
-    def __call__(self, argv, cwd=None):
-        argv = list(argv)
-        self.calls.append(argv)
-        if argv[:4] == ["gh", "repo", "view", REPO]:
-            if self.no_default:
-                raise fake_github.scripted_command_error("HTTP 500: boom")
-            if self.view_output is not None:
-                return self.view_output
-            return json.dumps({"defaultBranchRef": {"name": self.default}})
-        url = next((a for a in argv[2:] if a.startswith("repos/")), "")
-        if argv[:2] == ["gh", "api"] and "/contents/" in url:
-            path, _, ref = url.partition("/contents/")[2].partition("?ref=")
-            raw = ["-H", "Accept: application/vnd.github.raw"]
-            if (argv[2:4] == raw) != (path == "project-context.toml"):
-                raise AssertionError(f"only project-context.toml is read raw: {argv}")
-            if urllib.parse.unquote(ref) != self.default:
-                raise AssertionError(f"wrong ref {argv}")
-            if path == self.error_on:
-                raise fake_github.scripted_command_error(self.error_message)
-            if path not in self.present:
-                raise fake_github.scripted_command_error("gh: Not Found (HTTP 404)")
-            return self.context_text if path == "project-context.toml" else "{}"
-        if argv[:2] == ["gh", "api"] and "/branches/" in url:
-            if self.tip_error:
-                raise fake_github.scripted_command_error("HTTP 500: boom")
-            return self.tip_output
-        raise AssertionError(f"unexpected command {argv}")
+def repository_github(default="main", present=bootstrap_steps.MERGE_MARKERS,
+                      context_text="[project]\n", tip="abc123"):
+    """The `gh` fake of a repository whose default branch holds the `present` files."""
+    github = StartGitHub()
+    github.default_branch = default
+    github.files = {(default, path): context_text if path == "project-context.toml" else "{}"
+                    for path in present}
+    github.branch_tips = {default: tip}
+    return github
 
 
 class RepositoryContextTest(unittest.TestCase):
-    def read(self, run):
-        return answered(run, bootstrap_steps.read_repository_context, REPO)
+    def read(self, github):
+        with gh_git.using(gh=github):
+            return bootstrap_steps.read_repository_context(REPO)
 
     def test_all_three_files_on_the_default_branch_mean_merged(self):
-        run = FakeRepo(default="trunk")
+        github = repository_github(default="trunk")
 
-        context = self.read(run)
+        context = self.read(github)
 
         self.assertEqual("trunk", context.default_branch)
         self.assertIs(True, context.bootstrap_merged)
         self.assertEqual("abc123", context.default_tip)
-        self.assertIn(["gh", "repo", "view", REPO, "--json", "defaultBranchRef"], run.calls)
-        self.assertIn(["gh", "api", "-H", "Accept: application/vnd.github.raw",
-                       f"repos/{REPO}/contents/project-context.toml?ref=trunk"], run.calls)
+        calls = github.gh_calls()
+        self.assertIn(("repo", "view", REPO, "--json", "defaultBranchRef"), calls)
+        self.assertIn(("api", "-H", "Accept: application/vnd.github.raw",
+                       f"repos/{REPO}/contents/project-context.toml?ref=trunk"), calls)
         for path in (".specify/memory/constitution.md", "ROADMAP.md"):
-            self.assertIn(["gh", "api", f"repos/{REPO}/contents/{path}?ref=trunk"], run.calls)
-        self.assertIn(["gh", "api", f"repos/{REPO}/branches/trunk", "--jq", ".commit.sha"],
-                      run.calls)
+            self.assertIn(("api", f"repos/{REPO}/contents/{path}?ref=trunk"), calls)
+        self.assertIn(("api", f"repos/{REPO}/branches/trunk", "--jq", ".commit.sha"), calls)
 
     def test_the_context_text_is_kept_from_the_one_raw_read(self):
-        run = FakeRepo(context_text="[project]\nname = 'x'\n")
+        github = repository_github(context_text="[project]\nname = 'x'\n")
 
-        context = self.read(run)
+        context = self.read(github)
 
         self.assertEqual("[project]\nname = 'x'\n", context.context_text)
         self.assertIsNone(context.error)
-        self.assertEqual(1, sum("project-context.toml" in " ".join(c) for c in run.calls))
+        self.assertEqual(
+            1, sum("project-context.toml" in " ".join(c) for c in github.gh_calls()))
 
     def test_no_text_and_no_error_when_the_file_is_absent(self):
-        context = self.read(FakeRepo(present=(".specify/memory/constitution.md", "ROADMAP.md")))
+        context = self.read(repository_github(
+            present=(".specify/memory/constitution.md", "ROADMAP.md")))
 
         self.assertIsNone(context.context_text)
         self.assertIsNone(context.error)
@@ -202,9 +170,10 @@ class RepositoryContextTest(unittest.TestCase):
     def test_a_read_error_keeps_its_first_line(self):
         for failing in bootstrap_steps.MERGE_MARKERS:
             with self.subTest(failing=failing):
-                run = FakeRepo(error_on=failing, error_message="HTTP 502: bad gateway\nmore")
+                github = repository_github()
+                github.refuse_calls_naming(f"contents/{failing}", "HTTP 502: bad gateway\nmore")
 
-                context = self.read(run)
+                context = self.read(github)
 
                 self.assertIsNone(context.bootstrap_merged)
                 self.assertEqual("gh api failed: HTTP 502: bad gateway", context.error)
@@ -212,7 +181,10 @@ class RepositoryContextTest(unittest.TestCase):
                     self.assertIsNone(context.context_text)
 
     def test_an_unreadable_default_branch_keeps_its_error(self):
-        context = self.read(FakeRepo(no_default=True))
+        github = repository_github()
+        github.refuse_calls_naming("repo view", "HTTP 500: boom")
+
+        context = self.read(github)
 
         self.assertEqual("gh repo view failed: HTTP 500: boom", context.error)
         self.assertIsNone(context.context_text)
@@ -222,7 +194,7 @@ class RepositoryContextTest(unittest.TestCase):
             with self.subTest(missing=missing):
                 present = tuple(f for f in bootstrap_steps.MERGE_MARKERS if f != missing)
 
-                context = self.read(FakeRepo(present=present))
+                context = self.read(repository_github(present=present))
 
                 self.assertIs(False, context.bootstrap_merged)
                 self.assertEqual("main", context.default_branch)
@@ -235,63 +207,70 @@ class RepositoryContextTest(unittest.TestCase):
                          bootstrap_steps.BOOTSTRAP_FILES)
 
     def test_a_default_branch_without_the_brief_is_merged_and_the_brief_is_never_read(self):
-        run = FakeRepo(present=bootstrap_steps.MERGE_MARKERS)
+        github = repository_github()
 
-        context = self.read(run)
+        context = self.read(github)
 
         self.assertIs(True, context.bootstrap_merged)
-        self.assertFalse(any("project-brief.md" in " ".join(c) for c in run.calls))
+        self.assertFalse(any("project-brief.md" in " ".join(c) for c in github.gh_calls()))
 
     def test_a_404_on_every_file_is_not_merged(self):
-        self.assertIs(False, self.read(FakeRepo(present=())).bootstrap_merged)
+        self.assertIs(False, self.read(repository_github(present=())).bootstrap_merged)
 
     def test_another_error_makes_merged_unknown(self):
-        context = self.read(FakeRepo(error_on="ROADMAP.md"))
+        github = repository_github()
+        github.refuse_calls_naming("contents/ROADMAP.md", "HTTP 500: server error")
+
+        context = self.read(github)
 
         self.assertIsNone(context.bootstrap_merged)
         self.assertEqual("main", context.default_branch)
 
     def test_a_404_wins_over_another_error_and_the_error_is_kept(self):
-        run = FakeRepo(present=("project-context.toml",), error_on="ROADMAP.md")
+        github = repository_github(present=("project-context.toml",))
+        github.refuse_calls_naming("contents/ROADMAP.md", "HTTP 500: server error")
 
-        context = self.read(run)
+        context = self.read(github)
 
         self.assertIs(False, context.bootstrap_merged)
         self.assertIsNotNone(context.error)
 
     def test_unreadable_default_branch_gives_nulls_and_no_file_reads(self):
-        run = FakeRepo(no_default=True)
+        github = repository_github()
+        github.refuse_calls_naming("repo view", "HTTP 500: boom")
 
-        context = self.read(run)
+        context = self.read(github)
 
         self.assertEqual((None, None, None), (context.default_branch, context.bootstrap_merged,
                                               context.default_tip))
-        self.assertEqual([["gh", "repo", "view", REPO, "--json", "defaultBranchRef"]], run.calls)
+        self.assertEqual([("repo", "view", REPO, "--json", "defaultBranchRef")],
+                         github.gh_calls())
 
     def test_an_empty_default_branch_name_is_unreadable(self):
         for name in ("", None):
             with self.subTest(name=name):
-                run = FakeRepo(default=name)
+                github = repository_github(default=name)
 
-                context = self.read(run)
+                context = self.read(github)
 
                 self.assertEqual((None, None, None), (
                     context.default_branch, context.bootstrap_merged, context.default_tip))
-                self.assertEqual(1, len(run.calls))
+                self.assertEqual(1, len(github.gh_calls()))
 
     def test_malformed_repo_view_output_gives_nulls(self):
         for output in ("not json", "{}", '{"defaultBranchRef": null}', "[]"):
             with self.subTest(output=output):
-                run = FakeRepo(view_output=output)
+                github = repository_github()
+                github.repo_view_reply = output
 
-                context = self.read(run)
+                context = self.read(github)
 
                 self.assertEqual((None, None, None), (
                     context.default_branch, context.bootstrap_merged, context.default_tip))
-                self.assertEqual(1, len(run.calls))
+                self.assertEqual(1, len(github.gh_calls()))
 
     def test_empty_tip_output_is_none(self):
-        context = self.read(FakeRepo(tip_output="\n"))
+        context = self.read(repository_github(tip=""))
 
         self.assertIsNone(context.default_tip)
         self.assertIs(True, context.bootstrap_merged)
@@ -299,39 +278,43 @@ class RepositoryContextTest(unittest.TestCase):
     def test_branch_names_are_escaped_but_slashes_are_not(self):
         for name, encoded in (("release/1.0", "release/1.0"), ("a#b", "a%23b")):
             with self.subTest(name=name):
-                run = FakeRepo(default=name)
+                github = repository_github(default=name)
 
-                context = self.read(run)
+                context = self.read(github)
 
                 self.assertEqual(name, context.default_branch)
                 self.assertIs(True, context.bootstrap_merged)
-                self.assertIn(
-                    ["gh", "api", f"repos/{REPO}/contents/ROADMAP.md?ref={encoded}"], run.calls)
-                self.assertIn(["gh", "api", f"repos/{REPO}/branches/{encoded}",
-                               "--jq", ".commit.sha"], run.calls)
+                self.assertIn(("api", f"repos/{REPO}/contents/ROADMAP.md?ref={encoded}"),
+                              github.gh_calls())
+                self.assertIn(("api", f"repos/{REPO}/branches/{encoded}", "--jq", ".commit.sha"),
+                              github.gh_calls())
 
     def test_unreadable_tip_is_none_and_does_not_change_merged(self):
-        context = self.read(FakeRepo(tip_error=True))
+        github = repository_github()
+        github.refuse_calls_naming(f"repos/{REPO}/branches/", "HTTP 500: boom")
+
+        context = self.read(github)
 
         self.assertIsNone(context.default_tip)
         self.assertIs(True, context.bootstrap_merged)
 
     def test_no_git_command_is_ever_run(self):
-        run = FakeRepo()
+        failure = gh_git.CommandError("git must not run here", "git")
 
-        self.read(run)
-        absent = FakeRepo(present=())
-        self.read(absent)
+        with mock.patch.object(gh_git, "run_git", side_effect=failure) as run_git:
+            self.read(repository_github())
+            self.read(repository_github(present=()))
 
-        self.assertEqual([], [c for c in run.calls + absent.calls if c[0] != "gh"])
+        run_git.assert_not_called()
 
     def test_the_context_is_read_once_per_call(self):
-        run = FakeRepo()
+        github = repository_github()
 
-        self.read(run)
+        self.read(github)
 
-        self.assertEqual(1, sum(1 for c in run.calls if c[:3] == ["gh", "repo", "view"]))
-        self.assertEqual(len(run.calls), len(set(map(tuple, run.calls))))
+        calls = github.gh_calls()
+        self.assertEqual(1, len(github.gh_calls("repo", "view")))
+        self.assertEqual(len(calls), len(set(calls)))
 
 
 class Scripted:
@@ -398,11 +381,24 @@ atexit.register(shutil.rmtree, BOARD_ON_ROOT, True)
 (BOARD_ON_ROOT / "project-context.toml").write_text(CHECK_CONTEXT.format(approvals=1))
 
 AUTH = ["gh", "auth", "status"]
-AUTH_CALL = AUTH + ["--active", "--hostname", "github.com"]
+AUTH_CALL = ("auth", "status", "--active", "--hostname", "github.com")
+
+
+def github_with_scopes(scopes):
+    """The `gh` fake of a logged-in `gh` whose token scopes line holds `scopes` (None: no
+    line)."""
+    github = StartGitHub()
+    github.token_scopes = scopes
+    return github
+
+
+def detect_prerequisites_with(github, root):
+    with gh_git.using(gh=github):
+        return bootstrap_steps.detect_prerequisites(root)
 
 
 class PrerequisitesTest(unittest.TestCase):
-    def detect(self, run, agents_ok=True):
+    def detect(self, github, agents_ok=True):
         step = bootstrap_check.Step(
             bootstrap_check.OK if agents_ok else bootstrap_check.FAIL,
             "Agent files are generated and up to date" if agents_ok
@@ -411,15 +407,14 @@ class PrerequisitesTest(unittest.TestCase):
             fixable_by_sync=not agents_ok)
         with mock.patch.object(bootstrap_check, "check_agents", return_value=step), \
                 mock.patch.object(agent_setup, "configured_names", return_value=[]):
-            return answered(run, bootstrap_steps.detect_prerequisites, BOARD_ON_ROOT)
+            return detect_prerequisites_with(github, BOARD_ON_ROOT)
 
     def detect_agents(self, fixable_by_sync, next_action):
         step = bootstrap_check.Step(
             bootstrap_check.FAIL, "Agent files are out of date (1 of 3)", next_action,
             fixable_by_sync=fixable_by_sync)
         with mock.patch.object(bootstrap_check, "check_agents", return_value=step):
-            return answered(Scripted((AUTH, auth_output())),
-                            bootstrap_steps.detect_prerequisites, Path("."))
+            return detect_prerequisites_with(StartGitHub(), Path("."))
 
     def test_the_agent_command_follows_fixable_by_sync_not_the_text(self):
         for fixable, text, command in (
@@ -433,7 +428,7 @@ class PrerequisitesTest(unittest.TestCase):
                 self.assertEqual(command, step.action["command"])
 
     def test_done_with_the_project_scope_listed(self):
-        step = self.detect(Scripted((AUTH, auth_output())))
+        step = self.detect(StartGitHub())
 
         self.assertEqual(
             ("prerequisites", "done", {"project_scope": "listed", "agent_tools": None}),
@@ -442,43 +437,41 @@ class PrerequisitesTest(unittest.TestCase):
         self.assertFalse(step.performable)
 
     def test_a_missing_project_scope_is_todo_with_the_refresh_command(self):
-        step = self.detect(Scripted((AUTH, auth_output("'gist', 'repo'"))))
+        step = self.detect(github_with_scopes("'gist', 'repo'"))
 
         self.assertEqual(("todo", "missing"), (step.state, step.details["project_scope"]))
         self.assertEqual("gh auth refresh -s project", step.action["command"])
         self.assertEqual("docs/bootstrap.md#prerequisites", step.action["doc"])
 
     def test_read_project_is_not_the_project_scope(self):
-        step = self.detect(Scripted((AUTH, auth_output("'read:project', 'repo'"))))
+        step = self.detect(github_with_scopes("'read:project', 'repo'"))
 
         self.assertEqual(("todo", "missing"), (step.state, step.details["project_scope"]))
 
     def test_unreadable_scopes_do_not_block(self):
-        for output in (auth_output(None), auth_output("none")):
-            with self.subTest(output=output):
-                step = self.detect(Scripted((AUTH, output)))
+        for scopes in (None, "none"):
+            with self.subTest(scopes=scopes):
+                step = self.detect(github_with_scopes(scopes))
 
                 self.assertEqual(("done", "not_readable"),
                                  (step.state, step.details["project_scope"]))
 
     def test_gh_missing_or_logged_out_is_todo_with_the_login_command(self):
-        for message in ("cannot run gh: No such file or directory",
-                        "You are not logged into any GitHub hosts."):
+        for gh, message in (("missing", "cannot run gh: No such file or directory"),
+                            ("logged-out", "You are not logged into any GitHub hosts.")):
             with self.subTest(message=message):
-                run = Scripted((AUTH, gh_error(message)))
+                github = CheckGitHub(gh=gh)
 
-                step = self.detect(run)
+                step = self.detect(github)
 
                 self.assertEqual("todo", step.state)
                 self.assertEqual("gh auth login", step.action["command"])
                 self.assertIn(message.split(":")[0], step.title)
                 self.assertNotIn("project_scope", step.details)
-                self.assertEqual(1, len(run.calls))
+                self.assertEqual(1, len(github.gh_calls()))
 
     def test_an_old_gh_without_the_active_flag_needs_an_upgrade(self):
-        run = Scripted((AUTH, gh_error("unknown flag: --active\nUsage: gh auth status")))
-
-        step = self.detect(run)
+        step = self.detect(CheckGitHub(gh="old"))
 
         self.assertEqual("todo", step.state)
         self.assertIn("2.40", step.title)
@@ -486,7 +479,7 @@ class PrerequisitesTest(unittest.TestCase):
         self.assertNotEqual("gh auth login", step.action["command"])
 
     def test_outdated_agent_files_are_todo_with_the_sync_command(self):
-        step = self.detect(Scripted((AUTH, auth_output())), agents_ok=False)
+        step = self.detect(StartGitHub(), agents_ok=False)
 
         self.assertEqual("todo", step.state)
         self.assertIn("Agent files are out of date", step.title)
@@ -499,17 +492,16 @@ class PrerequisitesTest(unittest.TestCase):
                 failed = bootstrap_check.Step(
                     bootstrap_check.FAIL, title, "run `python3 scripts/agent_setup.py check`")
                 with mock.patch.object(bootstrap_check, "check_agents", return_value=failed):
-                    step = answered(Scripted((AUTH, auth_output())),
-                                    bootstrap_steps.detect_prerequisites, Path("."))
+                    step = detect_prerequisites_with(StartGitHub(), Path("."))
 
                 self.assertEqual("python3 scripts/agent_setup.py check", step.action["command"])
 
     def test_login_comes_before_scope_and_scope_before_agent_files(self):
-        step = self.detect(Scripted((AUTH, auth_output("'repo'"))), agents_ok=False)
+        step = self.detect(github_with_scopes("'repo'"), agents_ok=False)
 
         self.assertEqual("gh auth refresh -s project", step.action["command"])
 
-    def detect_with_context(self, context_text, run, agents_ok=True):
+    def detect_with_context(self, context_text, github, agents_ok=True):
         """`detect_prerequisites` in a directory holding `context_text` as project-context.toml
         (no file when it is None)."""
         with tempfile.TemporaryDirectory() as tmp:
@@ -521,18 +513,17 @@ class PrerequisitesTest(unittest.TestCase):
                 fixable_by_sync=not agents_ok)
             with mock.patch.object(bootstrap_check, "check_agents", return_value=agents), \
                     mock.patch.object(agent_setup, "configured_names", return_value=[]):
-                return answered(run, bootstrap_steps.detect_prerequisites, Path(tmp))
+                return detect_prerequisites_with(github, Path(tmp))
 
     def test_a_missing_project_scope_blocks_only_with_a_board(self):
         step = self.detect_with_context(
-            CHECK_CONTEXT.format(approvals=1), Scripted((AUTH, auth_output("'repo'"))))
+            CHECK_CONTEXT.format(approvals=1), github_with_scopes("'repo'"))
 
         self.assertEqual("todo", step.state)
         self.assertEqual("gh auth refresh -s project", step.action["command"])
 
     def test_a_missing_project_scope_does_not_block_without_a_board(self):
-        step = self.detect_with_context(
-            NO_BOARD_CONTEXT, Scripted((AUTH, auth_output("'repo'"))))
+        step = self.detect_with_context(NO_BOARD_CONTEXT, github_with_scopes("'repo'"))
 
         self.assertEqual("done", step.state)
         self.assertEqual(
@@ -542,96 +533,91 @@ class PrerequisitesTest(unittest.TestCase):
         self.assertIsNone(step.action)
 
     def test_a_missing_project_scope_does_not_block_before_the_context_exists(self):
-        step = self.detect_with_context(None, Scripted((AUTH, auth_output("'repo'"))))
+        step = self.detect_with_context(None, github_with_scopes("'repo'"))
 
         self.assertEqual("done", step.state)
         self.assertIn("needed only for a Projects board", step.title)
 
     def test_without_a_board_out_of_date_agent_files_still_come_first(self):
         step = self.detect_with_context(
-            NO_BOARD_CONTEXT, Scripted((AUTH, auth_output("'repo'"))), agents_ok=False)
+            NO_BOARD_CONTEXT, github_with_scopes("'repo'"), agents_ok=False)
 
         self.assertEqual("todo", step.state)
         self.assertEqual("python3 scripts/agent_setup.py sync", step.action["command"])
 
     def test_it_only_reads(self):
-        run = Scripted((AUTH, auth_output()))
+        github = StartGitHub()
 
-        self.detect(run)
+        self.detect(github)
 
-        self.assertEqual([AUTH_CALL], run.calls)
+        self.assertEqual([AUTH_CALL], github.gh_calls())
 
 
 class AgentToolsDetailTest(unittest.TestCase):
     """`details.agent_tools` on `prerequisites` (FR-001a, research D10 and D17)."""
 
-    def detect(self, run, saved, agents=None):
+    def detect(self, github, saved, agents=None):
         agents = agents or bootstrap_check.Step(bootstrap_check.OK, "Agent files ok", None)
         with mock.patch.object(agent_setup, "configured_names", return_value=saved), \
                 mock.patch.object(bootstrap_check, "check_agents", return_value=agents):
-            return answered(run, bootstrap_steps.detect_prerequisites, Path("."))
+            return detect_prerequisites_with(github, Path("."))
 
     def branches(self):
         stale = bootstrap_check.Step(
             bootstrap_check.FAIL, "Agent files are out of date (1 of 3)", "regenerate",
             fixable_by_sync=True)
         return {
-            "gh missing": (Scripted((AUTH, gh_error("cannot run gh: not found"))), None),
-            "gh too old": (Scripted((AUTH, gh_error("unknown flag: --active"))), None),
-            "scope missing": (Scripted((AUTH, auth_output("'repo'"))), None),
-            "stale": (Scripted((AUTH, auth_output())), stale),
-            "done": (Scripted((AUTH, auth_output())), None),
+            "gh missing": (CheckGitHub(gh="missing"), None),
+            "gh too old": (CheckGitHub(gh="old"), None),
+            "scope missing": (github_with_scopes("'repo'"), None),
+            "stale": (StartGitHub(), stale),
+            "done": (StartGitHub(), None),
         }
 
     def test_the_key_is_in_every_branch_including_gh_failures(self):
-        for name, (run, agents) in self.branches().items():
+        for name, (github, agents) in self.branches().items():
             for saved, expected in (([], None), (["codex", "claude"], ["claude", "codex"])):
                 with self.subTest(branch=name, saved=saved):
-                    step = self.detect(run, saved, agents)
+                    step = self.detect(github, saved, agents)
 
                     self.assertEqual(expected, step.details["agent_tools"])
-                    run.calls.clear()
 
     def test_the_key_is_in_the_branch_where_the_agent_check_is_unreadable(self):
         with mock.patch.object(agent_setup, "configured_names", return_value=["copilot"]), \
                 mock.patch.object(bootstrap_check, "check_agents", side_effect=OSError("boom")):
-            step = answered(Scripted((AUTH, auth_output())),
-                            bootstrap_steps.detect_prerequisites, Path("."))
+            step = detect_prerequisites_with(StartGitHub(), Path("."))
 
         self.assertEqual(["copilot"], step.details["agent_tools"])
         self.assertEqual("listed", step.details["project_scope"])
 
     def test_unknown_saved_names_follow_the_known_ones_in_saved_order(self):
-        step = self.detect(Scripted((AUTH, auth_output())),
-                           ["zed", "codex", "aider", "claude", "zed"])
+        step = self.detect(StartGitHub(), ["zed", "codex", "aider", "claude", "zed"])
 
         self.assertEqual(["claude", "codex", "zed", "aider"], step.details["agent_tools"])
 
     def test_state_title_and_action_do_not_depend_on_the_choice(self):
-        for name, (run, agents) in self.branches().items():
+        for name, (github, agents) in self.branches().items():
             with self.subTest(branch=name):
-                without = self.detect(run, [], agents)
-                run.calls.clear()
-                saved = self.detect(run, ["claude"], agents)
-                run.calls.clear()
+                without = self.detect(github, [], agents)
+                saved = self.detect(github, ["claude"], agents)
 
                 self.assertEqual((without.state, without.title, without.action),
                                  (saved.state, saved.title, saved.action))
 
     def test_gh_failures_still_have_no_project_scope(self):
         for name in ("gh missing", "gh too old"):
-            run, agents = self.branches()[name]
+            github, agents = self.branches()[name]
             with self.subTest(branch=name):
-                step = self.detect(run, ["claude"], agents)
+                step = self.detect(github, ["claude"], agents)
 
                 self.assertEqual({"agent_tools"}, set(step.details))
 
     def test_the_choice_is_read_without_a_github_call(self):
-        run = Scripted((AUTH, auth_output()))
+        github = StartGitHub()
 
-        self.detect(run, ["claude"])
+        self.detect(github, ["claude"])
 
-        self.assertEqual([AUTH_CALL], run.calls)
+        self.assertEqual([AUTH_CALL], github.gh_calls())
 
     def test_it_reads_the_local_git_config_of_the_root(self):
         environ = mock.patch.dict(
@@ -648,8 +634,7 @@ class AgentToolsDetailTest(unittest.TestCase):
                             "codex,claude"], check=True)
             ok = bootstrap_check.Step(bootstrap_check.OK, "ok", None)
             with mock.patch.object(bootstrap_check, "check_agents", return_value=ok):
-                step = answered(Scripted((AUTH, auth_output())),
-                                bootstrap_steps.detect_prerequisites, Path(tmp))
+                step = detect_prerequisites_with(StartGitHub(), Path(tmp))
 
         self.assertEqual(["claude", "codex"], step.details["agent_tools"])
 
@@ -1156,15 +1141,15 @@ class RoadmapStepTest(LocalFilesTestCase):
         self.assertEqual("done", bootstrap_steps.detect_roadmap(self.root, context(False)).state)
 
 
-def board_credential_step(repo, run, **options):
-    """`detect_board_credential` with `run` answering its `gh` calls."""
-    with gh_answered_by(run):
+def board_credential_step(repo, github, **options):
+    """`detect_board_credential` with `github` as `gh`."""
+    with gh_git.using(gh=github):
         return bootstrap_steps.detect_board_credential(repo, **options)
 
 
-def board_workflows_step(root, run, ctx):
-    """`detect_board_workflows` with `run` answering its `gh` calls."""
-    with gh_answered_by(run):
+def board_workflows_step(root, github, ctx):
+    """`detect_board_workflows` with `github` as `gh`."""
+    with gh_git.using(gh=github):
         return bootstrap_steps.detect_board_workflows(root, ctx)
 
 
@@ -1176,56 +1161,49 @@ def build_report_answered(root, run, *args, **options):
 class LaterStderrLineTest(unittest.TestCase):
     """The checks on a failed `gh` call read all of its stderr, not only the message's line."""
 
-    @staticmethod
-    def refusing(stderr):
-        def run(argv, cwd=None):
-            raise gh_git.CommandError("gh api failed: request refused", "gh api", 1,
-                                      stderr=stderr)
-        return run
-
     def test_a_404_on_a_later_stderr_line_means_the_file_is_absent(self):
-        run = self.refusing("request refused\ngh: Not Found (HTTP 404)")
+        github = StartGitHub()
+        github.refuse_calls_naming("contents/ROADMAP.md",
+                                   "request refused\ngh: Not Found (HTTP 404)")
 
-        self.assertIsNone(answered(run, bootstrap_steps.read_file, REPO, "main", "ROADMAP.md"))
+        with gh_git.using(gh=github):
+            text = bootstrap_steps.read_file(REPO, "main", "ROADMAP.md")
+
+        self.assertIsNone(text)
 
     def test_a_403_on_a_later_stderr_line_gets_the_ruleset_hint(self):
-        def run(argv, cwd=None):
-            if argv[:3] == ["gh", "repo", "view"]:
-                return '{"visibility": "PRIVATE"}'
-            return self.refusing("request refused\n(HTTP 403)")(argv)
+        github = StartGitHub()
+        github.private = True
+        github.refuse_calls_naming("/rulesets", "request refused\n(HTTP 403)")
 
-        self.assertEqual(bootstrap_github.ADMIN_HINT,
-                         answered(run, bootstrap_steps.ruleset_warning, REPO))
+        with gh_git.using(gh=github):
+            warning = bootstrap_steps.ruleset_warning(REPO)
+
+        self.assertEqual(bootstrap_github.ADMIN_HINT, warning)
 
 
 class MissingIssuesReadTest(unittest.TestCase):
     """The first sync's issue lookups call `gh_git.run_gh` directly: no function is swapped."""
 
     def detect(self, github):
-        self.addCleanup(mock.patch.stopall)
-        mock.patch.object(gh_git, "run_git", lambda *args, **options: gh_git.Result(
-            0, f"{TIP}\n" if args[0] == "rev-parse" else "", "")).start()
-        mock.patch.object(bootstrap_steps, "read_file",
-                          return_value=roadmap_text(entry_text("001", "Alpha"))).start()
-        mock.patch.object(bootstrap_steps.subprocess, "run", return_value=mock.Mock(
-            returncode=0, stdout="", stderr="")).start()
-        with gh_git.using(gh=github):
+        repository = make_start_repository(self)
+        github.files = {("main", "ROADMAP.md"): roadmap_text(entry_text("001", "Alpha"))}
+        with installed(github, ScriptStandIn()):
             return bootstrap_steps.detect_first_sync(
-                Path("."), REPO, context(True, tip=TIP), skip_project=True)
+                repository.root, REPO, context(True, tip=repository.head()), skip_project=True)
 
     def test_the_issues_are_read_through_the_shared_module_without_the_board_credential(self):
-        github = FakeGitHub()
-        github.answer_settings_call = lambda argv, body, cwd: ""
+        github = StartGitHub()
 
         self.detect(github)
 
-        (listing,) = github.recorded_calls
+        (listing,) = [call for call in github.recorded_calls if "--paginate" in call.args]
         self.assertEqual(("api", "--paginate"), listing.args[:2])
         self.assertIs(False, listing.board)
 
     def test_a_failed_issue_listing_is_named_in_the_step_title(self):
-        github = FakeGitHub()
-        github.fail_settings_call(lambda argv, body: "--paginate" in argv, "boom")
+        github = StartGitHub()
+        github.refuse_calls_naming("--paginate", "boom")
 
         step = self.detect(github)
 
@@ -1238,8 +1216,8 @@ class MissingIssuesReadTest(unittest.TestCase):
 
 class DefaultBranchFileReadTest(unittest.TestCase):
     def test_a_file_with_crlf_line_endings_reads_as_the_local_lf_text(self):
-        github = FakeGitHub()
-        github.answer_settings_call = lambda argv, body, cwd: "[project]\r\nname = 'x'\r\n"
+        github = StartGitHub()
+        github.files = {("main", "project-context.toml"): "[project]\r\nname = 'x'\r\n"}
 
         with gh_git.using(gh=github):
             text = bootstrap_steps.read_file(REPO, "main", "project-context.toml", raw=True)
@@ -1259,7 +1237,7 @@ class GhModuleReadFailureTest(LocalFilesTestCase):
         run.fail_settings_call(lambda argv, body: argv[1:3] == ["label", "list"],
                                "gh: network down")
 
-        with gh_answered_by(run):
+        with gh_git.using(gh=run):
             step = bootstrap_steps.detect_github_settings(
                 self.root, REPO, context(False), None)
 
@@ -1279,47 +1257,33 @@ class GhModuleReadFailureTest(LocalFilesTestCase):
                       step.title)
 
 
-class SettingsGitHub(FakeGitHub):
-    """FakeGitHub plus the repository visibility and a switch that refuses the rulesets GET."""
-
-    def __init__(self, *args, visibility="PUBLIC", ruleset_error=None, visibility_error=False,
-                 **kwargs):
-        super().__init__(*args, **kwargs)
-        self.visibility = visibility
-        self.ruleset_error = ruleset_error
-        self.ruleset_error_once = False
-        self.visibility_error = visibility_error
-
-    def answer_settings_call(self, argv, body, cwd):
-        if argv == ["gh", "repo", "view", REPO, "--json", "visibility"]:
-            if self.visibility_error:
-                raise fake_github.scripted_command_error("HTTP 500: boom")
-            return json.dumps({"visibility": self.visibility})
-        if (self.ruleset_error and argv[:2] == ["gh", "api"] and "/rulesets" in argv[2]
-                and "-X" not in argv):
-            error = self.ruleset_error
-            if self.ruleset_error_once:
-                self.ruleset_error = None
-            raise fake_github.scripted_command_error(error)
-        return super().answer_settings_call(argv, body, cwd)
-
-
 PLAN_REFUSAL = ("gh: Upgrade to GitHub Pro or make this repository public to enable this "
                 "feature. (HTTP 403)")
 
 
+def settings_github(private=False, ruleset_error=None, **options):
+    """The `gh` fake of `acme/widgets`, private or public, whose rulesets GET fails with
+    `ruleset_error` when it is given."""
+    github = StartGitHub(**options)
+    github.private = private
+    if ruleset_error:
+        github.refuse_calls_naming("/rulesets", ruleset_error)
+    return github
+
+
 class RulesetWarningTest(unittest.TestCase):
     def warn(self, **kwargs):
-        run = SettingsGitHub(**kwargs)
-        return answered(run, bootstrap_steps.ruleset_warning, REPO), run
+        github = settings_github(**kwargs)
+        with gh_git.using(gh=github):
+            return bootstrap_steps.ruleset_warning(REPO), github
 
     def test_a_private_repository_on_a_plan_without_rulesets_gets_the_plan_hint(self):
-        warning, _ = self.warn(visibility="PRIVATE", ruleset_error=PLAN_REFUSAL)
+        warning, _ = self.warn(private=True, ruleset_error=PLAN_REFUSAL)
 
         self.assertEqual(bootstrap_github.PLAN_HINT, warning)
 
     def test_a_refusal_for_missing_rights_gets_the_admin_hint(self):
-        warning, _ = self.warn(visibility="PRIVATE",
+        warning, _ = self.warn(private=True,
                                ruleset_error="gh: Resource not accessible (HTTP 403)")
 
         self.assertEqual(bootstrap_github.ADMIN_HINT, warning)
@@ -1327,7 +1291,7 @@ class RulesetWarningTest(unittest.TestCase):
     def test_a_404_or_another_error_could_not_confirm_with_the_first_line(self):
         for error in ("gh: Not Found (HTTP 404)", "HTTP 500: server error\nmore"):
             with self.subTest(error=error):
-                warning, _ = self.warn(visibility="PRIVATE", ruleset_error=error)
+                warning, _ = self.warn(private=True, ruleset_error=error)
 
                 self.assertIn("could not confirm that rulesets are available", warning)
                 self.assertIn(error.splitlines()[0], warning)
@@ -1335,26 +1299,30 @@ class RulesetWarningTest(unittest.TestCase):
                 self.assertNotEqual(bootstrap_github.ADMIN_HINT, warning)
 
     def test_a_private_repository_whose_rulesets_are_readable_has_no_warning(self):
-        warning, run = self.warn(visibility="PRIVATE")
+        warning, github = self.warn(private=True)
 
         self.assertIsNone(warning)
-        self.assertEqual(1, len([c for c in run.calls if "/rulesets" in " ".join(c)]))
+        self.assertEqual(1, len([c for c in github.gh_calls() if "/rulesets" in " ".join(c)]))
 
     def test_a_public_repository_is_not_probed(self):
-        warning, run = self.warn(visibility="PUBLIC", ruleset_error=PLAN_REFUSAL)
+        warning, github = self.warn(ruleset_error=PLAN_REFUSAL)
 
         self.assertIsNone(warning)
-        self.assertEqual([], [c for c in run.calls if "/rulesets" in " ".join(c)])
+        self.assertEqual([], [c for c in github.gh_calls() if "/rulesets" in " ".join(c)])
 
     def test_unreadable_visibility_gives_no_warning(self):
-        warning, _ = self.warn(visibility_error=True, ruleset_error=PLAN_REFUSAL)
+        github = settings_github(private=True, ruleset_error=PLAN_REFUSAL)
+        github.refuse_calls_naming("repo view", "HTTP 500: boom")
+
+        with gh_git.using(gh=github):
+            warning = bootstrap_steps.ruleset_warning(REPO)
 
         self.assertIsNone(warning)
 
     def test_the_probe_only_reads(self):
-        _, run = self.warn(visibility="PRIVATE", ruleset_error=PLAN_REFUSAL)
+        _, github = self.warn(private=True, ruleset_error=PLAN_REFUSAL)
 
-        self.assertEqual([], run.writes)
+        self.assertEqual([], github.writes)
 
 
 class GitHubSettingsTest(LocalFilesTestCase):
@@ -1367,22 +1335,22 @@ class GitHubSettingsTest(LocalFilesTestCase):
         other = tempfile.TemporaryDirectory()
         self.addCleanup(other.cleanup)
         (Path(other.name) / "project-context.toml").write_text(CONTEXT.format(approvals=approvals))
-        with mock.patch("sys.stdout"), gh_answered_by(run):
+        with mock.patch("sys.stdout"), gh_git.using(gh=run):
             code = bootstrap.main(["github", "--apply"], root=Path(other.name), is_tty=False)
         self.assertEqual(0, code)
         run.writes.clear()
 
     def detect(self, run, ctx=None):
-        with gh_answered_by(run):
+        with gh_git.using(gh=run):
             return bootstrap_steps.detect_github_settings(
                 self.root, REPO, ctx or context(False), bootstrap_steps.ruleset_warning(REPO))
 
     def test_the_detector_takes_the_warning_and_does_not_probe_again(self):
-        run = SettingsGitHub(visibility="PRIVATE")
+        run = settings_github(private=True)
         self.apply(run)
         run.calls.clear()
 
-        with gh_answered_by(run):
+        with gh_git.using(gh=run):
             step = bootstrap_steps.detect_github_settings(
                 self.root, REPO, context(False), "shared warning")
 
@@ -1395,7 +1363,7 @@ class GitHubSettingsTest(LocalFilesTestCase):
         self.assertNotIn("ruleset_warning", step.details)
 
     def test_drift_is_todo_performable_and_changes_nothing(self):
-        run = SettingsGitHub()
+        run = settings_github()
 
         step = self.detect(run)
 
@@ -1405,7 +1373,7 @@ class GitHubSettingsTest(LocalFilesTestCase):
         self.assertEqual([], run.writes)
 
     def test_no_drift_is_done(self):
-        run = SettingsGitHub()
+        run = settings_github()
         self.apply(run)
 
         step = self.detect(run)
@@ -1415,7 +1383,7 @@ class GitHubSettingsTest(LocalFilesTestCase):
         self.assertEqual([], run.writes)
 
     def test_the_approval_count_comes_from_the_default_branch_once_merged(self):
-        run = SettingsGitHub()
+        run = settings_github()
         self.apply(run, approvals=2)  # the repository follows the default branch's file
         self.write("project-context.toml", CONTEXT.format(approvals=1))  # stale local copy
 
@@ -1426,7 +1394,7 @@ class GitHubSettingsTest(LocalFilesTestCase):
         self.assertEqual("todo", local.state)
 
     def test_a_ruleset_stricter_than_the_context_is_a_decision_not_performable(self):
-        run = SettingsGitHub()
+        run = settings_github()
         self.apply(run, approvals=2)  # the repository requires more than the local file says
 
         step = self.detect(run)
@@ -1447,18 +1415,18 @@ class GitHubSettingsTest(LocalFilesTestCase):
         plan.warnings.append("Warning: stricter; --allow-weaken")
 
         with mock.patch.object(bootstrap_github, "plan_settings", return_value=(plan, None)):
-            step = self.detect(SettingsGitHub())
+            step = self.detect(settings_github())
 
         self.assertEqual("GitHub settings differ (2 change(s), 1 to decide)", step.title)
 
     def test_no_drift_title_mentions_fork_approval(self):
-        run = SettingsGitHub()
+        run = settings_github()
         self.apply(run)
 
         self.assertIn("fork approval", self.detect(run).title)
 
     def test_a_missing_toolkit_view_is_a_todo_and_its_line_is_counted_in_the_title(self):
-        run = SettingsGitHub()
+        run = settings_github()
         self.apply(run)
         self.assertEqual("done", self.detect(run).state)
         run.board["views"] = [FakeGitHub.view("View 1")]  # a board with only GitHub's default view
@@ -1470,7 +1438,7 @@ class GitHubSettingsTest(LocalFilesTestCase):
         self.assertEqual([], run.writes)
 
     def test_the_done_title_names_the_views(self):
-        run = SettingsGitHub()
+        run = settings_github()
         self.apply(run)
 
         step = self.detect(run)
@@ -1482,7 +1450,7 @@ class GitHubSettingsTest(LocalFilesTestCase):
     def test_unloadable_context_is_not_checked_with_the_first_line(self):
         self.write("project-context.toml", "[project]\nname = 'x'\n")
 
-        step = self.detect(SettingsGitHub())
+        step = self.detect(settings_github())
 
         self.assertEqual(("not_checked", False), (step.state, step.performable))
         self.assertIn("missing review.required_approvals", step.title)
@@ -1492,18 +1460,18 @@ class GitHubSettingsTest(LocalFilesTestCase):
     def test_a_missing_local_file_is_not_checked(self):
         (self.root / "project-context.toml").unlink()
 
-        step = self.detect(SettingsGitHub())
+        step = self.detect(settings_github())
 
         self.assertEqual("not_checked", step.state)
         self.assertEqual(bootstrap_steps.CONTEXT_DOC, step.action["doc"])
 
     def test_an_invalid_default_branch_file_is_not_checked_even_if_the_local_one_is_fine(self):
-        step = self.detect(SettingsGitHub(), context(True, text="[project]\n"))
+        step = self.detect(settings_github(), context(True, text="[project]\n"))
 
         self.assertEqual("not_checked", step.state)
 
     def test_a_gh_error_is_not_checked_with_the_first_line(self):
-        step = self.detect(SettingsGitHub(board=False))
+        step = self.detect(settings_github(board=False))
 
         self.assertEqual("not_checked", step.state)
         self.assertIn("no GitHub Project #3 found for acme", step.title)
@@ -1513,27 +1481,29 @@ class GitHubSettingsTest(LocalFilesTestCase):
         self.write("project-context.toml",
                    CONTEXT.format(approvals=1).replace('owner = "acme"', 'owner = "other"'))
 
-        step = self.detect(SettingsGitHub())
+        step = self.detect(settings_github())
 
         self.assertEqual("not_checked", step.state)
         self.assertIn("github_project.owner must match", step.title)
         self.assertIsNotNone(step.action)
 
     def test_ruleset_warning_lands_in_details_for_a_private_repository_only(self):
-        private = SettingsGitHub(visibility="PRIVATE", ruleset_error=PLAN_REFUSAL)
+        private = settings_github(private=True, ruleset_error=PLAN_REFUSAL)
 
         step = self.detect(private)
 
         self.assertEqual(bootstrap_github.PLAN_HINT, step.details["ruleset_warning"])
         self.assertEqual("not_checked", step.state)
         self.assertEqual(bootstrap_steps.SETTINGS_DOC, step.action["doc"])
-        self.assertNotIn("ruleset_warning", self.detect(SettingsGitHub()).details)
+        self.assertNotIn("ruleset_warning", self.detect(settings_github()).details)
 
     def test_the_warning_is_kept_when_everything_else_is_done(self):
-        run = SettingsGitHub(visibility="PRIVATE")
+        run = settings_github(private=True)
         self.apply(run)
-        run.ruleset_error = "HTTP 500: server error"
-        run.ruleset_error_once = True  # only the probe fails; the plan reads the rulesets
+        first_read = iter([True])  # only the probe fails; the plan reads the rulesets
+        run.fail_settings_call(
+            lambda argv, body: "/rulesets" in " ".join(argv) and next(first_read, False),
+            "HTTP 500: server error")
 
         step = self.detect(run)
 
@@ -1543,12 +1513,13 @@ class GitHubSettingsTest(LocalFilesTestCase):
 
 class ProjectContextWarningTest(LocalFilesTestCase):
     def test_the_ruleset_warning_is_filled_on_project_context(self):
-        run = SettingsGitHub(visibility="PRIVATE", ruleset_error=PLAN_REFUSAL)
+        run = settings_github(private=True, ruleset_error=PLAN_REFUSAL)
         self.write("project-context.toml", CONTEXT.format(approvals=1))
 
         for ctx in (context(False), context(True, text=CONTEXT.format(approvals=1))):
             with self.subTest(merged=ctx.bootstrap_merged):
-                warning = answered(run, bootstrap_steps.ruleset_warning, REPO)
+                with gh_git.using(gh=run):
+                    warning = bootstrap_steps.ruleset_warning(REPO)
                 step = bootstrap_steps.detect_project_context(self.root, ctx, warning)
 
                 self.assertEqual("done", step.state)
@@ -1567,43 +1538,44 @@ class ProjectContextWarningTest(LocalFilesTestCase):
         self.assertNotIn("ruleset_warning", step.details)
 
 
-def secret_world(secrets=(), variables=(), secrets_error=None, org_secrets=None):
-    """gh answers for the credential report; values are never part of any answer."""
-    return Scripted(
-        (["gh", "secret", "list"],
-         secrets_error or json.dumps([{"name": name} for name in secrets])),
-        (["gh", "variable", "list"], json.dumps([{"name": name} for name in variables])),
-        (["gh", "api", f"repos/{REPO}/actions/organization-secrets?per_page=100"],
-         json.dumps({"secrets": [{"name": name} for name in org_secrets or ()]})),
-        (["gh", "api", f"repos/{REPO}/actions/organization-variables?per_page=100"],
-         json.dumps({"variables": []})),
-    )
+def credential_github(secrets=(), org_secrets=(), secrets_error=None,
+                      org_secrets_error=None):
+    """The `gh` fake of a repository with these secret names; `secrets_error` and
+    `org_secrets_error` fail the listing with that stderr."""
+    github = StartGitHub()
+    github.secrets = list(secrets)
+    github.org_secrets = list(org_secrets)
+    if secrets_error:
+        github.refuse_calls_naming("secret list", secrets_error)
+    if org_secrets_error:
+        github.refuse_calls_naming("actions/organization-secrets", org_secrets_error)
+    return github
 
 
 class BoardCredentialTest(unittest.TestCase):
-    def detect(self, run):
-        return board_credential_step(REPO, run)
+    def detect(self, github):
+        return board_credential_step(REPO, github)
 
     def test_app_secrets_both_set_is_done(self):
-        step = self.detect(secret_world(bootstrap_github.APP_SECRETS))
+        step = self.detect(credential_github(bootstrap_github.APP_SECRETS))
 
         self.assertEqual(("board_credential", "done"), (step.id, step.state))
         self.assertIsNone(step.action)
         self.assertEqual(list(bootstrap_github.APP_SECRETS), step.details["secrets"])
 
     def test_the_token_secret_alone_is_done(self):
-        step = self.detect(secret_world([bootstrap_github.TOKEN_SECRET, "UNRELATED"]))
+        step = self.detect(credential_github([bootstrap_github.TOKEN_SECRET, "UNRELATED"]))
 
         self.assertEqual("done", step.state)
         self.assertEqual([bootstrap_github.TOKEN_SECRET], step.details["secrets"])
 
     def test_an_organization_secret_counts(self):
-        step = self.detect(secret_world(org_secrets=[bootstrap_github.TOKEN_SECRET]))
+        step = self.detect(credential_github(org_secrets=[bootstrap_github.TOKEN_SECRET]))
 
         self.assertEqual("done", step.state)
 
     def test_not_configured_is_optional_with_the_credentials_guide(self):
-        step = self.detect(secret_world(["UNRELATED"]))
+        step = self.detect(credential_github(["UNRELATED"]))
 
         self.assertEqual("optional", step.state)
         self.assertEqual(bootstrap_github.CREDENTIALS_GUIDE, step.action["doc"])
@@ -1612,77 +1584,78 @@ class BoardCredentialTest(unittest.TestCase):
 
     def test_not_configured_gives_the_command_to_set_the_token_secret(self):
         expected = f"gh secret set {bootstrap_github.TOKEN_SECRET} -R acme/widgets"
-        for org in (None, ["UNRELATED_ORG"]):
+        for org in ([], ["UNRELATED_ORG"]):
             with self.subTest(organization_secrets=org):
-                step = self.detect(secret_world(["UNRELATED"], org_secrets=org))
+                step = self.detect(credential_github(["UNRELATED"], org_secrets=org))
                 self.assertEqual(expected, step.action["command"])
-        run = secret_world(["UNRELATED"])
-        run.rules[2] = (run.rules[2][0], gh_error("HTTP 403: forbidden"))
-        self.assertEqual(expected, self.detect(run).action["command"])
+        github = credential_github(["UNRELATED"], org_secrets_error="HTTP 403: forbidden")
+        self.assertEqual(expected, self.detect(github).action["command"])
 
     def test_the_secret_command_quotes_the_repository(self):
-        step = board_credential_step("ac me/widgets", Scripted(
-            (["gh", "secret", "list"], "[]"), (["gh", "api"], json.dumps({"secrets": []}))))
+        github = StartGitHub()
+        github.repository_name = "ac me/widgets"
+
+        step = board_credential_step("ac me/widgets", github)
 
         self.assertEqual(f"gh secret set {bootstrap_github.TOKEN_SECRET} -R 'ac me/widgets'",
                          step.action["command"])
 
     def test_the_title_of_a_not_configured_credential_is_unchanged(self):
-        step = self.detect(secret_world(["UNRELATED"]))
+        step = self.detect(credential_github(["UNRELATED"]))
 
         self.assertEqual("Board credential not configured (optional)", step.title)
 
     def test_an_incomplete_app_keeps_a_null_command(self):
-        step = self.detect(secret_world([bootstrap_github.APP_SECRETS[0]]))
+        step = self.detect(credential_github([bootstrap_github.APP_SECRETS[0]]))
 
         self.assertIsNone(step.action["command"])
 
     def test_half_an_app_is_optional_and_names_the_missing_part(self):
-        step = self.detect(secret_world([bootstrap_github.APP_SECRETS[0]]))
+        step = self.detect(credential_github([bootstrap_github.APP_SECRETS[0]]))
 
         self.assertEqual("optional", step.state)
         self.assertIn(bootstrap_github.APP_SECRETS[0], step.title)
         self.assertIn(bootstrap_github.APP_SECRETS[1], step.action["text"])
 
     def test_unreadable_secret_names_are_not_checked_with_an_action(self):
-        step = self.detect(secret_world(secrets_error=gh_error("HTTP 403: forbidden")))
+        step = self.detect(credential_github(secrets_error="HTTP 403: forbidden"))
 
         self.assertEqual("not_checked", step.state)
         self.assertIn("HTTP 403: forbidden", step.title)
         self.assertIsNotNone(step.action)
 
     def test_unread_organization_secrets_are_said_in_the_title_when_nothing_is_set(self):
-        run = secret_world(["UNRELATED"])
-        run.rules[2] = (run.rules[2][0], gh_error("HTTP 403: forbidden"))
+        github = credential_github(["UNRELATED"], org_secrets_error="HTTP 403: forbidden")
 
-        step = self.detect(run)
+        step = self.detect(github)
 
         self.assertEqual("optional", step.state)
         self.assertEqual(UNREAD_TITLE, step.title)
         self.assertEqual(1, step.title.count("("))
-        step = self.detect(secret_world(["UNRELATED"]))
+        step = self.detect(credential_github(["UNRELATED"]))
         self.assertEqual("Board credential not configured (optional)", step.title)
 
     def test_unread_organization_secrets_are_said_for_half_an_app_too(self):
-        run = secret_world([bootstrap_github.APP_SECRETS[0]])
-        run.rules[2] = (run.rules[2][0], gh_error("HTTP 403: forbidden"))
+        github = credential_github([bootstrap_github.APP_SECRETS[0]],
+                                   org_secrets_error="HTTP 403: forbidden")
 
-        step = self.detect(run)
+        step = self.detect(github)
 
         self.assertIn("(organization secrets not checked)", step.title)
 
     def test_it_lists_names_only_and_never_reads_a_value(self):
-        run = secret_world(bootstrap_github.APP_SECRETS)
+        github = credential_github(bootstrap_github.APP_SECRETS)
 
-        self.detect(run)
+        self.detect(github)
 
-        allowed = (["gh", "secret", "list"], ["gh", "variable", "list"], ["gh", "api"])
-        for call in run.calls:
-            self.assertIn(call[:3] if call[1] != "api" else call[:2], allowed)
-            if call[1] != "api":
-                self.assertIn("--json", call)
-                self.assertEqual("name", call[call.index("--json") + 1])
-        self.assertTrue(run.calls)
+        allowed = (("secret", "list"), ("variable", "list"))
+        for call in github.gh_calls():
+            if call[0] == "api":
+                continue
+            self.assertIn(call[:2], allowed)
+            self.assertIn("--json", call)
+            self.assertEqual("name", call[call.index("--json") + 1])
+        self.assertTrue(github.gh_calls())
 
 
 WORKFLOW_PR = "Pull request linked to issue"
@@ -1690,14 +1663,15 @@ WORKFLOW_SUB = "Auto-add sub-issues to project"
 WORKFLOW_AUTO_ADD = "Auto-add to project"
 
 
-def workflows_world(states=None, error=None):
-    """The board GraphQL answer; `states` maps a workflow name to its enabled flag."""
+def workflows_github(states=None, error=None):
+    """The `gh` fake of a board whose workflows are `states` (name to enabled flag); `error`
+    fails the board read with that stderr."""
     states = ({WORKFLOW_PR: True, WORKFLOW_SUB: True, WORKFLOW_AUTO_ADD: True}
               if states is None else states)
-    nodes = [{"name": name, "enabled": enabled} for name, enabled in states.items()]
-    answer = error or json.dumps(
-        {"data": {"repositoryOwner": {"projectV2": {"workflows": {"nodes": nodes}}}}})
-    return Scripted((["gh", "api", "graphql"], answer))
+    github = StartGitHub()
+    github.workflows = [{"name": name, "enabled": enabled} for name, enabled in states.items()]
+    github.workflow_error = error
+    return github
 
 
 class BoardWorkflowsTest(LocalFilesTestCase):
@@ -1709,7 +1683,7 @@ class BoardWorkflowsTest(LocalFilesTestCase):
         return board_workflows_step(self.root, run, ctx or context(False))
 
     def test_both_enabled_is_done_and_reports_both(self):
-        step = self.detect(workflows_world())
+        step = self.detect(workflows_github())
 
         self.assertEqual(("board_workflows", "done"), (step.id, step.state))
         self.assertIsNone(step.action)
@@ -1720,7 +1694,7 @@ class BoardWorkflowsTest(LocalFilesTestCase):
                          step.details["workflows"])
 
     def test_pull_request_linked_off_is_manual_naming_the_page_and_the_status(self):
-        step = self.detect(workflows_world(
+        step = self.detect(workflows_github(
             {WORKFLOW_PR: False, WORKFLOW_SUB: True, WORKFLOW_AUTO_ADD: True}))
 
         self.assertEqual("manual", step.state)
@@ -1734,7 +1708,7 @@ class BoardWorkflowsTest(LocalFilesTestCase):
                          step.details["workflows"])
 
     def test_the_sub_issues_workflow_is_reported_in_details_only(self):
-        step = self.detect(workflows_world(
+        step = self.detect(workflows_github(
             {WORKFLOW_PR: True, WORKFLOW_SUB: False, WORKFLOW_AUTO_ADD: True}))
 
         self.assertEqual("done", step.state)
@@ -1742,7 +1716,7 @@ class BoardWorkflowsTest(LocalFilesTestCase):
         self.assertFalse(step.details["workflows"][WORKFLOW_SUB])
 
     def test_an_unreadable_board_is_not_checked_and_keeps_the_nulls(self):
-        step = self.detect(workflows_world(error=gh_error("HTTP 403: scope")))
+        step = self.detect(workflows_github(error="HTTP 403: scope"))
 
         self.assertEqual("not_checked", step.state)
         self.assertEqual({WORKFLOW_PR: None, WORKFLOW_SUB: None, WORKFLOW_AUTO_ADD: None},
@@ -1750,7 +1724,7 @@ class BoardWorkflowsTest(LocalFilesTestCase):
         self.assertIsNotNone(step.action)
 
     def test_a_missing_workflow_name_is_not_checked(self):
-        step = self.detect(workflows_world({WORKFLOW_SUB: True, WORKFLOW_AUTO_ADD: True}))
+        step = self.detect(workflows_github({WORKFLOW_SUB: True, WORKFLOW_AUTO_ADD: True}))
 
         self.assertEqual("not_checked", step.state)
         self.assertEqual({WORKFLOW_PR: None, WORKFLOW_SUB: True, WORKFLOW_AUTO_ADD: True},
@@ -1758,26 +1732,26 @@ class BoardWorkflowsTest(LocalFilesTestCase):
 
     def test_the_board_comes_from_the_default_branch_once_merged(self):
         self.write("project-context.toml", "not a context")
-        run = workflows_world()
+        github = workflows_github()
 
-        step = self.detect(run, context(True, text=CONTEXT.format(approvals=1)))
+        step = self.detect(github, context(True, text=CONTEXT.format(approvals=1)))
 
         self.assertEqual("done", step.state)
-        self.assertEqual(1, len(run.ran("gh", "api", "graphql")))
+        self.assertEqual(1, len(github.gh_calls("api", "graphql")))
 
     def test_an_unreadable_context_is_not_checked_with_an_action(self):
         (self.root / "project-context.toml").unlink()
-        run = workflows_world()
+        github = workflows_github()
 
-        step = self.detect(run)
+        step = self.detect(github)
 
         self.assertEqual("not_checked", step.state)
         self.assertIsNotNone(step.action)
-        self.assertEqual([], run.calls)
+        self.assertEqual([], github.gh_calls())
 
     def test_it_never_blocks(self):
         for states in ({WORKFLOW_PR: False, WORKFLOW_SUB: False}, {}):
-            step = self.detect(workflows_world(states))
+            step = self.detect(workflows_github(states))
             self.assertFalse(step.blocking)
 
 
@@ -1807,7 +1781,7 @@ def board_step(root, linked, auto):
     for name, state in ((WORKFLOW_PR, linked), (WORKFLOW_AUTO_ADD, auto)):
         if state != NOT_LISTED:
             states[name] = state
-    return board_workflows_step(root, workflows_world(states), context(False))
+    return board_workflows_step(root, workflows_github(states), context(False))
 
 
 class BoardWorkflowsDecisionTableTest(LocalFilesTestCase):
@@ -1913,7 +1887,7 @@ class BoardWorkflowsDecisionTableTest(LocalFilesTestCase):
     def test_an_unreadable_board_context_keeps_its_title(self):
         (self.root / "project-context.toml").unlink()
         step = board_workflows_step(
-            self.root, workflows_world(), context(False))
+            self.root, workflows_github(), context(False))
         self.check_not_checked(step, "project-context.toml is missing")
 
 
@@ -1960,7 +1934,7 @@ class BoardWorkflowsJsonShapeTest(LocalFilesTestCase):
 
     def test_a_whole_read_error_lists_all_names_as_null_and_nothing_as_not_listed(self):
         step = board_workflows_step(
-            self.root, workflows_world(error=gh_error("HTTP 403: scope")), context(False))
+            self.root, workflows_github(error="HTTP 403: scope"), context(False))
         details = self.shown(step)["details"]
         self.assertEqual({WORKFLOW_PR: None, WORKFLOW_SUB: None, WORKFLOW_AUTO_ADD: None},
                          details["workflows"])
@@ -2072,24 +2046,35 @@ def own_change(path="ROADMAP.md"):
     return f" M {path}\0"
 
 
+def pull_requests_github(*pull_requests):
+    """The `gh` fake of a repository with these pull requests (see `pr`)."""
+    github = StartGitHub()
+    github.listed_pull_requests = list(pull_requests)
+    return github
+
+
 class PullRequestsReadTest(unittest.TestCase):
-    def read(self, world):
-        return answered(world, bootstrap_steps.read_pull_requests, Path("."), REPO)
+    def setUp(self):
+        self.repository = make_start_repository(self, branch=BRANCH)
+
+    def read(self, github):
+        with gh_git.using(gh=github):
+            return bootstrap_steps.read_pull_requests(self.repository.root, REPO)
 
     def test_an_open_pull_request_without_a_number_is_an_unreadable_report(self):
         item = pr(5, "OPEN")
         del item["number"]
 
-        found = self.read(PrWorld([item]))
+        found = self.read(pull_requests_github(item))
 
         self.assertIsNone(found.open)
         self.assertIn("could not be read", found.error)
 
     def test_only_bootstrap_branches_count_and_the_open_one_wins(self):
-        world = PrWorld([pr(9, "OPEN", "feature-x"), pr(6, "CLOSED"), pr(5, "OPEN"),
-                         pr(3, "MERGED")])
+        github = pull_requests_github(
+            pr(9, "OPEN", "feature-x"), pr(6, "CLOSED"), pr(5, "OPEN"), pr(3, "MERGED"))
 
-        found = self.read(world)
+        found = self.read(github)
 
         self.assertEqual(5, found.open["number"])
         self.assertEqual(6, found.closed["number"])
@@ -2097,70 +2082,79 @@ class PullRequestsReadTest(unittest.TestCase):
         self.assertIsNone(found.error)
 
     def test_the_newest_merged_pr_is_the_one_named(self):
-        world = PrWorld([pr(3, "MERGED"), pr(7, "MERGED"), pr(4, "MERGED")])
+        github = pull_requests_github(pr(3, "MERGED"), pr(7, "MERGED"), pr(4, "MERGED"))
 
-        self.assertEqual(7, self.read(world).merged["number"])
+        self.assertEqual(7, self.read(github).merged["number"])
 
     def test_the_listing_asks_for_the_fork_flag_but_not_for_the_checks(self):
-        world = PrWorld([pr()])
+        github = pull_requests_github(pr())
 
-        self.read(world)
+        self.read(github)
 
-        (call,) = world.ran("gh", "pr", "list")
+        (call,) = github.gh_calls("pr", "list")
         fields = call[call.index("--json") + 1].split(",")
         self.assertIn("isCrossRepository", fields)
         self.assertNotIn("statusCheckRollup", fields)
 
     def test_only_the_chosen_open_pr_is_viewed_for_its_head_and_checks(self):
         checks = [{"name": "lint", "conclusion": "FAILURE"}]
-        world = PrWorld([pr(9, "OPEN", "feature-x"), pr(6, "CLOSED"), pr(5, checks=checks),
-                         pr(3, "MERGED")])
+        github = pull_requests_github(
+            pr(9, "OPEN", "feature-x"), pr(6, "CLOSED"), pr(5, checks=checks), pr(3, "MERGED"))
 
-        found = self.read(world)
+        found = self.read(github)
 
-        (call,) = world.ran("gh", "pr", "view")
-        self.assertEqual("5", call[3])
+        (call,) = github.gh_calls("pr", "view")
+        self.assertEqual("5", call[2])
         self.assertEqual("headRefOid,statusCheckRollup", call[call.index("--json") + 1])
         self.assertEqual(checks, found.open["statusCheckRollup"])
         self.assertEqual(OID, found.open["headRefOid"])
 
     def test_without_an_open_pr_nothing_is_viewed(self):
-        world = PrWorld([pr(6, "CLOSED")])
+        github = pull_requests_github(pr(6, "CLOSED"))
 
-        self.read(world)
+        self.read(github)
 
-        self.assertEqual([], world.ran("gh", "pr", "view"))
+        self.assertEqual([], github.gh_calls("pr", "view"))
 
     def test_a_view_error_keeps_its_first_line(self):
-        found = self.read(PrWorld([pr()], view_error="HTTP 502: bad gateway\nmore"))
+        github = pull_requests_github(pr())
+        github.refuse_calls_naming("pr view", "HTTP 502: bad gateway\nmore")
+
+        found = self.read(github)
 
         self.assertEqual("gh pr view failed: HTTP 502: bad gateway", found.error)
 
     def test_the_checked_out_branch_is_read_once(self):
-        world = PrWorld([pr()])
+        github = pull_requests_github(pr())
 
-        with answering(world):
-            found = bootstrap_steps.read_pull_requests(Path("."), REPO)
-            bootstrap_steps.detect_pull_request(Path("."), REPO, context(False, tip=TIP), found)
+        found = self.read(github)
+        self.repository.git("switch", "main")  # a second read would see this branch
+        with gh_git.using(gh=github):
+            step = bootstrap_steps.detect_pull_request(
+                self.repository.root, REPO, context(False, tip=TIP), found)
 
         self.assertEqual(BRANCH, found.current)
-        self.assertEqual(1, len(world.ran("git", "branch", "--show-current")))
+        self.assertEqual("HEAD does not contain PR #5's head commit; someone else pushed",
+                         step.title)
 
     def test_a_fork_pull_request_on_a_bootstrap_branch_is_ignored(self):
-        world = PrWorld([pr(8, "OPEN", fork=True), pr(7, "CLOSED", fork=True),
-                         pr(6, "MERGED", fork=True)])
+        github = pull_requests_github(
+            pr(8, "OPEN", fork=True), pr(7, "CLOSED", fork=True), pr(6, "MERGED", fork=True))
 
-        found = self.read(world)
+        found = self.read(github)
 
         self.assertEqual((None, None, None), (found.open, found.closed, found.merged))
 
     def test_a_fork_pull_request_is_not_the_bootstrap_pull_request_or_merge(self):
-        world = PrWorld([pr(8, "OPEN", fork=True)], contains={(TIP, "head1")})
-        found = self.read(world)
+        github = pull_requests_github(pr(8, "OPEN", fork=True))
+        tip = self.repository.head()
+        self.repository.commit("bootstrap work")
+        found = self.read(github)
 
-        step = answered(world, bootstrap_steps.detect_pull_request,
-                        Path("."), REPO, context(False, tip=TIP), found)
-        merge = bootstrap_steps.detect_merge(context(False, tip=TIP), found)
+        with gh_git.using(gh=github):
+            step = bootstrap_steps.detect_pull_request(
+                self.repository.root, REPO, context(False, tip=tip), found)
+        merge = bootstrap_steps.detect_merge(context(False, tip=tip), found)
 
         self.assertNotIn("#8", step.title)
         self.assertEqual("todo", step.state)
@@ -2169,24 +2163,28 @@ class PullRequestsReadTest(unittest.TestCase):
 
     def test_the_checked_out_branch_is_preferred_among_open_ones(self):
         other = "8-chore-bootstrap"
-        world = PrWorld([pr(5, "OPEN", other), pr(4, "OPEN", BRANCH)], current=BRANCH)
+        github = pull_requests_github(pr(5, "OPEN", other), pr(4, "OPEN", BRANCH))
 
-        self.assertEqual(4, self.read(world).open["number"])
+        self.assertEqual(4, self.read(github).open["number"])
 
     def test_a_listing_error_keeps_its_first_line(self):
-        found = self.read(PrWorld(list_error="HTTP 502: bad gateway\nmore"))
+        github = pull_requests_github()
+        github.refuse_calls_naming("pr list", "HTTP 502: bad gateway\nmore")
+
+        found = self.read(github)
 
         self.assertEqual("gh pr list failed: HTTP 502: bad gateway", found.error)
         self.assertIsNone(found.open)
 
     def test_it_only_reads(self):
-        world = PrWorld([pr()])
+        github = pull_requests_github(pr())
+        before = self.repository.snapshot()
 
-        self.read(world)
+        self.read(github)
 
-        for call in world.calls:
-            self.assertIn(call[:3], (["gh", "pr", "list"], ["gh", "pr", "view"],
-                                     ["git", "branch", "--show-current"]))
+        for call in github.gh_calls():
+            self.assertIn(call[:2], (("pr", "list"), ("pr", "view")))
+        self.assertEqual(before, self.repository.snapshot())
 
 
 def origin_reads(fetch=("acme", "widgets"), pushes=None):
@@ -2223,11 +2221,13 @@ class OriginAgreementTest(unittest.TestCase):
     def test_a_bootstrap_issue_that_start_would_stop_on_is_not_performable(self):
         for fetch, pushes, stops in ORIGIN_CASES:
             with self.subTest(fetch=fetch, pushes=pushes):
-                world = IssueWorld([issue(7)], local=["main"])
+                repository = make_start_repository(self)
+                github = StartGitHub()
+                github.add_issue(7, MARKER, title="CHORE: bootstrap")
 
-                step = answered(
-                    world.run(), bootstrap_steps.detect_bootstrap_issue,
-                    Path("."), REPO, context(), origin=origin_reads(fetch, pushes))
+                with gh_git.using(gh=github):
+                    step = bootstrap_steps.detect_bootstrap_issue(
+                        repository.root, REPO, context(), origin=origin_reads(fetch, pushes))
                 reason = self.start_stop(fetch, pushes, False, bootstrap_steps.MISMATCH_ISSUE)
 
                 self.assertEqual(reason is None, step.performable)
@@ -2239,11 +2239,15 @@ class OriginAgreementTest(unittest.TestCase):
     def test_a_pull_request_that_start_would_stop_on_is_not_performable(self):
         for fetch, pushes, stops in ORIGIN_CASES:
             with self.subTest(fetch=fetch, pushes=pushes):
-                world = PrWorld([pr()], head=OID, status=own_change(), contains={(TIP, OID)})
-                with answering(world):
-                    found = bootstrap_steps.read_pull_requests(Path("."), REPO)
+                repository = make_start_repository(
+                    self, committed_files=("ROADMAP.md",), branch=BRANCH)
+                repository.write("ROADMAP.md", "changed")
+                head = repository.head()
+                github = pull_requests_github(pr(oid=head))
+                with gh_git.using(gh=github):
+                    found = bootstrap_steps.read_pull_requests(repository.root, REPO)
                     step = bootstrap_steps.detect_pull_request(
-                        Path("."), REPO, context(False, tip=TIP), found,
+                        repository.root, REPO, context(False, tip=head), found,
                         origin=origin_reads(fetch, pushes))
                 reason = self.start_stop(fetch, pushes, True, bootstrap_steps.MISMATCH_PR)
 
@@ -2257,11 +2261,13 @@ class OriginAgreementTest(unittest.TestCase):
     def test_the_origin_is_not_read_when_nothing_would_be_done(self):
         reads = []
         origin = bootstrap_steps.OriginReads(lambda: reads.append("fetch") or ("other", "fork"))
-        world = PrWorld([pr()], head=OID, contains={(TIP, OID)})  # up to date: done
-        with answering(world):
-            found = bootstrap_steps.read_pull_requests(Path("."), REPO)
+        repository = make_start_repository(self, branch=BRANCH)
+        head = repository.head()
+        github = pull_requests_github(pr(oid=head))  # up to date: done
+        with gh_git.using(gh=github):
+            found = bootstrap_steps.read_pull_requests(repository.root, REPO)
             step = bootstrap_steps.detect_pull_request(
-                Path("."), REPO, context(False, tip=TIP), found, origin=origin)
+                repository.root, REPO, context(False, tip=head), found, origin=origin)
 
         self.assertEqual("done", step.state)
         self.assertEqual([], reads)
@@ -4153,7 +4159,7 @@ class ReportTest(unittest.TestCase):
     def test_the_commands_the_engine_really_emits_land_in_the_right_list(self):
         """Ties FR-022 to real producers: each command comes from the detector or helper that
         builds it, not from a literal."""
-        credential = board_credential_step(REPO, secret_world(["UNRELATED"]))
+        credential = board_credential_step(REPO, credential_github(["UNRELATED"]))
         stops = [origin_reads(fetch, pushes).stop(REPO, bootstrap_steps.MISMATCH_ISSUE, push=True)
                  for fetch, pushes in ((("other", "fork"), None), (None, None),
                                        (("acme", "widgets"), [("other", "fork")]),
@@ -4340,7 +4346,8 @@ class OwnerAwareBoardCredentialTest(unittest.TestCase):
 
     def detect(self, secrets, owner_type, **world):
         return board_credential_step(
-            REPO, secret_world(secrets, **world), owner_type=owner_type, project_name="widgets")
+            REPO, credential_github(secrets, **world), owner_type=owner_type,
+            project_name="widgets")
 
     def assert_step(self, step, state, title, text, command, doc=GUIDE):
         self.assertEqual(("board_credential", state, title), (step.id, step.state, step.title))
@@ -4472,11 +4479,10 @@ class OwnerAwareBoardCredentialTest(unittest.TestCase):
     def test_personal_account_titles_never_carry_the_organization_qualifier(self):
         for secrets in ([], [APP_ID], [APP_ID, TOKEN], [APP_ID, APP_KEY]):
             with self.subTest(secrets=secrets):
-                run = secret_world(secrets)
-                run.rules[2] = (run.rules[2][0], gh_error("HTTP 403: forbidden"))
+                github = credential_github(secrets, org_secrets_error="HTTP 403: forbidden")
 
                 step = board_credential_step(
-                    REPO, run, owner_type="User", project_name="widgets")
+                    REPO, github, owner_type="User", project_name="widgets")
 
                 self.assertNotIn("organization secrets not checked", step.title)
 
@@ -4499,17 +4505,16 @@ class OwnerAwareBoardCredentialTest(unittest.TestCase):
         self.assertEqual([APP_ID, TOKEN], step.details["secrets"])
 
     def test_the_unread_organization_qualifier_is_kept_in_the_optional_titles(self):
-        run = secret_world(["UNRELATED"])
-        run.rules[2] = (run.rules[2][0], gh_error("HTTP 403: forbidden"))
+        github = credential_github(["UNRELATED"], org_secrets_error="HTTP 403: forbidden")
         step = board_credential_step(
-            REPO, run, owner_type="Organization", project_name="widgets")
+            REPO, github, owner_type="Organization", project_name="widgets")
         self.assertEqual("Board credential not configured (optional; a GitHub App is "
                          "recommended; organization secrets not checked)", step.title)
         self.assertEqual(1, step.title.count("("))
 
     def test_not_checked_is_unchanged_whatever_the_owner(self):
         step = board_credential_step(
-            REPO, secret_world(secrets_error=gh_error("HTTP 403: forbidden")),
+            REPO, credential_github(secrets_error="HTTP 403: forbidden"),
             owner_type="Organization", project_name="widgets")
 
         self.assertEqual("not_checked", step.state)
@@ -4517,10 +4522,11 @@ class OwnerAwareBoardCredentialTest(unittest.TestCase):
         self.assertNotIn("owner_type", step.details)
 
     def test_the_commands_quote_the_repository(self):
+        github = StartGitHub()
+        github.repository_name = "ac me/widgets"
+
         step = board_credential_step(
-            "ac me/widgets", Scripted((["gh", "secret", "list"], "[]"),
-                                      (["gh", "api"], json.dumps({"secrets": []}))),
-            owner_type="Organization", project_name="widgets")
+            "ac me/widgets", github, owner_type="Organization", project_name="widgets")
 
         self.assertEqual("gh secret set PROJECT_STATUS_APP_ID -R 'ac me/widgets'",
                          step.action["command"])
@@ -4599,10 +4605,13 @@ class UnsafeCommandTest(unittest.TestCase):
                 self.assertEqual("d", made["doc"])
 
     def test_a_default_branch_with_an_unsafe_character_leaves_the_command_out(self):
-        run = IssueWorld([issue(7)], local=["main"]).run()
+        repository = make_start_repository(self)
+        github = StartGitHub()
+        github.add_issue(7, MARKER, title="CHORE: bootstrap")
 
-        step = answered(run, bootstrap_steps.detect_bootstrap_issue,
-                        Path("."), REPO, context(default=f"rel{BIDI}ease"))
+        with gh_git.using(gh=github):
+            step = bootstrap_steps.detect_bootstrap_issue(
+                repository.root, REPO, context(default=f"rel{BIDI}ease"))
 
         self.assertIsNone(step.action["command"])
         self.assertIn("cannot be shown safely", step.action["text"])

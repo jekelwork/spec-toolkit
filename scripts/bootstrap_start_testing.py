@@ -23,13 +23,19 @@ SYNC_RUN_URL = f"https://github.com/{REPOSITORY}/actions/runs/4242"
 
 
 class StartGitHub(fake_github.FakeGitHub):
-    """The `gh` fake of `acme/widgets` with what `start` reads and writes besides the settings:
-    branch tips, open pull requests, the bootstrap issue, a new board and the sync workflow's
-    runs."""
+    """The `gh` fake of `acme/widgets` with what the bootstrap reads and writes besides the
+    settings: the login, the default branch, branch tips, issues, pull requests, a new board and
+    the sync workflow's runs."""
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         self.repository_name = REPOSITORY  # what `gh repo view` answers, with the same branches
+        self.default_branch = "main"  # `gh repo view --json defaultBranchRef`
+        self.repo_view_reply = None  # that call's output instead of the default branch
+        # What `gh auth status` prints after "Token scopes:"; None leaves the line out.
+        self.token_scopes = "'gist', 'project', 'repo'"
+        # The repository's pull requests with the fields `gh pr list/view --json` return.
+        self.listed_pull_requests = []
         self.issue_create_reply = None  # `gh issue create`'s output instead of the issue's URL
         self.next_project_number = 5
         self.project_create_reply = None  # `gh project create`'s output instead of the number
@@ -53,16 +59,33 @@ class StartGitHub(fake_github.FakeGitHub):
 
     def serves_settings_call(self, args):
         route = f"repos/{self.repository_name}/"
-        return (tuple(args[:2]) == ("project", "create")
+        return (tuple(args[:2]) in (("project", "create"), ("auth", "status"), ("issue", "list"))
+                or tuple(args) == ("api", "user", "--jq", ".login")
                 or any(argument.startswith(route) for argument in args)
                 or super().serves_settings_call(args))
 
+    def refuse_calls_naming(self, text, stderr_text):
+        """From now on, fail every call whose argv, joined with spaces, holds `text`."""
+        self.fail_settings_call(lambda argv, body: text in " ".join(argv), stderr_text)
+
     def answer_settings_call(self, argv, body, cwd):
-        """`gh`'s output for the calls of `start`; every other call is the settings fake's."""
+        """`gh`'s output for the calls of the bootstrap; every other call is the settings
+        fake's."""
         args = argv[1:]
         branch_route = f"repos/{self.repository_name}/branches/"
         if args[:2] == ["repo", "view"]:
-            return json.dumps({"nameWithOwner": self.repository_name})
+            return self._repo_view(args[-1])
+        if args[:2] == ["auth", "status"]:
+            return self._auth_status(args)
+        if args == ["api", "user", "--jq", ".login"]:
+            return f"{self.login}\n"
+        if args[:2] == ["issue", "list"]:
+            return self._open_issues()
+        if (args[:2] == ["api", "--paginate"]
+                and args[2] == f"repos/{self.repository_name}/branches"):
+            return "".join(f"{branch}\n" for branch in self.branch_tips)
+        if args[:2] == ["pr", "view"]:
+            return self._view_pull_request(args)
         if args[:1] == ["api"] and args[1].startswith(branch_route):
             return self._branch_tip(unquote(args[1].removeprefix(branch_route)))
         contents_route = f"repos/{self.repository_name}/contents/"
@@ -77,6 +100,8 @@ class StartGitHub(fake_github.FakeGitHub):
             if self.project_create_reply is not None:
                 return self.project_create_reply
             return json.dumps({"number": self.next_project_number})
+        if args[:2] == ["pr", "list"] and "--head" not in args:
+            return json.dumps([_json_fields(item, args) for item in self.listed_pull_requests])
         if args[:2] == ["pr", "list"]:
             head = self.open_pr_heads.get(args[args.index("--head") + 1])
             return json.dumps([{"headRefOid": head}] if head else [])
@@ -100,6 +125,34 @@ class StartGitHub(fake_github.FakeGitHub):
                 return _next_answer(self.run_views)
             return json.dumps(self.run_view)
         return super().answer_settings_call(argv, body, cwd)
+
+    def _repo_view(self, field):
+        """`gh repo view <repo> --json <field>`."""
+        if field == "defaultBranchRef":
+            if self.repo_view_reply is not None:
+                return self.repo_view_reply
+            return json.dumps({"defaultBranchRef": {"name": self.default_branch}})
+        if field == "visibility":
+            return json.dumps({"visibility": "PRIVATE" if self.private else "PUBLIC"})
+        return json.dumps({"nameWithOwner": self.repository_name})
+
+    def _auth_status(self, args):
+        """The shape gh 2.x prints to stdout, with the line the scope check reads."""
+        assert args[2:] == ["--active", "--hostname", "github.com"], args
+        scopes = "" if self.token_scopes is None else f"  - Token scopes: {self.token_scopes}\n"
+        return ("github.com\n  \u2713 Logged in to github.com account tester (keyring)\n"
+                f"  - Active account: true\n{scopes}")
+
+    def _open_issues(self):
+        return json.dumps([
+            {"number": issue["number"], "title": issue["title"], "body": issue["body"],
+             "author": {"login": issue["author"]}}
+            for issue in self.issues.values() if issue["state"] == "open"])
+
+    def _view_pull_request(self, args):
+        item = next(item for item in self.listed_pull_requests
+                    if str(item.get("number")) == args[2])
+        return json.dumps(_json_fields(item, args))
 
     def _branch_tip(self, branch):
         if branch not in self.branch_tips:
@@ -129,6 +182,12 @@ class StartGitHub(fake_github.FakeGitHub):
         if "--checkout" in args:
             gh_git.run_git("switch", "-c", name, cwd=cwd)
         return f"github.com/{REPOSITORY}/tree/{name}\n"
+
+
+def _json_fields(item, args):
+    """The fields of `item` that the `--json` option of `args` asks for, like `gh`."""
+    fields = args[args.index("--json") + 1].split(",")
+    return {name: item[name] for name in fields if name in item}
 
 
 def _next_answer(answers):
