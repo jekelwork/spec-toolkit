@@ -28,6 +28,9 @@ action. It changes nothing, so run it whenever you are unsure.
   `npm install -g pnpm`); then `pnpm install` in the repository root. pnpm switches itself to the
   version pinned in `package.json`.
 - Repository admin rights on GitHub, for the ruleset.
+- Git credentials for `origin` that work without a prompt. The bootstrap's `git fetch` and
+  `git push` never ask for them (`GIT_TERMINAL_PROMPT=0`); `gh auth setup-git` lets Git use your
+  `gh` login.
 - A public repository, or a GitHub plan that supports rulesets on private repositories (Pro, Team or
   Enterprise). On GitHub Free, rulesets work only on public repositories.
 - Optional: your choice of coding agents. `start` asks which coding agents you use (Claude Code,
@@ -899,8 +902,11 @@ names the branch check accepts), counts as a bootstrap branch.
 number and link and `Still running (<m> min <s> s)…`, at least every 30 seconds because each
 `gh run view` is cut off in time), so a slow step never looks stuck. Everything that is not an
 error goes to stdout, so a successful run never shows red in a tool that colours stderr; stderr
-carries only errors (a failed step, a usage error, a failed sync). After it performs a step it
-prints `Done: <step>: <result>.`. After `Done: github_settings: …` and the manual board line it
+carries only errors (a failed step, a usage error, a failed sync), with one exception. When GitHub
+rate-limits a `gh` call, `bootstrap.py` (`start`, `check`, `github` and `init` alike) prints
+`GitHub rate limit; waiting 60s before retry <n>/5` on stderr and tries again, at most 5 times.
+It does not retry `gh issue create`, `gh pr create` or `gh issue develop`. After it performs a step
+it prints `Done: <step>: <result>.`. After `Done: github_settings: …` and the manual board line it
 prints the optional `board_credential` step once, with its link to
 [Board credentials](#board-credentials), when the credential is not done; when a GitHub App is
 recommended and no App secret is set it also prints the App registration link, the App ID secret
@@ -1539,6 +1545,8 @@ the reason in `title` and the fix in `action`, and `result` is `incomplete`.
 | `... already exists; use --force`                            | `project-context.toml` exists; edit it, or rerun `init --force`.                                   |
 | `A GitHub Project number is required`                        | Pass `--project-number N` or `--create-board`.                                                     |
 | `gh` fails with a missing scope                              | `gh auth refresh -s project`.                                                                      |
+| `start` says `Git needs credentials for this remote`         | `gh auth setup-git`, then run `start` again.                                                       |
+| `GitHub rate limit; waiting 60s before retry 1/5`            | Wait; the command retries by itself, at most 5 times.                                              |
 | `github_project.owner must match the repository owner`       | Use a board owned by the repository's owner; cross-owner boards are not supported.                 |
 | `no GitHub Project #N found`                                 | Create the board and set `github_project.number`.                                                  |
 | `bootstrap.py github` exits 2 on the ruleset (403 or 404)    | Either you lack admin rights (ask an admin) or the plan has no rulesets for a private repository (make it public or upgrade). The message names the likely cause. |
