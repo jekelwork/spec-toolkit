@@ -34,6 +34,13 @@ WIDGETS_URL = "https://github.com/acme/widgets.git"
 WIDGETS_SSH_URL = "git@github.com:acme/widgets.git"
 
 
+def setUpModule():
+    """Stops Git's upward search at the temporary directory, so that a temporary root that is
+    not a repository never reads the remote of a checkout that holds `TMPDIR`."""
+    unittest.enterModuleContext(mock.patch.dict(
+        os.environ, {"GIT_CEILING_DIRECTORIES": tempfile.gettempdir()}))
+
+
 class BootstrapTestCase(unittest.TestCase):
     """`self.root` is a temporary Git repository called `my-dir` whose `origin` is
     `WIDGETS_URL`, and `gh` is answered by `self.github`."""
@@ -1029,10 +1036,12 @@ class CheckJsonTest(unittest.TestCase):
                    if build else contextlib.nullcontext())
         with patched, contextlib.redirect_stdout(out), contextlib.redirect_stderr(err), \
                 mock.patch.object(bootstrap_start, "subprocess", scripts), \
+                mock.patch.object(gh_git, "run_git", wraps=gh_git.run_git) as run_git, \
                 gh_git.using(gh=github):
             code = bootstrap.main(["check", "--json"], root=self.root, is_tty=False)
         self.out, self.err = out.getvalue(), err.getvalue()
         self.github, self.scripts = github, scripts
+        self.git_calls = [["git", *call.args] for call in run_git.call_args_list]
         return code
 
     def test_prints_exactly_one_json_document_on_stdout(self):
@@ -1111,12 +1120,41 @@ class CheckJsonTest(unittest.TestCase):
         self.assertEqual(steps["first_sync"]["state"], "not_checked")
 
     def assert_only_reads(self):
-        """Every `gh` call and `python3` run was a read; a `git` write shows in the repository."""
-        calls = [["gh", *call] for call in self.github.gh_calls()]
-        self.assertTrue(calls)
-        for call in calls + [list(argv) for argv in self.scripts.calls]:
-            body = next((sent for argv, sent in self.github.request_bodies if argv == call), None)
-            self.assertTrue(is_read(call, body), f"not an allowlisted read: {call}")
+        """Every `gh` call, `python3` run and `git` call of the last `check_json` was a read."""
+        gh_calls = [["gh", *call] for call in self.github.gh_calls()]
+        self.assertTrue(gh_calls)
+        # GraphQL calls all share one argv, so each body is checked from its own entry
+        with_body = list(self.github.request_bodies)
+        bodied_argvs = [argv for argv, _ in with_body]
+        without_body = [call for call in gh_calls if call not in bodied_argvs]
+        without_body += [list(argv) for argv in self.scripts.calls] + self.git_calls
+        for argv, body in with_body + [(argv, None) for argv in without_body]:
+            self.assertTrue(is_read(argv, body), f"not an allowlisted read: {argv}")
+
+    def test_the_allowlist_rejects_a_mutation_in_a_later_graphql_call(self):
+        def build(root, run, remote_default, push_remote_default=None):
+            for query in ("query { viewer { id } }", "mutation { x }"):
+                with contextlib.suppress(gh_git.CommandError):
+                    gh_git.run_gh("api", "graphql", "--input", "-",
+                                  input=json.dumps({"query": query}))
+            return report()
+
+        self.check_json(build)
+
+        with self.assertRaisesRegex(AssertionError, "not an allowlisted read"):
+            self.assert_only_reads()
+
+    def test_the_allowlist_rejects_a_git_write(self):
+        def build(root, run, remote_default, push_remote_default=None):
+            with contextlib.suppress(gh_git.CommandError):
+                gh_git.run_gh("auth", "status")
+            gh_git.run_git("remote", "add", "origin", WIDGETS_URL, cwd=root, check=False)
+            return report()
+
+        self.check_json(build)
+
+        with self.assertRaisesRegex(AssertionError, "not an allowlisted read: .*'remote', 'add'"):
+            self.assert_only_reads()
 
     def test_with_every_command_failing_the_builder_issues_only_allowlisted_reads(self):
         (self.root / "project-context.toml").write_text("[project]\nname = \"x\"\n")
@@ -1160,6 +1198,7 @@ class CheckJsonTest(unittest.TestCase):
         self.assertIn(("python3", "scripts/sync-roadmap-issues.py"),
                       [argv[:2] for argv in self.scripts.calls])
         self.assertEqual(github.writes, [])
+        self.assertTrue(self.git_calls)
         self.assert_only_reads()
         self.assertEqual(before, (repository.snapshot(),
                                   test_bootstrap_check.snapshot(self.root / ".claude")))

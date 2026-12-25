@@ -392,6 +392,15 @@ class RunForStepsTest(unittest.TestCase):
         self.assertEqual("boom\nhint\n", raised.exception.stderr)
         self.assertEqual("gh issue list", raised.exception.command)
 
+    def test_refuses_a_program_other_than_gh_git_or_python3(self):
+        done = mock.Mock(returncode=0, stdout="", stderr="")
+        with mock.patch.object(bootstrap.bootstrap_start.subprocess, "run",
+                               return_value=done) as started:
+            with self.assertRaisesRegex(ValueError, "^run_for_steps cannot run 'rm'"):
+                bootstrap.run_for_steps(["rm", "-rf", "x"])
+
+        started.assert_not_called()
+
     def test_a_token_in_the_output_of_a_failed_command_is_masked(self):
         token = "ghp_" + "a" * 36
         done = mock.Mock(returncode=1, stdout=f"out {token}".encode(),
@@ -3095,8 +3104,8 @@ CONFIRMING = [entry.id for entry in bootstrap_steps.CATALOGUE if entry.needs_con
 class ReadingRun(CheckGitHub):
     """A gh and git that answer every read, so the real builder runs past its first calls.
 
-    Commands outside the answers below are recorded and then fail, so nothing a builder adds
-    can go unseen by the allowlist.
+    A command outside the answers below is recorded and fails with `CommandError`; nothing
+    here checks that the recorded calls were reads.
     """
 
     def __init__(self, *args, **kwargs):

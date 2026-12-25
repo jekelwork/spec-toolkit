@@ -55,12 +55,15 @@ See docs/bootstrap.md for the full guide."""
 
 def run_for_steps(argv, cwd=None):
     """The stdout of one `gh`, `git` or `python3` command for `bootstrap_steps`, which still
-    takes a runner (spec 022, T034 removes it). A failure raises `gh_git.CommandError`."""
+    takes a runner (spec 022, T035 removes it). A failure raises `gh_git.CommandError`, any
+    other program raises `ValueError`."""
     program, *args = argv
     if program == "gh":
         return gh_git.run_gh(*args, cwd=cwd).stdout
     if program == "git":
         return gh_git.run_git(*args, cwd=cwd).stdout
+    if program != "python3":
+        raise ValueError(f"run_for_steps cannot run {program!r}: only gh, git and python3")
     return bootstrap_start.run_python_script(argv, cwd, check=True).stdout
 
 
