@@ -9,7 +9,6 @@ import shutil
 import subprocess
 import tempfile
 from pathlib import Path
-from types import SimpleNamespace
 import sys
 import unittest
 from unittest import mock
@@ -30,9 +29,9 @@ import project_context  # noqa: E402
 import roadmap_issues  # noqa: E402
 from test_bootstrap_check import CONTEXT as CHECK_CONTEXT, ROADMAP, CheckGitHub  # noqa: E402
 from bootstrap_start_testing import (  # noqa: E402
-    ScriptStandIn, StartGitHub, make_start_repository)
+    MISSING_COMMIT_SHA, ScriptStandIn, StartGitHub, make_start_repository, traced_git_commands)
 import fake_github  # noqa: E402
-from fake_github import FakeGitHub, gh_answered_by  # noqa: E402
+from fake_github import FakeGitHub  # noqa: E402
 from test_bootstrap_github import CONTEXT  # noqa: E402
 
 REPO = "acme/widgets"
@@ -299,13 +298,11 @@ class RepositoryContextTest(unittest.TestCase):
         self.assertIs(True, context.bootstrap_merged)
 
     def test_no_git_command_is_ever_run(self):
-        failure = gh_git.CommandError("git must not run here", "git")
-
-        with mock.patch.object(gh_git, "run_git", side_effect=failure) as run_git:
+        with traced_git_commands() as commands:
             self.read(repository_github())
             self.read(repository_github(present=()))
 
-        run_git.assert_not_called()
+        self.assertEqual([], commands)
 
     def test_the_context_is_read_once_per_call(self):
         github = repository_github()
@@ -317,70 +314,12 @@ class RepositoryContextTest(unittest.TestCase):
         self.assertEqual(len(calls), len(set(calls)))
 
 
-class Scripted:
-    """Stands in for gh and git: the first rule whose prefix matches the call answers it.
-
-    A rule's answer is a string or an exception to raise (or a callable returning one of them).
-    A call no rule matches fails the test, so nothing can reach the real GitHub.
-    """
-
-    def __init__(self, *rules):
-        self.rules = list(rules)
-        self.calls = []
-
-    def __call__(self, argv, cwd=None):
-        argv = list(argv)
-        self.calls.append(argv)
-        for prefix, answer in self.rules:
-            if argv[:len(prefix)] == list(prefix):
-                answer = answer(argv) if callable(answer) else answer
-                if isinstance(answer, Exception):
-                    raise answer
-                return answer
-        raise AssertionError(f"unexpected command {argv}")
-
-    def ran(self, *prefix):
-        return [c for c in self.calls if c[:len(prefix)] == list(prefix)]
-
-
-def gh_error(text, stdout="", returncode=1):
-    return fake_github.scripted_command_error(text, stdout=stdout, returncode=returncode)
-
-
-@contextlib.contextmanager
-def answering(world):
-    """Inside the block `world(argv, cwd=None)` answers every `gh` call through the shared fake,
-    and every `git` call and `python3` script run of `bootstrap_steps`."""
-    def run_git(*args, cwd, **_options):
-        return gh_git.Result(0, world(["git", *args], cwd=cwd), "")
-
-    def run_python_script(argv, cwd, check=False):
-        return SimpleNamespace(returncode=0, stdout=world(argv, cwd=cwd), stderr="")
-
-    with gh_answered_by(world), mock.patch.object(gh_git, "run_git", run_git), \
-            mock.patch.object(bootstrap_steps, "run_python_script", run_python_script):
-        yield
-
-
-def answered(world, function, *args, **kwargs):
-    """What `function(*args, **kwargs)` returns while `world` answers (see `answering`)."""
-    with answering(world):
-        return function(*args, **kwargs)
-
-
-def auth_output(scopes="'gist', 'project', 'repo'"):
-    line = f"  - Token scopes: {scopes}\n" if scopes is not None else ""
-    return ("github.com\n  \u2713 Logged in to github.com account tester (keyring)\n"
-            f"  - Active account: true\n{line}")
-
-
 # A directory whose project-context.toml has a board: a missing `project` scope blocks there, and
 # does not depend on which repository the tests run in.
 BOARD_ON_ROOT = Path(tempfile.mkdtemp(prefix="board-on-"))
 atexit.register(shutil.rmtree, BOARD_ON_ROOT, True)
 (BOARD_ON_ROOT / "project-context.toml").write_text(CHECK_CONTEXT.format(approvals=1))
 
-AUTH = ["gh", "auth", "status"]
 AUTH_CALL = ("auth", "status", "--active", "--hostname", "github.com")
 
 
@@ -640,10 +579,8 @@ class AgentToolsDetailTest(unittest.TestCase):
 
 
 MARKER = "<!-- spec-toolkit:bootstrap -->"
-
-
-def issue(number, title="CHORE: bootstrap", body=MARKER, author="tester"):
-    return {"number": number, "title": title, "body": body, "author": {"login": author}}
+# a directory that does not exist: any `git` call with it as the working directory fails
+NO_REPOSITORY = Path(tempfile.gettempdir()) / "no-such-bootstrap-repository"
 
 
 def context(merged=False, default="main", tip="abc123", text=None, error=None):
@@ -652,74 +589,82 @@ def context(merged=False, default="main", tip="abc123", text=None, error=None):
         error=error)
 
 
-class IssueWorld:
-    """The answers gh and git give while bootstrap is not merged."""
+class BootstrapIssueCase(unittest.TestCase):
+    """`detect_bootstrap_issue` in a temporary repository on `main`, with the `gh` fake."""
 
-    def __init__(self, issues=(), local=(), remote=(), current="main", status="", login="tester",
-                 issues_error=None, branches_error=None):
-        self.rules = [
-            (["gh", "api", "user"], f"{login}\n"),
-            (["gh", "issue", "list"], issues_error or json.dumps(list(issues))),
-            (["gh", "api", "--paginate"], branches_error or "".join(f"{b}\n" for b in remote)),
-            (["git", "branch", "--show-current"], f"{current}\n"),
-            (["git", "branch"], "".join(f"{b}\n" for b in local)),
-            (["git", "status"], status),
-        ]
+    def setUp(self):
+        self.start_over()
 
-    def run(self):
-        return Scripted(*self.rules)
+    def start_over(self):
+        """A fresh repository and fake, also between subtests."""
+        self.repository = make_start_repository(self)
+        self.github = StartGitHub()
 
+    def open_issues(self, *numbers, title="CHORE: bootstrap", body=MARKER, author="tester"):
+        for number in numbers:
+            self.github.add_issue(number, body, title=title, author=author)
 
-class BootstrapIssueTest(unittest.TestCase):
-    def detect(self, world, merged=False, repo=REPO):
-        run = world.run()
-        step = answered(run, bootstrap_steps.detect_bootstrap_issue, Path("."), repo,
-                        context(merged))
-        return step, run
+    def local_branches(self, *names, current="main"):
+        for name in names:
+            self.repository.git("branch", name)
+        self.repository.git("switch", current)
+
+    def github_branches(self, *names):
+        self.github.branch_tips = dict.fromkeys(names, self.repository.head())
+
+    def detect(self, ctx=None):
+        with gh_git.using(gh=self.github):
+            return bootstrap_steps.detect_bootstrap_issue(
+                self.repository.root, REPO, ctx or context(False))
 
     def candidates(self, *pairs):
         return [{"number": n, "title": "CHORE: bootstrap", "branch": b} for n, b in pairs]
 
+
+class BootstrapIssueTest(BootstrapIssueCase):
     def test_merged_bootstrap_is_done_without_any_call(self):
-        step, run = self.detect(IssueWorld(), merged=True)
+        with traced_git_commands() as commands:
+            step = self.detect(context(True))
 
         self.assertEqual("done", step.state)
-        self.assertEqual([], run.calls)
+        self.assertEqual(([], []), (self.github.calls, commands))
 
     def test_one_candidate_with_its_branch_checked_out_is_done(self):
-        world = IssueWorld([issue(7)], local=["7-chore-bootstrap", "main"],
-                           current="7-chore-bootstrap")
+        self.open_issues(7)
+        self.local_branches("7-chore-bootstrap", current="7-chore-bootstrap")
 
-        step, _ = self.detect(world)
+        step = self.detect()
 
         self.assertEqual("done", step.state)
         self.assertEqual(self.candidates((7, "7-chore-bootstrap")), step.details["candidates"])
         self.assertIsNone(step.action)
 
     def test_one_candidate_with_a_local_branch_that_is_not_checked_out(self):
-        world = IssueWorld([issue(7)], local=["7-chore-bootstrap", "main"])
+        self.open_issues(7)
+        self.local_branches("7-chore-bootstrap")
 
-        step, _ = self.detect(world)
+        step = self.detect()
 
         self.assertEqual(("todo", True), (step.state, step.performable))
         self.assertEqual("git switch 7-chore-bootstrap", step.action["command"])
 
     def test_one_candidate_whose_branch_exists_only_on_github(self):
-        world = IssueWorld([issue(7)], local=["main"], remote=["main", "7-chore-bootstrap"])
+        self.open_issues(7)
+        self.github_branches("main", "7-chore-bootstrap")
 
-        step, run = self.detect(world)
+        step = self.detect()
 
         self.assertEqual("todo", step.state)
         self.assertEqual("git fetch origin 7-chore-bootstrap && git switch 7-chore-bootstrap",
                          step.action["command"])
         self.assertEqual(self.candidates((7, "7-chore-bootstrap")), step.details["candidates"])
-        self.assertIn(["gh", "api", "--paginate", f"repos/{REPO}/branches", "--jq", ".[].name"],
-                      run.calls)
+        self.assertIn(("api", "--paginate", f"repos/{REPO}/branches", "--jq", ".[].name"),
+                      self.github.gh_calls())
 
     def test_one_candidate_without_a_branch_is_developed_from_the_default_branch(self):
-        world = IssueWorld([issue(7)], local=["main"])
+        self.open_issues(7)
 
-        step, _ = self.detect(world)
+        step = self.detect()
 
         self.assertEqual(("todo", True), (step.state, step.performable))
         self.assertEqual("gh issue develop 7 --base main --name 7-chore-bootstrap --checkout",
@@ -727,17 +672,17 @@ class BootstrapIssueTest(unittest.TestCase):
         self.assertEqual(self.candidates((7, None)), step.details["candidates"])
 
     def test_no_candidate_means_creating_the_issue_and_its_branch(self):
-        step, _ = self.detect(IssueWorld([], local=["main"]))
+        step = self.detect()
 
         self.assertEqual(("todo", True), (step.state, step.performable))
         self.assertEqual([], step.details["candidates"])
         self.assertIsNone(step.action["command"])
 
     def test_several_candidates_are_listed_and_the_user_chooses(self):
-        world = IssueWorld([issue(7), issue(9, "CHORE: bootstrap again")],
-                           local=["main"], current="main")
+        self.open_issues(7)
+        self.open_issues(9, title="CHORE: bootstrap again")
 
-        step, _ = self.detect(world)
+        step = self.detect()
 
         self.assertEqual(("todo", True), (step.state, step.performable))
         self.assertEqual(
@@ -747,10 +692,11 @@ class BootstrapIssueTest(unittest.TestCase):
         self.assertIn("--issue", step.action["text"])
 
     def test_several_candidates_with_one_branch_checked_out_is_that_choice(self):
-        world = IssueWorld([issue(7), issue(9, "CHORE: bootstrap again")],
-                           local=["9-chore-bootstrap-x"], current="9-chore-bootstrap-x")
+        self.open_issues(7)
+        self.open_issues(9, title="CHORE: bootstrap again")
+        self.local_branches("9-chore-bootstrap-x", current="9-chore-bootstrap-x")
 
-        step, _ = self.detect(world)
+        step = self.detect()
 
         self.assertEqual("done", step.state)
         self.assertIn("#9", step.title)
@@ -760,26 +706,29 @@ class BootstrapIssueTest(unittest.TestCase):
             step.details["candidates"])
 
     def test_a_marker_issue_of_another_user_is_not_a_candidate(self):
-        world = IssueWorld([issue(7, author="stranger")], local=["main"])
+        self.open_issues(7, author="stranger")
 
-        step, _ = self.detect(world)
+        step = self.detect()
 
         self.assertEqual([], step.details["candidates"])
 
     def test_an_issue_without_the_marker_needs_a_matching_branch(self):
-        hand_made = issue(9, body="made by hand", author="stranger")
-        for local, expected in ((["main"], []),
-                                (["main", "9-chore-bootstrap-by-hand"],
-                                 self.candidates((9, "9-chore-bootstrap-by-hand")))):
-            with self.subTest(local=local):
-                step, _ = self.detect(IssueWorld([hand_made], local=local))
+        branch = "9-chore-bootstrap-by-hand"
+        for branches, expected in (((), []), ((branch,), self.candidates((9, branch)))):
+            with self.subTest(branches=branches):
+                self.start_over()
+                self.open_issues(9, body="made by hand", author="stranger")
+                self.local_branches(*branches)
+
+                step = self.detect()
 
                 self.assertEqual(expected, step.details["candidates"])
 
     def test_a_branch_of_a_closed_issue_is_not_a_candidate(self):
-        world = IssueWorld([issue(7)], local=["main", "5-chore-bootstrap"])
+        self.open_issues(7)
+        self.local_branches("5-chore-bootstrap")
 
-        step, _ = self.detect(world)
+        step = self.detect()
 
         self.assertEqual(self.candidates((7, None)), step.details["candidates"])
 
@@ -788,27 +737,30 @@ class BootstrapIssueTest(unittest.TestCase):
                  "7-chore-bootstrap&x", "7-chore-bootstrap|x", "7-chore-bootstrap'x"]
         for name in names:
             with self.subTest(name=name):
-                world = IssueWorld([issue(7)], local=[name, "main"], remote=[name])
+                self.start_over()
+                self.open_issues(7)
+                self.local_branches(name)
+                self.github_branches(name)
 
-                step, _ = self.detect(world)
+                step = self.detect()
 
                 self.assertEqual(self.candidates((7, None)), step.details["candidates"])
                 self.assertNotIn(name, step.action["command"] or "")
 
     def test_a_default_branch_that_needs_quoting_is_printed_quoted(self):
-        run = IssueWorld([issue(7)], local=["main"]).run()
+        self.open_issues(7)
 
-        step = answered(run, bootstrap_steps.detect_bootstrap_issue,
-                        Path("."), REPO, context(default="release;v1"))
+        step = self.detect(context(default="release;v1"))
 
         self.assertEqual(
             "gh issue develop 7 --base 'release;v1' --name 7-chore-bootstrap --checkout",
             step.action["command"])
 
     def test_a_suffixed_branch_is_printed_in_the_fetch_and_checkout_command(self):
-        world = IssueWorld([issue(7)], local=["main"], remote=["main", "7-chore-bootstrap-a1"])
+        self.open_issues(7)
+        self.github_branches("main", "7-chore-bootstrap-a1")
 
-        step, _ = self.detect(world)
+        step = self.detect()
 
         self.assertEqual(
             "git fetch origin 7-chore-bootstrap-a1 && git switch 7-chore-bootstrap-a1",
@@ -830,48 +782,112 @@ class BootstrapIssueTest(unittest.TestCase):
                 self.assertIsNone(bootstrap_steps.BRANCH_PATTERN.match(name))
 
     def test_other_branch_names_are_ignored(self):
-        world = IssueWorld([issue(7)], local=["7-feature-thing", "7chore-bootstrap", "main"])
+        self.open_issues(7)
+        self.local_branches("7-feature-thing", "7chore-bootstrap")
 
-        step, _ = self.detect(world)
+        step = self.detect()
 
         self.assertEqual(self.candidates((7, None)), step.details["candidates"])
 
     def test_the_checked_out_branch_is_preferred_when_an_issue_has_several(self):
-        world = IssueWorld([issue(7)], local=["7-chore-bootstrap-a", "7-chore-bootstrap-b"],
-                           remote=["7-chore-bootstrap-c"], current="7-chore-bootstrap-b")
+        self.open_issues(7)
+        self.local_branches("7-chore-bootstrap-a", "7-chore-bootstrap-b",
+                            current="7-chore-bootstrap-b")
+        self.github_branches("7-chore-bootstrap-c")
 
-        step, _ = self.detect(world)
+        step = self.detect()
 
         self.assertEqual("done", step.state)
         self.assertEqual("7-chore-bootstrap-b", step.details["candidates"][0]["branch"])
 
-    def test_other_uncommitted_files_make_it_not_performable(self):
-        world = IssueWorld([issue(7)], local=["main"], status=" M scripts/other.py\0")
+    def test_unknown_merge_state_is_detected_locally(self):
+        self.open_issues(7)
+        self.local_branches("7-chore-bootstrap", current="7-chore-bootstrap")
 
-        step, _ = self.detect(world)
+        step = self.detect(context(None))
+
+        self.assertEqual("done", step.state)
+
+    def test_a_gh_error_is_not_checked_with_the_first_line(self):
+        self.github.refuse_calls_naming("api user", "HTTP 401: Bad credentials\nsecond line")
+
+        step = self.detect()
+
+        self.assertEqual("not_checked", step.state)
+        self.assertIn("HTTP 401: Bad credentials", step.title)
+        self.assertIsNotNone(step.action)
+        self.assertNotIn("second line", step.title)
+        self.assertFalse(step.performable)
+
+    def test_a_branch_listing_error_is_not_checked(self):
+        self.open_issues(7)
+        self.github.refuse_calls_naming("--paginate", "HTTP 500: boom")
+
+        step = self.detect()
+
+        self.assertEqual("not_checked", step.state)
+
+    def test_without_a_known_default_branch_nothing_is_performable(self):
+        self.open_issues(7)
+
+        step = self.detect(context(None, default=None))
+
+        self.assertEqual(("todo", False), (step.state, step.performable))
+        self.assertIsNone(step.action["command"])
+        self.assertIn("issue #7", step.action["text"])
+
+    def test_it_only_reads(self):
+        self.open_issues(7)
+        before = self.repository.snapshot()
+
+        self.detect()
+
+        for call in self.github.gh_calls():
+            self.assertIn(call[:2], (("api", "user"), ("issue", "list"), ("api", "--paginate")))
+        self.assertEqual(before, self.repository.snapshot())
+
+
+class BootstrapIssueWorkingTreeTest(BootstrapIssueCase):
+    """Uncommitted files of the working tree, as real `git status` reports them."""
+
+    def rename_the_roadmap(self):
+        self.repository.commit_files("ROADMAP.md")
+        (self.repository.root / "docs").mkdir()
+        self.repository.git("mv", "ROADMAP.md", "docs/ROADMAP.md")
+
+    def test_other_uncommitted_files_make_it_not_performable(self):
+        self.open_issues(7)
+        self.repository.commit_files("scripts/other.py")
+        self.repository.write("scripts/other.py", "changed")
+
+        step = self.detect()
 
         self.assertEqual(("todo", False), (step.state, step.performable))
         self.assertIn("scripts/other.py", step.title)
 
     def test_only_bootstrap_files_changed_stays_performable(self):
-        status = ("?? project-context.toml\0 M ROADMAP.md\0"
-                  "?? .specify/memory/constitution.md\0")
+        self.open_issues(7)
+        self.repository.commit_files("ROADMAP.md")
+        for path in ("ROADMAP.md", "project-context.toml", ".specify/memory/constitution.md"):
+            self.repository.write(path, "changed")
 
-        step, _ = self.detect(IssueWorld([issue(7)], local=["main"], status=status))
+        step = self.detect()
 
         self.assertTrue(step.performable)
 
     def test_a_rename_counts_as_another_file(self):
-        status = "R  docs/ROADMAP.md\0ROADMAP.md\0"
+        self.rename_the_roadmap()
 
-        step, _ = self.detect(IssueWorld([], local=["main"], status=status))
+        step = self.detect()
 
         self.assertFalse(step.performable)
 
     def test_untracked_files_outside_the_bootstrap_files_stay_performable_and_are_named(self):
-        status = "?? notes/a.md\0?? scratch.txt\0?? ROADMAP.md\0"
+        self.open_issues(7)
+        for path in ("notes/a.md", "scratch.txt", "ROADMAP.md"):
+            self.repository.write(path, "x")
 
-        step, _ = self.detect(IssueWorld([issue(7)], local=["main"], status=status))
+        step = self.detect()
 
         self.assertEqual(("todo", True), (step.state, step.performable))
         self.assertTrue(step.title.endswith(
@@ -881,18 +897,25 @@ class BootstrapIssueTest(unittest.TestCase):
         self.assertEqual(2, bootstrap_steps.FORMAT_VERSION)
 
     def test_a_changed_tracked_file_blocks_with_the_commit_stash_or_revert_text(self):
-        status = " M scripts/a.py\0A  docs/b.md\0"
+        self.open_issues(7)
+        self.repository.commit_files("scripts/a.py")
+        self.repository.write("scripts/a.py", "changed")
+        self.repository.write("docs/b.md", "new")
+        self.repository.git("add", "docs/b.md")
 
-        step, _ = self.detect(IssueWorld([issue(7)], local=["main"], status=status))
+        step = self.detect()
 
         self.assertEqual(("todo", False), (step.state, step.performable))
-        self.assertEqual("Commit, stash or revert the changes to scripts/a.py, docs/b.md, "
+        self.assertEqual("Commit, stash or revert the changes to docs/b.md, scripts/a.py, "
                          "then run start again.", step.action["text"])
 
     def test_tracked_and_untracked_changes_together_block_and_name_both(self):
-        status = " M scripts/a.py\0?? notes/a.md\0"
+        self.open_issues(7)
+        self.repository.commit_files("scripts/a.py")
+        self.repository.write("scripts/a.py", "changed")
+        self.repository.write("notes/a.md", "x")
 
-        step, _ = self.detect(IssueWorld([issue(7)], local=["main"], status=status))
+        step = self.detect()
 
         self.assertFalse(step.performable)
         self.assertIn("changed tracked files: scripts/a.py", step.title)
@@ -902,64 +925,20 @@ class BootstrapIssueTest(unittest.TestCase):
         self.assertNotIn("notes/a.md", step.action["text"])
 
     def test_an_untracked_constitution_in_a_new_folder_is_a_bootstrap_file(self):
-        status = "?? .specify/memory/constitution.md\0"
+        self.open_issues(7)
+        self.repository.write(".specify/memory/constitution.md", "# C\n")
 
-        step, _ = self.detect(IssueWorld([issue(7)], local=["main"], status=status))
+        step = self.detect()
 
         self.assertTrue(step.performable)
 
     def test_a_rename_of_a_bootstrap_file_to_another_path_is_another_file(self):
-        status = "R  docs/ROADMAP.md\0ROADMAP.md\0"
+        self.open_issues(7)
+        self.rename_the_roadmap()
 
-        step, _ = self.detect(IssueWorld([issue(7)], local=["main"], status=status))
+        step = self.detect()
 
         self.assertIn("docs/ROADMAP.md", step.title)
-
-    def test_unknown_merge_state_is_detected_locally(self):
-        step, _ = self.detect(IssueWorld([issue(7)], local=["7-chore-bootstrap"],
-                                         current="7-chore-bootstrap"), merged=None)
-
-        self.assertEqual("done", step.state)
-
-    def test_a_gh_error_is_not_checked_with_the_first_line(self):
-        step_run = Scripted(
-            (["gh", "api", "user"], gh_error("HTTP 401: Bad credentials\nsecond line")))
-
-        step = answered(step_run, bootstrap_steps.detect_bootstrap_issue,
-                        Path("."), REPO, context(False))
-
-        self.assertEqual("not_checked", step.state)
-        self.assertIn("HTTP 401: Bad credentials", step.title)
-        self.assertIsNotNone(step.action)
-        self.assertNotIn("second line", step.title)
-        self.assertFalse(step.performable)
-
-    def test_a_branch_listing_error_is_not_checked(self):
-        world = IssueWorld([issue(7)], local=["main"])
-        world.rules[2] = (["gh", "api", "--paginate"], gh_error("HTTP 500: boom"))
-
-        step, _ = self.detect(world)
-
-        self.assertEqual("not_checked", step.state)
-
-    def test_without_a_known_default_branch_nothing_is_performable(self):
-        run = IssueWorld([issue(7)], local=["main"]).run()
-
-        step = answered(run, bootstrap_steps.detect_bootstrap_issue,
-                        Path("."), REPO, context(None, default=None))
-
-        self.assertEqual(("todo", False), (step.state, step.performable))
-        self.assertIsNone(step.action["command"])
-        self.assertIn("issue #7", step.action["text"])
-
-    def test_it_only_reads(self):
-        _, run = self.detect(IssueWorld([issue(7)], local=["main"]))
-
-        for call in run.calls:
-            self.assertIn(call[:3], (["gh", "api", "user"], ["gh", "issue", "list"],
-                                     ["gh", "api", "--paginate"], ["git", "branch", "--show-current"],
-                                     ["git", "branch", "--format=%(refname:short)"],
-                                     ["git", "status", "--porcelain"]))
 
 
 class LocalFilesTestCase(unittest.TestCase):
@@ -1151,11 +1130,6 @@ def board_workflows_step(root, github, ctx):
     """`detect_board_workflows` with `github` as `gh`."""
     with gh_git.using(gh=github):
         return bootstrap_steps.detect_board_workflows(root, ctx)
-
-
-def build_report_answered(root, run, *args, **options):
-    """`build_report` with `run` answering its calls."""
-    return answered(run, bootstrap_steps.build_report, root, *args, **options)
 
 
 class LaterStderrLineTest(unittest.TestCase):
@@ -1972,80 +1946,6 @@ def pr(number=5, state="OPEN", branch=BRANCH, oid=OID, checks=(), fork=False):
             "isCrossRepository": fork}
 
 
-class PrWorld:
-    """A fake git and gh for the pull request steps; every call is recorded and nothing writes.
-
-    `contains` is a set of (ancestor, descendant) pairs; `HEAD` resolves to `head`. A pair not
-    listed fails like git does (exit 1), and a commit in `missing` fails like exit 128.
-    """
-
-    def __init__(self, prs=(), current=BRANCH, local=(BRANCH, "main"), status="", head="head1",
-                 contains=(), missing=(), pushed=None, list_error=None, tip_exists=True,
-                 tip_error=None, view_error=None):
-        self.prs = list(prs)
-        self.current = current
-        self.local = list(local)
-        self.status = status
-        self.head = head
-        self.contains = set(contains)
-        self.missing = set(missing)
-        self.pushed = pushed or {}  # branch -> its tip on GitHub; absent means a 404
-        self.list_error = list_error
-        self.tip_exists = tip_exists
-        self.tip_error = tip_error  # the branch lookup fails with this instead of a 404
-        self.view_error = view_error
-        self.calls = []
-
-    def ran(self, *prefix):
-        return [c for c in self.calls if c[:len(prefix)] == list(prefix)]
-
-    def __call__(self, argv, cwd=None):
-        argv = list(argv)
-        self.calls.append(argv)
-        if argv[:3] == ["gh", "pr", "list"]:
-            if self.list_error:
-                raise gh_error(self.list_error)
-            return json.dumps([{k: v for k, v in item.items() if k != "statusCheckRollup"}
-                               for item in self.prs])
-        if argv[:3] == ["gh", "pr", "view"]:
-            if self.view_error:
-                raise gh_error(self.view_error)
-            item = next(item for item in self.prs if str(item["number"]) == argv[3])
-            return json.dumps({key: item[key] for key in ("headRefOid", "statusCheckRollup")})
-        if argv[:3] == ["git", "branch", "--show-current"]:
-            return f"{self.current}\n"
-        if argv[:2] == ["git", "branch"]:
-            return "".join(f"{name}\n" for name in self.local)
-        if argv[:2] == ["git", "status"]:
-            return self.status
-        if argv[:3] == ["git", "rev-parse", "HEAD"]:
-            return f"{self.head}\n"
-        if argv[:3] == ["git", "cat-file", "-e"]:
-            if not self.tip_exists:
-                raise gh_error("fatal: Not a valid object name")
-            return ""
-        if argv[:3] == ["git", "merge-base", "--is-ancestor"]:
-            ancestor, descendant = argv[3:5]
-            descendant = self.head if descendant == "HEAD" else descendant
-            if ancestor in self.missing or descendant in self.missing:
-                raise gh_error("fatal: Not a valid commit name", returncode=128)
-            if ancestor == descendant or (ancestor, descendant) in self.contains:
-                return ""
-            raise gh_error("")
-        if argv[:2] == ["gh", "api"] and "/branches/" in argv[2]:
-            branch = argv[2].partition("/branches/")[2]
-            if self.tip_error:
-                raise gh_error(self.tip_error)
-            if branch not in self.pushed:
-                raise gh_error("gh: Not Found (HTTP 404)")
-            return f"{self.pushed[branch]}\n"
-        raise AssertionError(f"unexpected command {argv}")
-
-
-def own_change(path="ROADMAP.md"):
-    return f" M {path}\0"
-
-
 def pull_requests_github(*pull_requests):
     """The `gh` fake of a repository with these pull requests (see `pr`)."""
     github = StartGitHub()
@@ -2288,28 +2188,46 @@ class OriginAgreementTest(unittest.TestCase):
         self.assertEqual([("other", "fork")], pr_step.call_args.kwargs["origin"].pushes())
 
 
-class PullRequestStepTest(unittest.TestCase):
-    def detect(self, world, ctx=None, prs=None):
-        ctx = ctx or context(False, tip=TIP)
-        with answering(world):
-            found = prs or bootstrap_steps.read_pull_requests(Path("."), REPO)
-            return bootstrap_steps.detect_pull_request(Path("."), REPO, ctx, found)
+class PullRequestStepCase(unittest.TestCase):
+    """`detect_pull_request` in a temporary repository on the bootstrap branch, which is level
+    with `main`, the default branch whose tip is `self.tip`."""
 
-    def current_world(self, **kwargs):
+    def setUp(self):
+        self.repository = make_start_repository(
+            self, committed_files=("ROADMAP.md",), branch=BRANCH)
+        self.tip = self.repository.head()
+
+    def work(self):
+        """One more commit on the checked-out branch; its SHA."""
+        return self.repository.commit("bootstrap work")
+
+    def change_the_roadmap(self):
+        self.repository.write("ROADMAP.md", "changed")
+
+    def detect(self, github, ctx=None):
+        ctx = ctx or context(False, tip=self.tip)
+        with gh_git.using(gh=github):
+            found = bootstrap_steps.read_pull_requests(self.repository.root, REPO)
+            return bootstrap_steps.detect_pull_request(self.repository.root, REPO, ctx, found)
+
+
+class PullRequestStepTest(PullRequestStepCase):
+    """With an open pull request."""
+
+    def current_world(self):
         """The branch is checked out and HEAD is the PR's head commit, level with the default."""
-        kwargs.setdefault("head", OID)
-        kwargs.setdefault("contains", {(TIP, OID)})
-        return PrWorld([pr()], **kwargs)
+        return pull_requests_github(pr(oid=self.work()))
 
     def test_merged_bootstrap_is_done_without_any_call(self):
-        world = PrWorld([pr()])
+        github = pull_requests_github(pr())
         found = bootstrap_steps.PullRequests()
 
-        step = answered(world, bootstrap_steps.detect_pull_request,
-                        Path("."), REPO, context(True), found)
+        with gh_git.using(gh=github), traced_git_commands() as commands:
+            step = bootstrap_steps.detect_pull_request(
+                self.repository.root, REPO, context(True), found)
 
         self.assertEqual(("pull_request", "done"), (step.id, step.state))
-        self.assertEqual([], world.calls)
+        self.assertEqual(([], []), (github.calls, commands))
 
     def test_open_pr_at_head_with_nothing_uncommitted_is_done(self):
         step = self.detect(self.current_world())
@@ -2319,144 +2237,171 @@ class PullRequestStepTest(unittest.TestCase):
         self.assertIsNone(step.action)
 
     def test_other_uncommitted_files_do_not_matter_for_done(self):
-        step = self.detect(self.current_world(status=own_change("notes.txt")))
+        github = self.current_world()
+        self.repository.write("notes.txt", "x")
+
+        step = self.detect(github)
 
         self.assertEqual("done", step.state)
 
     # (1) the current branch is not the PR's head branch
     def test_wrong_branch_with_no_local_work_to_leave_out_is_done(self):
-        for local in (["main"], ["main", BRANCH]):
-            with self.subTest(local=local):
-                world = PrWorld([pr()], current="main", local=local,
-                                contains={(BRANCH, OID)})
-                step = self.detect(world)
+        github = self.current_world()
+        self.repository.git("switch", "main")
+        for has_branch in (True, False):
+            with self.subTest(local_branch=has_branch):
+                if not has_branch:
+                    self.repository.git("branch", "-D", BRANCH)
+
+                step = self.detect(github)
+
                 self.assertEqual("done", step.state)
 
     def test_wrong_branch_with_a_local_ref_not_in_the_pr_head_is_todo_checkout(self):
-        world = PrWorld([pr()], current="main", local=["main", BRANCH])
+        github = self.current_world()
+        self.work()
+        self.repository.git("switch", "main")
 
-        step = self.detect(world)
+        step = self.detect(github)
 
         self.assertEqual(("todo", False), (step.state, step.performable))
         self.assertEqual(f"git switch {BRANCH}", step.action["command"])
 
     def test_a_pr_head_missing_locally_is_todo_checkout_and_never_compares_with_origin(self):
-        world = PrWorld([pr()], current="main", local=["main", BRANCH], missing={OID},
-                        contains={(BRANCH, f"origin/{BRANCH}")})
+        self.repository.git("switch", "main")
 
-        step = self.detect(world)
+        with traced_git_commands() as commands:
+            step = self.detect(pull_requests_github(pr(oid=MISSING_COMMIT_SHA)))
 
         self.assertEqual(("todo", False), (step.state, step.performable))
         self.assertNotIn("has local work", step.title)
         self.assertEqual(f"git switch {BRANCH}", step.action["command"])
-        for call in world.ran("git", "merge-base"):
-            self.assertNotIn(f"origin/{BRANCH}", call)
+        self.assertIn(("merge-base", "--is-ancestor", BRANCH, MISSING_COMMIT_SHA), commands)
+        self.assertNotIn(f"origin/{BRANCH}", [part for command in commands for part in command])
 
     def test_wrong_branch_with_uncommitted_bootstrap_files_is_todo_checkout(self):
-        world = PrWorld([pr()], current="main", local=["main"], status=own_change())
+        github = self.current_world()
+        self.repository.git("switch", "main")
+        self.repository.git("branch", "-D", BRANCH)
+        self.change_the_roadmap()
 
-        step = self.detect(world)
+        step = self.detect(github)
 
         self.assertEqual(("todo", False), (step.state, step.performable))
         self.assertEqual(f"git switch {BRANCH}", step.action["command"])
 
     # (2) HEAD does not contain the PR's head commit
     def test_head_without_the_pr_head_commit_is_todo_pull_rebase(self):
-        world = PrWorld([pr()], head="local-only")
-
-        step = self.detect(world)
+        step = self.detect(pull_requests_github(pr(oid=self.repository.side_commit())))
 
         self.assertEqual(("todo", False), (step.state, step.performable))
         self.assertEqual(f"git pull --rebase origin {BRANCH}", step.action["command"])
 
     def test_a_head_commit_missing_locally_counts_as_not_contained(self):
-        world = PrWorld([pr()], head="local-only", missing={OID})
-
-        step = self.detect(world)
+        step = self.detect(pull_requests_github(pr(oid=MISSING_COMMIT_SHA)))
 
         self.assertEqual(("todo", False), (step.state, step.performable))
         self.assertEqual(f"git pull --rebase origin {BRANCH}", step.action["command"])
 
     def test_not_containing_the_head_commit_wins_over_uncommitted_changes(self):
-        world = PrWorld([pr()], head="local-only", status=own_change())
+        github = pull_requests_github(pr(oid=self.repository.side_commit()))
+        self.change_the_roadmap()
 
-        step = self.detect(world)
+        step = self.detect(github)
 
         self.assertFalse(step.performable)
         self.assertEqual(f"git pull --rebase origin {BRANCH}", step.action["command"])
 
     # (3) uncommitted changes, or HEAD ahead
     def test_uncommitted_bootstrap_files_are_todo_and_performable(self):
-        step = self.detect(self.current_world(status=own_change()))
+        github = self.current_world()
+        self.change_the_roadmap()
+
+        step = self.detect(github)
 
         self.assertEqual(("todo", True), (step.state, step.performable))
         self.assertIn("ROADMAP.md", step.title)
 
     def test_head_ahead_of_the_pr_head_commit_is_todo_and_performable(self):
-        world = PrWorld([pr()], head="ahead1", contains={(OID, "ahead1"), (TIP, "ahead1")})
+        github = self.current_world()
+        self.work()
 
-        step = self.detect(world)
+        step = self.detect(github)
 
         self.assertEqual(("todo", True), (step.state, step.performable))
 
     def test_behind_the_default_branch_is_not_performable_and_names_the_pull(self):
-        world = PrWorld([pr()], head=OID, status=own_change())  # TIP not contained in HEAD
+        github = self.current_world()
+        self.tip = self.repository.side_commit()
+        self.change_the_roadmap()
 
-        step = self.detect(world)
+        step = self.detect(github)
 
         self.assertEqual(("todo", False), (step.state, step.performable))
         self.assertEqual("git pull origin main", step.action["command"])
 
     def test_a_default_tip_missing_locally_counts_as_behind_and_says_fetch(self):
-        world = PrWorld([pr()], head=OID, status=own_change(), missing={TIP}, tip_exists=False)
+        github = self.current_world()
+        self.tip = MISSING_COMMIT_SHA
+        self.change_the_roadmap()
 
-        step = self.detect(world)
+        step = self.detect(github)
 
         self.assertFalse(step.performable)
         self.assertEqual("git fetch origin && git pull origin main", step.action["command"])
 
     def test_an_unreadable_default_tip_is_not_performable(self):
-        world = PrWorld([pr()], head=OID, status=own_change())
+        github = self.current_world()
+        self.change_the_roadmap()
 
-        step = self.detect(world, context(False, tip=None))
+        with traced_git_commands() as commands:
+            step = self.detect(github, context(False, tip=None))
 
         self.assertEqual(("todo", False), (step.state, step.performable))
         self.assertIn("could not be read", step.title)
         self.assertEqual(bootstrap_steps.RERUN, step.action["command"])
-        for call in world.calls:  # no git call may be built from the missing tip
-            self.assertNotIn(None, call)
+        for call in commands:  # no git call may be built from the missing tip
             self.assertFalse(any("None" in part for part in call), call)
 
     def test_an_unreadable_default_branch_is_not_performable(self):
-        world = PrWorld([pr()], head=OID, status=own_change())
+        github = self.current_world()
+        self.change_the_roadmap()
 
-        step = self.detect(world, context(False, default=None, tip=TIP))
+        with traced_git_commands() as commands:
+            step = self.detect(github, context(False, default=None, tip=self.tip))
 
         self.assertEqual(("todo", False), (step.state, step.performable))
         self.assertIn("could not be read", step.title)
-        for call in world.calls:
+        for call in [*commands, *github.gh_calls()]:
             self.assertFalse(any("None" in part for part in call), call)
 
     def test_other_uncommitted_files_are_listed_but_do_not_block(self):
-        status = own_change() + own_change("notes.txt")
-        step = self.detect(self.current_world(status=status))
+        github = self.current_world()
+        self.change_the_roadmap()
+        self.repository.write("notes.txt", "x")
+
+        step = self.detect(github)
 
         self.assertTrue(step.performable)
         self.assertIn("notes.txt", step.title)
 
-    # no open PR
-    def test_no_pr_and_a_branch_not_pushed_is_todo_and_performable(self):
-        world = PrWorld([], contains={(TIP, "head1")})
 
-        step = self.detect(world)
+class PullRequestStepWithoutOpenPrTest(PullRequestStepCase):
+    def test_no_pr_and_a_branch_not_pushed_is_todo_and_performable(self):
+        self.work()
+        github = pull_requests_github()
+
+        step = self.detect(github)
 
         self.assertEqual(("todo", True), (step.state, step.performable))
-        self.assertEqual(1, len(world.ran("gh", "api")))
+        self.assertEqual(1, len(github.gh_calls("api")))
 
     def test_only_a_404_on_the_branch_lookup_means_not_pushed(self):
-        world = PrWorld([], contains={(TIP, "head1")}, tip_error="HTTP 502: bad gateway\nmore")
+        self.work()
+        github = pull_requests_github()
+        github.refuse_calls_naming(f"branches/{BRANCH}", "HTTP 502: bad gateway\nmore")
 
-        step = self.detect(world)
+        step = self.detect(github)
 
         self.assertEqual(("pull_request", "not_checked", False),
                          (step.id, step.state, step.performable))
@@ -2465,105 +2410,117 @@ class PullRequestStepTest(unittest.TestCase):
         self.assertIsNotNone(step.action)
 
     def test_no_pr_with_a_pushed_tip_that_head_contains_is_performable(self):
-        world = PrWorld([], pushed={BRANCH: "pushed1"},
-                        contains={("pushed1", "head1"), (TIP, "head1")})
+        github = pull_requests_github()
+        github.branch_tips = {BRANCH: self.work()}
+        self.work()
 
-        self.assertTrue(self.detect(world).performable)
+        self.assertTrue(self.detect(github).performable)
 
     def test_no_pr_with_a_pushed_tip_head_lacks_is_pull_rebase(self):
-        world = PrWorld([], pushed={BRANCH: "pushed1"}, contains={(TIP, "head1")})
+        self.work()
+        github = pull_requests_github()
+        github.branch_tips = {BRANCH: self.repository.side_commit()}
 
-        step = self.detect(world)
+        step = self.detect(github)
 
         self.assertEqual(("todo", False), (step.state, step.performable))
         self.assertEqual(f"git pull --rebase origin {BRANCH}", step.action["command"])
 
     def test_no_pr_and_nothing_committed_beyond_the_default_branch_is_not_performable(self):
-        world = PrWorld([], head=TIP, contains={(TIP, TIP)})
-
-        step = self.detect(world)
+        step = self.detect(pull_requests_github())
 
         self.assertEqual(("todo", False), (step.state, step.performable))
         self.assertIn("Commit the bootstrap files first", step.action["text"])
         self.assertTrue(step.action["doc"])
 
     def test_no_pr_with_uncommitted_bootstrap_files_at_the_default_tip_is_performable(self):
-        world = PrWorld([], head=TIP, status=own_change())
+        self.change_the_roadmap()
 
-        self.assertTrue(self.detect(world).performable)
+        self.assertTrue(self.detect(pull_requests_github()).performable)
 
     def test_no_pr_behind_the_default_branch_is_not_performable(self):
-        step = self.detect(PrWorld([]))
+        self.work()
+        self.tip = self.repository.side_commit()
+
+        step = self.detect(pull_requests_github())
 
         self.assertEqual(("todo", False), (step.state, step.performable))
         self.assertEqual("git pull origin main", step.action["command"])
 
     def test_no_pr_off_the_bootstrap_branch_is_not_performable(self):
-        step = self.detect(PrWorld([], current="main"))
+        self.repository.git("switch", "main")
+
+        step = self.detect(pull_requests_github())
 
         self.assertEqual(("todo", False), (step.state, step.performable))
         self.assertIsNotNone(step.action)
 
     def test_a_closed_pr_is_named_and_a_new_one_is_offered(self):
-        world = PrWorld([pr(4, "CLOSED")], contains={(TIP, "head1")})
+        self.work()
 
-        step = self.detect(world)
+        step = self.detect(pull_requests_github(pr(4, "CLOSED")))
 
         self.assertEqual(("todo", True), (step.state, step.performable))
         self.assertIn("PR #4 was closed without merging", step.title)
         self.assertEqual({"number": 4, "state": "closed"}, step.details["earlier_pull_request"])
 
     def test_a_merged_pr_whose_files_are_not_on_the_default_branch_is_named(self):
-        world = PrWorld([pr(6, "MERGED")], contains={(TIP, "head1")})
+        self.work()
 
-        step = self.detect(world)
+        step = self.detect(pull_requests_github(pr(6, "MERGED")))
 
         self.assertEqual("todo", step.state)
         self.assertIn("#6", step.title)
         self.assertEqual({"number": 6, "state": "merged"}, step.details["earlier_pull_request"])
 
     def test_an_unknown_merge_state_names_no_merged_pr_but_still_a_closed_one(self):
-        unknown = context(None, tip=TIP)
-        world = PrWorld([pr(6, "MERGED")], contains={(TIP, "head1")})
+        self.work()
+        unknown = context(None, tip=self.tip)
 
-        step = self.detect(world, unknown)
+        step = self.detect(pull_requests_github(pr(6, "MERGED")), unknown)
 
         self.assertNotIn("#6", step.title)
         self.assertNotIn("earlier_pull_request", step.details)
-        world = PrWorld([pr(6, "MERGED"), pr(4, "CLOSED")], contains={(TIP, "head1")})
-
-        step = self.detect(world, unknown)
+        step = self.detect(pull_requests_github(pr(6, "MERGED"), pr(4, "CLOSED")), unknown)
 
         self.assertEqual({"number": 4, "state": "closed"}, step.details["earlier_pull_request"])
 
     def test_an_unreadable_listing_is_not_checked_with_an_action(self):
-        step = self.detect(PrWorld(list_error="HTTP 502: bad gateway"))
+        github = pull_requests_github()
+        github.refuse_calls_naming("pr list", "HTTP 502: bad gateway")
+
+        step = self.detect(github)
 
         self.assertEqual("not_checked", step.state)
         self.assertIn("HTTP 502: bad gateway", step.title)
         self.assertIsNotNone(step.action)
 
     def test_it_only_reads(self):
-        world = PrWorld([], contains={(TIP, "head1")}, status=own_change())
+        self.work()
+        self.change_the_roadmap()
+        github = pull_requests_github()
+        before = self.repository.snapshot()
 
-        self.detect(world)
+        self.detect(github)
 
-        for call in world.calls:
-            self.assertIn(call[:3], (["gh", "pr", "list"], ["gh", "pr", "view"],
-                                     ["git", "branch", "--show-current"],
-                                     ["git", "branch", "--format=%(refname:short)"],
-                                     ["git", "status", "--porcelain"], ["git", "rev-parse", "HEAD"],
-                                     ["git", "merge-base", "--is-ancestor"],
-                                     ["git", "cat-file", "-e"]) + (["gh", "api", call[2]],))
+        self.assertEqual([("pr", "list"), ("api", f"repos/{REPO}/branches/{BRANCH}")],
+                         [call[:2] for call in github.gh_calls()])
+        self.assertEqual(before, self.repository.snapshot())
 
 
 class MergeStepTest(unittest.TestCase):
+    def setUp(self):
+        self.repository = make_start_repository(self, branch=BRANCH)
+
     def detect(self, prs, ctx=None):
         return bootstrap_steps.detect_merge(ctx or context(False), prs)
 
     def found(self, *items, error=None):
-        return answered(PrWorld(items, list_error=error), bootstrap_steps.read_pull_requests,
-                        Path("."), REPO)
+        github = pull_requests_github(*items)
+        if error:
+            github.refuse_calls_naming("pr list", error)
+        with gh_git.using(gh=github):
+            return bootstrap_steps.read_pull_requests(self.repository.root, REPO)
 
     def test_merged_bootstrap_is_done(self):
         step = self.detect(bootstrap_steps.PullRequests(), context(True))
@@ -2672,16 +2629,15 @@ class MergeStepTest(unittest.TestCase):
 
 
 ROADMAP_HEAD = "# Roadmap\n\n## Planned Specs\n\n"
-RAW_ROADMAP = ["gh", "api", "-H", "Accept: application/vnd.github.raw"]
-SYNC_DRY_RUN = ["python3", "scripts/sync-roadmap-issues.py"]
 # the exact call sync-task-issues.py's load_issues makes, reused by the first_sync step
-LOAD_ISSUES = [
-    "gh", "api", "--paginate", f"repos/{REPO}/issues?state=all&per_page=100", "--jq",
+LOAD_ISSUES = (
+    "api", "--paginate", f"repos/{REPO}/issues?state=all&per_page=100", "--jq",
     ".[] | select(.pull_request == null) | "
     "{number, id, node_id, title, body, parent, state, state_reason, "
     "author: .user.login, author_association, "
     "assignees: [.assignees[]?.login], labels: [.labels[]?.name]}",
-]
+)
+DRY_RUN_OUTPUT = "[dry-run] one\n[dry-run] two\n"
 
 
 def entry_text(roadmap_id, title, status="planned", spec_dir=""):
@@ -2712,54 +2668,70 @@ def issues_for(roadmap_id, path, epic=True, planning=True, phase1=True, stable_p
     return found
 
 
-class FirstSyncTest(unittest.TestCase):
+class FirstSyncCase(unittest.TestCase):
+    """`detect_first_sync` in a temporary repository on `main`, level with the default branch
+    tip `self.tip`; `ROADMAP.md` and the issues are on the `gh` fake, and the dry run is the
+    stand-in for the `python3` script."""
+
     ONE = roadmap_text(entry_text("001", "Alpha"))
 
-    def world(self, roadmap=None, head=TIP, dirty="", dry="[dry-run] one\n[dry-run] two\n",
-              roadmap_error=None):
-        text = self.ONE if roadmap is None else roadmap
-        return Scripted(
-            (RAW_ROADMAP, roadmap_error or text),
-            (["git", "rev-parse", "HEAD"], f"{head}\n"),
-            (["git", "status", "--porcelain"], dirty),
-            (SYNC_DRY_RUN, dry),
-        )
+    def setUp(self):
+        self.start_over()
 
-    def detect(self, run, issues=(), ctx=None, skip_project=False, load_error=None):
-        """Answers the sync's real issue listing through `run`; nothing is patched."""
-        listing = load_error or "".join(json.dumps(issue) + "\n" for issue in issues)
-        run.rules.insert(0, (LOAD_ISSUES, listing))
-        return answered(run, bootstrap_steps.detect_first_sync,
-                        Path("."), REPO, ctx or context(True, tip=TIP), skip_project)
+    def start_over(self):
+        """A fresh repository, fake and dry run, also between subtests."""
+        self.repository = make_start_repository(self)
+        self.tip = self.repository.head()
+        self.github = StartGitHub()
+        self.roadmap_on_github(self.ONE)
+        self.dry_run = ScriptStandIn(stdout=DRY_RUN_OUTPUT)
+
+    def roadmap_on_github(self, text):
+        self.github.files = {("main", "ROADMAP.md"): text}
+
+    def issues_on_github(self, items):
+        for item in items:
+            self.github.add_issue(**item)
 
     def everything(self):
         return issues_for("001", "specs/001-alpha")
 
-    def test_every_planned_entry_with_its_three_issues_is_done(self):
-        run = self.world()
+    def detect(self, ctx=None, skip_project=False, check_origin=False):
+        with installed(self.github, self.dry_run):
+            return bootstrap_steps.detect_first_sync(
+                self.repository.root, REPO, ctx or context(True, tip=self.tip), skip_project,
+                check_origin=check_origin)
 
-        step = self.detect(run, self.everything())
+
+class FirstSyncTest(FirstSyncCase):
+    """Which issues the planned entries have."""
+
+    def test_every_planned_entry_with_its_three_issues_is_done(self):
+        self.issues_on_github(self.everything())
+
+        step = self.detect()
 
         self.assertEqual(("first_sync", "done"), (step.id, step.state))
         self.assertIsNone(step.action)
         self.assertFalse(step.performable)
-        self.assertEqual([LOAD_ISSUES], [c for c in run.calls if c[:3] == LOAD_ISSUES[:3]])
+        self.assertEqual([LOAD_ISSUES], self.github.gh_calls("api", "--paginate"))
 
     def test_the_phase_one_issue_is_found_by_the_path_marker_too(self):
-        found = issues_for("001", "specs/001-alpha", stable_phase=False)
+        self.issues_on_github(issues_for("001", "specs/001-alpha", stable_phase=False))
 
-        self.assertEqual("done", self.detect(self.world(), found).state)
+        self.assertEqual("done", self.detect().state)
 
     def test_the_roadmap_spec_dir_names_the_path_marker(self):
-        roadmap = roadmap_text(entry_text("001", "Alpha", spec_dir="specs/001-custom"))
-        found = issues_for("001", "specs/001-custom", stable_phase=False)
+        self.roadmap_on_github(
+            roadmap_text(entry_text("001", "Alpha", spec_dir="specs/001-custom")))
+        self.issues_on_github(issues_for("001", "specs/001-custom", stable_phase=False))
 
-        self.assertEqual("done", self.detect(self.world(roadmap), found).state)
+        self.assertEqual("done", self.detect().state)
 
     def test_no_planned_entries_is_done_with_a_note(self):
-        roadmap = roadmap_text(entry_text("001", "Alpha", status="deferred"))
+        self.roadmap_on_github(roadmap_text(entry_text("001", "Alpha", status="deferred")))
 
-        step = self.detect(self.world(roadmap))
+        step = self.detect()
 
         self.assertEqual("done", step.state)
         self.assertIn("nothing to sync yet", step.title)
@@ -2768,91 +2740,275 @@ class FirstSyncTest(unittest.TestCase):
         for missing, label in (({"epic": False}, "Epic"), ({"planning": False}, "planning"),
                                ({"phase1": False}, "Phase 1")):
             with self.subTest(missing=label):
-                found = issues_for("001", "specs/001-alpha", **missing)
-                step = self.detect(self.world(), found)
+                self.start_over()
+                self.issues_on_github(issues_for("001", "specs/001-alpha", **missing))
+                step = self.detect()
                 self.assertEqual("todo", step.state)
                 self.assertIn("001", step.title)
                 self.assertIn(label, step.title)
 
     def test_a_newly_planned_entry_reopens_a_finished_step(self):
-        roadmap = roadmap_text(entry_text("001", "Alpha"), entry_text("002", "Beta"))
+        self.roadmap_on_github(
+            roadmap_text(entry_text("001", "Alpha"), entry_text("002", "Beta")))
+        self.issues_on_github(self.everything())
 
-        step = self.detect(self.world(roadmap), self.everything())
+        step = self.detect()
 
         self.assertEqual("todo", step.state)
         self.assertIn("002", step.title)
         self.assertNotIn("001", step.title)
 
     def test_an_untrusted_marker_copy_does_not_count(self):
-        found = [marked(1, roadmap_issues.roadmap_marker("001"), author="stranger",
-                        association="NONE")] + issues_for("001", "specs/001-alpha", epic=False)
+        self.issues_on_github(
+            [marked(1, roadmap_issues.roadmap_marker("001"), author="stranger",
+                    association="NONE")] + issues_for("001", "specs/001-alpha", epic=False))
 
-        step = self.detect(self.world(), found)
+        step = self.detect()
 
         self.assertEqual("todo", step.state)
         self.assertIn("Epic", step.title)
 
+    def test_exits_from_the_reused_code_are_not_checked_with_the_first_line(self):
+        for name in ("load", "duplicates"):
+            with self.subTest(case=name):
+                self.start_over()
+                if name == "load":
+                    self.github.refuse_calls_naming("issues?state=all", "boom\nmore")
+                else:  # a second Epic of the same entry
+                    self.issues_on_github(self.everything() + [
+                        marked(99, roadmap_issues.roadmap_marker("001"))])
+
+                step = self.detect()
+
+                self.assertEqual("not_checked", step.state)
+                self.assertIsNotNone(step.action)
+                self.assertNotIn("\n", step.title)
+
+    def test_a_failed_issue_listing_keeps_only_its_first_line(self):
+        self.github.refuse_calls_naming("issues?state=all", "boom\nmore")
+
+        step = self.detect()
+
+        self.assertEqual("Could not be checked: the issue list failed: boom", step.title)
+
+    def test_an_unreadable_issue_listing_is_not_checked_with_its_first_line(self):
+        for name, listing in (("not json", "<html>\nBad gateway"), ("truncated", '{"number": 1')):
+            with self.subTest(case=name):
+                self.start_over()
+                self.github.issue_listing_reply = listing
+                step = self.detect()
+                self.assertEqual(("first_sync", "not_checked"), (step.id, step.state))
+                self.assertNotIn("\n", step.title)
+                self.assertIsNotNone(step.action)
+                if name == "not json":
+                    self.assertIn("Expecting value", step.title)  # the JSON error's first line
+
+    def test_an_unparsable_roadmap_is_not_checked(self):
+        self.roadmap_on_github("### 1 — Broken  [status: planned]\n")
+
+        step = self.detect()
+
+        self.assertEqual("not_checked", step.state)
+        self.assertIn("Cannot parse ROADMAP.md", step.title)
+
+    def test_an_unreadable_roadmap_is_not_checked(self):
+        for error in ("gh: Not Found (HTTP 404)", "HTTP 502: bad"):
+            with self.subTest(error=error):
+                self.start_over()
+                self.github.refuse_calls_naming("contents/ROADMAP.md", error)
+                step = self.detect()
+                self.assertEqual("not_checked", step.state)
+                self.assertIsNotNone(step.action)
+
+    def test_an_unchecked_first_sync_reports_null_pending_changes(self):
+        self.github.files = {}
+
+        step = self.detect()
+
+        self.assertEqual("not_checked", step.state)
+        self.assertEqual({"pending_changes": None}, step.details)
+
+    def test_an_unknown_merge_state_is_not_checked_without_any_call(self):
+        with traced_git_commands() as commands:
+            step = self.detect(context(None, tip=self.tip))
+
+        self.assertEqual("not_checked", step.state)
+        self.assertIsNotNone(step.action)
+        self.assertEqual(([], []), (self.github.calls, commands))
+
+    def test_before_the_merge_it_waits_without_any_call(self):
+        with traced_git_commands() as commands:
+            step = self.detect(context(False, tip=self.tip))
+
+        self.assertEqual(("todo", False), (step.state, step.performable))
+        self.assertEqual(([], []), (self.github.calls, commands))
+
+    def test_it_only_reads(self):
+        before = self.repository.snapshot()
+
+        self.detect()
+
+        self.assertEqual(
+            [("api", "-H"), ("api", "--paginate")],
+            [call[:2] for call in self.github.gh_calls()])
+        self.assertEqual([("python3", "scripts/sync-roadmap-issues.py")], self.dry_run.calls)
+        self.assertEqual(before, self.repository.snapshot())
+
+
+class FirstSyncDryRunTest(FirstSyncCase):
+    """When the dry run of the sync runs, and what its output says."""
+
+    def failing_dry_run(self, stderr="", stdout="", returncode=1):
+        self.dry_run = ScriptStandIn(stdout=stdout, stderr=stderr, returncode=returncode)
+
     def test_a_todo_on_the_clean_tip_with_a_good_dry_run_is_performable(self):
-        step = self.detect(self.world(), [])
+        step = self.detect()
 
         self.assertEqual(("todo", True), (step.state, step.performable))
         self.assertIsNotNone(step.action)
         self.assertEqual(2, step.details["pending_changes"])
 
     def test_pending_changes_count_dry_run_lines_and_never_change_the_state(self):
-        step = self.detect(self.world(dry="[dry-run] a\nnoise\n[dry-run] b\n[dry-run] c\n"),
-                           self.everything())
+        self.dry_run = ScriptStandIn(stdout="[dry-run] a\nnoise\n[dry-run] b\n[dry-run] c\n")
+        self.issues_on_github(self.everything())
+
+        step = self.detect()
 
         self.assertEqual(("done", 3), (step.state, step.details["pending_changes"]))
 
     def test_a_head_that_is_not_the_tip_skips_the_dry_run_and_names_the_fix(self):
-        run = self.world(head="other")
+        self.repository.commit("local work")
 
-        step = self.detect(run, [])
+        step = self.detect()
 
         self.assertEqual(("todo", False), (step.state, step.performable))
         self.assertIsNone(step.details["pending_changes"])
         self.assertEqual("git switch main && git pull --ff-only origin main",
                          step.action["command"])
-        self.assertEqual([], run.ran(*SYNC_DRY_RUN))
+        self.assertEqual([], self.dry_run.calls)
 
     def test_a_dirty_roadmap_or_specs_skips_the_dry_run_and_names_the_paths(self):
-        run = self.world(dirty=" M ROADMAP.md\0?? specs/001-alpha/spec.md\0"
-                               "R  scripts/new.py\0scripts/old.py\0")
+        # `plan.md` is tracked, so that Git names the new `spec.md` and not only its folder
+        self.repository.commit_files("ROADMAP.md", "specs/001-alpha/plan.md", "scripts/old.py")
+        self.tip = self.repository.head()
+        self.repository.write("ROADMAP.md", "changed")
+        self.repository.write("specs/001-alpha/spec.md", "x")
+        self.repository.git("mv", "scripts/old.py", "scripts/new.py")
 
-        step = self.detect(run, [])
+        step = self.detect()
 
         self.assertEqual(("todo", False), (step.state, step.performable))
         self.assertIsNone(step.details["pending_changes"])
         self.assertIn("ROADMAP.md", step.action["text"])
         self.assertIn("specs/001-alpha/spec.md", step.action["text"])
         self.assertIn("scripts/new.py, scripts/old.py", step.action["text"])
-        self.assertEqual([], run.ran(*SYNC_DRY_RUN))
+        self.assertEqual([], self.dry_run.calls)
 
-    ORIGIN_READ = ["git", "config", "--get", "remote.origin.url"]
+    def test_the_clean_check_covers_everything_the_dispatched_run_reads(self):
+        for path in ("ROADMAP.md", "specs/001-alpha/spec.md", "scripts/sync-roadmap-issues.py",
+                     ".github/workflows/sync.yml", ".github/actions/setup/action.yml",
+                     "project-context.toml", ".specify/memory/constitution.md"):
+            with self.subTest(path=path):
+                self.start_over()
+                self.repository.commit_files(path)
+                self.tip = self.repository.head()
+                self.repository.write(path, "changed")
 
-    def origin_world(self, url, **kwargs):
-        run = self.world(**kwargs)
-        run.rules.insert(0, (self.ORIGIN_READ, url + "\n"))
-        return run
+                step = self.detect()
 
-    def detect_checked(self, run, issues=()):
-        listing = "".join(json.dumps(issue) + "\n" for issue in issues)
-        run.rules.insert(0, (LOAD_ISSUES, listing))
-        return answered(run, bootstrap_steps.detect_first_sync,
-                        Path("."), REPO, context(True, tip=TIP), False, check_origin=True)
+                self.assertIsNone(step.details["pending_changes"])
+                self.assertIn(path, step.action["text"])
+                self.assertEqual([], self.dry_run.calls)
+
+    def test_a_dirty_file_the_dispatched_run_does_not_read_still_gets_a_dry_run(self):
+        self.repository.write("docs/notes.md", "x")
+
+        step = self.detect()
+
+        self.assertEqual(2, step.details["pending_changes"])
+
+    def test_done_on_a_dirty_checkout_still_reports_null(self):
+        self.repository.write("ROADMAP.md", "changed")
+        self.issues_on_github(self.everything())
+
+        step = self.detect()
+
+        self.assertEqual(("done", None), (step.state, step.details["pending_changes"]))
+
+    def test_a_failing_dry_run_keeps_the_state_and_offers_no_apply(self):
+        self.failing_dry_run(stderr="something broke\nsecond line")
+
+        step = self.detect()
+
+        self.assertEqual(("todo", False), (step.state, step.performable))
+        self.assertIsNone(step.details["pending_changes"])
+        self.assertIn("preview failed", step.action["text"])
+        self.assertIn("something broke (exit code 1)", step.action["text"])
+        self.assertNotIn("second line", step.action["text"])
+
+    def test_blocked_entries_name_the_roadmap_fix(self):
+        # the real script prints this to stdout and exits non-zero with an empty stderr
+        self.failing_dry_run(stdout="[skip] 001: blocked by 000\n"
+                                    "Roadmap sync left blocked entries unchanged: 001\n")
+
+        step = self.detect()
+
+        self.assertFalse(step.performable)
+        self.assertIn("fix the roadmap entries named above", step.action["text"])
+        self.assertIn("exit code 1", step.action["text"])
+
+    def test_a_failing_dry_run_shows_its_exit_code(self):
+        self.failing_dry_run(stderr="boom", returncode=7)
+
+        step = self.detect()
+
+        self.assertIn("exit code 7", step.action["text"])
+
+    def test_the_dry_run_skips_the_board_only_when_asked(self):
+        self.issues_on_github(self.everything())
+        for skip in (False, True):
+            with self.subTest(skip=skip):
+                self.dry_run.calls.clear()
+                self.detect(skip_project=skip)
+                (call,) = self.dry_run.calls
+                self.assertEqual(skip, "--skip-project" in call)
+                self.assertNotIn("--apply", call)
+
+    def test_a_merged_repository_whose_tip_could_not_be_read_says_to_rerun(self):
+        step = self.detect(context(True, tip=None))
+
+        self.assertEqual(("todo", False), (step.state, step.performable))
+        self.assertEqual(bootstrap_steps.RERUN, step.action["command"])
+        self.assertIn("could not be read", step.action["text"])
+        self.assertNotIn("Check out", step.action["text"])
+        self.assertEqual([], self.dry_run.calls)
+
+
+class FirstSyncOriginTest(FirstSyncCase):
+    """What the `origin` URL of the repository does to the first sync."""
+
+    ORIGIN_READ = ("config", "--get", "remote.origin.url")
+
+    def set_origin(self, url):
+        self.repository.git("remote", "add", "origin", url)
+
+    def detect_checked(self):
+        return self.detect(check_origin=True)
 
     def test_an_origin_start_would_stop_on_is_not_performable_with_the_same_stop(self):
-        env = bootstrap_start.Env(root=Path("."), remote_default=lambda: None, _repo=REPO)
         for url, stops in (("https://github.com/acme/widgets.git", False),
                            ("git@github.com:ACME/widgets.git", False),
                            ("https://github.com/other/fork.git", True),
                            ("git@github-work:acme/widgets.git", True),
                            ("ssh://git@github.com/acme/widgets.git", True)):
             with self.subTest(url=url):
-                step = self.detect_checked(self.origin_world(url))
-                reason = answered(
-                    lambda argv, cwd=None, url=url: url + "\n", bootstrap_start.origin_mismatch,
+                self.start_over()
+                self.set_origin(url)
+                env = bootstrap_start.Env(
+                    root=self.repository.root, remote_default=lambda: None, _repo=REPO)
+
+                step = self.detect_checked()
+                reason = bootstrap_start.origin_mismatch(
                     env, "first_sync", bootstrap_steps.MISMATCH_SYNC)
 
                 self.assertEqual(stops, reason is not None)
@@ -2863,53 +3019,50 @@ class FirstSyncTest(unittest.TestCase):
                     self.assertEqual(reason["text"], step.action["text"])
 
     def test_a_done_step_with_an_unreadable_origin_stays_done_without_a_dry_run(self):
-        run = self.world()
-        run.rules.insert(0, (self.ORIGIN_READ, gh_error("exit code 1")))
+        self.issues_on_github(self.everything())  # the repository has no `origin`
 
-        step = self.detect_checked(run, self.everything())
+        step = self.detect_checked()
 
         self.assertEqual(("done", None), (step.state, step.details["pending_changes"]))
-        self.assertEqual([], run.ran(*SYNC_DRY_RUN))
+        self.assertEqual([], self.dry_run.calls)
 
     def test_missing_issues_with_an_unreadable_origin_is_still_not_checked(self):
-        run = self.world()
-        run.rules.insert(0, (self.ORIGIN_READ, gh_error("exit code 1")))
-
-        step = self.detect_checked(run, [])
+        step = self.detect_checked()
 
         self.assertEqual("not_checked", step.state)
 
     def test_the_origin_is_not_read_when_dirty_or_off_the_tip(self):
-        for name, run, issues in (
-                ("dirty", self.origin_world("x", dirty=" M scripts/a.py\0"), ()),
-                ("off the tip", self.origin_world("x", head="other"), ())):
+        for name in ("dirty", "off the tip"):
             with self.subTest(case=name):
-                self.detect_checked(run, issues)
+                self.start_over()
+                self.set_origin("x")
+                if name == "dirty":
+                    self.repository.write("scripts/a.py", "x")
+                else:
+                    self.repository.commit("local work")
 
-                self.assertEqual([], run.ran(*self.ORIGIN_READ))
+                with traced_git_commands() as commands:
+                    self.detect_checked()
+
+                self.assertIn(("rev-parse", "HEAD"), commands)
+                self.assertNotIn(self.ORIGIN_READ, commands)
 
     def test_a_done_step_with_a_bad_origin_skips_the_informational_dry_run(self):
-        run = self.origin_world("https://github.com/other/fork.git")
+        self.set_origin("https://github.com/other/fork.git")
+        self.issues_on_github(self.everything())
 
-        step = self.detect_checked(run, self.everything())
+        step = self.detect_checked()
 
         self.assertEqual(("done", None), (step.state, step.details["pending_changes"]))
-        self.assertEqual([], run.ran(*SYNC_DRY_RUN))
+        self.assertEqual([], self.dry_run.calls)
 
     def test_a_done_step_with_a_good_origin_counts_pending_changes(self):
-        run = self.origin_world("https://github.com/acme/widgets.git")
+        self.set_origin("https://github.com/acme/widgets.git")
+        self.issues_on_github(self.everything())
 
-        step = self.detect_checked(run, self.everything())
+        step = self.detect_checked()
 
         self.assertEqual(("done", 2), (step.state, step.details["pending_changes"]))
-
-    def test_an_unchecked_first_sync_reports_null_pending_changes(self):
-        run = self.world(roadmap_error=gh_error("HTTP 404: Not Found"))
-
-        step = self.detect(run, [], ctx=context(True, tip=TIP))
-
-        self.assertEqual("not_checked", step.state)
-        self.assertEqual({"pending_changes": None}, step.details)
 
     def test_credentials_in_the_origin_url_never_reach_the_step(self):
         for url, shown in (
@@ -2920,7 +3073,10 @@ class FirstSyncTest(unittest.TestCase):
                 ("ssh://git:SECRET@github.com/acme/widgets.git",
                  "ssh://***@github.com/acme/widgets.git")):
             with self.subTest(url=url):
-                step = self.detect_checked(self.origin_world(url))
+                self.start_over()
+                self.set_origin(url)
+
+                step = self.detect_checked()
 
                 self.assertFalse(step.performable)
                 self.assertNotIn("SECRET", json.dumps(dataclasses.asdict(step)))
@@ -2928,12 +3084,12 @@ class FirstSyncTest(unittest.TestCase):
 
     def test_a_bad_origin_never_runs_the_dry_run_so_its_error_cannot_leak(self):
         url = "https://user:SECRET@github.com/acme/widgets.git"
-        run = self.origin_world(url)
-        run.rules.insert(0, (SYNC_DRY_RUN, gh_error(f"Remote is not a GitHub URL: {url!r}")))
+        self.set_origin(url)
+        self.dry_run = ScriptStandIn(stderr=f"Remote is not a GitHub URL: {url!r}", returncode=1)
 
-        step = self.detect_checked(run)
+        step = self.detect_checked()
 
-        self.assertEqual([], run.ran(*SYNC_DRY_RUN))
+        self.assertEqual([], self.dry_run.calls)
         self.assertNotIn("SECRET", json.dumps(dataclasses.asdict(step)))
         self.assertFalse(step.performable)
 
@@ -2959,147 +3115,13 @@ class FirstSyncTest(unittest.TestCase):
         self.assertEqual("https://github.com/a@b/c", mask("https://github.com/a@b/c"))
 
     def test_an_unchecked_detection_never_reads_the_origin(self):
-        run = self.origin_world("https://github.com/other/fork.git")
+        self.set_origin("https://github.com/other/fork.git")
 
-        step = self.detect(run, [])
+        with traced_git_commands() as commands:
+            step = self.detect()
 
         self.assertTrue(step.performable)
-        self.assertEqual([], run.ran(*self.ORIGIN_READ))
-
-    def test_the_clean_check_covers_everything_the_dispatched_run_reads(self):
-        for path in ("scripts/sync-roadmap-issues.py", "project-context.toml",
-                     ".specify/memory/constitution.md"):
-            with self.subTest(path=path):
-                run = self.world(dirty=f" M {path}\0")
-
-                step = self.detect(run, [])
-
-                self.assertIn(["git", "status", "--porcelain", "-z", "--", "ROADMAP.md", "specs/",
-                               "scripts/", ".github/workflows/", ".github/actions/",
-                               "project-context.toml",
-                               ".specify/memory/constitution.md"], run.calls)
-                self.assertIsNone(step.details["pending_changes"])
-                self.assertIn(path, step.action["text"])
-                self.assertEqual([], run.ran(*SYNC_DRY_RUN))
-
-    def test_done_on_a_dirty_checkout_still_reports_null(self):
-        step = self.detect(self.world(dirty=" M ROADMAP.md\0"), self.everything())
-
-        self.assertEqual(("done", None), (step.state, step.details["pending_changes"]))
-
-    def test_a_failing_dry_run_keeps_the_state_and_offers_no_apply(self):
-        failing = gh_error("something broke\nsecond line")
-        run = self.world(dry=failing)
-
-        step = self.detect(run, [])
-
-        self.assertEqual(("todo", False), (step.state, step.performable))
-        self.assertIsNone(step.details["pending_changes"])
-        self.assertIn("preview failed", step.action["text"])
-        self.assertIn("something broke (exit code 1)", step.action["text"])
-        self.assertNotIn("second line", step.action["text"])
-
-    def test_blocked_entries_name_the_roadmap_fix(self):
-        # the real script prints this to stdout and exits non-zero with an empty stderr
-        out = ("[skip] 001: blocked by 000\n"
-               "Roadmap sync left blocked entries unchanged: 001\n")
-
-        step = self.detect(self.world(dry=gh_error("", stdout=out, returncode=1)), [])
-
-        self.assertFalse(step.performable)
-        self.assertIn("fix the roadmap entries named above", step.action["text"])
-        self.assertIn("exit code 1", step.action["text"])
-
-    def test_a_failing_dry_run_shows_its_exit_code(self):
-        step = self.detect(self.world(dry=gh_error("boom", returncode=7)), [])
-
-        self.assertIn("exit code 7", step.action["text"])
-
-    def test_the_dry_run_skips_the_board_only_when_asked(self):
-        for skip in (False, True):
-            with self.subTest(skip=skip):
-                run = self.world()
-                self.detect(run, self.everything(), skip_project=skip)
-                (call,) = run.ran(*SYNC_DRY_RUN)
-                self.assertEqual(skip, "--skip-project" in call)
-                self.assertNotIn("--apply", call)
-
-    def test_exits_from_the_reused_code_are_not_checked_with_the_first_line(self):
-        cases = {
-            "load": dict(load_error=gh_error("boom\nmore")),
-            "duplicates": dict(issues=self.everything() + issues_for(
-                "001", "specs/001-alpha", planning=False, phase1=False)),
-        }
-        for name, kwargs in cases.items():
-            with self.subTest(case=name):
-                step = self.detect(self.world(), **kwargs)
-                self.assertEqual("not_checked", step.state)
-                self.assertIsNotNone(step.action)
-                self.assertNotIn("\n", step.title)
-        step = self.detect(self.world(), load_error=gh_error("boom\nmore"))
-        self.assertEqual("Could not be checked: the issue list failed: boom", step.title)
-
-    def test_an_unreadable_issue_listing_is_not_checked_with_its_first_line(self):
-        for name, listing in (("not json", "<html>\nBad gateway"), ("truncated", '{"number": 1')):
-            with self.subTest(case=name):
-                step = self.detect(self.world(), load_error=listing)
-                self.assertEqual(("first_sync", "not_checked"), (step.id, step.state))
-                self.assertNotIn("\n", step.title)
-                self.assertIsNotNone(step.action)
-                if name == "not json":
-                    self.assertIn("Expecting value", step.title)  # the JSON error's first line
-
-    def test_an_unparsable_roadmap_is_not_checked(self):
-        step = self.detect(self.world("### 1 — Broken  [status: planned]\n"), [])
-
-        self.assertEqual("not_checked", step.state)
-        self.assertIn("Cannot parse ROADMAP.md", step.title)
-
-    def test_an_unreadable_roadmap_is_not_checked(self):
-        for error in (gh_error("gh: Not Found (HTTP 404)"), gh_error("HTTP 502: bad")):
-            with self.subTest(error=str(error)):
-                step = self.detect(self.world(roadmap_error=error), [])
-                self.assertEqual("not_checked", step.state)
-                self.assertIsNotNone(step.action)
-
-    def test_an_unknown_merge_state_is_not_checked_without_any_call(self):
-        run = self.world()
-
-        step = self.detect(run, [], ctx=context(None, tip=TIP))
-
-        self.assertEqual("not_checked", step.state)
-        self.assertIsNotNone(step.action)
-        self.assertEqual([], run.calls)
-
-    def test_before_the_merge_it_waits_without_any_call(self):
-        run = self.world()
-
-        step = self.detect(run, [], ctx=context(False, tip=TIP))
-
-        self.assertEqual(("todo", False), (step.state, step.performable))
-        self.assertEqual([], run.calls)
-
-    def test_a_merged_repository_whose_tip_could_not_be_read_says_to_rerun(self):
-        run = self.world()
-
-        step = self.detect(run, [], ctx=context(True, tip=None))
-
-        self.assertEqual(("todo", False), (step.state, step.performable))
-        self.assertEqual(bootstrap_steps.RERUN, step.action["command"])
-        self.assertIn("could not be read", step.action["text"])
-        self.assertNotIn("Check out", step.action["text"])
-        self.assertEqual([], run.ran(*SYNC_DRY_RUN))
-
-    def test_it_only_reads(self):
-        run = self.world()
-
-        self.detect(run, [])
-
-        allowed = (RAW_ROADMAP, ["git", "rev-parse", "HEAD"], ["git", "status", "--porcelain"],
-                   SYNC_DRY_RUN, LOAD_ISSUES)
-        for call in run.calls:
-            self.assertTrue(any(call[:len(prefix)] == prefix for prefix in allowed), call)
-        self.assertEqual(5, len(run.calls))
+        self.assertNotIn(self.ORIGIN_READ, commands)
 
 
 DETECTORS = {
@@ -3530,7 +3552,7 @@ class DocumentedStepsTest(unittest.TestCase):
         self.assertIn("the project brief, the constitution and the roadmap (it stops there", flat)
 
 
-class ReportTest(unittest.TestCase):
+class ReportCase(unittest.TestCase):
     """build_report(root, remote_default) -> dict (contracts/check-json.md, data-model.md)."""
 
     def setUp(self):
@@ -3592,9 +3614,11 @@ class ReportTest(unittest.TestCase):
             return answer(*args, **kwargs)
         return call
 
-    def build(self, world=None, remote_default=lambda: None):
-        return build_report_answered(self.root, world or Scripted(), remote_default)
+    def build(self, github=None, remote_default=lambda: None):
+        return report_of(self.root, github or StartGitHub(), ScriptStandIn(), remote_default)
 
+
+class ReportTest(ReportCase):
     def test_the_owner_kind_is_read_once_and_passed_to_the_credential_detector(self):
         self.fake_world(ctx=context(False))
         reader = self.patch_owner("Organization")
@@ -3774,9 +3798,9 @@ class ReportTest(unittest.TestCase):
 
     def test_the_repository_is_resolved_with_the_given_root_run_and_remote_lookup(self):
         self.fake_world()
-        run, remote = Scripted(), lambda: ("acme", "widgets")
+        remote = lambda: ("acme", "widgets")
 
-        self.build(run, remote)
+        self.build(remote_default=remote)
 
         self.repository_name.assert_called_once_with(self.root, remote)
 
@@ -3796,6 +3820,9 @@ class ReportTest(unittest.TestCase):
         self.assertNotIn("ruleset_warning", self.calls)
         self.assertNotIn("context", self.calls)
 
+class ReportGhUnusableTest(ReportCase):
+    """What the report says when `gh`, or a detector, cannot give an answer."""
+
     GITHUB_STEPS = ("bootstrap_issue", "github_settings", "board_credential", "board_workflows",
                     "pull_request", "merge", "first_sync")
 
@@ -3806,12 +3833,11 @@ class ReportTest(unittest.TestCase):
         self.patch("detect_board_workflows", side_effect=bootstrap_steps.detect_board_workflows)
         (self.root / "project-context.toml").write_text(
             '[project]\nname = "w"\n\n[github_project]\nowner = "acme"\nnumber = 3\n')
-        run = Scripted((["gh", "auth", "status"], gh_error("not logged in")))
+        github = CheckGitHub(gh="logged-out")
 
-        report = self.build(run, lambda: ("acme", "widgets"))
+        report = self.build(github, lambda: ("acme", "widgets"))
 
-        self.assertEqual([["gh", "auth", "status", "--active", "--hostname", "github.com"]],
-                         run.calls)
+        self.assertEqual([AUTH_CALL], github.gh_calls())
         steps = {step["id"]: step for step in report["steps"]}
         self.assertEqual("todo", steps["prerequisites"]["state"])
         for step_id in self.GITHUB_STEPS:
@@ -3845,7 +3871,7 @@ class ReportTest(unittest.TestCase):
         self.fake_world()
         self.patch("detect_prerequisites", side_effect=fake_github.scripted_command_error("gh: boom"))
 
-        report = self.build(Scripted(), lambda: ("acme", "widgets"))
+        report = self.build(remote_default=lambda: ("acme", "widgets"))
 
         steps = {step["id"]: step for step in report["steps"]}
         self.assertEqual("not_checked", steps["prerequisites"]["state"])
@@ -3906,7 +3932,7 @@ class ReportTest(unittest.TestCase):
         self.fake_world()
         self.patch("detect_prerequisites", side_effect=fake_github.scripted_command_error("gh: boom"))
 
-        steps = {s["id"]: s for s in self.build(Scripted())["steps"]}
+        steps = {s["id"]: s for s in self.build()["steps"]}
 
         for step_id in self.GITHUB_STEPS:
             self.assertEqual("Could not be checked: gh: boom", steps[step_id]["title"], step_id)
@@ -3915,15 +3941,15 @@ class ReportTest(unittest.TestCase):
         real = bootstrap_steps.detect_prerequisites
         self.fake_world()
         self.patch("detect_prerequisites", side_effect=real)
-        run = Scripted((["gh", "auth", "status"], "Token scopes: 'repo', 'project'\n"))
+        github = StartGitHub()
 
         with mock.patch.object(bootstrap_check, "check_agents", side_effect=OSError("denied")):
-            steps = {s["id"]: s for s in self.build(run)["steps"]}
+            steps = {s["id"]: s for s in self.build(github)["steps"]}
 
         self.assertEqual("not_checked", steps["prerequisites"]["state"])
         for step_id in self.GITHUB_STEPS:
             self.assertEqual("done", steps[step_id]["state"], step_id)
-        self.assertEqual(1, len(run.ran("gh", "auth", "status")))
+        self.assertEqual(1, len(github.gh_calls("auth", "status")))
         self.repository_name.assert_called_once()
 
     def test_a_missing_project_scope_still_lets_the_github_steps_run(self):
@@ -3941,9 +3967,8 @@ class ReportTest(unittest.TestCase):
         self.repository_name.assert_called_once()
 
     def test_with_every_command_failing_and_no_project_context_a_report_still_comes_out(self):
-        run = Scripted(([], fake_github.scripted_command_error("cannot run: No such file")))
-
-        report = build_report_answered(self.root, run, lambda: None)
+        # `gh` cannot start, and the root is no Git repository, so every `git` call fails too
+        report = self.build(CheckGitHub(gh="missing"))
 
         self.assertEqual(list(IDS), [step["id"] for step in report["steps"]])
         self.assertEqual("incomplete", report["result"])
@@ -3952,8 +3977,7 @@ class ReportTest(unittest.TestCase):
             self.assertEqual("not_checked", states[step_id], step_id)
 
     def test_every_not_checked_first_sync_carries_null_pending_changes(self):
-        run = Scripted(([], fake_github.scripted_command_error("cannot run: No such file")))
-        report = build_report_answered(self.root, run, lambda: None)
+        report = self.build(CheckGitHub(gh="missing"))
         step = next(s for s in report["steps"] if s["id"] == "first_sync")
         self.assertEqual("not_checked", step["state"])
         self.assertEqual({"pending_changes": None}, step["details"])
@@ -3966,16 +3990,20 @@ class ReportTest(unittest.TestCase):
         self.assertEqual({"pending_changes": None}, step["details"])
 
     def test_with_gh_answering_nothing_useful_the_report_makes_no_write(self):
-        run = Scripted(([], fake_github.scripted_command_error("cannot run: No such file")))
+        repository = make_start_repository(self, with_origin=True)
+        github = CheckGitHub(gh="missing")
+        before = repository.snapshot()
 
-        build_report_answered(self.root, run, lambda: ("acme", "widgets"))
+        report_of(repository.root, github, ScriptStandIn(), lambda: ("acme", "widgets"))
 
-        self.assertTrue(run.calls)
-        for call in run.calls:
-            self.assertNotIn(call[:3], (["gh", "issue", "create"], ["git", "commit"],
-                                        ["git", "push"], ["gh", "pr", "create"]), call)
+        self.assertTrue(github.calls)
+        for call in github.gh_calls():
+            self.assertNotIn(call[:2], (("issue", "create"), ("pr", "create")), call)
+        self.assertEqual(before, repository.snapshot())
 
-    # steps[].skill_call (FR-012, contracts/check-json-changes.md)
+
+class ReportSkillCallTest(ReportCase):
+    """steps[].skill_call (FR-012, contracts/check-json-changes.md)."""
 
     SECTIONS = ("Scope boundaries, Spec-driven development, Traceable work tracking, "
                 "Git workflow, Merge gates, Team-decision rules, Security principle, "
@@ -4081,9 +4109,10 @@ class ReportTest(unittest.TestCase):
         self.assertEqual(documented, list(bootstrap_steps.CONSTITUTION_SECTIONS))
         self.assertEqual(self.SECTIONS, ", ".join(documented))
 
-    # the top-level `commands` (FR-014, FR-022, contracts/check-json-changes.md)
+class ReportCommandsTest(ReportCase):
+    """The top-level `commands` (FR-014, FR-022, contracts/check-json-changes.md)."""
 
-    CHECK = "python3 scripts/bootstrap.py check"
+    CHECK ="python3 scripts/bootstrap.py check"
 
     def commands_for(self, *stops, ctx=None):
         """`commands` of a report whose steps stop with `(step id, command)` actions."""
@@ -4156,6 +4185,33 @@ class ReportTest(unittest.TestCase):
                 self.assertEqual([bootstrap_steps._listed(command)], commands["user_only"])
                 self.assertEqual([], commands["agent_after_yes"])
 
+    def behind_command(self, tip):
+        """The command for a branch that lacks the default branch tip `tip` (a commit made
+        beside it, or one the repository does not hold)."""
+        repository = make_start_repository(self)
+        ctx = context(True, tip=tip or repository.side_commit())
+        return bootstrap_steps._behind_default(repository.root, ctx)[1]["command"]
+
+    def issue_command(self, local=(), github_branches=()):
+        """The `bootstrap_issue` command when issue 7 is open."""
+        repository = make_start_repository(self)
+        for name in local:
+            repository.git("branch", name)
+        github = StartGitHub()
+        github.add_issue(7, MARKER, title="CHORE: bootstrap")
+        github.branch_tips = dict.fromkeys(github_branches, repository.head())
+        with gh_git.using(gh=github):
+            step = bootstrap_steps.detect_bootstrap_issue(repository.root, REPO, context(False))
+        return step.action["command"]
+
+    def prerequisites_command(self, github):
+        """The `prerequisites` command when the agent files are out of date."""
+        agents = bootstrap_check.Step(bootstrap_check.FAIL, "out of date", "run it",
+                                      fixable_by_sync=True)
+        with mock.patch.object(bootstrap_check, "check_agents", return_value=agents), \
+                mock.patch.object(agent_setup, "configured_names", return_value=[]):
+            return detect_prerequisites_with(github, BOARD_ON_ROOT).action["command"]
+
     def test_the_commands_the_engine_really_emits_land_in_the_right_list(self):
         """Ties FR-022 to real producers: each command comes from the detector or helper that
         builds it, not from a literal."""
@@ -4166,38 +4222,19 @@ class ReportTest(unittest.TestCase):
                                        (("acme", "widgets"), [None]))]
         ctx = context(True, default="main")
 
-        def behind(fail_cat_file):
-            def run(argv, cwd=None):
-                if "cat-file" in argv and not fail_cat_file:
-                    return ""
-                raise fake_github.scripted_command_error("x", returncode=1)
-            return answered(run, bootstrap_steps._behind_default, Path("."), ctx)[1]["command"]
-
-        def issue_command(**world):
-            run = IssueWorld([issue(7)], **{"local": ["main"], **world}).run()
-            return answered(run, bootstrap_steps.detect_bootstrap_issue,
-                            Path("."), REPO, context(False)).action["command"]
-
-        def prerequisites(run, fixable=True):
-            agents = bootstrap_check.Step(bootstrap_check.FAIL, "out of date", "run it",
-                                          fixable_by_sync=fixable)
-            with mock.patch.object(bootstrap_check, "check_agents", return_value=agents), \
-                    mock.patch.object(agent_setup, "configured_names", return_value=[]):
-                return answered(run, bootstrap_steps.detect_prerequisites,
-                                BOARD_ON_ROOT).action["command"]
-
         produced = {
-            "user": [credential.action["command"], behind(False), behind(True),
+            "user": [credential.action["command"], self.behind_command(None),
+                     self.behind_command(MISSING_COMMIT_SHA),
                      "python3 scripts/bootstrap.py github --allow-weaken",
-                     prerequisites(Scripted((AUTH, gh_error("not logged in")))),
-                     prerequisites(Scripted((AUTH, auth_output("'gist', 'repo'"))))],
+                     self.prerequisites_command(CheckGitHub(gh="logged-out")),
+                     self.prerequisites_command(github_with_scopes("'gist', 'repo'"))],
             "agent": [stop["command"] for stop in stops if stop]
                      + [bootstrap_steps._update_default_branch("main"),
                         bootstrap_steps.RERUN, "python3 scripts/bootstrap.py github --check",
-                        "python3 scripts/bootstrap.py github",
-                        issue_command(), issue_command(local=["main", "7-chore-bootstrap"]),
-                        issue_command(remote=["main", "7-chore-bootstrap"]),
-                        prerequisites(Scripted((AUTH, auth_output())))]}
+                        "python3 scripts/bootstrap.py github", self.issue_command(),
+                        self.issue_command(local=["7-chore-bootstrap"]),
+                        self.issue_command(github_branches=["main", "7-chore-bootstrap"]),
+                        self.prerequisites_command(StartGitHub())]}
         self.assertEqual(
             sorted(["gh auth login", "gh auth refresh -s project",
                     "gh secret set PROJECT_BOARD_TOKEN -R acme/widgets", "git pull origin main",

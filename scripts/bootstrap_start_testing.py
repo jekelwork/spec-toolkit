@@ -6,6 +6,7 @@ the state of a `StartGitHub`, which a test installs with `gh_git.using(gh=github
 """
 
 import atexit
+import contextlib
 import functools
 import json
 import os
@@ -20,6 +21,10 @@ import gh_git
 
 REPOSITORY = fake_github.SETTINGS_REPO
 SYNC_RUN_URL = f"https://github.com/{REPOSITORY}/actions/runs/4242"
+MISSING_COMMIT_SHA = "f" * 40  # a commit no temporary repository holds
+# The fields the `--jq` filter of the sync's issue listing keeps, besides `parent`.
+_LISTED_ISSUE_FIELDS = ("number", "id", "node_id", "title", "body", "state", "state_reason",
+                        "author", "author_association", "assignees", "labels")
 
 
 class StartGitHub(fake_github.FakeGitHub):
@@ -37,6 +42,7 @@ class StartGitHub(fake_github.FakeGitHub):
         # The repository's pull requests with the fields `gh pr list/view --json` return.
         self.listed_pull_requests = []
         self.issue_create_reply = None  # `gh issue create`'s output instead of the issue's URL
+        self.issue_listing_reply = None  # the REST issue listing's output instead of the issues
         self.next_project_number = 5
         self.project_create_reply = None  # `gh project create`'s output instead of the number
         self.branch_tips = {}  # branch name -> commit SHA on GitHub; a branch not listed is a 404
@@ -93,9 +99,7 @@ class StartGitHub(fake_github.FakeGitHub):
             return self._file_contents(args[-1].removeprefix(contents_route))
         issues_route = f"repos/{self.repository_name}/issues?state=all"
         if args[:2] == ["api", "--paginate"] and args[2].startswith(issues_route):
-            if self.issues:  # the `--jq` output of issues is not needed yet
-                raise AssertionError(f"unexpected issue listing {argv}")
-            return ""
+            return self._listed_issues()
         if args[:2] == ["project", "create"]:
             if self.project_create_reply is not None:
                 return self.project_create_reply
@@ -148,6 +152,15 @@ class StartGitHub(fake_github.FakeGitHub):
             {"number": issue["number"], "title": issue["title"], "body": issue["body"],
              "author": {"login": issue["author"]}}
             for issue in self.issues.values() if issue["state"] == "open"])
+
+    def _listed_issues(self):
+        """The REST issue listing after its `--jq` filter: one JSON object on each line."""
+        if self.issue_listing_reply is not None:
+            return self.issue_listing_reply
+        return "".join(json.dumps(
+            {name: issue[name] for name in _LISTED_ISSUE_FIELDS}
+            | {"parent": self.parents.get(number)}) + "\n"
+            for number, issue in self.issues.items())
 
     def _view_pull_request(self, args):
         item = next(item for item in self.listed_pull_requests
@@ -241,6 +254,21 @@ class StartRepository:
         """The SHA of the checked-out commit."""
         return self.git("rev-parse", "HEAD")
 
+    def side_commit(self):
+        """A commit that the checked-out branch does not contain: made on a detached HEAD, after
+        which the branch is checked out again. Its SHA."""
+        branch = self.git("branch", "--show-current")
+        self.git("switch", "--detach")
+        sha = self.commit("someone else's work")
+        self.git("switch", branch)
+        return sha
+
+    def commit_files(self, *paths):
+        """Write `x` to each of `paths` and commit, so that a test can change tracked files."""
+        for path in paths:
+            self.write(path, "x")
+        self.commit("tracked files")
+
     def snapshot(self):
         """The refs, HEAD, the index, the working tree, the local config and the refs of
         `origin`: equal before and after whatever wrote nothing."""
@@ -248,6 +276,27 @@ class StartRepository:
         return (self.git("for-each-ref"), self.head(), self.git("symbolic-ref", "HEAD"),
                 self.git("ls-files", "--stage"), self.git("status", "--porcelain"),
                 self.git("config", "--local", "--list"), origin_refs)
+
+
+@contextlib.contextmanager
+def traced_git_commands():
+    """Yield a list that, after the block, holds the arguments of every `git` command the block
+    ran, as Git itself traced them (nothing is patched)."""
+    commands = []
+    with tempfile.TemporaryDirectory() as directory:
+        trace = Path(directory) / "trace.json"
+        previous = os.environ.get("GIT_TRACE2_EVENT")
+        os.environ["GIT_TRACE2_EVENT"] = str(trace)
+        try:
+            yield commands
+        finally:
+            if previous is None:
+                del os.environ["GIT_TRACE2_EVENT"]
+            else:
+                os.environ["GIT_TRACE2_EVENT"] = previous
+        lines = trace.read_text().splitlines() if trace.exists() else []
+        events = (json.loads(line) for line in lines)
+        commands.extend(tuple(event["argv"][1:]) for event in events if event["event"] == "start")
 
 
 @functools.cache
