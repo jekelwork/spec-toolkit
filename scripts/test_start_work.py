@@ -1225,7 +1225,7 @@ class RulesTest(unittest.TestCase):
 
     def test_a_renderer_failure_is_not_turned_into_an_answer_about_the_plan(self):
         self.render.side_effect = blast_radius.RenderError("Could not render the body: down")
-        with self.assertRaises(start_work.Failed) as caught:
+        with self.assertRaises(start_work.CommandFailed) as caught:
             start_work.has_plan("## Plan\n\nThe approach.\n")
         self.assertEqual(str(caught.exception), "Could not render the body: down")
 

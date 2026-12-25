@@ -20,17 +20,10 @@ import blast_radius
 import display_text
 import gh_git
 import start_work
+from work_command_errors import CommandFailed, CommandRefused
 
 MARKER = "<!-- open-decisions -->"
 MAX_FILE_BYTES = 64 * 1024
-
-
-class Refused(Exception):
-    """A rule stops the command (exit 1)."""
-
-
-class Failed(Exception):
-    """Git or GitHub could not be read or written (exit 2)."""
 
 
 def repository(root):
@@ -43,11 +36,7 @@ def repository(root):
             api_url = gh_git.run_gh("repo", "view", "--json", "url", "--jq", ".url").stdout.strip()
         start_work.check_host(root, api_url)
     except (blast_radius.ReadError, gh_git.CommandError) as error:
-        raise Failed(str(error)) from None
-    except start_work.Refused as error:
-        raise Refused(str(error)) from None
-    except start_work.Failed as error:
-        raise Failed(str(error)) from None
+        raise CommandFailed(str(error)) from None
     return api
 
 
@@ -57,9 +46,9 @@ def current_login():
         with blast_radius.as_read_error("the gh user"):
             login = gh_git.run_gh("api", "user", "--jq", ".login").stdout.strip()
     except blast_radius.ReadError as error:
-        raise Failed(str(error)) from None
+        raise CommandFailed(str(error)) from None
     if not login:
-        raise Failed("Could not read the gh user: GitHub's answer was empty")
+        raise CommandFailed("Could not read the gh user: GitHub's answer was empty")
     return login
 
 
@@ -68,12 +57,12 @@ def read_comments(api, number):
         "api", "--paginate", f"{api}/issues/{number}/comments?per_page=100", "--jq",
         ".[] | {id, body, author_association, login: .user.login}", check=False)
     if result.returncode != 0:
-        raise Failed(f"Could not read the comments of #{number}: {result.stderr.strip()}")
+        raise CommandFailed(f"Could not read the comments of #{number}: {result.stderr.strip()}")
     try:
         return [json.loads(line) for line in result.stdout.splitlines()]
     except ValueError:
-        raise Failed(f"Could not read the comments of #{number}: GitHub's answer was not "
-                     "understood") from None
+        raise CommandFailed(f"Could not read the comments of #{number}: GitHub's answer was not "
+                            "understood") from None
 
 
 def marked(comments, login):
@@ -95,29 +84,29 @@ def one_comment(comments, number, login):
     found = marked(comments, login)
     if len(found) > 1:
         ids = " and ".join(f"comment {c['id']} (by {c.get('login') or 'unknown'})" for c in found)
-        raise Refused(f"#{number} has two Open decisions comments: {ids}. Delete one, then run "
-                      "this again.")
+        raise CommandRefused(f"#{number} has two Open decisions comments: {ids}. Delete one, then "
+                             "run this again.")
     return found[0] if found else None
 
 
 def write(*args, what):
     result = gh_git.run_gh("api", *args, check=False)
     if result.returncode != 0:
-        raise Failed(f"Could not {what}: {result.stderr.strip()}")
+        raise CommandFailed(f"Could not {what}: {result.stderr.strip()}")
 
 
 def set_items(api, number, path):
     try:
         data = Path(path).read_bytes()
         if len(data) > MAX_FILE_BYTES:
-            raise Refused(f"{path} is larger than 64 KB. Keep the items short.")
+            raise CommandRefused(f"{path} is larger than 64 KB. Keep the items short.")
         text = data.decode("utf-8").strip()
     except OSError as error:
-        raise Refused(f"Cannot read {path}: {error.strerror or error}") from None
+        raise CommandRefused(f"Cannot read {path}: {error.strerror or error}") from None
     except UnicodeDecodeError:
-        raise Refused(f"Cannot read {path}: not UTF-8 text") from None
+        raise CommandRefused(f"Cannot read {path}: not UTF-8 text") from None
     if MARKER in text:
-        raise Refused(f"{path} contains {MARKER}; the command adds the marker itself.")
+        raise CommandRefused(f"{path} contains {MARKER}; the command adds the marker itself.")
     existing = one_comment(read_comments(api, number), number, current_login())
     comments = f"{api}/issues/comments/{existing['id']}" if existing else None
     if not text:
@@ -167,10 +156,10 @@ def main(argv=None, root=None):
             set_items(api, args.issue, args.file)
         else:
             show_items(api, args.issue)
-    except (Refused, blast_radius.UsageError) as error:
+    except (CommandRefused, blast_radius.UsageError) as error:
         print(display_text.printable_lines(f"Refused: {error}"), file=sys.stderr)
         return 1
-    except (Failed, start_work.Failed, gh_git.CommandError, OSError) as error:
+    except (CommandFailed, gh_git.CommandError, OSError) as error:
         print(display_text.printable_lines(f"Error: {error}"), file=sys.stderr)
         return 2
     return 0

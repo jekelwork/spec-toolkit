@@ -21,8 +21,8 @@ import gh_git
 import open_decisions
 import pr_conventions
 import roadmap_issues
-import start_work
 from task_line import read_task_line
+from work_command_errors import CommandFailed, CommandRefused
 
 FAILED = {"failure", "cancelled", "timed_out", "action_required", "startup_failure", "stale"}
 
@@ -32,9 +32,9 @@ def read_json(what, *args):
         with blast_radius.as_read_error(what):
             return json.loads(gh_git.run_gh(*args).stdout)
     except blast_radius.ReadError as error:
-        raise start_work.Failed(str(error)) from None
+        raise CommandFailed(str(error)) from None
     except ValueError:
-        raise start_work.Failed(f"Could not read {what}: GitHub's answer was not understood") from None
+        raise CommandFailed(f"Could not read {what}: GitHub's answer was not understood") from None
 
 
 def read_issue(api, number):
@@ -42,7 +42,7 @@ def read_issue(api, number):
     if result.returncode != 0:
         if blast_radius.NOT_FOUND.search(result.stderr):
             return None, False, ""
-        raise start_work.Failed(f"Could not read #{number}: {result.stderr.strip()}")
+        raise CommandFailed(f"Could not read #{number}: {result.stderr.strip()}")
     try:
         data = json.loads(result.stdout)
         trusted = ((data.get("user") or {}).get("login", "").endswith("[bot]")
@@ -50,8 +50,8 @@ def read_issue(api, number):
         issue = {"number": number, "title": data["title"], "state": data["state"]}
         return issue, trusted, data.get("body") or ""
     except (ValueError, KeyError, TypeError, AttributeError):
-        raise start_work.Failed(f"Could not read #{number}: GitHub's answer was not "
-                                "understood") from None
+        raise CommandFailed(f"Could not read #{number}: GitHub's answer was not "
+                            "understood") from None
 
 
 def check_state(runs):
@@ -70,13 +70,13 @@ def read_pull_request(api, branch):
         "api", "--paginate", f"{api}/pulls?state=open&head={head}&per_page=100",
         "--jq", ".[] | {number, sha: .head.sha}", check=False)
     if output.returncode != 0:
-        raise start_work.Failed(f"Could not read the pull requests: {output.stderr.strip()}")
+        raise CommandFailed(f"Could not read the pull requests: {output.stderr.strip()}")
     try:
         pulls = [json.loads(line) for line in output.stdout.splitlines()]
         pull = (pulls[0]["number"], pulls[0]["sha"]) if pulls else None
     except (ValueError, KeyError, TypeError):
-        raise start_work.Failed("Could not read the pull requests: GitHub's answer was not "
-                                "understood") from None
+        raise CommandFailed("Could not read the pull requests: GitHub's answer was not "
+                            "understood") from None
     if not pull:
         return None
     number, sha = pull
@@ -84,13 +84,13 @@ def read_pull_request(api, branch):
         "api", "--paginate", f"{api}/commits/{sha}/check-runs?per_page=100",
         "--jq", ".check_runs[] | {status, conclusion}", check=False)
     if runs.returncode != 0:
-        raise start_work.Failed(f"Could not read the checks: {runs.stderr.strip()}")
+        raise CommandFailed(f"Could not read the checks: {runs.stderr.strip()}")
     try:
         states = [json.loads(line) for line in runs.stdout.splitlines()]
         return {"number": number, "checks": check_state(states)}
     except (ValueError, KeyError, TypeError, AttributeError):
-        raise start_work.Failed("Could not read the checks: GitHub's answer was not "
-                                "understood") from None
+        raise CommandFailed("Could not read the checks: GitHub's answer was not "
+                            "understood") from None
 
 
 def read_decisions(api, number):
@@ -125,7 +125,7 @@ def collect(root):
     branch = gh_git.run_git("branch", "--show-current", cwd=root).stdout.strip()
     result = gh_git.run_git("status", "--short", cwd=root, check=False)
     if result.returncode != 0:
-        raise start_work.Failed(f"git status failed: {result.stderr.strip()}")
+        raise CommandFailed(f"git status failed: {result.stderr.strip()}")
     status = result.stdout.splitlines()
     api = open_decisions.repository(root)
     try:
@@ -182,10 +182,10 @@ def main(argv=None, root=None):
         where = Path(root or gh_git.run_git("rev-parse", "--show-toplevel",
                                             cwd=Path.cwd()).stdout.strip())
         data = collect(where)
-    except (open_decisions.Refused, blast_radius.UsageError) as error:
+    except (CommandRefused, blast_radius.UsageError) as error:
         print(display_text.printable_lines(f"Refused: {error}"), file=sys.stderr)
         return 1
-    except (open_decisions.Failed, start_work.Failed, gh_git.CommandError, OSError) as error:
+    except (CommandFailed, gh_git.CommandError, OSError) as error:
         print(display_text.printable_lines(f"Error: {error}"), file=sys.stderr)
         return 2
     if args.json:
