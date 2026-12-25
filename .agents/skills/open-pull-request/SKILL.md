@@ -56,6 +56,15 @@ approval.
   when the diff touches a path of an irreversible failure in `[blast_radius]`, unless the body says
   why that failure is out of reach. Keep security details out of every Merge danger line. See
   [Merge danger](../../../docs/review-and-approvals.md#merge-danger).
+  Write the body in plain language (ISO 24495-1): a reader finds, understands and acts on each
+  part the first time they read it. Give the answer first, then the reason. Name what the change
+  does, such as "the scripts that set up branch protection", not file names, in the Summary's
+  opening and in every Merge danger line. Write an irreversible failure as its `outcome` from
+  `project-context.toml`, not its name, and any other internal label as what it means. Keep the
+  `Door:` and `Rule change:` markers as the template has them, since CI reads them, and follow each
+  with a plain sentence. For example, not "Door: one-way — the diff touches
+  `scripts/project_board.py` (protection-weakened)" but "Door: one-way — a wrong board setting
+  written to a real repository stays after a revert; someone must fix it on GitHub by hand."
 - **Fill the Rule change line when the pull request changes a rule.** A change to `AGENTS.md`, an
   agent definition, a skill, `docs/rule-map.md` or a file the rule map names writes `none` for
   wording only, `check - <enforcer>` for a rule a script, CI job, hook or ruleset now enforces, or
