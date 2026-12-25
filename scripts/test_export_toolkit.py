@@ -13,6 +13,7 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+import agent_hook_files  # noqa: E402
 import export_toolkit  # noqa: E402
 from skill_text_helpers import BOOTSTRAP_GUIDE_REFERENCES  # noqa: E402
 
@@ -1317,6 +1318,61 @@ class SharedGlobModuleTest(unittest.TestCase):
     def test_a_bad_manifest_pattern_is_still_an_export_error(self):
         with self.assertRaisesRegex(export_toolkit.ExportError, "invalid pattern"):
             export_toolkit.parse_manifest('include = ["a[b"]\nexclude = []\n', "test")
+
+
+class PublishedAgentHooksTest(ExportCase):
+    """An export that ships the hook generator gets a Claude settings file with the autonomy
+    hooks alone, whatever this repository's own settings file holds (021 research R11)."""
+
+    def make_repository_with_own_settings(self):
+        self.set_manifest(["scripts/**"], [".claude/settings.json"])
+        self.write("scripts/agent_hook_files.py", "")
+        self.write(".claude/settings.json", '{"hooks": {"Stop": [{"hooks": []}]}}\n')
+        self.commit()
+
+    def published_settings(self):
+        return agent_hook_files.claude_settings_text({})
+
+    def test_the_output_folder_gets_the_generated_claude_settings(self):
+        self.make_repository_with_own_settings()
+        out = self.tmp / "out"
+
+        result = self.run_script("--output", str(out))
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        written = (out / ".claude/settings.json").read_text(encoding="utf-8")
+        self.assertEqual(written, self.published_settings())
+        self.assertEqual(list(json.loads(written)["hooks"]), ["PreToolUse"])
+        self.assertIn("2 files", result.stdout)
+
+    def test_the_tarball_and_the_list_hold_the_generated_claude_settings(self):
+        self.make_repository_with_own_settings()
+        tarball = self.tmp / "kit.tar.gz"
+
+        listed = self.run_script("--list")
+        packed = self.run_script("--tarball", str(tarball))
+
+        self.assertIn(".claude/settings.json", listed.stdout.splitlines())
+        self.assertEqual(packed.returncode, 0, packed.stderr)
+        with tarfile.open(tarball, "r:gz") as archive:
+            written = archive.extractfile("kit/.claude/settings.json").read()
+        self.assertEqual(written.decode("utf-8"), self.published_settings())
+
+    def test_the_manifest_publishes_the_hook_files_and_no_langfuse_hook(self):
+        include, exclude, _ = export_toolkit.parse_manifest(
+            REAL_MANIFEST.read_text(encoding="utf-8"), "toolkit-export.toml"
+        )
+        hook_files = [".codex/hooks.json", ".github/hooks/autonomy.json"]
+        kept_back = [".claude/settings.json", ".github/hooks/langfuse.json"]
+
+        included, excluded, unclassified = export_toolkit.classify(
+            [*hook_files, *kept_back], include, exclude
+        )
+
+        self.assertEqual(
+            (sorted(included), sorted(excluded), unclassified),
+            (hook_files, sorted(kept_back), []),
+        )
 
 
 class GovernanceFilesExcludedTest(unittest.TestCase):

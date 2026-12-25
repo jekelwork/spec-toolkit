@@ -88,6 +88,7 @@ CONTROL_FILES = (
     ".codex/config.toml",
     ".codex/hooks.json",
     "scripts/agent_setup.py",
+    "scripts/agent_hook_files.py",
     "scripts/autonomy.py",
     "scripts/autonomy_command_classes.py",
     "scripts/autonomy_control_writes.py",

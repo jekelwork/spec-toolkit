@@ -28,6 +28,10 @@ ACTIONS = ("issue", "branch", "commit", "push", "pull-request", "review-fix", "m
 MERGE_ACTION = "merge"
 COMMAND_LINE_DESCRIPTION = "Autonomy modes: print the active mode or answer allowed or ask for an action."
 NO_GIT_MESSAGE = "No git was found on the trusted PATH"
+CODEX_TRUST_REMINDER = (
+    "Codex runs the hooks of .codex/hooks.json only after you trust them; run /hooks in Codex, "
+    "and again when the file changes."
+)
 OWN_SCRIPT_PATH = "scripts/autonomy.py"
 # The hook loader runs these after this file, in order, each importing only earlier ones (hooks: hook()).
 HOOK_MODULES = tuple("""autonomy_shell_words autonomy_controls autonomy_git_classes
@@ -484,42 +488,35 @@ def own_copy_matches_commit(repository, commit, environment, script_file=None):
     return stored.stdout.replace("\r\n", "\n") == own_text.replace("\r\n", "\n")
 
 
+def undecided_ceiling(source, message):
+    """Builds the guarded ceiling that could not be decided, for the reason `message`."""
+    return Ceiling(GUARDED_MODE, source, (message,), False)
+
+
 def resolve_ceiling_commit(repository, environment, common_dir):
     """Returns (ref, commit, None) for the fetched default branch, else (None, None, Ceiling)."""
     ref, outside_target = default_branch_ref(repository, environment)
     if ref is None:
-        return None, None, Ceiling(
-            GUARDED_MODE,
+        return None, None, undecided_ceiling(
             f"{CONTEXT_FILE} on {outside_target}",
-            (
-                f"Could not decide: refs/remotes/origin/HEAD points to {outside_target}, outside "
-                f"{REMOTE_REFS_PREFIX}; run `git remote set-head origin --auto`.",
-            ),
-            False,
+            f"Could not decide: refs/remotes/origin/HEAD points to {outside_target}, outside "
+            f"{REMOTE_REFS_PREFIX}; run `git remote set-head origin --auto`.",
         )
     source = f"{CONTEXT_FILE} on {ref}"
     resolved = run_git(repository, ["show-ref", "--verify", "--hash", ref], environment)
     if resolved.returncode != 0:
-        return None, None, Ceiling(
-            GUARDED_MODE,
+        return None, None, undecided_ceiling(
             source,
-            (
-                f"Could not decide: {ref} does not exist; "
-                "run `git fetch origin` and `git remote set-head origin --auto`.",
-            ),
-            False,
+            f"Could not decide: {ref} does not exist; "
+            "run `git fetch origin` and `git remote set-head origin --auto`.",
         )
     is_symbolic_ref = run_git(repository, ["symbolic-ref", "--quiet", ref], environment).returncode == 0
     is_symlinked_ref_file = common_dir is not None and os.path.islink(common_dir / ref)
     if is_symbolic_ref or is_symlinked_ref_file:
-        return None, None, Ceiling(
-            GUARDED_MODE,
+        return None, None, undecided_ceiling(
             source,
-            (
-                f"Could not decide: {ref} is a symbolic ref or a symlink, not a fetched branch; "
-                "run `git fetch origin`.",
-            ),
-            False,
+            f"Could not decide: {ref} is a symbolic ref or a symlink, not a fetched branch; "
+            "run `git fetch origin`.",
         )
     return ref, resolved.stdout.strip(), None
 
@@ -541,11 +538,8 @@ def read_ceiling(
         repository, home_dir, system_config_file
     )
     if problem is not None:
-        return Ceiling(
-            GUARDED_MODE,
-            f"{CONTEXT_FILE} on {REMOTE_REFS_PREFIX}",
-            (f"Could not decide: {problem}.",),
-            False,
+        return undecided_ceiling(
+            f"{CONTEXT_FILE} on {REMOTE_REFS_PREFIX}", f"Could not decide: {problem}."
         )
     if commit is None:
         ref, commit, undecided = resolve_ceiling_commit(repository, environment, common_dir)
@@ -563,7 +557,7 @@ def read_ceiling(
             f"`git merge {ref.removeprefix('refs/remotes/')}`); "
             "on a branch that changes the script this is expected."
         )
-        return Ceiling(GUARDED_MODE, source, (message,), False)
+        return undecided_ceiling(source, message)
     # cat-file prints the stored bytes; `git show` could run a configured textconv filter on them.
     shown = run_git(repository, ["cat-file", "blob", f"{commit}:{CONTEXT_FILE}"], environment)
     if shown.returncode != 0:
@@ -641,18 +635,16 @@ def read_active_mode(repository, home_dir, caller_environment, system_config_fil
     return work_out_active_mode(local, ceiling)
 
 
-def run_status_command(active, as_json):
+def run_status_command(active, as_json, caller_environment):
     """Prints the active mode (exit 0), or exit 2 when the ceiling could not be decided."""
+    environment = os.environ if caller_environment is None else caller_environment
+    # Codex sets CODEX_* variables; it skips an untrusted hook file without saying so (research R8).
+    reminders = [CODEX_TRUST_REMINDER] if any(n.startswith("CODEX_") for n in environment) else []
     if as_json:
-        answer = {
-            "answer": None,
-            "action": None,
-            "mode": describe_active_mode_as_json(active),
-            "reasons": list(active.reasons),
-        }
-        print(json.dumps(answer, indent=2))
+        reasons = [*active.reasons, *reminders]
+        print_answer_as_json(None, None, describe_active_mode_as_json(active), reasons)
     else:
-        print_text_lines(format_status_text(active))
+        print_text_lines([*format_status_text(active), *reminders])
     return 0 if active.decided else 2
 
 
@@ -701,13 +693,8 @@ def run_check_command(answer, as_json):
         # An undecided mode lists why it could not decide before anything else.
         causes = [] if active.decided else list(active.ceiling.messages)
         other_reasons = [reason for reason in active.reasons if reason not in causes]
-        document = {
-            "answer": answer.answer,
-            "action": answer.action,
-            "mode": describe_active_mode_as_json(active),
-            "reasons": [*causes, *note, *other_reasons],
-        }
-        print(json.dumps(document, indent=2))
+        mode = describe_active_mode_as_json(active)
+        print_answer_as_json(answer.answer, answer.action, mode, [*causes, *note, *other_reasons])
     else:
         print_text_lines(format_check_text(answer))
     if not active.decided:
@@ -765,7 +752,7 @@ def run_parsed_command(
         repository, home_dir, caller_environment, system_config_file, script_file
     )
     if arguments.command == "status":
-        return run_status_command(active, arguments.json)
+        return run_status_command(active, arguments.json, caller_environment)
     return run_check_command(decide_answer(active, arguments.action), arguments.json)
 
 
@@ -774,15 +761,15 @@ def report_unexpected_error(error, arguments):
     message = f"Could not decide: {escape_untrusted_text(error)}"
     if arguments.json:
         action = arguments.action if arguments.command == "check" else None
-        print_ask_answer_as_json(action, message)
+        print_answer_as_json("ask", action, None, [message])
     else:
         print_text_lines([message])
     return 2
 
 
-def print_ask_answer_as_json(action, message):
-    """Prints an ask Answer with no mode and `message` as its only reason."""
-    document = {"answer": "ask", "action": action, "mode": None, "reasons": [message]}
+def print_answer_as_json(answer, action, mode, reasons):
+    """Prints the Answer object of contracts/cli.md, which `status` and `check` share."""
+    document = {"answer": answer, "action": action, "mode": mode, "reasons": reasons}
     print(json.dumps(document, indent=2))
 
 
@@ -790,7 +777,7 @@ def run_unknown_action_command(action, as_json):
     """Prints that the action is unknown (an ask answer with --json) and returns exit code 2."""
     message = f"Could not decide: unknown action {action!r}; use one of {', '.join(ACTIONS)}."
     if as_json:
-        print_ask_answer_as_json(action, message)
+        print_answer_as_json("ask", action, None, [message])
     else:
         print_text_lines([message])
     return 2

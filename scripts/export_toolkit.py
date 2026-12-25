@@ -20,6 +20,7 @@ import tomllib
 import unicodedata
 from pathlib import Path, PurePosixPath
 
+import agent_hook_files
 # The glob functions live in path_globs (shared with blast_radius.py); the names stay reachable here.
 from path_globs import GlobError, compile_pattern, matches, segment_matches  # noqa: F401
 
@@ -215,6 +216,26 @@ def blob(repo, sha):
     return git(repo, "cat-file", "blob", sha).stdout
 
 
+def file_data(repo, source):
+    """Returns the content of an entry: `source` is a blob's SHA, or the bytes of a generated
+    file."""
+    return source if isinstance(source, bytes) else blob(repo, source)
+
+
+def add_generated_files(entries, included):
+    """Adds the files the export generates rather than copies.
+
+    The repository's Claude Code settings also hold hooks of its own, so an export that ships the
+    hook generator gets a settings file with the autonomy hooks alone (021 research R11).
+    """
+    if "scripts/agent_hook_files.py" not in included:
+        return entries, included
+    path = agent_hook_files.CLAUDE_SETTINGS.as_posix()
+    text = agent_hook_files.claude_settings_text({})
+    entries = {**entries, path: ("100644", text.encode("utf-8"))}
+    return entries, sorted({*included, path})
+
+
 def check_collisions(included):
     """Refuse paths that would collide on a case- or normalization-insensitive disk."""
     seen = {}
@@ -390,7 +411,7 @@ def write_tree(repo, entries, included, destination):
         mode, sha = entries[path]
         parent = safe_parent(destination, path)
         target = parent / path.rsplit("/", 1)[-1]
-        data = blob(repo, sha)
+        data = file_data(repo, sha)
         if mode == "120000":
             os.symlink(data.decode("utf-8"), target)
             links.append(target)
@@ -420,7 +441,7 @@ def write_tarball(repo, entries, included, handle, top_name):
                 tar.addfile(info)
             for path in included:
                 mode, sha = entries[path]
-                data = blob(repo, sha)
+                data = file_data(repo, sha)
                 info = tarfile.TarInfo(f"{top_name}/{path}")
                 info.mtime = 0
                 if mode == "120000":
@@ -557,6 +578,7 @@ def run(args):
             f"(only {args.ref} is): " + ", ".join(dirty),
             file=sys.stderr,
         )
+    entries, included = add_generated_files(entries, included)
     if args.list:
         print("\n".join(included))
     elif args.output:

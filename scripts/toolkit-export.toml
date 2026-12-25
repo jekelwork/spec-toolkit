@@ -67,6 +67,10 @@ include = [
   "pnpm-lock.yaml",
   "pnpm-workspace.yaml",
   "project-context.example.toml",
+  # The autonomy hooks of Codex and Copilot, which `agent_setup.py sync` writes. The exporter
+  # generates the Claude Code settings file, which is excluded below.
+  ".codex/hooks.json",
+  ".github/hooks/autonomy.json",
 ]
 
 exclude = [

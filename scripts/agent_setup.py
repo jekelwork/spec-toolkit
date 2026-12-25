@@ -32,6 +32,9 @@ Subcommands:
       delete such files on checkout; keep personal agents in your user-level folder (for example
       ~/.claude/agents/). It also removes the now-empty agents folders of the tools not selected
       (and .codex/ when empty) and creates folders only for the selected tools.
+      Whatever the selection, it also writes the committed autonomy hook files (agent_hook_files.py):
+      .codex/hooks.json, .github/hooks/autonomy.json and the autonomy hook in
+      .claude/settings.json. check fails when one differs.
 
   setup
       Interactive (pnpm run setup-agents): asks which coding agents you use (numbers or names),
@@ -56,7 +59,7 @@ from pathlib import Path, PurePosixPath
 # agent_setup.py runs inside the bootstrap harness, which treats any new file under scripts/ as
 # tampering, so importing the sibling module must not write __pycache__.
 sys.dont_write_bytecode = True
-import autonomy_hook_command  # noqa: E402,F401  the autonomy hook files' command, for T035
+import agent_hook_files  # noqa: E402
 import spec_kit_hooks  # noqa: E402
 
 SPECIFY_DIR = Path(".specify")
@@ -616,7 +619,8 @@ def split_problems(root):
         + find_layout_problems(root)
         + source_problems
     )
-    return hinted, state_problems + spec_kit_hooks.find_problems(root)
+    state_problems += spec_kit_hooks.find_problems(root)
+    return hinted, state_problems + agent_hook_files.find_hook_file_problems(root)
 
 
 def find_problems(root):
@@ -712,6 +716,8 @@ def run_sync(root, tools=None):
         print(f"::error::{error}")
         return 1
     expected, problems = expected_agent_files(root)
+    hook_writes, hook_problems = agent_hook_files.plan_hook_files(root)
+    problems += hook_problems
     if problems:
         for problem in problems:
             print(f"::error::{problem}")
@@ -735,6 +741,8 @@ def run_sync(root, tools=None):
             print(f"wrote {path}")
     if changed and not tools and not configured_names(root):
         print(ALL_TOOLS_HINT)
+    # Committed files, so the tool selection does not cover them.
+    agent_hook_files.write_hook_files(root, hook_writes)
     return 0
 
 

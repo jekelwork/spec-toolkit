@@ -4035,6 +4035,7 @@ class ControlFileListTest(unittest.TestCase):
             "scripts/autonomy.py",
             "scripts/autonomy_merge.py",
             "scripts/agent_setup.py",
+            "scripts/agent_hook_files.py",
             "scripts/autonomy_hook_command.py",
             "scripts/check-secrets.mjs",
             ".claude/settings.json",
