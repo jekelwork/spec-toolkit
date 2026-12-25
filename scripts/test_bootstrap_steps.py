@@ -10,6 +10,7 @@ import subprocess
 import tempfile
 import urllib.parse
 from pathlib import Path
+from types import SimpleNamespace
 import sys
 import unittest
 from unittest import mock
@@ -29,6 +30,7 @@ import pr_conventions  # noqa: E402
 import project_context  # noqa: E402
 import roadmap_issues  # noqa: E402
 from test_bootstrap_check import CONTEXT as CHECK_CONTEXT, ROADMAP, CheckGitHub  # noqa: E402
+from bootstrap_start_testing import ScriptStandIn, make_start_repository  # noqa: E402
 import fake_github  # noqa: E402
 from fake_github import FakeGitHub, gh_answered_by  # noqa: E402
 from test_bootstrap_github import CONTEXT  # noqa: E402
@@ -163,7 +165,7 @@ class FakeRepo:
 
 class RepositoryContextTest(unittest.TestCase):
     def read(self, run):
-        return bootstrap_steps.read_repository_context(REPO, run)
+        return answered(run, bootstrap_steps.read_repository_context, REPO)
 
     def test_all_three_files_on_the_default_branch_mean_merged(self):
         run = FakeRepo(default="trunk")
@@ -205,14 +207,14 @@ class RepositoryContextTest(unittest.TestCase):
                 context = self.read(run)
 
                 self.assertIsNone(context.bootstrap_merged)
-                self.assertEqual("HTTP 502: bad gateway", context.error)
+                self.assertEqual("gh api failed: HTTP 502: bad gateway", context.error)
                 if failing == "project-context.toml":
                     self.assertIsNone(context.context_text)
 
     def test_an_unreadable_default_branch_keeps_its_error(self):
         context = self.read(FakeRepo(no_default=True))
 
-        self.assertEqual("HTTP 500: boom", context.error)
+        self.assertEqual("gh repo view failed: HTTP 500: boom", context.error)
         self.assertIsNone(context.context_text)
 
     def test_a_missing_file_is_not_merged(self):
@@ -362,56 +364,25 @@ def gh_error(text, stdout="", returncode=1):
     return fake_github.scripted_command_error(text, stdout=stdout, returncode=returncode)
 
 
-class RunForStepsTest(unittest.TestCase):
-    """The errors of the runner `bootstrap.py` hands to `bootstrap_steps`."""
+@contextlib.contextmanager
+def answering(world):
+    """Inside the block `world(argv, cwd=None)` answers every `gh` call through the shared fake,
+    and every `git` call and `python3` script run of `bootstrap_steps`."""
+    def run_git(*args, cwd, **_options):
+        return gh_git.Result(0, world(["git", *args], cwd=cwd), "")
 
-    @staticmethod
-    def failing_gh(prefix, stderr_text):
-        """`gh_git.using` a fake whose `gh` call starting with `prefix` fails."""
-        github = FakeGitHub()
-        github.fail_settings_call(lambda argv, body: argv[1:3] == prefix, stderr_text)
-        return gh_git.using(gh=github)
+    def run_python_script(argv, cwd, check=False):
+        return SimpleNamespace(returncode=0, stdout=world(argv, cwd=cwd), stderr="")
 
-    def test_a_failure_keeps_stdout_and_the_exit_code_and_the_message(self):
-        done = mock.Mock(returncode=3, stdout="[skip] blocked\n", stderr="")
-        with mock.patch.object(bootstrap.bootstrap_start.subprocess, "run", return_value=done):
-            with self.assertRaises(gh_git.CommandError) as raised:
-                bootstrap.run_for_steps(["python3", "x.py", "--flag"])
+    with gh_answered_by(world), mock.patch.object(gh_git, "run_git", run_git), \
+            mock.patch.object(bootstrap_steps, "run_python_script", run_python_script):
+        yield
 
-        self.assertEqual("python3 x.py --flag failed: exit 3", str(raised.exception))
-        self.assertEqual("python3 x.py", raised.exception.command)
-        self.assertEqual("[skip] blocked\n", raised.exception.stdout)
-        self.assertEqual(3, raised.exception.returncode)
 
-    def test_the_message_names_the_call_and_stderr_is_kept_whole(self):
-        with self.failing_gh(["issue", "list"], "boom\nhint\n"):
-            with self.assertRaises(gh_git.CommandError) as raised:
-                bootstrap.run_for_steps(["gh", "issue", "list", "--repo", "acme/widgets"])
-
-        self.assertEqual("gh issue list failed: boom", str(raised.exception))
-        self.assertEqual("boom\nhint\n", raised.exception.stderr)
-        self.assertEqual("gh issue list", raised.exception.command)
-
-    def test_refuses_a_program_other_than_gh_git_or_python3(self):
-        done = mock.Mock(returncode=0, stdout="", stderr="")
-        with mock.patch.object(bootstrap.bootstrap_start.subprocess, "run",
-                               return_value=done) as started:
-            with self.assertRaisesRegex(ValueError, "^run_for_steps cannot run 'rm'"):
-                bootstrap.run_for_steps(["rm", "-rf", "x"])
-
-        started.assert_not_called()
-
-    def test_a_token_in_the_output_of_a_failed_command_is_masked(self):
-        token = "ghp_" + "a" * 36
-        done = mock.Mock(returncode=1, stdout=f"out {token}".encode(),
-                         stderr=f"bad {token}\n".encode())
-        with mock.patch.object(gh_git.subprocess, "run", return_value=done):
-            with self.assertRaises(gh_git.CommandError) as raised:
-                bootstrap.run_for_steps(["git", "status"], cwd=".")
-
-        self.assertEqual("git status failed: bad ***", str(raised.exception))
-        self.assertEqual("out ***", raised.exception.stdout)
-        self.assertEqual("bad ***\n", raised.exception.stderr)
+def answered(world, function, *args, **kwargs):
+    """What `function(*args, **kwargs)` returns while `world` answers (see `answering`)."""
+    with answering(world):
+        return function(*args, **kwargs)
 
 
 def auth_output(scopes="'gist', 'project', 'repo'"):
@@ -440,15 +411,15 @@ class PrerequisitesTest(unittest.TestCase):
             fixable_by_sync=not agents_ok)
         with mock.patch.object(bootstrap_check, "check_agents", return_value=step), \
                 mock.patch.object(agent_setup, "configured_names", return_value=[]):
-            return bootstrap_steps.detect_prerequisites(BOARD_ON_ROOT, run)
+            return answered(run, bootstrap_steps.detect_prerequisites, BOARD_ON_ROOT)
 
     def detect_agents(self, fixable_by_sync, next_action):
         step = bootstrap_check.Step(
             bootstrap_check.FAIL, "Agent files are out of date (1 of 3)", next_action,
             fixable_by_sync=fixable_by_sync)
         with mock.patch.object(bootstrap_check, "check_agents", return_value=step):
-            return bootstrap_steps.detect_prerequisites(
-                Path("."), Scripted((AUTH, auth_output())))
+            return answered(Scripted((AUTH, auth_output())),
+                            bootstrap_steps.detect_prerequisites, Path("."))
 
     def test_the_agent_command_follows_fixable_by_sync_not_the_text(self):
         for fixable, text, command in (
@@ -528,8 +499,8 @@ class PrerequisitesTest(unittest.TestCase):
                 failed = bootstrap_check.Step(
                     bootstrap_check.FAIL, title, "run `python3 scripts/agent_setup.py check`")
                 with mock.patch.object(bootstrap_check, "check_agents", return_value=failed):
-                    step = bootstrap_steps.detect_prerequisites(
-                        Path("."), Scripted((AUTH, auth_output())))
+                    step = answered(Scripted((AUTH, auth_output())),
+                                    bootstrap_steps.detect_prerequisites, Path("."))
 
                 self.assertEqual("python3 scripts/agent_setup.py check", step.action["command"])
 
@@ -550,7 +521,7 @@ class PrerequisitesTest(unittest.TestCase):
                 fixable_by_sync=not agents_ok)
             with mock.patch.object(bootstrap_check, "check_agents", return_value=agents), \
                     mock.patch.object(agent_setup, "configured_names", return_value=[]):
-                return bootstrap_steps.detect_prerequisites(Path(tmp), run)
+                return answered(run, bootstrap_steps.detect_prerequisites, Path(tmp))
 
     def test_a_missing_project_scope_blocks_only_with_a_board(self):
         step = self.detect_with_context(
@@ -598,7 +569,7 @@ class AgentToolsDetailTest(unittest.TestCase):
         agents = agents or bootstrap_check.Step(bootstrap_check.OK, "Agent files ok", None)
         with mock.patch.object(agent_setup, "configured_names", return_value=saved), \
                 mock.patch.object(bootstrap_check, "check_agents", return_value=agents):
-            return bootstrap_steps.detect_prerequisites(Path("."), run)
+            return answered(run, bootstrap_steps.detect_prerequisites, Path("."))
 
     def branches(self):
         stale = bootstrap_check.Step(
@@ -624,8 +595,8 @@ class AgentToolsDetailTest(unittest.TestCase):
     def test_the_key_is_in_the_branch_where_the_agent_check_is_unreadable(self):
         with mock.patch.object(agent_setup, "configured_names", return_value=["copilot"]), \
                 mock.patch.object(bootstrap_check, "check_agents", side_effect=OSError("boom")):
-            step = bootstrap_steps.detect_prerequisites(
-                Path("."), Scripted((AUTH, auth_output())))
+            step = answered(Scripted((AUTH, auth_output())),
+                            bootstrap_steps.detect_prerequisites, Path("."))
 
         self.assertEqual(["copilot"], step.details["agent_tools"])
         self.assertEqual("listed", step.details["project_scope"])
@@ -677,8 +648,8 @@ class AgentToolsDetailTest(unittest.TestCase):
                             "codex,claude"], check=True)
             ok = bootstrap_check.Step(bootstrap_check.OK, "ok", None)
             with mock.patch.object(bootstrap_check, "check_agents", return_value=ok):
-                step = bootstrap_steps.detect_prerequisites(
-                    Path(tmp), Scripted((AUTH, auth_output())))
+                step = answered(Scripted((AUTH, auth_output())),
+                                bootstrap_steps.detect_prerequisites, Path(tmp))
 
         self.assertEqual(["claude", "codex"], step.details["agent_tools"])
 
@@ -717,7 +688,8 @@ class IssueWorld:
 class BootstrapIssueTest(unittest.TestCase):
     def detect(self, world, merged=False, repo=REPO):
         run = world.run()
-        step = bootstrap_steps.detect_bootstrap_issue(Path("."), run, repo, context(merged))
+        step = answered(run, bootstrap_steps.detect_bootstrap_issue, Path("."), repo,
+                        context(merged))
         return step, run
 
     def candidates(self, *pairs):
@@ -841,8 +813,8 @@ class BootstrapIssueTest(unittest.TestCase):
     def test_a_default_branch_that_needs_quoting_is_printed_quoted(self):
         run = IssueWorld([issue(7)], local=["main"]).run()
 
-        step = bootstrap_steps.detect_bootstrap_issue(
-            Path("."), run, REPO, context(default="release;v1"))
+        step = answered(run, bootstrap_steps.detect_bootstrap_issue,
+                        Path("."), REPO, context(default="release;v1"))
 
         self.assertEqual(
             "gh issue develop 7 --base 'release;v1' --name 7-chore-bootstrap --checkout",
@@ -968,7 +940,8 @@ class BootstrapIssueTest(unittest.TestCase):
         step_run = Scripted(
             (["gh", "api", "user"], gh_error("HTTP 401: Bad credentials\nsecond line")))
 
-        step = bootstrap_steps.detect_bootstrap_issue(Path("."), step_run, REPO, context(False))
+        step = answered(step_run, bootstrap_steps.detect_bootstrap_issue,
+                        Path("."), REPO, context(False))
 
         self.assertEqual("not_checked", step.state)
         self.assertIn("HTTP 401: Bad credentials", step.title)
@@ -987,8 +960,8 @@ class BootstrapIssueTest(unittest.TestCase):
     def test_without_a_known_default_branch_nothing_is_performable(self):
         run = IssueWorld([issue(7)], local=["main"]).run()
 
-        step = bootstrap_steps.detect_bootstrap_issue(
-            Path("."), run, REPO, context(None, default=None))
+        step = answered(run, bootstrap_steps.detect_bootstrap_issue,
+                        Path("."), REPO, context(None, default=None))
 
         self.assertEqual(("todo", False), (step.state, step.performable))
         self.assertIsNone(step.action["command"])
@@ -1186,19 +1159,18 @@ class RoadmapStepTest(LocalFilesTestCase):
 def board_credential_step(repo, run, **options):
     """`detect_board_credential` with `run` answering its `gh` calls."""
     with gh_answered_by(run):
-        return bootstrap_steps.detect_board_credential(repo, run, **options)
+        return bootstrap_steps.detect_board_credential(repo, **options)
 
 
 def board_workflows_step(root, run, ctx):
     """`detect_board_workflows` with `run` answering its `gh` calls."""
     with gh_answered_by(run):
-        return bootstrap_steps.detect_board_workflows(root, run, ctx)
+        return bootstrap_steps.detect_board_workflows(root, ctx)
 
 
 def build_report_answered(root, run, *args, **options):
-    """`build_report` with `run` answering its `gh` calls."""
-    with gh_answered_by(run):
-        return bootstrap_steps.build_report(root, run, *args, **options)
+    """`build_report` with `run` answering its calls."""
+    return answered(run, bootstrap_steps.build_report, root, *args, **options)
 
 
 class LaterStderrLineTest(unittest.TestCase):
@@ -1214,7 +1186,7 @@ class LaterStderrLineTest(unittest.TestCase):
     def test_a_404_on_a_later_stderr_line_means_the_file_is_absent(self):
         run = self.refusing("request refused\ngh: Not Found (HTTP 404)")
 
-        self.assertIsNone(bootstrap_steps.read_file(run, REPO, "main", "ROADMAP.md"))
+        self.assertIsNone(answered(run, bootstrap_steps.read_file, REPO, "main", "ROADMAP.md"))
 
     def test_a_403_on_a_later_stderr_line_gets_the_ruleset_hint(self):
         def run(argv, cwd=None):
@@ -1223,7 +1195,56 @@ class LaterStderrLineTest(unittest.TestCase):
             return self.refusing("request refused\n(HTTP 403)")(argv)
 
         self.assertEqual(bootstrap_github.ADMIN_HINT,
-                         bootstrap_steps.ruleset_warning(REPO, run))
+                         answered(run, bootstrap_steps.ruleset_warning, REPO))
+
+
+class MissingIssuesReadTest(unittest.TestCase):
+    """The first sync's issue lookups call `gh_git.run_gh` directly: no function is swapped."""
+
+    def detect(self, github):
+        self.addCleanup(mock.patch.stopall)
+        mock.patch.object(gh_git, "run_git", lambda *args, **options: gh_git.Result(
+            0, f"{TIP}\n" if args[0] == "rev-parse" else "", "")).start()
+        mock.patch.object(bootstrap_steps, "read_file",
+                          return_value=roadmap_text(entry_text("001", "Alpha"))).start()
+        mock.patch.object(bootstrap_steps.subprocess, "run", return_value=mock.Mock(
+            returncode=0, stdout="", stderr="")).start()
+        with gh_git.using(gh=github):
+            return bootstrap_steps.detect_first_sync(
+                Path("."), REPO, context(True, tip=TIP), skip_project=True)
+
+    def test_the_issues_are_read_through_the_shared_module_without_the_board_credential(self):
+        github = FakeGitHub()
+        github.answer_settings_call = lambda argv, body, cwd: ""
+
+        self.detect(github)
+
+        (listing,) = github.recorded_calls
+        self.assertEqual(("api", "--paginate"), listing.args[:2])
+        self.assertIs(False, listing.board)
+
+    def test_a_failed_issue_listing_is_named_in_the_step_title(self):
+        github = FakeGitHub()
+        github.fail_settings_call(lambda argv, body: "--paginate" in argv, "boom")
+
+        step = self.detect(github)
+
+        self.assertEqual("Could not be checked: the issue list failed: boom", step.title)
+
+    def test_neither_a_gh_swap_nor_a_sync_gh_helper_is_left(self):
+        self.assertFalse(hasattr(bootstrap_steps, "_sync_gh_through"))
+        self.assertFalse(hasattr(project_board.sync, "gh"))
+
+
+class DefaultBranchFileReadTest(unittest.TestCase):
+    def test_a_file_with_crlf_line_endings_reads_as_the_local_lf_text(self):
+        github = FakeGitHub()
+        github.answer_settings_call = lambda argv, body, cwd: "[project]\r\nname = 'x'\r\n"
+
+        with gh_git.using(gh=github):
+            text = bootstrap_steps.read_file(REPO, "main", "project-context.toml", raw=True)
+
+        self.assertEqual("[project]\nname = 'x'\n", text)
 
 
 class GhModuleReadFailureTest(LocalFilesTestCase):
@@ -1240,7 +1261,7 @@ class GhModuleReadFailureTest(LocalFilesTestCase):
 
         with gh_answered_by(run):
             step = bootstrap_steps.detect_github_settings(
-                self.root, run, REPO, context(False), None)
+                self.root, REPO, context(False), None)
 
         self.assertEqual("not_checked", step.state)
         self.assertEqual("GitHub settings could not be checked: gh label list failed: "
@@ -1290,7 +1311,7 @@ PLAN_REFUSAL = ("gh: Upgrade to GitHub Pro or make this repository public to ena
 class RulesetWarningTest(unittest.TestCase):
     def warn(self, **kwargs):
         run = SettingsGitHub(**kwargs)
-        return bootstrap_steps.ruleset_warning(REPO, run), run
+        return answered(run, bootstrap_steps.ruleset_warning, REPO), run
 
     def test_a_private_repository_on_a_plan_without_rulesets_gets_the_plan_hint(self):
         warning, _ = self.warn(visibility="PRIVATE", ruleset_error=PLAN_REFUSAL)
@@ -1354,8 +1375,7 @@ class GitHubSettingsTest(LocalFilesTestCase):
     def detect(self, run, ctx=None):
         with gh_answered_by(run):
             return bootstrap_steps.detect_github_settings(
-                self.root, run, REPO, ctx or context(False),
-                bootstrap_steps.ruleset_warning(REPO, run))
+                self.root, REPO, ctx or context(False), bootstrap_steps.ruleset_warning(REPO))
 
     def test_the_detector_takes_the_warning_and_does_not_probe_again(self):
         run = SettingsGitHub(visibility="PRIVATE")
@@ -1364,13 +1384,13 @@ class GitHubSettingsTest(LocalFilesTestCase):
 
         with gh_answered_by(run):
             step = bootstrap_steps.detect_github_settings(
-                self.root, run, REPO, context(False), "shared warning")
+                self.root, REPO, context(False), "shared warning")
 
             self.assertEqual("shared warning", step.details["ruleset_warning"])
             self.assertNotIn(["gh", "repo", "view", REPO, "--json", "visibility"], run.calls)
 
             step = bootstrap_steps.detect_github_settings(
-                self.root, run, REPO, context(False), None)
+                self.root, REPO, context(False), None)
 
         self.assertNotIn("ruleset_warning", step.details)
 
@@ -1528,7 +1548,7 @@ class ProjectContextWarningTest(LocalFilesTestCase):
 
         for ctx in (context(False), context(True, text=CONTEXT.format(approvals=1))):
             with self.subTest(merged=ctx.bootstrap_merged):
-                warning = bootstrap_steps.ruleset_warning(REPO, run)
+                warning = answered(run, bootstrap_steps.ruleset_warning, REPO)
                 step = bootstrap_steps.detect_project_context(self.root, ctx, warning)
 
                 self.assertEqual("done", step.state)
@@ -2054,7 +2074,7 @@ def own_change(path="ROADMAP.md"):
 
 class PullRequestsReadTest(unittest.TestCase):
     def read(self, world):
-        return bootstrap_steps.read_pull_requests(Path("."), world, REPO)
+        return answered(world, bootstrap_steps.read_pull_requests, Path("."), REPO)
 
     def test_an_open_pull_request_without_a_number_is_an_unreadable_report(self):
         item = pr(5, "OPEN")
@@ -2114,14 +2134,14 @@ class PullRequestsReadTest(unittest.TestCase):
     def test_a_view_error_keeps_its_first_line(self):
         found = self.read(PrWorld([pr()], view_error="HTTP 502: bad gateway\nmore"))
 
-        self.assertEqual("HTTP 502: bad gateway", found.error)
+        self.assertEqual("gh pr view failed: HTTP 502: bad gateway", found.error)
 
     def test_the_checked_out_branch_is_read_once(self):
         world = PrWorld([pr()])
 
-        found = bootstrap_steps.read_pull_requests(Path("."), world, REPO)
-        bootstrap_steps.detect_pull_request(
-            Path("."), world, REPO, context(False, tip=TIP), found)
+        with answering(world):
+            found = bootstrap_steps.read_pull_requests(Path("."), REPO)
+            bootstrap_steps.detect_pull_request(Path("."), REPO, context(False, tip=TIP), found)
 
         self.assertEqual(BRANCH, found.current)
         self.assertEqual(1, len(world.ran("git", "branch", "--show-current")))
@@ -2138,8 +2158,8 @@ class PullRequestsReadTest(unittest.TestCase):
         world = PrWorld([pr(8, "OPEN", fork=True)], contains={(TIP, "head1")})
         found = self.read(world)
 
-        step = bootstrap_steps.detect_pull_request(
-            Path("."), world, REPO, context(False, tip=TIP), found)
+        step = answered(world, bootstrap_steps.detect_pull_request,
+                        Path("."), REPO, context(False, tip=TIP), found)
         merge = bootstrap_steps.detect_merge(context(False, tip=TIP), found)
 
         self.assertNotIn("#8", step.title)
@@ -2156,7 +2176,7 @@ class PullRequestsReadTest(unittest.TestCase):
     def test_a_listing_error_keeps_its_first_line(self):
         found = self.read(PrWorld(list_error="HTTP 502: bad gateway\nmore"))
 
-        self.assertEqual("HTTP 502: bad gateway", found.error)
+        self.assertEqual("gh pr list failed: HTTP 502: bad gateway", found.error)
         self.assertIsNone(found.open)
 
     def test_it_only_reads(self):
@@ -2197,8 +2217,7 @@ class OriginAgreementTest(unittest.TestCase):
     def start_stop(self, fetch, pushes, push, mismatch):
         env = bootstrap_start.Env(
             root=Path("."), remote_default=lambda: fetch,
-            push_remote_default=None if pushes is None else (lambda: pushes),
-            run=lambda argv, cwd=None: "", _repo=REPO)
+            push_remote_default=None if pushes is None else (lambda: pushes), _repo=REPO)
         return bootstrap_start.remote_mismatch(env, mismatch, push=push)
 
     def test_a_bootstrap_issue_that_start_would_stop_on_is_not_performable(self):
@@ -2206,8 +2225,9 @@ class OriginAgreementTest(unittest.TestCase):
             with self.subTest(fetch=fetch, pushes=pushes):
                 world = IssueWorld([issue(7)], local=["main"])
 
-                step = bootstrap_steps.detect_bootstrap_issue(
-                    Path("."), world.run(), REPO, context(), origin=origin_reads(fetch, pushes))
+                step = answered(
+                    world.run(), bootstrap_steps.detect_bootstrap_issue,
+                    Path("."), REPO, context(), origin=origin_reads(fetch, pushes))
                 reason = self.start_stop(fetch, pushes, False, bootstrap_steps.MISMATCH_ISSUE)
 
                 self.assertEqual(reason is None, step.performable)
@@ -2220,11 +2240,11 @@ class OriginAgreementTest(unittest.TestCase):
         for fetch, pushes, stops in ORIGIN_CASES:
             with self.subTest(fetch=fetch, pushes=pushes):
                 world = PrWorld([pr()], head=OID, status=own_change(), contains={(TIP, OID)})
-                found = bootstrap_steps.read_pull_requests(Path("."), world, REPO)
-
-                step = bootstrap_steps.detect_pull_request(
-                    Path("."), world, REPO, context(False, tip=TIP), found,
-                    origin=origin_reads(fetch, pushes))
+                with answering(world):
+                    found = bootstrap_steps.read_pull_requests(Path("."), REPO)
+                    step = bootstrap_steps.detect_pull_request(
+                        Path("."), REPO, context(False, tip=TIP), found,
+                        origin=origin_reads(fetch, pushes))
                 reason = self.start_stop(fetch, pushes, True, bootstrap_steps.MISMATCH_PR)
 
                 self.assertEqual(stops, reason is not None)
@@ -2238,24 +2258,22 @@ class OriginAgreementTest(unittest.TestCase):
         reads = []
         origin = bootstrap_steps.OriginReads(lambda: reads.append("fetch") or ("other", "fork"))
         world = PrWorld([pr()], head=OID, contains={(TIP, OID)})  # up to date: done
-        found = bootstrap_steps.read_pull_requests(Path("."), world, REPO)
-
-        step = bootstrap_steps.detect_pull_request(
-            Path("."), world, REPO, context(False, tip=TIP), found, origin=origin)
+        with answering(world):
+            found = bootstrap_steps.read_pull_requests(Path("."), REPO)
+            step = bootstrap_steps.detect_pull_request(
+                Path("."), REPO, context(False, tip=TIP), found, origin=origin)
 
         self.assertEqual("done", step.state)
         self.assertEqual([], reads)
 
     def test_the_report_hands_the_origin_reads_to_both_steps(self):
-        directory = tempfile.TemporaryDirectory()
-        self.addCleanup(directory.cleanup)
+        root, github, scripts = set_up_repository(self)
         issue_step = mock.Mock(wraps=bootstrap_steps.detect_bootstrap_issue)
         pr_step = mock.Mock(wraps=bootstrap_steps.detect_pull_request)
         with mock.patch.object(bootstrap_steps, "detect_bootstrap_issue", issue_step), \
                 mock.patch.object(bootstrap_steps, "detect_pull_request", pr_step):
-            build_report_answered(
-                Path(directory.name), SetUpRepositoryRun(), lambda: ("other", "fork"),
-                push_remote_default=lambda: [("other", "fork")])
+            report_of(root, github, scripts, lambda: ("other", "fork"),
+                      push_remote_default=lambda: [("other", "fork")])
 
         for called in (issue_step, pr_step):
             origin = called.call_args.kwargs["origin"]
@@ -2267,8 +2285,9 @@ class OriginAgreementTest(unittest.TestCase):
 class PullRequestStepTest(unittest.TestCase):
     def detect(self, world, ctx=None, prs=None):
         ctx = ctx or context(False, tip=TIP)
-        found = prs or bootstrap_steps.read_pull_requests(Path("."), world, REPO)
-        return bootstrap_steps.detect_pull_request(Path("."), world, REPO, ctx, found)
+        with answering(world):
+            found = prs or bootstrap_steps.read_pull_requests(Path("."), REPO)
+            return bootstrap_steps.detect_pull_request(Path("."), REPO, ctx, found)
 
     def current_world(self, **kwargs):
         """The branch is checked out and HEAD is the PR's head commit, level with the default."""
@@ -2280,8 +2299,8 @@ class PullRequestStepTest(unittest.TestCase):
         world = PrWorld([pr()])
         found = bootstrap_steps.PullRequests()
 
-        step = bootstrap_steps.detect_pull_request(
-            Path("."), world, REPO, context(True), found)
+        step = answered(world, bootstrap_steps.detect_pull_request,
+                        Path("."), REPO, context(True), found)
 
         self.assertEqual(("pull_request", "done"), (step.id, step.state))
         self.assertEqual([], world.calls)
@@ -2537,8 +2556,8 @@ class MergeStepTest(unittest.TestCase):
         return bootstrap_steps.detect_merge(ctx or context(False), prs)
 
     def found(self, *items, error=None):
-        return bootstrap_steps.read_pull_requests(Path("."), PrWorld(items, list_error=error),
-                                                  REPO)
+        return answered(PrWorld(items, list_error=error), bootstrap_steps.read_pull_requests,
+                        Path("."), REPO)
 
     def test_merged_bootstrap_is_done(self):
         step = self.detect(bootstrap_steps.PullRequests(), context(True))
@@ -2704,11 +2723,8 @@ class FirstSyncTest(unittest.TestCase):
         """Answers the sync's real issue listing through `run`; nothing is patched."""
         listing = load_error or "".join(json.dumps(issue) + "\n" for issue in issues)
         run.rules.insert(0, (LOAD_ISSUES, listing))
-        original = project_board.sync.gh
-        step = bootstrap_steps.detect_first_sync(
-            Path("."), run, REPO, ctx or context(True, tip=TIP), skip_project)
-        self.assertIs(original, project_board.sync.gh)  # the adapter is always removed
-        return step
+        return answered(run, bootstrap_steps.detect_first_sync,
+                        Path("."), REPO, ctx or context(True, tip=TIP), skip_project)
 
     def everything(self):
         return issues_for("001", "specs/001-alpha")
@@ -2817,12 +2833,11 @@ class FirstSyncTest(unittest.TestCase):
     def detect_checked(self, run, issues=()):
         listing = "".join(json.dumps(issue) + "\n" for issue in issues)
         run.rules.insert(0, (LOAD_ISSUES, listing))
-        return bootstrap_steps.detect_first_sync(
-            Path("."), run, REPO, context(True, tip=TIP), False, check_origin=True)
+        return answered(run, bootstrap_steps.detect_first_sync,
+                        Path("."), REPO, context(True, tip=TIP), False, check_origin=True)
 
     def test_an_origin_start_would_stop_on_is_not_performable_with_the_same_stop(self):
-        env = bootstrap_start.Env(root=Path("."), remote_default=lambda: None, _repo=REPO,
-                                  run=lambda argv, cwd=None: "")
+        env = bootstrap_start.Env(root=Path("."), remote_default=lambda: None, _repo=REPO)
         for url, stops in (("https://github.com/acme/widgets.git", False),
                            ("git@github.com:ACME/widgets.git", False),
                            ("https://github.com/other/fork.git", True),
@@ -2830,8 +2845,8 @@ class FirstSyncTest(unittest.TestCase):
                            ("ssh://git@github.com/acme/widgets.git", True)):
             with self.subTest(url=url):
                 step = self.detect_checked(self.origin_world(url))
-                env.run = lambda argv, cwd=None, url=url: url + "\n"
-                reason = bootstrap_start.origin_mismatch(
+                reason = answered(
+                    lambda argv, cwd=None, url=url: url + "\n", bootstrap_start.origin_mismatch,
                     env, "first_sync", bootstrap_steps.MISMATCH_SYNC)
 
                 self.assertEqual(stops, reason is not None)
@@ -3016,8 +3031,7 @@ class FirstSyncTest(unittest.TestCase):
                 self.assertIsNotNone(step.action)
                 self.assertNotIn("\n", step.title)
         step = self.detect(self.world(), load_error=gh_error("boom\nmore"))
-        self.assertIn("failed: boom", step.title)
-        self.assertEqual(f"repos/{REPO}/issues?state=all&per_page=100" in step.title, True)
+        self.assertEqual("Could not be checked: the issue list failed: boom", step.title)
 
     def test_an_unreadable_issue_listing_is_not_checked_with_its_first_line(self):
         for name, listing in (("not json", "<html>\nBad gateway"), ("truncated", '{"number": 1')):
@@ -3028,13 +3042,6 @@ class FirstSyncTest(unittest.TestCase):
                 self.assertIsNotNone(step.action)
                 if name == "not json":
                     self.assertIn("Expecting value", step.title)  # the JSON error's first line
-
-    def test_the_sync_gh_is_restored_after_a_failed_load(self):
-        original = project_board.sync.gh
-
-        self.detect(self.world(), load_error=gh_error("boom"))
-
-        self.assertIs(original, project_board.sync.gh)
 
     def test_an_unparsable_roadmap_is_not_checked(self):
         step = self.detect(self.world("### 1 — Broken  [status: planned]\n"), [])
@@ -3101,123 +3108,52 @@ DETECTORS = {
 CONFIRMING = [entry.id for entry in bootstrap_steps.CATALOGUE if entry.needs_confirmation]
 
 
-class ReadingRun(CheckGitHub):
-    """A gh and git that answer every read, so the real builder runs past its first calls.
-
-    A command outside the answers below is recorded and fails with `CommandError`; nothing
-    here checks that the recorded calls were reads.
-    """
-
-    def __init__(self, *args, **kwargs):
-        super().__init__(*args, **kwargs)
-        self.extra_calls = []
-        self.bodies = {}  # call index -> body, read before the temp file goes
-
-    @staticmethod
-    def repository_answer(argv):
-        """What each read of a repository with bootstrap merged returns, in gh's output shape
-        (a listing of branch names with --jq, the issue listing as one JSON object per line)."""
-        joined = " ".join(argv)
-        if argv[:3] == ["gh", "repo", "view"] and "defaultBranchRef" in argv:
-            return '{"defaultBranchRef": {"name": "main"}}'
-        if argv[:3] == ["gh", "pr", "list"]:
-            return "[]"
-        if argv[:2] == ["gh", "api"] and "--paginate" in argv:
-            return "" if "/issues?" in joined else "main\n"  # no issues yet
-        if argv[:2] == ["gh", "api"] and "/contents/" in argv[-1]:
-            path = argv[-1].split("/contents/")[1].split("?")[0]
-            return {"project-context.toml": CHECK_CONTEXT.format(approvals=1),
-                    "ROADMAP.md": ROADMAP,
-                    ".specify/memory/constitution.md": "# Constitution\n",
-                    }.get(path)  # any other path is unanswered, so the parent fake rejects it
-        if argv[:2] == ["gh", "api"] and "/branches/" in joined:
-            return "abc\n"
-        if argv[:3] == ["git", "rev-parse", "HEAD"]:
-            return "abc\n"
-        if argv[:4] == ["git", "config", "--get", "remote.origin.url"]:
-            return "https://github.com/acme/widgets.git\n"
-        if argv[0] == "python3":  # the first-sync dry run: nothing pending
-            return ""
-        return None
-
-    def answer_settings_call(self, argv, body, cwd):
-        self.bodies[len(self.calls) - 1] = body  # the call is already in `calls`
-        answers = (
-            (["git", "remote", "get-url"], "https://github.com/acme/widgets.git\n"),
-            (["gh", "api", "user"], "tester\n"),
-            (["gh", "issue", "list"], "[]"),
-            (["git", "branch", "--show-current"], "main\n"),
-            (["git", "branch", "--format=%(refname:short)"], "main\n"),
-            (["git", "status", "--porcelain"], ""),
-        )
-        for prefix, answer in answers:
-            if argv[: len(prefix)] == prefix:
-                return answer
-        answer = self.repository_answer(argv)
-        if answer is not None:
-            return answer
-        try:
-            return super().answer_settings_call(argv, body, cwd)
-        except AssertionError:  # an unanswered command: already recorded by FakeGitHub
-            raise fake_github.scripted_command_error(f"unanswered command {argv}")
+def set_up_repository(test, context_text=None):
+    """(root, github, scripts) of a repository whose bootstrap is merged: a real clone holding the
+    set-up files, the `gh` fake that serves the same files on the default branch, and the
+    stand-in for the `python3` scripts (the first-sync dry run: nothing pending)."""
+    context_text = context_text or CHECK_CONTEXT.format(approvals=1)
+    repository = make_start_repository(test)
+    files = {"project-context.toml": context_text, "ROADMAP.md": ROADMAP,
+             ".specify/memory/constitution.md": "# C\n"}
+    for name, text in {**files, ".claude/agents/a.md": "x"}.items():
+        repository.write(name, text)
+    repository.commit("set up")
+    repository.git("remote", "add", "origin", "https://github.com/acme/widgets.git")
+    for target, value in (("find_problems", []),
+                          ("expected_agent_files", ({Path(".claude/agents/a.md"): "x"}, []))):
+        patcher = mock.patch.object(bootstrap_check.agent_setup, target, return_value=value)
+        patcher.start()
+        test.addCleanup(patcher.stop)
+    github = CheckGitHub()
+    github.branch_tips = {"main": repository.head()}
+    github.files = {("main", name): text for name, text in files.items()}
+    return repository.root, github, ScriptStandIn()
 
 
-class SetUpRepositoryRun(ReadingRun):
-    """A gh and git for a repository whose bootstrap is merged: every read has an answer."""
+@contextlib.contextmanager
+def installed(github, scripts):
+    """Inside the block `gh` is the fake and the `python3` scripts are the stand-in."""
+    with gh_git.using(gh=github), mock.patch.object(bootstrap_steps, "subprocess", scripts):
+        yield
 
-    def answer_settings_call(self, argv, body, cwd):
-        answer = None
-        if argv[:3] == ["gh", "repo", "view"] and "defaultBranchRef" in argv:
-            answer = '{"defaultBranchRef": {"name": "main"}}'
-        elif argv[:3] == ["gh", "pr", "list"]:
-            answer = "[]"
-        elif argv[:2] == ["gh", "api"] and "--paginate" in argv and "/issues?" in argv[3]:
-            answer = ""
-        elif argv[:2] == ["gh", "api"] and "/contents/" in argv[-1]:
-            path = argv[-1].split("/contents/")[1].split("?")[0]
-            answer = {"project-context.toml": CHECK_CONTEXT.format(approvals=1),
-                      "ROADMAP.md": ROADMAP}.get(path, "x")
-        elif argv[:2] == ["gh", "api"] and "/branches/" in argv[-1] + argv[-3]:
-            answer = "abc\n"
-        elif argv[:3] == ["git", "rev-parse", "HEAD"]:
-            answer = "abc\n"
-        elif argv[:4] == ["git", "config", "--get", "remote.origin.url"]:
-            answer = "https://github.com/acme/widgets.git\n"
-        elif argv[0] == "python3":
-            answer = ""
-        if answer is None:
-            return super().answer_settings_call(argv, body, cwd)
-        return answer
+
+def report_of(root, github, scripts, remote_default=lambda: None, **kwargs):
+    with installed(github, scripts):
+        return bootstrap_steps.build_report(root, remote_default, **kwargs)
 
 
 class RealDetectorsTest(unittest.TestCase):
     """build_report with every real detector: a wiring mistake must not hide as not_checked."""
 
-    def set_up_root(self):
-        directory = tempfile.TemporaryDirectory()
-        self.addCleanup(directory.cleanup)
-        root = Path(directory.name)
-        (root / "project-context.toml").write_text(CHECK_CONTEXT.format(approvals=1))
-        (root / ".specify" / "memory").mkdir(parents=True)
-        (root / ".specify" / "memory" / "constitution.md").write_text("# C\n")
-        (root / "ROADMAP.md").write_text(ROADMAP)
-        files = ({Path(".claude/agents/a.md"): "x"}, [])
-        (root / ".claude" / "agents").mkdir(parents=True)
-        (root / ".claude" / "agents" / "a.md").write_text("x")
-        for target, value in (("find_problems", []), ("expected_agent_files", files)):
-            patcher = mock.patch.object(bootstrap_check.agent_setup, target, return_value=value)
-            patcher.start()
-            self.addCleanup(patcher.stop)
-        return root
-
     def test_the_views_add_no_field_to_the_check_json_and_keep_the_format_version(self):
-        root, run = self.set_up_root(), SetUpRepositoryRun()
-        with mock.patch("sys.stdout"), gh_answered_by(run):
+        root, github, scripts = set_up_repository(self)
+        with mock.patch("sys.stdout"), installed(github, scripts):
             self.assertEqual(0, bootstrap.main(["github", "--apply"], root=root, is_tty=False))
-        run.board["views"] = [FakeGitHub.view("View 1")]  # the only drift: the views
+        github.board["views"] = [FakeGitHub.view("View 1")]  # the only drift: the views
         out, err = io.StringIO(), io.StringIO()
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err), \
-                gh_answered_by(run):
+                installed(github, scripts):
             bootstrap.main(["check", "--json"], root=root, is_tty=False)
 
         document = json.loads(out.getvalue(), strict=True)
@@ -3232,8 +3168,7 @@ class RealDetectorsTest(unittest.TestCase):
         self.assertEqual(2, bootstrap_steps.FORMAT_VERSION)
 
     def test_a_set_up_repository_has_no_not_checked_step(self):
-        root = self.set_up_root()
-        report = build_report_answered(root, SetUpRepositoryRun(), lambda: None)
+        report = report_of(*set_up_repository(self))
 
         self.assertEqual(list(IDS), [step["id"] for step in report["steps"]])
         for step in report["steps"]:
@@ -3245,27 +3180,12 @@ BOARD_SECTION = '[github_project]\nowner = "acme"\nnumber = 3\n\n'
 NO_BOARD_CONTEXT = CHECK_CONTEXT.format(approvals=1).replace(BOARD_SECTION, "")
 
 
-class ContextRun(SetUpRepositoryRun):
-    """A set-up repository whose default branch holds the given project-context.toml."""
-
-    def __init__(self, context_text):
-        super().__init__()
-        self.context_text = context_text
-
-    def answer_settings_call(self, argv, body, cwd):
-        if argv[:2] == ["gh", "api"] and argv[-1].split("?")[0].endswith("/contents/project-context.toml"):
-            return self.context_text
-        return super().answer_settings_call(argv, body, cwd)
-
-
 class BoardOffReportTest(unittest.TestCase):
     """check --json with no [github_project] section (contracts/check-json-changes.md)."""
 
     def report(self, context_text=NO_BOARD_CONTEXT):
-        root = RealDetectorsTest.set_up_root(self)
-        (root / "project-context.toml").write_text(context_text)
-        self.run_used = ContextRun(context_text)
-        return build_report_answered(root, self.run_used, lambda: None)
+        root, self.github, self.scripts = set_up_repository(self, context_text)
+        return report_of(root, self.github, self.scripts)
 
     def step(self, report, step_id):
         return next(step for step in report["steps"] if step["id"] == step_id)
@@ -3304,9 +3224,10 @@ class BoardOffReportTest(unittest.TestCase):
     def test_no_board_call_is_made_for_the_board_steps(self):
         self.report()
 
-        board_calls = [call for call in self.run_used.calls
-                       if call[:3] in (["gh", "secret", "list"], ["gh", "api", "graphql"])
-                       or any("users/acme" in part for part in call)]
+        board_calls = [call.args for call in self.github.recorded_calls
+                       if call.board or tuple(call.args[:2]) in (("secret", "list"),
+                                                                 ("api", "graphql"))
+                       or any("users/acme" in part for part in call.args)]
         self.assertEqual([], board_calls)
 
     def test_the_github_settings_title_names_only_what_is_checked(self):
@@ -3320,9 +3241,8 @@ class BoardOffReportTest(unittest.TestCase):
     def test_the_first_sync_preview_skips_the_board(self):
         self.report()
 
-        sync_calls = [call for call in self.run_used.calls if call[0] == "python3"]
-        self.assertTrue(sync_calls)
-        for call in sync_calls:
+        self.assertTrue(self.scripts.calls)
+        for call in self.scripts.calls:
             self.assertIn("--skip-project", call)
 
     def test_the_result_is_complete_once_the_blocking_steps_are_done(self):
@@ -3349,11 +3269,11 @@ class BoardOffReportTest(unittest.TestCase):
         self.assertIsNone(report["board"])
 
     def test_the_board_workflows_detector_handles_a_context_without_a_board(self):
-        root = RealDetectorsTest.set_up_root(self)
-        (root / "project-context.toml").write_text(NO_BOARD_CONTEXT)
-        ctx = bootstrap_steps.RepositoryContext("main", False, "abc")
+        root, github, scripts = set_up_repository(self, NO_BOARD_CONTEXT)
+        ctx = bootstrap_steps.RepositoryContext("main", False, github.branch_tips["main"])
 
-        step = board_workflows_step(root, SetUpRepositoryRun(), ctx)
+        with installed(github, scripts):
+            step = bootstrap_steps.detect_board_workflows(root, ctx)
 
         self.assertEqual(("done", "No board: no board workflows to set"),
                          (step.state, step.title))
@@ -3421,24 +3341,7 @@ def details_keys(tables):
 class DocumentedStatusTest(unittest.TestCase):
     """The doc's "Machine-readable status" section matches the engine's output both ways (D8)."""
 
-    def make_root(self):
-        directory = tempfile.TemporaryDirectory()
-        self.addCleanup(directory.cleanup)
-        root = Path(directory.name)
-        (root / "project-context.toml").write_text(CHECK_CONTEXT.format(approvals=1))
-        (root / ".specify" / "memory").mkdir(parents=True)
-        (root / ".specify" / "memory" / "constitution.md").write_text("# C\n")
-        (root / "ROADMAP.md").write_text(ROADMAP)
-        (root / ".claude" / "agents").mkdir(parents=True)
-        (root / ".claude" / "agents" / "a.md").write_text("x")
-        files = ({Path(".claude/agents/a.md"): "x"}, [])
-        for target, value in (("find_problems", []), ("expected_agent_files", files)):
-            patcher = mock.patch.object(bootstrap_check.agent_setup, target, return_value=value)
-            patcher.start()
-            self.addCleanup(patcher.stop)
-        return root
-
-    def report(self, root, warning=None, prs=None, merged=None):
+    def report(self, warning=None, prs=None, merged=None):
         """build_report on a set-up repository, with optional conditional facts patched in."""
         real_context = bootstrap_steps.read_repository_context
         with contextlib.ExitStack() as stack:
@@ -3452,7 +3355,7 @@ class DocumentedStatusTest(unittest.TestCase):
                     bootstrap_steps, "read_repository_context",
                     side_effect=lambda *args: dataclasses.replace(
                         real_context(*args), bootstrap_merged=merged)))
-            return build_report_answered(root, SetUpRepositoryRun(), lambda: None)
+            return report_of(*set_up_repository(self))
 
     def engine_reports(self):
         """Reports from fixtures that together make every documented details key appear."""
@@ -3460,13 +3363,12 @@ class DocumentedStatusTest(unittest.TestCase):
         open_pr = {"number": 7, "headRefName": "5-chore-bootstrap", "headRefOid": "abc",
                    "statusCheckRollup": [failing]}
         fixtures = [
-            ({"ruleset_warning"}, self.report(
-                self.make_root(), warning="rulesets could not be read")),
+            ({"ruleset_warning"}, self.report(warning="rulesets could not be read")),
             ({"failing_checks", "pull_request"}, self.report(
-                self.make_root(), merged=False, prs=bootstrap_steps.PullRequests(
+                merged=False, prs=bootstrap_steps.PullRequests(
                     open=open_pr, current="5-chore-bootstrap"))),
             ({"earlier_pull_request"}, self.report(
-                self.make_root(), merged=False, prs=bootstrap_steps.PullRequests(
+                merged=False, prs=bootstrap_steps.PullRequests(
                     closed={"number": 3}, current="main"))),
         ]
         for keys, report in fixtures:
@@ -3509,7 +3411,7 @@ class DocumentedStatusTest(unittest.TestCase):
         ) - {"number", "state"})
 
     def earlier_pull_request_reports(self):
-        return [self.report(self.make_root(), merged=False, prs=bootstrap_steps.PullRequests(
+        return [self.report(merged=False, prs=bootstrap_steps.PullRequests(
             **{kind: {"number": 3}, "current": "main"})) for kind in ("merged", "closed")]
 
     def engine_results(self):
@@ -3623,7 +3525,7 @@ class DocumentedStepsTest(unittest.TestCase):
 
 
 class ReportTest(unittest.TestCase):
-    """build_report(root, run, remote_default) -> dict (contracts/check-json.md, data-model.md)."""
+    """build_report(root, remote_default) -> dict (contracts/check-json.md, data-model.md)."""
 
     def setUp(self):
         directory = tempfile.TemporaryDirectory()
@@ -3684,8 +3586,8 @@ class ReportTest(unittest.TestCase):
             return answer(*args, **kwargs)
         return call
 
-    def build(self, run=None, remote_default=lambda: None):
-        return build_report_answered(self.root, run or Scripted(), remote_default)
+    def build(self, world=None, remote_default=lambda: None):
+        return build_report_answered(self.root, world or Scripted(), remote_default)
 
     def test_the_owner_kind_is_read_once_and_passed_to_the_credential_detector(self):
         self.fake_world(ctx=context(False))
@@ -3837,7 +3739,7 @@ class ReportTest(unittest.TestCase):
             self.assertIs(self.prs, args[-1])
         for name in ("detect_bootstrap_issue", "detect_pull_request", "detect_first_sync"):
             (args, _), = self.calls[name]
-            self.assertIs(self.ctx, args[3])
+            self.assertIs(self.ctx, args[2])
         (args, _), = self.calls["detect_merge"]
         self.assertIs(self.ctx, args[0])
 
@@ -4263,19 +4165,20 @@ class ReportTest(unittest.TestCase):
                 if "cat-file" in argv and not fail_cat_file:
                     return ""
                 raise fake_github.scripted_command_error("x", returncode=1)
-            return bootstrap_steps._behind_default(Path("."), run, ctx)[1]["command"]
+            return answered(run, bootstrap_steps._behind_default, Path("."), ctx)[1]["command"]
 
         def issue_command(**world):
             run = IssueWorld([issue(7)], **{"local": ["main"], **world}).run()
-            return bootstrap_steps.detect_bootstrap_issue(
-                Path("."), run, REPO, context(False)).action["command"]
+            return answered(run, bootstrap_steps.detect_bootstrap_issue,
+                            Path("."), REPO, context(False)).action["command"]
 
         def prerequisites(run, fixable=True):
             agents = bootstrap_check.Step(bootstrap_check.FAIL, "out of date", "run it",
                                           fixable_by_sync=fixable)
             with mock.patch.object(bootstrap_check, "check_agents", return_value=agents), \
                     mock.patch.object(agent_setup, "configured_names", return_value=[]):
-                return bootstrap_steps.detect_prerequisites(BOARD_ON_ROOT, run).action["command"]
+                return answered(run, bootstrap_steps.detect_prerequisites,
+                                BOARD_ON_ROOT).action["command"]
 
         produced = {
             "user": [credential.action["command"], behind(False), behind(True),
@@ -4698,8 +4601,8 @@ class UnsafeCommandTest(unittest.TestCase):
     def test_a_default_branch_with_an_unsafe_character_leaves_the_command_out(self):
         run = IssueWorld([issue(7)], local=["main"]).run()
 
-        step = bootstrap_steps.detect_bootstrap_issue(
-            Path("."), run, REPO, context(default=f"rel{BIDI}ease"))
+        step = answered(run, bootstrap_steps.detect_bootstrap_issue,
+                        Path("."), REPO, context(default=f"rel{BIDI}ease"))
 
         self.assertIsNone(step.action["command"])
         self.assertIn("cannot be shown safely", step.action["text"])

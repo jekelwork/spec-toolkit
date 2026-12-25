@@ -1220,7 +1220,7 @@ class CredentialsTest(GitHubTestCase):
             def failing(argv, cwd=None):
                 if list(argv)[:3] == ["gh", "secret", "list"]:
                     raise fake_github.scripted_command_error(error)
-                return original(argv, cwd=cwd)
+                return original(*argv[1:], cwd=cwd).stdout
             with gh_answered_by(failing):
                 return bootstrap_github.read_credential_secrets(REPO)
         with gh_answered_by(run):
@@ -1300,7 +1300,7 @@ class CredentialsTest(GitHubTestCase):
             def failing(argv, cwd=None):
                 if list(argv)[:3] == ["gh", "secret", "list"]:
                     raise fake_github.scripted_command_error(error)
-                return original(argv, cwd=cwd)
+                return original(*argv[1:], cwd=cwd).stdout
             with gh_answered_by(failing):
                 return bootstrap_github.report_credentials(REPO)
         with gh_answered_by(run):
@@ -1412,7 +1412,7 @@ class OwnerTypeTest(unittest.TestCase):
         failing = FakeGitHub()
         failing.owner_type_error = True
         for run in (failing, FakeGitHub(owner_type="Bot"), lambda argv, cwd=None: ""):
-            with self.subTest(run=run), gh_answered_by(run):
+            with self.subTest(gh=run), gh_answered_by(run):
                 self.assertIsNone(bootstrap_github.read_owner_type("acme"))
 
 
@@ -1510,7 +1510,7 @@ class OwnerAwareCredentialLinesTest(GitHubTestCase):
         def failing(argv, cwd=None):
             if list(argv)[:3] == ["gh", "secret", "list"]:
                 raise fake_github.scripted_command_error("HTTP 403: forbidden")
-            return run(argv, cwd=cwd)
+            return run(*argv[1:], cwd=cwd).stdout
 
         with gh_answered_by(failing):
             lines = bootstrap_github.report_credentials(REPO, "Organization", "widgets")
@@ -2219,7 +2219,7 @@ class EscapingTest(GitHubTestCase):
         def run(argv, cwd=None):
             if list(argv[:3]) == ["gh", "api", "graphql"]:
                 raise fake_github.scripted_command_error(f"boom {BIDI} {ZWSP}\x1b[2K \\")
-            return fake(argv, cwd=cwd)
+            return fake(*argv[1:], cwd=cwd).stdout
 
         code, _, err = self.github(run)
 

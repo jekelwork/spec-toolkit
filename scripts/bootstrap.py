@@ -53,20 +53,6 @@ Next steps:
 See docs/bootstrap.md for the full guide."""
 
 
-def run_for_steps(argv, cwd=None):
-    """The stdout of one `gh`, `git` or `python3` command for `bootstrap_steps`, which still
-    takes a runner (spec 022, T035 removes it). A failure raises `gh_git.CommandError`, any
-    other program raises `ValueError`."""
-    program, *args = argv
-    if program == "gh":
-        return gh_git.run_gh(*args, cwd=cwd).stdout
-    if program == "git":
-        return gh_git.run_git(*args, cwd=cwd).stdout
-    if program != "python3":
-        raise ValueError(f"run_for_steps cannot run {program!r}: only gh, git and python3")
-    return bootstrap_start.run_python_script(argv, cwd, check=True).stdout
-
-
 def github_host(host, scp):
     """GitHub's hosts, SSH aliases named github-* or github.com-*, and (scp form only) dotless aliases."""
     host = host.lower()
@@ -515,7 +501,7 @@ def _execute(args, root, is_tty, prompt):
         if args.command == "check" and getattr(args, "json", False):
             try:
                 report = bootstrap_steps.build_report(
-                    Path(root), run_for_steps, lambda: remote_defaults(Path(root)),
+                    Path(root), lambda: remote_defaults(Path(root)),
                     lambda: push_remote_defaults(Path(root)),
                 )
                 report = bootstrap_steps.escape_report(report)
@@ -534,7 +520,7 @@ def _execute(args, root, is_tty, prompt):
                 args, Path(root), lambda: remote_defaults(Path(root)))
         if args.command == "start":
             return bootstrap_start.main(
-                args.start_arguments, root=Path(root), run=run_for_steps, is_tty=is_tty,
+                args.start_arguments, root=Path(root), is_tty=is_tty,
                 prompt=prompt, remote_default=lambda: remote_defaults(Path(root)),
                 push_remote_default=lambda: push_remote_defaults(Path(root)),
                 init=init, validate=validate, toml_string=toml_string)

@@ -153,6 +153,14 @@ class RoadmapStatusTest(unittest.TestCase):
         self.assertEqual(json.loads(output)["result"], "error")
         self.assertIn("API permission denied", output)
 
+    def test_a_failed_issue_listing_command_is_an_error_result(self):
+        failure = gh_git.CommandError("the issue list failed: boom", ["gh"], 1, "", "boom")
+
+        code, output, _ = self.run_command(["--id", "900", "--json"], failure=failure)
+
+        self.assertEqual(2, code)
+        self.assertEqual(["the issue list failed: boom"], json.loads(output)["diagnostics"])
+
     def test_the_listing_reads_no_board_and_needs_no_board_configuration(self):
         code, output, errors = self.run_command(
             ["--json"], [epic()], context_text=PROJECT_CONTEXT.split("\n[review]")[0] + "\n"

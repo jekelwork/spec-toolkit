@@ -6,8 +6,8 @@ provides a fixture ROADMAP.md with a made-up roadmap ID, so the tests never depe
 repository data.
 
 `with gh_git.using(gh=FakeGitHub(...)):` makes it the `gh` runner of `gh_git`; see
-`FakeGitHub.__call__`. The bootstrap also calls it as `run(argv, cwd=None)`; those answers and
-the repository settings state are in `fake_github_settings.py`.
+`FakeGitHub.__call__`. The bootstrap's answers and the repository settings state are in
+`fake_github_settings.py`.
 """
 
 import base64
@@ -255,23 +255,15 @@ class FakeGitHub(FakeRepositorySettings):
     # -- gh entry point ------------------------------------------------------------
     def __call__(self, *args, check=True, board=False, retry=True, cwd=None, input=None,
                  json=False, what=None, timeout=None):
-        """Answer a `gh` call with the keyword arguments of `gh_git.run_gh`. Installed with
-        `gh_git.using(gh=fake)` it behaves like the module's runner: the module's refusals, its
-        rate-limit retry (`answer_rate_limit`), `CommandError` on a failure, parsed JSON for
-        `json=True`. Called any other way (patched in as `sync.gh`, the one positional caller
-        left until Phase 2) it exits with `gh <args> failed: <stderr>` as the sync helper does.
+        """Answer a `gh` call with the keyword arguments of `gh_git.run_gh`, like the module's
+        runner (install it with `gh_git.using(gh=fake)`): the module's refusals, its rate-limit
+        retry (`answer_rate_limit`), `CommandError` on a failure, parsed JSON for `json=True`.
         `cwd`, `timeout` and an `--input -` body are recorded (see `record_request`); `input` is
         also the text of a `-F key=@-` field.
-
-        Called with one argv list, `fake(argv, cwd=None)`, it is the bootstrap's `run` instead:
-        see `answer_run_argv`.
 
         One fake answers for one repository: `o/r` for the issue syncs, or the settings
         repository `acme/widgets` for the bootstrap (see `serves_settings_call`), whose calls are
         recorded in `calls` as the argv list `["gh", ...]`."""
-        if args and isinstance(args[0], (list, tuple)):
-            argv, *positional_cwd = args
-            return self.answer_run_argv(argv, positional_cwd[0] if positional_cwd else cwd)
         gh_git.refuse_unsafe_call(args, what, board, input)
         self._input = input
         self._cwd = cwd
@@ -285,25 +277,21 @@ class FakeGitHub(FakeRepositorySettings):
         self.record_write(argv, body)
         if self.before_call:
             self.before_call(args)
-        # Temporary: this switch between the legacy positional form and the module's form goes
-        # in Phase 2, when the last script that patches the fake in as `sync.gh` moves.
-        if gh_git.RUNNER.gh is not self:
-            return self._answer(args, check)
         result = gh_git.retry_rate_limited(lambda: self._attempt(args), args, retry, self._wait)
         if check and result.returncode != 0:
             raise gh_git.command_failed("gh", args, what, result)
         return gh_git.parse_json_output(args, what, result) if json else result
 
     def answer_rate_limit(self, times=1):
-        """Answer the next `times` attempts (of calls made through `gh_git.using`) with a
-        rate-limit error, which the module retries; `waits` records the 60 s waits."""
+        """Answer the next `times` attempts with a rate-limit error, which the module retries;
+        `waits` records the 60 s waits."""
         self.rate_limited_answers = times
 
     def _wait(self, seconds):
         self.waits.append(seconds)
 
     def _attempt(self, args):
-        """One request made through `gh_git.using`: a rate-limit answer or the real answer."""
+        """One request: a rate-limit answer or the real answer."""
         if self.rate_limited_answers > 0:
             self.rate_limited_answers -= 1
             return gh_git.Result(1, "", "HTTP 429: Too Many Requests")

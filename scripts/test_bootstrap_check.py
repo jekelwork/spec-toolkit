@@ -55,7 +55,7 @@ class CheckGitHub(StartGitHub):
         if argv[:3] == ["gh", "issue", "list"]:
             return "[]"
         if argv[:3] == ["gh", "api", "--paginate"] and argv[3].startswith(
-                f"repos/{self.repository_name}/branches?"):
+                f"repos/{self.repository_name}/branches"):
             return "".join(f"{branch}\n" for branch in self.branch_tips)
         if argv[:3] == ["gh", "auth", "status"]:
             assert argv[3:] == ["--active", "--hostname", "github.com"], argv

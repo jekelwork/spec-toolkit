@@ -12,8 +12,8 @@ per-step work plugs in through `ACTIONS`: one object per confirmable step with t
 - `commit_files(env, step)`: the paths the step will commit, hashed into the digest;
 - `perform(env, step, candidate)`: the confirmed action; raises `StepFailed` to stop.
 
-The `gh` and `git` calls made here and in `bootstrap_github` go through `gh_git`; the injected
-`run` is only passed on to `bootstrap_steps`. No write command runs before a confirmation:
+Every `gh` and `git` call goes through `gh_git`, and the toolkit's `python3` scripts run through
+`bootstrap_steps.run_python_script`. No write command runs before a confirmation:
 previews and digests only read.
 """
 
@@ -26,7 +26,6 @@ import json
 import os
 import re
 import shlex
-import subprocess
 import stat
 import sys
 import time
@@ -176,10 +175,9 @@ def bold_text(text):
 
 @dataclass
 class Env:
-    """What `start` is given: prompts, output, clock and the report and its runner, injected so
-    tests control them. Its own `gh` and `git` calls go through `gh_git`."""
+    """What `start` is given: prompts, output, clock and the report, injected so tests control
+    them. Its `gh` and `git` calls go through `gh_git`."""
     root: Path
-    run: Callable
     remote_default: Callable
     # () -> [(owner, name) or None, ...], from `git remote get-url --push --all origin`;
     # None: the push URLs are not checked
@@ -211,7 +209,7 @@ class Env:
     def __post_init__(self):
         if self.report is None:
             self.report = lambda: bootstrap_steps.build_report(
-                self.root, self.run, self.remote_default, self.push_remote_default)
+                self.root, self.remote_default, self.push_remote_default)
 
     def ask(self, text):
         """The answer to a prompt, after input typed before it was discarded."""
@@ -719,7 +717,7 @@ def _apply_agents(env, tools):
     env.progress(GENERATING)
     try:
         gh_git.run_git("config", "--local", "agent-setup.tools", ",".join(tools), cwd=env.root)
-        run_python_script(AGENT_SYNC_COMMAND, env.root, check=True)
+        bootstrap_steps.run_python_script(AGENT_SYNC_COMMAND, env.root, check=True)
     except gh_git.CommandError as error:
         # agent_setup.py prints its errors on stdout, which the CommandError message lacks
         detail = [_printable(line) for line in
@@ -1337,7 +1335,7 @@ class GitHubSettingsAction(StepAction):
         default = env.default_branch
         try:
             remote = bootstrap_steps.read_file(
-                env.run, env.repo(), default, bootstrap_steps.CONTEXT_FILE, raw=True)
+                env.repo(), default, bootstrap_steps.CONTEXT_FILE, raw=True)
         except gh_git.CommandError as error:
             raise StepFailed(f"{GITHUB_SETTINGS} failed: cannot read {bootstrap_steps.CONTEXT_FILE}"
                              f" on {default}: {error}", EXIT_ERROR) from error
@@ -1848,7 +1846,7 @@ def origin_mismatch(env, step_id, mismatch):
     reads, or names another repository than `gh` uses; None when they agree. `mismatch` is the
     title for the second case, with `{origin}` and `{target}`."""
     try:
-        reason = bootstrap_steps.origin_url_stop(env.run, env.root, env.repo(), mismatch)
+        reason = bootstrap_steps.origin_url_stop(env.root, env.repo(), mismatch)
     except gh_git.CommandError as error:
         raise StepFailed(f"{step_id} failed: cannot read the origin remote ({error})",
                          EXIT_ERROR) from error
@@ -1865,23 +1863,6 @@ def is_gh_timeout(error):
     """Whether the `gh_git.CommandError` `error` means a `gh` call timed out (`timeout=`), not
     that it failed or that `gh` could not start."""
     return error.returncode is None and " failed: timed out after " in str(error)
-
-
-def run_python_script(argv, cwd, check=False):
-    """Runs a `python3` toolkit script and returns `returncode`, `stdout` and `stderr`; with
-    `check`, a non-zero exit raises `gh_git.CommandError`, as does a script that cannot start."""
-    command = " ".join(argv[:2])
-    try:
-        done = subprocess.run(argv, cwd=cwd, capture_output=True, text=True, check=False)
-    except OSError as error:
-        raise gh_git.CommandError(
-            f"cannot run {argv[0]}: {gh_git.mask_tokens(str(error))}", command) from error
-    if check and done.returncode != 0:
-        reason = gh_git.mask_tokens(done.stderr.strip()) or f"exit {done.returncode}"
-        raise gh_git.CommandError(
-            f"python3 {' '.join(argv[1:])} failed: {reason}", command, done.returncode,
-            gh_git.mask_tokens(done.stdout), gh_git.mask_tokens(done.stderr))
-    return SimpleNamespace(returncode=done.returncode, stdout=done.stdout, stderr=done.stderr)
 
 
 def _runs_hint(repo):
@@ -1985,7 +1966,7 @@ class FirstSyncAction(StepAction):
             skip, note = True, None  # no board: no credential or owner read, no board note
         else:
             credential = bootstrap_steps.detect_board_credential(
-                env.repo(), env.run, owner_type=_owner_type(env, env.repo().split("/", 1)[0]))
+                env.repo(), owner_type=_owner_type(env, env.repo().split("/", 1)[0]))
             skip = credential.state != "done"
             details = getattr(credential, "details", None) or {}
             app_on_personal = (details.get("owner_type") == "User"
@@ -1995,7 +1976,7 @@ class FirstSyncAction(StepAction):
                     if credential.state == "not_checked" or app_on_personal else None)
         argv = SYNC_COMMAND + (["--skip-project"] if skip else [])
         try:
-            done = run_python_script(argv, env.root)
+            done = bootstrap_steps.run_python_script(argv, env.root)
         except gh_git.CommandError as error:  # the command could not be started
             done = SimpleNamespace(returncode=None, stdout="", stderr=str(error))
         return (done.returncode, _lines(done.stdout or ""), _lines(done.stderr or ""), argv, note)
@@ -2264,19 +2245,13 @@ def _report_exit(env, code):
     return EXIT_OK
 
 
-def _no_runner(argv, cwd=None):
-    raise ValueError("start needs a command runner; `bootstrap.py start` supplies one")
-
-
-def main(argv=None, *, root, run=None, remote_default=None, is_tty=None, prompt=input,
+def main(argv=None, *, root, remote_default=None, is_tty=None, prompt=input,
          init=None, validate=None, toml_string=None, push_remote_default=None):
-    """Entry point for `bootstrap.py start`, which supplies everything it runs through: the
-    command runner of the report (`run`, which is `bootstrap.run_for_steps`), the repository
-    default, and `init`, `validate` and `toml_string` for the `project_context` step. This
-    module never imports `bootstrap`."""
+    """Entry point for `bootstrap.py start`, which supplies the repository default, and `init`,
+    `validate` and `toml_string` for the `project_context` step. This module never imports
+    `bootstrap`."""
     root = Path(root)
-    runner = run or _no_runner
-    env = Env(root=root, run=runner, is_tty=sys.stdin.isatty() if is_tty is None else is_tty,
+    env = Env(root=root, is_tty=sys.stdin.isatty() if is_tty is None else is_tty,
               remote_default=remote_default or (lambda: None),
               push_remote_default=push_remote_default,
               prompt=prompt, init=init, validate_context=validate, toml_string=toml_string)

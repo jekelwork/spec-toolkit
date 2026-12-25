@@ -9,6 +9,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+import fake_github  # noqa: E402
 from fake_github import FakeGitHub  # noqa: E402
 import gh_git  # noqa: E402
 
@@ -967,6 +968,8 @@ class StatusSyncModesTest(unittest.TestCase):
             return gh_git.Result(0, "", "")
 
         def project_item(owner, repo, number, project_owner, project_number):
+            if isinstance(board_failure, Exception):
+                raise board_failure
             if board_failure is not None:
                 raise SystemExit(board_failure or None)
             return (f"item-{number}", "Backlog")
@@ -1087,6 +1090,17 @@ class StatusSyncModesTest(unittest.TestCase):
         self.assertFalse(result)
         self.assertEqual(2, len(self.edits(events)))
         self.assertIn("Board update failed: gh api graphql failed: board is down", stderr)
+
+    def test_a_board_command_error_is_reported_and_keeps_the_label_writes(self):
+        events, result, stderr, _, _ = self.run_reconcile(
+            [self.EPIC, self.PHASE], write_labels=True, update_board=True,
+            board_failure=fake_github.scripted_command_error("board is down"),
+        )
+
+        self.assertFalse(result)
+        self.assertEqual(2, len(self.edits(events)))
+        self.assertIn("Board update failed: ", stderr)
+        self.assertIn("board is down", stderr)
 
     def test_a_board_failure_without_a_message_is_reported_as_unknown(self):
         _, result, stderr, _, _ = self.run_reconcile(
@@ -1270,18 +1284,18 @@ class BoardTokenRoutingTest(unittest.TestCase):
         return seen
 
     def test_gh_calls_of_the_sync_do_not_carry_the_board_token(self):
-        module = self.load_sync_with_tokens()
+        self.load_sync_with_tokens()
 
-        environments = self.environments_of_gh_calls(module.gh, "api", "user")
+        environments = self.environments_of_gh_calls(gh_git.run_gh, "api", "user")
 
         self.assertEqual(self.ACTIONS_TOKEN, environments[0]["GH_TOKEN"])
         self.assertNotIn("BOARD_GH_TOKEN", environments[0].keys())
 
     def test_label_and_issue_writes_run_with_the_actions_token_only(self):
-        module = self.load_sync_with_tokens()
+        self.load_sync_with_tokens()
 
         environments = self.environments_of_gh_calls(
-            module.gh, "issue", "edit", "1", "--add-label", "status: done"
+            gh_git.run_gh, "issue", "edit", "1", "--add-label", "status: done"
         )
 
         for env in environments:

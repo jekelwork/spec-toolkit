@@ -8,6 +8,7 @@ import sys
 
 import bootstrap_github
 import check_roadmap_dependencies as dependencies
+import gh_git
 import project_board
 import project_context
 import roadmap_issues
@@ -187,7 +188,7 @@ def main(argv=None):
                 )))
         return 0
     except (dependencies.InvalidData, OSError, UnicodeError, subprocess.SubprocessError,
-            ValueError, KeyError, TypeError, SystemExit) as error:
+            ValueError, KeyError, TypeError, gh_git.CommandError, SystemExit) as error:
         if isinstance(error, SystemExit) and error.code == 0:
             return 0
         item = entries.get(args.id) if args and args.id else None

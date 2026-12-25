@@ -494,10 +494,11 @@ def reconcile(
     try:
         for issue in ordered_issues:
             update_board_status(issue)
-    except SystemExit as failure:
+    except (SystemExit, gh_git.CommandError) as failure:
         if not write_labels:
             raise
-        print(f"Board update failed: {failure.code or 'unknown error'}", file=sys.stderr)
+        reason = failure.code if isinstance(failure, SystemExit) else str(failure)
+        print(f"Board update failed: {reason or 'unknown error'}", file=sys.stderr)
         return False
     return True
 

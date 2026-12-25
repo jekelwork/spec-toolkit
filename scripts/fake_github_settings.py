@@ -1,7 +1,7 @@
 """The repository settings and board half of `fake_github.FakeGitHub`: labels, rulesets, the Actions
 fork-approval policy, secrets and variables, and the project board, as the bootstrap reads and
-writes them. It answers the bootstrap's calls, sent as `run(argv, cwd=None)` or through
-`gh_git.run_gh`, with `gh`'s output text and fails with `gh`'s error texts.
+writes them. It answers the bootstrap's `gh` calls with `gh`'s output text and fails with `gh`'s
+error texts.
 
 Only for tests; import `FakeGitHub` and these helpers from `fake_github`.
 """
@@ -12,7 +12,7 @@ from pathlib import Path
 import bootstrap_github
 import gh_git
 
-# The repository the `run(argv)` answers belong to; its board is owned by `acme`.
+# The repository the settings answers belong to; its board is owned by `acme`.
 SETTINGS_REPO = "acme/widgets"
 
 # The workflows a brand-new board returns, as recorded: every one starts enabled, and
@@ -290,18 +290,9 @@ class FakeRepositorySettings:
         if timeout is not None:
             self.timeouts[tuple(argv[:3])] = timeout
 
-    def answer_run_argv(self, argv, cwd):
-        """Answer `run(argv, cwd)`: record the call, apply a write and return `gh`'s output."""
-        argv = list(argv)
-        body = self.body(argv)  # read before the temp file disappears
-        self.calls.append(argv)
-        self.record_request(argv, body, cwd)
-        self.record_write(argv, body)
-        return self.answer_settings_call(argv, body, cwd)
-
     def answer_settings_call(self, argv, body, cwd):
-        """`gh`'s output for a call already recorded, whichever way it came in; a write is
-        applied. Tests override this to change or refuse an answer."""
+        """`gh`'s output for a call already recorded; a write is applied. Tests override this to
+        change or refuse an answer."""
         program, *args = argv
         if program != "gh":
             raise AssertionError(f"unexpected command {argv}")

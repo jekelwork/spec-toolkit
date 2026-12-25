@@ -138,7 +138,7 @@ def _next_answer(answers):
 
 
 class ScriptStandIn:
-    """Stands in for `bootstrap_start.subprocess`, which starts only the toolkit's `python3`
+    """Stands in for `bootstrap_steps.subprocess`, which starts only the toolkit's `python3`
     scripts: every run gives the same streams and exit code, and `calls` records each argv."""
 
     def __init__(self, stdout="", stderr="", returncode=0):
@@ -189,17 +189,6 @@ class StartRepository:
         return (self.git("for-each-ref"), self.head(), self.git("symbolic-ref", "HEAD"),
                 self.git("ls-files", "--stage"), self.git("status", "--porcelain"),
                 self.git("config", "--local", "--list"), origin_refs)
-
-    def command_runner(self, github):
-        """An `Env.run` over this repository: real `git`, and `gh` answered by `github`."""
-        def run_in_repository(argv, cwd=None):
-            program, *args = argv
-            if program == "gh":
-                return github(argv, cwd=cwd)
-            if program == "git":
-                return gh_git.run_git(*args, cwd=cwd or self.root).stdout
-            raise AssertionError(f"unexpected command {argv}")
-        return run_in_repository
 
 
 @functools.cache

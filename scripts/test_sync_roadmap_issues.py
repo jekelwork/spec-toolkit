@@ -2019,7 +2019,7 @@ class RoadmapIssueSyncTest(unittest.TestCase):
         runner = gh_git.Runner(spawn=spawn, sleep=sleeps.append)
         stderr = io.StringIO()
         with gh_git.using(gh=runner.gh), contextlib.redirect_stderr(stderr):
-            result = sync_task_issues.gh("api", "repos/o/r/issues")
+            result = gh_git.run_gh("api", "repos/o/r/issues")
 
         self.assertEqual("ok", result.stdout)
         self.assertEqual(2, spawn.call_count)
@@ -2035,7 +2035,7 @@ class RoadmapIssueSyncTest(unittest.TestCase):
         spawn = unittest.mock.Mock(return_value=response)
         runner = gh_git.Runner(spawn=spawn, sleep=lambda seconds: None)
         with gh_git.using(gh=runner.gh):
-            result = sync_task_issues.gh("api", "repos/o/r/issues", check=False)
+            result = gh_git.run_gh("api", "repos/o/r/issues", check=False)
 
         self.assertEqual(1, spawn.call_count)
         self.assertEqual(1, result.returncode)

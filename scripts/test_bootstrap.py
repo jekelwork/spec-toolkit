@@ -1018,7 +1018,7 @@ def report(result="incomplete", state="todo"):
 
 
 class CheckJsonTest(unittest.TestCase):
-    """`check --json`: the report builder is bootstrap_steps.build_report(root, run,
+    """`check --json`: the report builder is bootstrap_steps.build_report(root,
     remote_default) -> dict; the CLI serialises it with json.dumps (contracts/check-json.md)."""
 
     def setUp(self):
@@ -1035,7 +1035,7 @@ class CheckJsonTest(unittest.TestCase):
         patched = (mock.patch.object(bootstrap_steps, "build_report", build, create=True)
                    if build else contextlib.nullcontext())
         with patched, contextlib.redirect_stdout(out), contextlib.redirect_stderr(err), \
-                mock.patch.object(bootstrap_start, "subprocess", scripts), \
+                mock.patch.object(bootstrap_steps, "subprocess", scripts), \
                 mock.patch.object(gh_git, "run_git", wraps=gh_git.run_git) as run_git, \
                 gh_git.using(gh=github):
             code = bootstrap.main(["check", "--json"], root=self.root, is_tty=False)
@@ -1045,14 +1045,14 @@ class CheckJsonTest(unittest.TestCase):
         return code
 
     def test_prints_exactly_one_json_document_on_stdout(self):
-        code = self.check_json(lambda root, run, remote_default, push_remote_default=None: report())
+        code = self.check_json(lambda root, remote_default, push_remote_default=None: report())
         self.assertEqual(code, 1)
         document = json.loads(self.out)  # raises when stdout holds anything else
         self.assertEqual(document, report())
         self.assertNotIn("Bootstrap status", self.out)
 
     def test_an_unexpected_error_in_the_builder_prints_to_stderr_only_and_exits_2(self):
-        def build(root, run, remote_default, push_remote_default=None):
+        def build(root, remote_default, push_remote_default=None):
             raise KeyError("surprise")
 
         code = self.check_json(build)
@@ -1069,25 +1069,24 @@ class CheckJsonTest(unittest.TestCase):
         ):
             with self.subTest(result=result):
                 code = self.check_json(
-                    lambda root, run, remote_default, push_remote_default=None: report(result, state))
+                    lambda root, remote_default, push_remote_default=None: report(result, state))
                 self.assertEqual(code, expected)
                 self.assertEqual(json.loads(self.out)["result"], result)
 
-    def test_the_builder_receives_root_the_runner_and_the_remote_default_lookup(self):
+    def test_the_builder_receives_root_and_the_remote_default_lookup(self):
         seen = {}
 
-        def build(root, run, remote_default, push_remote_default=None):
-            seen.update(root=Path(root), run=run, remote_default=remote_default)
+        def build(root, remote_default, push_remote_default=None):
+            seen.update(root=Path(root), remote_default=remote_default)
             return report()
 
         self.check_json(build)
         self.assertEqual(seen["root"], self.root)
-        self.assertIs(seen["run"], bootstrap.run_for_steps)
         self.assertTrue(callable(seen["remote_default"]))
 
     def test_no_report_means_exit_2_with_the_message_on_stderr_and_nothing_on_stdout(self):
         for error in (fake_github.scripted_command_error("boom"), ValueError("boom"), OSError("boom")):
-            def build(root, run, remote_default, push_remote_default=None, error=error):
+            def build(root, remote_default, push_remote_default=None, error=error):
                 raise error
 
             with self.subTest(error=type(error).__name__):
@@ -1132,7 +1131,7 @@ class CheckJsonTest(unittest.TestCase):
             self.assertTrue(is_read(argv, body), f"not an allowlisted read: {argv}")
 
     def test_the_allowlist_rejects_a_mutation_in_a_later_graphql_call(self):
-        def build(root, run, remote_default, push_remote_default=None):
+        def build(root, remote_default, push_remote_default=None):
             for query in ("query { viewer { id } }", "mutation { x }"):
                 with contextlib.suppress(gh_git.CommandError):
                     gh_git.run_gh("api", "graphql", "--input", "-",
@@ -1145,7 +1144,7 @@ class CheckJsonTest(unittest.TestCase):
             self.assert_only_reads()
 
     def test_the_allowlist_rejects_a_git_write(self):
-        def build(root, run, remote_default, push_remote_default=None):
+        def build(root, remote_default, push_remote_default=None):
             with contextlib.suppress(gh_git.CommandError):
                 gh_git.run_gh("auth", "status")
             gh_git.run_git("remote", "add", "origin", WIDGETS_URL, cwd=root, check=False)
@@ -1465,7 +1464,7 @@ class StartSubcommandTest(BootstrapTestCase):
         answered.__enter__()
         self.addCleanup(answered.__exit__, None, None, None)
         self.scripts = ScriptStandIn(stdout="[dry-run] create Epic 001\n")
-        patched = mock.patch.object(bootstrap_start, "subprocess", self.scripts)
+        patched = mock.patch.object(bootstrap_steps, "subprocess", self.scripts)
         patched.start()
         self.addCleanup(patched.stop)
 
@@ -1624,7 +1623,7 @@ class StartSubcommandTest(BootstrapTestCase):
         (passed,), kwargs = engine.call_args
         self.assertEqual(argv, passed)
         self.assertEqual(self.root, kwargs["root"])
-        self.assertIs(bootstrap.run_for_steps, kwargs["run"])
+        self.assertNotIn("run", kwargs)
         self.assertIs(prompt, kwargs["prompt"])
         self.assertIs(False, kwargs["is_tty"])
         self.assertIs(bootstrap.init, kwargs["init"])
@@ -1778,7 +1777,7 @@ class EscapedMessagesTest(BootstrapTestCase):
             "error: unrecognized arguments: --bogus\\nApplied 3 change(s).\n"), err.getvalue())
 
     def test_the_check_json_failure_message_is_escaped(self):
-        def build(root, run, remote_default, push_remote_default=None):
+        def build(root, remote_default, push_remote_default=None):
             raise RuntimeError(f"s{BIDI}\x1b")
 
         err = io.StringIO()

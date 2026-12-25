@@ -1,4 +1,5 @@
 import contextlib
+import io
 import json
 from pathlib import Path
 import sys
@@ -37,6 +38,29 @@ class ProjectItemTest(ProjectBoardTest):
 
         self.assertEqual(["api"], [call.args[0] for call in fake.recorded_calls])
         self.assertEqual({True}, {call.board for call in fake.recorded_calls})
+
+    def test_every_call_of_adding_writing_and_removing_an_item_is_marked_board(self):
+        fake = self.use(FakeGitHub())
+        fake.add_issue(4, "body")
+        project = project_board.Project("example-org", 123)
+
+        with contextlib.redirect_stdout(io.StringIO()):
+            project_board.ensure_planned(OWNER, REPO, project, fake.issues[4], True, None)
+            project.set_number("PVTI_4", 3)
+            project_board.ensure_removed(OWNER, REPO, project, fake.issues[4], True, None)
+
+        self.assertEqual({("api", "graphql")}, {call.args[:2] for call in fake.recorded_calls})
+        self.assertEqual({True}, {call.board for call in fake.recorded_calls})
+
+    def test_a_failed_item_read_names_the_issue(self):
+        fake = self.use(FakeGitHub())
+        fake.fail_on = lambda args: True
+
+        with self.assertRaises(gh_git.CommandError) as raised:
+            self.item(fake, 4)
+
+        self.assertEqual("the board item of issue #4 failed: simulated failure",
+                         str(raised.exception))
 
     def test_the_board_helper_that_read_the_token_itself_is_gone(self):
         self.assertFalse(hasattr(project_board, "project_gh"))
