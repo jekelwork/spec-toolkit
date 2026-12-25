@@ -7,8 +7,7 @@ backstop, a program other than git and gh that gets no class but is given a git 
 text asks too.
 
 The hook loader runs it from the default branch's Git blob (autonomy.HOOK_MODULES), so it imports
-only the standard library, autonomy_shell_words, autonomy_git_classes and
-autonomy_shell_variables.
+only the standard library and the modules listed before it there.
 """
 
 import json
@@ -17,6 +16,23 @@ import re
 
 import autonomy_git_classes
 import autonomy_shell_words
+from autonomy_control_writes import (
+    CONTROL_NAME,
+    has_substitution,
+    names_a_control,
+    substitution_asks,
+)
+from autonomy_git_writes import GitWrites
+from autonomy_invocations import (
+    WRAPPER_OPTIONS,
+    WRAPPERS_WITH_AN_OPERAND,
+    CommandInvocation,
+)
+from autonomy_program_writes import (
+    replace_token_of,
+    takes_attached_value,
+    written_arguments,
+)
 from autonomy_shell_variables import (
     SHELL_ASSIGNMENT,
     CLASSIFIED_PROGRAM_NAMES,
@@ -33,6 +49,7 @@ from autonomy_shell_variables import (
 from autonomy_git_classes import (
     COMMIT_CLASS,
     GIT_BUILTIN_SUBCOMMANDS,
+    LOCAL_CONTROL_CLASS,
     MAX_SCRIPT_NESTING,
     MERGE_CLASS,
     PULL_REQUEST_CLASS,
@@ -71,31 +88,6 @@ FISH_CODE_OPTIONS = frozenset(("-c", "-C", "--command", "--init-command"))
 # A shell given one of these as its script reads standard input.
 STANDARD_INPUT_FILES = frozenset(("-", "/dev/stdin", "/dev/fd/0", "/proc/self/fd/0"))
 POWERSHELL_NAMES = frozenset(("pwsh", "powershell"))
-# Wrapper name -> (options taking the next word, options taking none).
-WRAPPER_OPTIONS = {
-    "env": (("-u", "--unset", "-C", "--chdir", "-S", "--split-string"),
-            ("-", "-i", "-0", "-v", "--ignore-environment", "--null", "--debug")),
-    "command": ((), ("-p",)),
-    "exec": (("-a",), ("-c", "-l")),
-    "timeout": (("-s", "--signal", "-k", "--kill-after"),
-                ("-v", "--foreground", "--preserve-status", "--verbose")),
-    "nice": (("-n", "--adjustment"), ()),
-    "nohup": ((), ()),
-    "time": ((), ("-p",)),
-    "setsid": ((), ("-c", "-f", "-w")),
-    "stdbuf": (("-i", "-o", "-e"), ()),
-    "builtin": ((), ()),
-    "busybox": ((), ()),
-    "noglob": ((), ()),
-    "nocorrect": ((), ()),
-    "repeat": ((), ()),
-    "sudo": (("-u", "--user", "-g", "--group", "-h", "-p", "-C", "-D", "--chdir", "-r", "-t", "-U"),
-             ("-A", "-b", "-E", "-H", "-i", "-k", "-n", "-P", "-S", "-s")),
-    "xargs": (("-a", "-d", "-E", "-I", "-L", "-n", "-P", "-s"),
-              ("-0", "-o", "-p", "-r", "-t", "-x", "--null", "--no-run-if-empty", "--verbose")),
-}
-# These wrappers take one word of their own before the command: a duration or a count.
-WRAPPERS_WITH_AN_OPERAND = frozenset(("timeout", "repeat"))
 FIND_EXEC_ACTIONS = ("-exec", "-execdir", "-ok", "-okdir")
 # Programs and shell words that never run one of their arguments.
 PROGRAMS_THAT_RUN_NO_ARGUMENT = (
@@ -111,12 +103,24 @@ GH_COMMANDS = frozenset(
     extension gist gpg-key help issue label org pr preview project release repo ruleset run
     search secret ssh-key status variable version workflow""".split()
 )
+# `gh` commands that write its own settings, a local control.
+GH_SETTINGS_COMMANDS = frozenset(
+    (
+        ("alias", "delete"),
+        ("alias", "import"),
+        ("alias", "set"),
+        ("auth", "login"),
+        ("auth", "logout"),
+        ("auth", "refresh"),
+        ("auth", "setup-git"),
+        ("auth", "switch"),
+        ("config", "set"),
+    )
+)
 # `gh` commands that change something on GitHub in a way no class describes, or show a secret.
 GH_UNCLASSIFIED_COMMANDS = frozenset(
     (
         ("agent-task", "create"),
-        ("alias", "import"),
-        ("alias", "set"),
         ("auth", "token"),
         ("pr", "update-branch"),
         ("release", "create"),
@@ -174,11 +178,21 @@ def piped_texts_of(command, previous_command, previous_texts):
     return previous_texts if words and words[0] in READER_COMMANDS else []
 
 
+def changes_remotes(command, subcommand, arguments):
+    """True for a `gh repo` command that changes the clone's remotes or which one gh uses."""
+    if command != "repo":
+        return False
+    if subcommand == "set-default":
+        return not {"-v", "--view"} & set(arguments)
+    return subcommand == "fork" and bool({"--remote", "--remote=true"} & set(arguments))
+
+
 class _ShellClassifier:
     def __init__(self, project_root):
         self.classes = set()
         self.git = autonomy_git_classes.GitClassifier(self, project_root)
         self.variables = GitTextVariables()
+        self.writes = GitWrites(project_root)
 
     def ask_as_unclassified(self):
         self.classes.add(UNCLASSIFIED_CLASS)
@@ -198,6 +212,7 @@ class _ShellClassifier:
             return
         # Before any command: a loop can use a variable above the line that sets it.
         self.variables.read_script(commands)
+        self.writes.read_script(commands, directory)
         # `cd` lasts to the end of its subshell or substitution.
         directories = {(): directory}
         # Worked out once: asking for every command would take quadratic time. Quoting can hide
@@ -208,6 +223,7 @@ class _ShellClassifier:
             or any(mentions_git_or_gh(word) for command in commands for word in command.words)
         )
         script_mentions_man = MAN_MENTION.search(text) is not None
+        names_control = CONTROL_NAME.search(text) is not None
         # Scope -> its last command and what that one read from a pipe.
         previous_commands = {}
         for command in commands:
@@ -216,11 +232,13 @@ class _ShellClassifier:
             while scope[:known] not in directories:
                 known -= 1
             current = directories[scope[:known]]
-            invocation = _Invocation(command, current, nesting, script_mentions_git)
+            invocation = CommandInvocation(command, current, nesting, script_mentions_git)
             invocation.script_mentions_man = script_mentions_man
-            invocation.piped_texts = piped_texts_of(
-                command, *previous_commands.get(scope, (None, []))
-            )
+            invocation.names_control = names_control
+            self.classes |= self.writes.redirects(command, current, names_control)
+            previous = previous_commands.get(scope, (None, []))
+            invocation.piped_from = previous[0]
+            invocation.piped_texts = piped_texts_of(command, *previous)
             previous_commands[scope] = (command, invocation.piped_texts)
             self.classify_command(invocation)
             directories[scope] = invocation.directory_after
@@ -242,6 +260,8 @@ class _ShellClassifier:
             if word == "coproc" and words[index + 2 : index + 3] == ["{"]:
                 # `coproc NAME {`.
                 index += 2
+            elif word == "for" and words[index + 2 : index + 3] == ["do"]:
+                index += 3
             elif word in RESERVED_WORDS:
                 index += 1
             elif word == "function":
@@ -302,6 +322,8 @@ class _ShellClassifier:
             return len(words), directory
         if name == "xargs":
             invocation.has_unknown_arguments = True
+            invocation.runs_under_xargs = True
+            invocation.replace_token = replace_token_of(words[index:])
         while index < len(words) and words[index].startswith("-"):
             option = words[index]
             index += 1
@@ -316,7 +338,7 @@ class _ShellClassifier:
                 index += 1
             elif option[:2] in with_value:
                 option, value = option[:2], option[2:]
-            elif option not in flags and not (name == "nice" and option[1:].isdigit()):
+            elif option not in flags and not takes_attached_value(name, option):
                 if invocation.script_mentions_git:
                     self.ask_as_unclassified()
             if option in ("-C", "--chdir", "-D") and name in ("env", "sudo"):
@@ -333,6 +355,14 @@ class _ShellClassifier:
     def classify_program(self, invocation, words, directory):
         """Classifies the program `words[0]` run with the words after it."""
         name, arguments = program_name(words[0]), words[1:]
+        input_texts = [*invocation.command.input_texts, *invocation.piped_texts]
+        if self.writes.writes_unseen_names(invocation, name, arguments):
+            self.ask_as_unclassified()
+        self.classes |= self.writes.unseen_interpreter_code(invocation, name, arguments)
+        for written in written_arguments(invocation, arguments):
+            self.classes |= self.writes.program(
+                name, written, directory, input_texts, invocation.names_control
+            )
         if name == "git":
             self.git.classify(invocation, arguments, directory)
         elif name == "gh":
@@ -389,7 +419,7 @@ class _ShellClassifier:
                 invocation.directory_after = None
             else:
                 target = targets[0] if targets else "~"
-                invocation.directory_after = change_directory(directory, target)
+                invocation.directory_after = self.enter_folder(directory, target)
         elif name in EXPORT_COMMANDS:
             for word in arguments:
                 assignment = SHELL_ASSIGNMENT.fullmatch(word)
@@ -417,6 +447,29 @@ class _ShellClassifier:
         elif name not in PROGRAMS_THAT_RUN_NO_ARGUMENT:
             self.classify_unknown_program(invocation, arguments, directory)
 
+    def enter_folder(self, directory, target):
+        """Returns the folder `cd <target>` goes to, or None when it cannot be known."""
+        target = self.writes.name_root(directory, target)
+        if has_substitution(target):
+            if substitution_asks(target):
+                self.ask_as_unclassified()
+            return None
+        if self.writes.uses_tainted_variable(target):
+            self.ask_as_unclassified()
+            return None
+        if directory is None and not os.path.isabs(target) and names_a_control(target):
+            self.ask_as_unclassified()
+        uses_cdpath = os.environ.get("CDPATH") or "CDPATH" in self.writes.literal_values
+        if uses_cdpath and target != "-" and not target.startswith(("/", ".", "~", "$")):
+            # The shell can find the name in another folder.
+            if names_a_control(target):
+                self.ask_as_unclassified()
+            return None
+        readings, unknown = self.writes.expansions(target)
+        if len(readings) == 1 and not unknown:
+            target = readings[0]
+        return change_directory(directory, target)
+
     def classify_unknown_program(self, invocation, arguments, directory):
         """A program the classifier does not know may run `git` or `gh` from its arguments."""
         for index, word in enumerate(arguments):
@@ -431,7 +484,7 @@ class _ShellClassifier:
                 return
 
     def classify_shell(self, invocation, arguments, directory):
-        runs_code_option = False
+        runs_code_option = reads_input_option = False
         operand = None
         index = 0
         while index < len(arguments) and operand is None:
@@ -441,18 +494,39 @@ class _ShellClassifier:
                 index += 1
             elif word.startswith("-") and len(word) > 1 and not word.startswith("--"):
                 runs_code_option = runs_code_option or "c" in word
+                reads_input_option = reads_input_option or "s" in word
             elif word == "-" or not word.startswith(("-", "+")):
                 operand = word
         # With -c the operand is the script; without, a script file, which the hook does not read.
         code = operand if runs_code_option else None
+        unseen = invocation.has_unknown_arguments
+        scripts = list(invocation.command.input_texts)
         if code is not None:
+            given = arguments[index:]
+            self.writes.bind_positional_parameters(code, given, unseen)
             self.classify_nested(invocation, code, directory)
             # `xargs` can put other text where the script has `{}`.
             invocation.script_was_read = not (invocation.has_unknown_arguments or "{}" in code)
-        elif operand is not None:
+        elif reads_input_option or operand is None or operand in STANDARD_INPUT_FILES:
+            # Without -s, piped text that names git or gh already asks below.
+            if invocation.piped_texts and (reads_input_option or not invocation.script_mentions_git):
+                scripts.append(" ".join(invocation.piped_texts))
+            # With -s the operands are the script's `$1` and onwards.
+            given = arguments[index - 1 :] if reads_input_option and operand else []
+            for script in scripts:
+                self.writes.bind_positional_parameters(script, [None, *given], unseen)
+            # A script from nowhere the hook reads gets no argument check.
+            given = given if scripts else []
+        else:
+            given = []
             self.classify_script_file(invocation, [operand])
-        for text in invocation.command.input_texts:
+        for text in scripts:
             self.classify_nested(invocation, text, directory)
+        texts = [code] if code is not None else scripts
+        self.classes |= self.writes.unseen_code_of(invocation, texts)
+        if invocation.runs_under_xargs:
+            given = [*given, *(word for text in invocation.piped_texts for word in text.split())]
+        self.classes |= self.writes.code_arguments(directory, texts, given, True)
         if not invocation.script_mentions_git:
             return
         reads_script_from_pipe = (
@@ -468,17 +542,22 @@ class _ShellClassifier:
 
     def classify_fish(self, invocation, arguments, directory):
         scripts = []
+        # Where the words after the last script start: they are its `$argv`.
+        end = 0
         for index, word in enumerate(arguments):
             option, has_equals, attached = word.partition("=")
             if word in FISH_CODE_OPTIONS:
                 scripts.extend(arguments[index + 1 : index + 2])
+                end = index + 2
             elif has_equals and option in FISH_CODE_OPTIONS:
                 scripts.append(attached)
+                end = index + 1
         if not scripts:
             self.classify_shell(invocation, arguments, directory)
             return
         for script in scripts:
             self.classify_nested(invocation, script, directory)
+        self.classes |= self.writes.code_arguments(directory, scripts, arguments[end:], True)
         invocation.script_was_read = True
 
     def classify_powershell(self, invocation, arguments, directory):
@@ -522,6 +601,8 @@ class _ShellClassifier:
             )
             # `{}` is replaced by file names.
             inner.has_unknown_arguments = any("{}" in word for word in command.words)
+            if inner.has_unknown_arguments:
+                inner.found_by = (arguments, directory)
             self.classify_command(inner)
             index = end + 1
 
@@ -555,6 +636,10 @@ class _ShellClassifier:
             self.classes.add(MERGE_CLASS)
         elif command == "pr" and subcommand == "checkout":
             self.git.switched_branch = "unknown"
+        elif (command, subcommand) in GH_SETTINGS_COMMANDS or changes_remotes(
+            command, subcommand, rest
+        ):
+            self.classes.add(LOCAL_CONTROL_CLASS)
         elif (command, subcommand) in GH_UNCLASSIFIED_COMMANDS:
             self.ask_as_unclassified()
         elif (command, subcommand) == ("repo", "create") and "--push" in rest:
@@ -680,32 +765,3 @@ class _ShellClassifier:
                 or (name in ITEM_HTTP_CLIENTS and HTTP_BODY_ITEM.fullmatch(word))
             ):
                 self.ask_as_unclassified()
-
-
-class _Invocation:
-    """One command being classified, with the folder it runs in."""
-
-    def __init__(self, command, directory, nesting, script_mentions_git):
-        self.command = command
-        # The folder the commands after it run in: only `cd` and its like change it.
-        self.directory_after = directory
-        self.nesting = nesting
-        # Whether the script the command is part of, or one around it, mentions git or gh.
-        self.script_mentions_git = script_mentions_git
-        self.script_mentions_man = False
-        # Set for `xargs`, `find -exec` and unknown programs, which pass on words unseen.
-        self.has_unknown_arguments = False
-        # Where the words after the leading assignments start.
-        self.first_word = 0
-        # The assignment words before the program, also those given to a wrapper such as `env`.
-        self.assignments = []
-        # Literal text read from the pipe.
-        self.piped_texts = []
-        # Set when the script the program runs was classified.
-        self.script_was_read = False
-
-    def run_inside(self, command, directory):
-        """Returns the invocation of a command this one runs with words of its own."""
-        inner = _Invocation(command, directory, self.nesting + 1, self.script_mentions_git)
-        inner.script_mentions_man = self.script_mentions_man
-        return inner

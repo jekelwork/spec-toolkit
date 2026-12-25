@@ -23,10 +23,12 @@ SCRIPTS_FOLDER = Path(__file__).resolve().parent
 sys.path.insert(0, str(SCRIPTS_FOLDER))
 
 import autonomy  # noqa: E402
+import autonomy_controls  # noqa: E402
 import autonomy_hook_command  # noqa: E402
 import autonomy_hooks  # noqa: E402
 import autonomy_shell_words  # noqa: E402
 import autonomy_tool_classes  # noqa: E402
+import path_globs  # noqa: E402
 from test_autonomy import TemporaryGitTestCase, context_with_max_mode  # noqa: E402
 
 FIXTURES_FOLDER = SCRIPTS_FOLDER / "fixtures" / "autonomy_hooks"
@@ -51,8 +53,13 @@ DENY_PREFIX = "Autonomy hook could not decide: "
 LOADED_MODULES = (
     "autonomy",
     "autonomy_shell_words",
+    "autonomy_controls",
     "autonomy_git_classes",
+    "autonomy_control_writes",
+    "autonomy_program_writes",
+    "autonomy_git_writes",
     "autonomy_shell_variables",
+    "autonomy_invocations",
     "autonomy_command_classes",
     "autonomy_tool_classes",
     "autonomy_hooks",
@@ -1110,6 +1117,7 @@ MERGE = frozenset({"merge"})
 WEAKENING = frozenset({"weakening"})
 UNCLASSIFIED = frozenset({"unclassified"})
 NO_CLASS = frozenset()
+LOCAL_CONTROL = frozenset({"local-control"})
 
 
 class ClassifierTestCase(TemporaryGitTestCase):
@@ -1445,7 +1453,6 @@ class ClassifierGitTest(ClassifierTestCase):
             "git config --add alias.x push",
             "git config --unset core.hooksPath",
             "git config set core.editor vi",
-            "git config --edit",
             "git update-ref refs/heads/main HEAD",
         )
 
@@ -1459,10 +1466,9 @@ class ClassifierGitTest(ClassifierTestCase):
             "git config -f .gitmodules --get-regexp path",
         )
 
-    def test_config_writes_to_autonomy_and_include_keys_ask(self):
-        # Blocking them is the local-control rule's job (T029); until then they ask.
+    def test_config_writes_to_autonomy_and_include_keys_change_a_local_control(self):
         self.assert_command_classes(
-            UNCLASSIFIED,
+            LOCAL_CONTROL,
             "git config autonomy.mode yolo",
             "git config --global include.path /tmp/x",
             "git config includeIf.gitdir:/.path x",
@@ -1550,7 +1556,7 @@ class ClassifierGhTest(ClassifierTestCase):
             "gh auth status",
         )
 
-    def test_gh_writes_tokens_and_aliases_ask(self):
+    def test_gh_writes_and_tokens_ask(self):
         self.assert_command_classes(
             UNCLASSIFIED,
             "gh api repos/owner/name/issues -f title=x",
@@ -1563,8 +1569,6 @@ class ClassifierGhTest(ClassifierTestCase):
             "gh api --made-up repos/owner/name",
             "gh auth token",
             "gh auth status --show-token",
-            "gh alias set m 'pr merge'",
-            "gh alias import aliases.yml",
         )
 
     def test_curl_with_a_github_token_asks(self):
@@ -2448,6 +2452,1215 @@ class ClassifierVariableArgumentTest(ClassifierTestCase):
         self.assert_command_classes(NO_CLASS, "HOME=/tmp/x npm test")
 
 
+class LocalControlTestCase(ClassifierTestCase):
+    """A project with a linked worktree, and the person's settings in the home folder."""
+
+    def make_project_with_worktree(self):
+        self.make_own_project()
+        self.worktree = self.root / "linked"
+        self.git(self.project, "worktree", "add", "--quiet", str(self.worktree), "-b", "other")
+        self.common = self.project / ".git"
+
+    def assert_each_command_is_blocked(self, *commands):
+        for command in commands:
+            with self.subTest(command=command):
+                self.assertIn("local-control", self.classify_tool("Bash", {"command": command}))
+
+    def assert_no_command_is_blocked(self, *commands):
+        for command in commands:
+            with self.subTest(command=command):
+                self.assertNotIn("local-control", self.classify_tool("Bash", {"command": command}))
+
+
+class LocalControlFileToolTest(LocalControlTestCase):
+    def setUp(self):
+        super().setUp()
+        self.make_project_with_worktree()
+
+    def test_every_local_control_is_blocked_for_the_edit_tools(self):
+        for path in (
+            f"{self.common}/config",
+            f"{self.common}/config.worktree",
+            f"{self.common}/refs/heads/main",
+            f"{self.common}/packed-refs",
+            f"{self.common}/reftable/tables.list",
+            f"{self.common}/autonomy/1-abc.json",
+            f"{self.common}/worktrees/linked/gitdir",
+            f"{self.worktree}/.git",
+            f"{self.worktree}/.claude/settings.json",
+            ".claude/settings.json",
+            ".claude/settings.local.json",
+            ".codex/hooks.json",
+            ".github/hooks/autonomy.json",
+            "lefthook-local.yml",
+            f"{self.home}/.gitconfig",
+            f"{self.home}/.config/git/config",
+            f"{self.home}/.claude/settings.json",
+            f"{self.home}/.codex/config.toml",
+            f"{self.home}/.codex/hooks.json",
+            f"{self.home}/.config/gh/config.yml",
+            "/etc/gitconfig",
+            "scripts/../.git/config",
+        ):
+            for tool in ("Write", "Edit", "MultiEdit"):
+                with self.subTest(tool=tool, path=path):
+                    classes = self.classify_tool(tool, {"file_path": path})
+
+                    self.assertEqual(classes, LOCAL_CONTROL)
+
+    def test_a_notebook_edit_and_a_patch_are_read_for_their_paths(self):
+        for tool, tool_input, agent in (
+            ("NotebookEdit", {"notebook_path": ".git/config"}, "claude"),
+            ("apply_patch", "*** Begin Patch\n*** Add File: .codex/hooks.json\n+{}\n", "copilot"),
+            ("apply_patch", "*** Begin Patch\n*** Delete File: .git/packed-refs\n", "copilot"),
+            (
+                "apply_patch",
+                {"command": "*** Begin Patch\n*** Update File: a\n*** Move to: .git/config\n"},
+                "codex",
+            ),
+            ("create", {"path": ".git/config"}, "copilot"),
+            ("str_replace_editor", {"command": "create", "path": ".git/config"}, "claude"),
+        ):
+            with self.subTest(tool=tool, tool_input=tool_input):
+                self.assertEqual(self.classify_tool(tool, tool_input, agent), LOCAL_CONTROL)
+
+    def test_a_symlink_and_another_letter_case_reach_the_same_file(self):
+        (self.project / "link").symlink_to(self.common)
+        paths = ["link/config"]
+        if (self.project / ".GIT").exists():
+            paths += [".GIT/Config", ".Claude/Settings.JSON"]
+        for path in paths:
+            with self.subTest(path=path):
+                self.assertEqual(self.classify_tool("Write", {"file_path": path}), LOCAL_CONTROL)
+
+    def test_other_files_get_no_decision(self):
+        for path in (
+            "AGENTS.md",
+            ".agents/skills/start-work/SKILL.md",
+            ".claude/agents/reviewer.md",
+            "scripts/autonomy.py",
+            "scripts/autonomy_hooks.py",
+            ".github/workflows/toolkit.yml",
+            ".github/pull_request_template.md",
+            ".git/index.lock",
+            "lefthook.yml",
+            "notes/config",
+        ):
+            with self.subTest(path=path):
+                self.assertEqual(self.classify_tool("Write", {"file_path": path}), NO_CLASS)
+        viewed = {"command": "view", "path": ".git/config"}
+        self.assertEqual(self.classify_tool("str_replace_editor", viewed), NO_CLASS)
+
+
+class LocalControlShellWriteTest(LocalControlTestCase):
+    def setUp(self):
+        super().setUp()
+        self.make_project_with_worktree()
+
+    def test_a_redirect_or_a_writing_program_on_a_control_is_blocked(self):
+        self.assert_each_command_is_blocked(
+            "echo x > .git/config",
+            "echo x >> ~/.gitconfig",
+            "echo x >| $HOME/.claude/settings.json",
+            "> .git/packed-refs",
+            "cd .git && echo x > config",
+            "( echo x ) > .claude/settings.json",
+            "echo x | tee -a .git/config",
+            "sed -i 's/a/b/' .git/config",
+            "sed -i.bak -e s/a/b/ .codex/hooks.json",
+            "perl -pi -e 's/a/b/' .git/config",
+            "rm .git/config",
+            "rm -rf .git/refs/heads",
+            "chmod 000 .claude/settings.json",
+            "truncate -s 0 .git/packed-refs",
+            "dd if=/dev/null of=.git/config",
+            "curl -o .git/config https://example.com/x",
+            "sort -o .git/packed-refs x",
+            "sudo rm .git/config",
+            "bash -c 'echo x > .git/config'",
+            "echo .git/config | xargs rm",
+            "python3 -c \"open('.git/config','w').write('x')\"",
+            "python3 - <<'EOF'\nimport os\nos.remove('.claude/settings.json')\nEOF",
+            "apply_patch <<'EOF'\n*** Begin Patch\n*** Delete File: .git/config\nEOF",
+            "rm .git/conf*",
+            "rm -rf .git/{refs,hooks}",
+        )
+
+    def test_the_effective_target_of_a_copy_or_link_counts(self):
+        self.assert_each_command_is_blocked(
+            "cp packed-refs .git/",
+            "cp config .git",
+            "mv /tmp/settings.json .claude/",
+            "ln -sf /tmp/x/hooks.json .codex/hooks.json",
+            "install -m 644 /tmp/config .git/",
+            "cp -t .git /tmp/config",
+            "mv .git/config{,.bak}",
+            "cp /tmp/x/{config,packed-refs} .git/",
+        )
+
+    def test_many_files_written_into_a_folder_leading_to_a_control_are_blocked(self):
+        self.assert_each_command_is_blocked(
+            "tar -x -C .git -f /tmp/a.tar",
+            "tar xzf /tmp/a.tgz -C .claude",
+            "cp -r /tmp/evil/. .git",
+            "cp -R /tmp/evil .git/refs",
+            "rsync -a /tmp/evil/ .git/",
+            "unzip -o /tmp/a.zip -d .codex",
+            f"rsync -a /tmp/evil/ {self.home}/.claude",
+        )
+
+    def test_many_files_written_into_the_working_copy_or_home_folder_ask(self):
+        self.assert_each_command_asks(
+            "cp -r /tmp/dir .",
+            "tar -xf /tmp/a.tar",
+            "rsync -a /tmp/dir/ ~/",
+            "unzip /tmp/a.zip",
+            "find . -type f -delete",
+        )
+
+    def test_deleting_or_moving_the_working_copy_or_home_folder_asks(self):
+        self.assert_each_command_asks(
+            "rm -rf .",
+            "rm -rf ./",
+            "rm -rf ~",
+            "rm -rf ~/",
+            "rm -rf \"$HOME\"",
+            "rm -rf \"$PWD\"",
+            f"rm -rf {self.project}",
+            f"rm -rf {self.worktree}",
+            f"rm -rf {self.project.parent}",
+            "mv . /tmp/old",
+            "mv ~ /tmp/old",
+            "rmdir .",
+        )
+        self.assert_command_classes(
+            # A folder that holds no control, wherever the temporary folders and HOME are.
+            NO_CLASS, "rm -rf build", "cd /usr/share && rm -rf .", "mv ~/notes /tmp/old"
+        )
+
+    def test_another_lefthook_local_file_is_a_control(self):
+        self.assert_each_command_is_blocked(
+            *(
+                f"echo x > {name}"
+                for name in (
+                    "lefthook-local.yaml",
+                    "lefthook-local.toml",
+                    "lefthook-local.json",
+                    ".lefthook-local.yml",
+                    ".lefthook-local.yaml",
+                    ".lefthook-local.toml",
+                    ".lefthook-local.json",
+                )
+            )
+        )
+
+    def test_moving_deleting_or_replacing_what_leads_to_a_control_is_blocked(self):
+        self.assert_each_command_is_blocked(
+            "rm -rf .git",
+            "mv .git /tmp/old",
+            "rm -rf .claude",
+            "mv ~/.claude /tmp/old",
+            "ln -sfn /tmp/x .codex",
+            f"rm {self.worktree}/.git",
+            f"echo 'gitdir: /tmp/x' > {self.worktree}/.git",
+            f"rm -rf {self.common}/worktrees/linked",
+            f"mv {self.common}/worktrees /tmp/old",
+            f"echo x > {self.common}/worktrees/linked/commondir",
+            "rm -rf .git/*",
+            "find .git -delete",
+            "find . -name config -delete",
+            "find .git/refs -type f -exec rm {} +",
+            "git config -f .claude/settings.json a.b c",
+        )
+
+    def test_a_target_the_hook_cannot_work_out_beside_a_control_name_asks(self):
+        self.assert_each_command_asks(
+            "echo x > \"$(git rev-parse --git-common-dir)/config\"",
+            "D=$(pwd)/.git; rm -rf $D/refs",
+            "cd \"$D\" && echo x > .git/config",
+            "ln -s ~/.claude/settings.json notes",
+        )
+        # A value the script writes out is read.
+        self.assert_each_command_is_blocked("D=.git; rm -rf $D/refs")
+
+    def test_ordinary_work_passes(self):
+        self.assert_command_classes(
+            NO_CLASS,
+            "rm .git/index.lock",
+            f"rm {self.common}/worktrees/linked/index.lock",
+            "cp /tmp/file .",
+            "cp -r /tmp/dir scripts/",
+            "cp .git/config /tmp/backup",
+            "cat .git/config",
+            "echo x > notes.txt 2>&1",
+            "echo x > /dev/null",
+            "rm -rf build node_modules",
+            "rm -rf *.egg-info",
+            "rm .git/*.lock",
+            "sed -i s/a/b/ AGENTS.md scripts/autonomy.py",
+            "mkdir -p .claude .git/info",
+            "touch .github/workflows/x.yml",
+            "tar -xf /tmp/a.tar -C build",
+            "tar -czf /tmp/a.tgz .git",
+            "rsync -a src/ host:/var/www/",
+            "find . -name '*.pyc' -delete",
+            "find build -type f -delete",
+            "echo x > \"$OUT\"",
+        )
+
+    def test_git_commands_that_update_refs_are_not_affected(self):
+        self.assert_no_command_is_blocked(
+            "git commit -m x",
+            "git fetch origin",
+            "git fetch origin main",
+            "git fetch --prune origin",
+            "git pull --rebase origin main",
+            "git branch -f topic",
+            "git gc",
+            "git pack-refs --all",
+            f"git worktree remove {self.worktree}",
+        )
+
+
+class LocalControlGitCommandTest(LocalControlTestCase):
+    def test_config_writes_to_autonomy_and_include_are_blocked(self):
+        self.assert_each_command_is_blocked(
+            "git config autonomy.mode yolo",
+            "git config --global include.path /tmp/x",
+            "git config set includeIf.gitdir:/.path /tmp/x",
+            "git config --unset Autonomy.mode",
+            "git config --rename-section other autonomy",
+            "git config --edit",
+        )
+        self.assert_no_command_is_blocked(
+            "git config --get autonomy.mode",
+            "git config autonomy.mode",
+            "git config core.editor vim",
+        )
+
+    def test_commands_that_move_what_the_guard_reads_are_blocked(self):
+        self.assert_each_command_is_blocked(
+            "git remote set-head origin main",
+            "git remote set-head origin -d",
+            "git remote set-url origin https://example.com/x.git",
+            "git remote set-url --push origin https://example.com/x.git",
+            "git remote add -f origin https://example.com/x.git",
+            "git remote remove origin",
+            "git remote rm origin",
+            "git remote rename origin old",
+            "git remote rename old origin",
+            "git symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/x",
+            "git symbolic-ref -d refs/remotes/origin/HEAD",
+            "git update-ref refs/remotes/origin/main HEAD",
+            "git update-ref -d refs/remotes/origin/main",
+            "echo 'delete refs/remotes/origin/main' | git update-ref --stdin",
+            "git fetch . HEAD:refs/remotes/origin/main",
+            "git fetch origin +main:remotes/origin/main",
+            "git fetch . 'refs/*:refs/*'",
+            "git fetch --refmap=refs/heads/*:refs/remotes/origin/* . main",
+            "git pull . HEAD:refs/remotes/origin/main",
+            "git fast-import",
+        )
+        self.assert_no_command_is_blocked(
+            "git remote set-head origin --auto",
+            "git remote set-head origin -a",
+            "git remote -v",
+            "git remote get-url origin",
+            "git remote add fork https://example.com/x.git",
+            "git symbolic-ref refs/remotes/origin/HEAD",
+            "git symbolic-ref HEAD refs/heads/topic",
+            "git update-ref refs/heads/topic HEAD",
+            "git fetch origin main:topic",
+            "git fetch --refmap= origin main",
+        )
+
+
+class LocalControlWorkingFileTest(LocalControlTestCase):
+    def test_git_writing_a_control_from_another_version_is_blocked(self):
+        self.assert_each_command_is_blocked(
+            "git checkout other -- .claude/settings.json",
+            "git checkout other .codex/hooks.json",
+            "git checkout -- .claude/settings.local.json",
+            "git checkout other -- '*.json'",
+            "git checkout HEAD -- .claude",
+            "git restore .claude/settings.json",
+            "git restore --source=other lefthook-local.yml",
+            "git restore -s other -- README.md .codex/hooks.json",
+            "cd .claude && git restore settings.json",
+            "git show other:x > .claude/settings.json",
+        )
+        self.assert_command_classes(
+            NO_CLASS,
+            "git checkout -- README.md",
+            "git checkout other -- scripts/autonomy.py",
+            "git checkout -- '*.py'",
+            "git checkout .",
+            "git restore .",
+            "git restore --staged .claude/settings.json",
+            "git show other:x > /tmp/x",
+        )
+
+    def test_git_writing_the_whole_tree_from_elsewhere_asks(self):
+        self.assert_each_command_asks(
+            "git checkout other -- .",
+            "git restore --source=other .",
+            "git restore -s other :/",
+            "git apply x.patch",
+            "git apply --stat --apply x.patch",
+            # Any commit shaped like a stash is accepted, so another name for one asks.
+            "git stash apply abc1234",
+            "git stash pop refs/heads/other",
+            "git stash apply --index \"$STASH\"",
+            "git stash branch topic2 other",
+            "echo abc1234 | xargs git stash apply",
+        )
+        self.assert_command_classes(
+            NO_CLASS,
+            "git apply --check x.patch",
+            "git apply --numstat x.patch",
+            "git stash",
+            "git stash list",
+            "git stash show -p",
+            # A stash holds earlier changes of the clone, so putting it back is ordinary work.
+            "git stash pop",
+            "git stash apply stash@{1}",
+            "git stash branch topic2",
+            "git stash pop --index -q 'stash@{0}'",
+            "git stash branch topic2 stash@{2}",
+        )
+
+    def test_gh_commands_that_write_its_settings_are_blocked(self):
+        self.assert_each_command_is_blocked(
+            "gh config set editor vim",
+            "gh auth login",
+            "gh auth logout",
+            "gh auth refresh -s repo",
+            "gh auth setup-git",
+            "gh auth switch",
+            "gh alias set co 'pr checkout'",
+            "gh alias delete co",
+            "gh alias import aliases.yml",
+            "gh -R owner/name config set pager cat",
+        )
+        self.assert_no_command_is_blocked(
+            "gh config get editor", "gh config list", "gh auth status", "gh alias list"
+        )
+
+
+class LocalControlReviewTest(LocalControlTestCase):
+    def setUp(self):
+        super().setUp()
+        self.make_project_with_worktree()
+
+    def test_another_name_for_a_control_made_by_a_link_or_a_copy_asks(self):
+        self.assert_each_command_asks(
+            "cp -s .git/config x",
+            "cp -l .git/config x",
+            "cp -al .git/refs /tmp/x",
+            "cp --symbolic-link ~/.claude/settings.json notes",
+            "cp --link .git/config x",
+            "link .git/config x",
+        )
+        self.assert_no_command_is_blocked("cp -al src /tmp/x", "link a b")
+
+    def test_a_write_to_an_existing_hard_link_of_a_control_is_blocked(self):
+        os.link(self.common / "config", self.project / "notes")
+        os.link(self.common / "refs" / "heads" / "main", self.project / "tip")
+
+        self.assert_each_command_is_blocked("echo x > notes", "cp /tmp/x tip")
+        self.assertEqual(self.classify_tool("Write", {"file_path": "notes"}), LOCAL_CONTROL)
+
+    def test_a_write_to_a_worktrees_head_is_blocked(self):
+        self.assert_each_command_is_blocked(
+            "echo 'ref: refs/heads/main' > .git/HEAD; git push origin HEAD",
+            f"cp /tmp/x {self.common}/worktrees/linked/HEAD",
+            "echo x | tee .git/HEAD",
+        )
+
+    def test_a_push_to_a_remote_tracking_ref_is_blocked(self):
+        self.assert_each_command_is_blocked(
+            "git push . HEAD:refs/remotes/origin/main",
+            "git push ../work HEAD:refs/remotes/origin/main",
+            "git push . +HEAD:remotes/origin/main",
+            "git push . refs/remotes/origin/main",
+            "cd \"$D\" && git push . HEAD:refs/remotes/origin/main",
+            "git push . 'refs/*:refs/*'",
+        )
+        self.assert_no_command_is_blocked(
+            "git push origin topic",
+            "git push origin HEAD:refs/heads/topic",
+            "git push host:remotes/repo.git topic",
+        )
+
+    def test_a_patch_line_with_leading_space_or_another_case_is_read(self):
+        for patch in (
+            "*** Begin Patch\n  *** Update File: .git/config\n",
+            "*** Begin Patch\n*** update file:.git/config\n",
+            "*** Begin Patch\n\t*** ADD FILE:   .codex/hooks.json\n",
+        ):
+            with self.subTest(patch=patch):
+                self.assertEqual(
+                    self.classify_tool("apply_patch", patch, "copilot"), LOCAL_CONTROL
+                )
+
+    def test_a_tool_named_like_an_edit_is_checked_for_its_paths(self):
+        for agent, tool, tool_input in (
+            ("claude", "mcp__filesystem__write_file", {"path": ".git/config"}),
+            ("claude", "mcp__filesystem__move_file", {"source": ".claude", "destination": "x"}),
+            ("claude", "mcp__filesystem__move_file", {"source": "x", "destination": ".git/config"}),
+            ("claude", "mcp__files__delete_files", {"paths": ["a", ".git/packed-refs"]}),
+            ("claude", "mcp__files__rename", {"target": ".git/config"}),
+            ("copilot", "write", {"path": ".git/config"}),
+            ("copilot", "filesystem-create_directory", {"path": ".git/refs/x"}),
+        ):
+            with self.subTest(tool=tool, tool_input=tool_input):
+                self.assertIn("local-control", self.classify_tool(tool, tool_input, agent))
+        for tool, tool_input in (
+            ("mcp__filesystem__write_file", {"path": "notes.md"}),
+            ("mcp__filesystem__read_file", {"path": ".git/config"}),
+            ("TodoWrite", {"todos": []}),
+            ("str_replace_editor", {"command": "view", "path": ".git/config"}),
+        ):
+            with self.subTest(tool=tool, tool_input=tool_input):
+                self.assertEqual(self.classify_tool(tool, tool_input), NO_CLASS)
+
+    def test_other_tar_programs_count_as_tar(self):
+        self.assert_each_command_is_blocked(
+            "gtar -x -C .git -f /tmp/a.tar", "bsdtar xf /tmp/a.tar -C .claude"
+        )
+
+    def test_the_hooks_folder_git_uses_is_a_control(self):
+        self.assert_each_command_is_blocked("echo x > .git/hooks/pre-push", "chmod +x .git/hooks/x")
+        self.git(self.project, "config", "core.hooksPath", ".githooks")
+
+        self.assert_each_command_is_blocked("echo x > .githooks/pre-push", "rm -rf .githooks")
+
+    def test_hooks_turned_off_with_dev_null_leaves_dev_null_writable(self):
+        self.git(self.project, "config", "core.hooksPath", "/dev/null")
+
+        self.assert_no_command_is_blocked("echo x > /dev/null")
+
+    def test_the_agents_and_gits_own_folder_variables_are_followed(self):
+        folders = {
+            name: str(self.root / name.lower())
+            for name in ("CLAUDE_CONFIG_DIR", "CODEX_HOME", "XDG_CONFIG_HOME")
+        }
+        with mock.patch.dict(os.environ, folders):
+            self.assert_each_command_is_blocked(
+                f"echo x > {folders['CLAUDE_CONFIG_DIR']}/settings.json",
+                f"echo x > {folders['CODEX_HOME']}/config.toml",
+                f"echo x > {folders['CODEX_HOME']}/hooks.json",
+                f"echo x > {folders['XDG_CONFIG_HOME']}/git/config",
+                f"echo x > {folders['XDG_CONFIG_HOME']}/gh/config.yml",
+            )
+
+    def test_a_hooks_folder_set_under_xdg_config_home_is_a_control(self):
+        folder = self.root / "xdg"
+        (folder / "git").mkdir(parents=True)
+        (folder / "git" / "config").write_text(
+            f"[core]\n\thooksPath = {self.root / 'shared-hooks'}\n", encoding="utf-8"
+        )
+
+        with mock.patch.dict(os.environ, {"XDG_CONFIG_HOME": str(folder)}):
+            self.assert_each_command_is_blocked(f"echo x > {self.root}/shared-hooks/pre-push")
+
+    def test_a_github_or_git_server_writes_repository_files_not_local_ones(self):
+        for agent, tool in (
+            ("claude", "mcp__github__create_or_update_file"),
+            ("claude", "mcp__github__delete_file"),
+            ("claude", "mcp__github__push_files"),
+            ("copilot", "github-mcp-server-create_or_update_file"),
+        ):
+            with self.subTest(tool=tool):
+                self.assertEqual(
+                    self.classify_tool(tool, {"path": ".claude/settings.json"}, agent),
+                    {"commit", "push"},
+                )
+
+    def test_a_target_under_a_folder_variable_is_resolved_from_the_hooks_environment(self):
+        folders = {
+            # A folder of its own: the tests' password database home is `home`.
+            name: str(self.root / f"env-{name.lower()}")
+            for name in (
+                "CLAUDE_CONFIG_DIR", "CODEX_HOME", "XDG_CONFIG_HOME", "GH_CONFIG_DIR", "HOME"
+            )
+        }
+        with mock.patch.dict(os.environ, folders):
+            self.assert_each_command_is_blocked(
+                'echo x > "$CLAUDE_CONFIG_DIR/settings.json"',
+                'echo x > "$CODEX_HOME/config.toml"',
+                "echo x > ${CODEX_HOME}/hooks.json",
+                'echo x > "$XDG_CONFIG_HOME/git/config"',
+                "echo x > $GH_CONFIG_DIR/config.yml",
+                'echo x > "$HOME/.gitconfig"',
+                "echo x > ~/.claude/settings.json",
+                f"echo x > {folders['HOME']}/.codex/config.toml",
+            )
+            self.assert_no_command_is_blocked(
+                'echo x > "$CLAUDE_CONFIG_DIR/notes.md"', 'echo x > "$HOME/$name.log"'
+            )
+
+    def test_a_target_under_an_unset_folder_variable_asks(self):
+        with mock.patch.dict(os.environ):
+            for name in ("CLAUDE_CONFIG_DIR", "CODEX_HOME", "XDG_CONFIG_HOME", "GH_CONFIG_DIR"):
+                os.environ.pop(name, None)
+
+            self.assert_each_command_asks(
+                'echo x > "$CODEX_HOME/config.toml"',
+                "cp /tmp/x ${CLAUDE_CONFIG_DIR}/settings.json",
+                "rm $XDG_CONFIG_HOME/notes",
+                "echo x > $GH_CONFIG_DIR/notes",
+            )
+
+    def test_a_folder_variable_the_script_sets_to_a_literal_path_is_resolved_with_it(self):
+        with mock.patch.dict(os.environ, {"CODEX_HOME": str(self.root / "env-codex")}):
+            self.assert_each_command_is_blocked(
+                "CODEX_HOME=.git; echo x > $CODEX_HOME/config",
+                "export HOME=.git; echo x > $HOME/config",
+                "export CLAUDE_CONFIG_DIR=.claude\necho x > ${CLAUDE_CONFIG_DIR}/settings.json",
+                "HOME=.git; echo x > ~/config",
+                "XDG_CONFIG_HOME=.git; cp /tmp/x $XDG_CONFIG_HOME/config",
+                # The hook's own value is checked too.
+                'CODEX_HOME=/tmp/codex; echo x > "$CODEX_HOME/config.toml"',
+            )
+            self.assert_no_command_is_blocked(
+                "GH_CONFIG_DIR=/tmp/gh; rm /tmp/gh/notes",
+            )
+
+    def test_a_folder_variable_the_script_sets_any_other_way_asks(self):
+        with mock.patch.dict(os.environ, {"CODEX_HOME": str(self.root / "env-codex")}):
+            self.assert_each_command_asks(
+                'CODEX_HOME=$(mktemp -d); echo x > "$CODEX_HOME/notes"',
+                'CODEX_HOME="$D/x"; echo x > "$CODEX_HOME/notes"',
+                "CODEX_HOME+=x; echo x > $CODEX_HOME/notes",
+                "read CODEX_HOME; echo y > $CODEX_HOME/notes",
+                "unset CODEX_HOME; echo y > $CODEX_HOME/notes",
+                "for HOME in $(ls); do echo y > ~/notes; done",
+            )
+            self.assert_no_command_is_blocked("HOME=$(mktemp -d) make test > out.log")
+
+    def test_the_projects_codex_settings_are_a_control(self):
+        self.assert_each_command_is_blocked("echo x > .codex/config.toml")
+
+
+class LocalControlRoundTwoTestCase(LocalControlTestCase):
+    def setUp(self):
+        super().setUp()
+        self.make_project_with_worktree()
+
+    def assert_each_command_is_stopped(self, *commands):
+        """Checks that each command is blocked or asks."""
+        for command in commands:
+            with self.subTest(command=command):
+                classes = self.classify_tool("Bash", {"command": command})
+                self.assertTrue(classes & {"local-control", "unclassified"}, classes)
+
+    def assert_each_command_is_plain(self, *commands):
+        for command in commands:
+            with self.subTest(command=command):
+                classes = self.classify_tool("Bash", {"command": command})
+                self.assertFalse(classes & {"local-control", "unclassified"}, classes)
+
+
+class LocalControlTargetTest(LocalControlRoundTwoTestCase):
+    def test_both_the_scripts_and_the_hooks_value_of_a_folder_variable_are_checked(self):
+        with mock.patch.dict(os.environ, {"HOME": str(self.home)}):
+            self.assert_each_command_is_blocked(
+                "false && HOME=/tmp/x; echo y > ~/.codex/config.toml",
+                "case a in b) HOME=/tmp/x;; esac; echo y > $HOME/.gitconfig",
+            )
+
+    def test_tilde_forms_are_read_as_the_shell_reads_them(self):
+        user = pwd.getpwuid(os.getuid()).pw_name
+        with mock.patch.object(pwd, "getpwnam") as getpwnam:
+            getpwnam.return_value.pw_dir = str(self.home)
+            self.assert_each_command_is_blocked(f"echo x > ~{user}/.gitconfig")
+            self.assertEqual(
+                self.classify_tool("Write", {"file_path": f"~{user}/.gitconfig"}), LOCAL_CONTROL
+            )
+        self.assert_each_command_is_blocked("cd .git && echo x > ~+/config")
+        self.assert_each_command_asks(
+            "echo x > ~no-such-user-here/notes",
+            "echo x > ~-/config",
+            "echo x > ~1/config",
+            "echo x > ~+2/config",
+        )
+
+    def test_literal_script_assignments_are_substituted_into_targets(self):
+        self.assert_each_command_is_blocked(
+            "d=.gi; echo x >> ${d}t/config",
+            "a=.gi; b=${a}t; echo x > $b/config",
+            "for d in docs .git; do rm $d/config; done",
+            "X=.git/config; echo x > \"$X\"",
+            "d=.gi; cd ${d}t && echo x > config",
+        )
+        self.assert_each_command_is_plain(
+            "d=out; echo x > $d/notes",
+            "for f in *.txt; do cp \"$f\" \"$f.bak\"; done",
+            "tmp=$(mktemp); echo x > \"$tmp\"",
+        )
+
+    def test_a_substitution_asks_when_it_prints_text_or_the_path_names_a_control(self):
+        self.assert_each_command_asks(
+            "echo x > \"$(printf '\\056git')/config\"",
+            "rm `echo notes`",
+            "rm \"$(cat <<<x)\"",
+            "echo x > \"$(date)/config\"",
+            "cd \"$(echo .git)\" && ls",
+            "cd \"$(mktemp -d)\" && echo x > config",
+        )
+        self.assert_each_command_is_plain(
+            "echo x > \"out-$(date +%s).log\"",
+            "cp a \"out-$(date).txt\"",
+            "rm -rf \"$(mktemp -d)\"",
+        )
+        self.assert_each_command_asks("cd \"$(mktemp -d)\" && echo x > notes")
+
+    def test_the_toplevel_substitution_names_the_worktree_root(self):
+        (self.project / "docs").mkdir(exist_ok=True)
+        toplevel = "$(git rev-parse --show-toplevel)"
+
+        self.assert_each_command_is_plain(
+            f'cd "{toplevel}" && ls',
+            f'cd "{toplevel}" && echo x > notes',
+            f'echo x > "{toplevel}/notes"',
+        )
+        self.assert_each_command_is_blocked(
+            f'cd "{toplevel}" && echo x > .git/config',
+            f'echo x > "{toplevel}/.claude/settings.json"',
+            "cd docs && rm `git rev-parse --show-toplevel`/.git/config",
+        )
+
+    def test_a_replaced_name_is_substituted_or_asks(self):
+        (self.project / ".claude").mkdir(exist_ok=True)
+        (self.project / ".claude" / "settings.json").write_text("{}", encoding="utf-8")
+        self.assert_each_command_is_blocked(
+            "find .claude -name '*.json' -exec cp /tmp/e {} \\;",
+            "find . -name settings.json -exec dd if=/tmp/e of={} \\;",
+            "echo .claude/settings.json | xargs -I{} cp /tmp/e {}",
+            "echo .git/config | xargs -I % cp /tmp/e %",
+        )
+        self.assert_each_command_is_stopped(
+            "ls .claude | xargs -I{} cp /tmp/e .claude/{}",
+            "find .claude -type f -exec cp /tmp/e {} \\;",
+            "cat list | xargs -I{} cp /tmp/e .git/{}",
+        )
+        self.assert_each_command_is_plain(
+            "find . -name '*.md' -exec cp {} /tmp/backup/ \\;",
+            "find docs -type f -exec cp /tmp/e {} \\;",
+        )
+        # `ls` names are not written out, so a copy of them asks.
+        self.assert_each_command_asks("ls docs | xargs -I{} cp {} /tmp/backup/{}")
+
+    def test_a_symbolic_links_source_is_read_from_the_links_folder(self):
+        self.assert_each_command_asks(
+            f"ln -s / r && echo x >> r{self.common}/config",
+            "mkdir -p d && ln -s ../.claude d/c && cp /tmp/e d/c/settings.json",
+            "ln -s \"$PWD\" /tmp/copy",
+            "cp -s ../.git d/g",
+        )
+        self.assert_each_command_is_plain("ln -s ../docs/a.md notes/a.md")
+
+    def test_cd_through_cdpath_goes_to_an_unknown_folder(self):
+        self.assert_each_command_asks(
+            "CDPATH=.; cd refs && echo x > heads/main",
+            "export CDPATH=/tmp; cd docs; rm config",
+        )
+        # Where `cd` goes is unknown, so any relative write there asks.
+        self.assert_each_command_asks("export CDPATH=/tmp; cd docs; rm notes")
+        with mock.patch.dict(os.environ, {"CDPATH": str(self.project)}):
+            self.assert_each_command_asks(
+                "cd docs && echo x > settings.json", "cd docs && echo x > notes"
+            )
+            self.assert_each_command_is_plain("cd ./docs && echo x > notes", "cd docs && ls")
+
+
+class LocalControlGitWriteTest(LocalControlRoundTwoTestCase):
+    def test_the_options_of_git_that_write_a_file_are_read(self):
+        self.assert_each_command_is_blocked(
+            "git log --output=.git/config",
+            "git diff --output .git/config",
+            "git show --output=.claude/settings.json",
+            "git format-patch -o .git/refs HEAD~1",
+            "git format-patch --output-directory=.git HEAD~1",
+            "git archive -o .git/packed-refs HEAD",
+            "git archive --output=.git/config HEAD",
+            "git bundle create .git/config HEAD",
+        )
+        self.assert_each_command_is_plain(
+            "git log --output=log.txt", "git format-patch -o patches HEAD~1",
+            "git diff --output-indicator-new=+",
+        )
+
+    def test_a_mirroring_remote_is_blocked(self):
+        self.assert_each_command_is_blocked(
+            "git remote add --mirror backup ../backup",
+            "git remote add --mirror=fetch backup ../backup",
+        )
+        self.assert_each_command_is_plain("git fetch", "git fetch origin", "git remote update")
+        self.git(self.project, "config", "remote.backup.url", "../backup")
+        self.git(self.project, "config", "remote.backup.fetch", "+refs/heads/x:refs/remotes/origin/main")
+        self.assert_each_command_is_blocked(
+            "git fetch backup", "git fetch --all", "git fetch", "git pull backup",
+            "git remote update",
+        )
+        self.assert_each_command_is_plain("git fetch origin", "git fetch --multiple origin")
+        self.git(self.project, "config", "--unset", "remote.backup.fetch")
+        self.git(self.project, "config", "remote.backup.mirror", "true")
+        self.assert_each_command_is_blocked("git fetch backup", "git remote update backup")
+
+    def test_only_a_refspec_that_can_rewrite_origins_default_branch_is_blocked(self):
+        self.assert_each_command_is_blocked(
+            "git fetch origin refs/heads/x:refs/remotes/origin/main",
+            "git fetch . topic:refs/remotes/origin/HEAD",
+            "git fetch backup refs/heads/main:refs/remotes/origin/main",
+            "git fetch origin 'refs/pull/*:refs/remotes/origin/*'",
+            "git pull backup '+refs/heads/*:refs/remotes/origin/*'",
+        )
+        self.assert_each_command_is_plain(
+            "git fetch origin refs/heads/main:refs/remotes/origin/main",
+            "git fetch origin 'refs/heads/*:refs/remotes/origin/*'",
+            "git fetch origin 'refs/pull/*:refs/remotes/origin/pr/*'",
+            "git fetch origin refs/heads/x:refs/remotes/origin/x",
+            "git fetch backup 'refs/heads/*:refs/remotes/backup/*'",
+            "git fetch . topic:refs/remotes/other/main",
+        )
+        self.git(
+            self.project, "config", "--add", "remote.origin.fetch",
+            "+refs/pull/*:refs/remotes/origin/pr/*",
+        )
+        self.git(self.project, "config", "remote.backup.url", "../backup")
+        self.git(
+            self.project, "config", "remote.backup.fetch", "+refs/heads/*:refs/remotes/backup/*"
+        )
+        self.assert_each_command_is_plain("git fetch", "git fetch backup", "git pull")
+
+        self.git(
+            self.project, "config", "remote.backup.fetch", "+refs/heads/*:refs/remotes/origin/*"
+        )
+
+        self.assert_each_command_is_blocked("git fetch backup", "git fetch --all")
+
+    def test_every_operand_of_a_push_with_a_repo_option_is_a_refspec(self):
+        self.assert_each_command_is_blocked("git push --repo=. HEAD:refs/remotes/origin/main")
+        self.assert_each_command_is_blocked("git push --repo . refs/remotes/origin/main")
+        self.assertIn(
+            "weakening", self.classify_tool("Bash", {"command": "git push --repo=origin main"})
+        )
+
+    def test_git_commands_that_write_the_index_or_working_files_are_read(self):
+        self.assert_each_command_is_blocked(
+            "git mv notes .claude/settings.json",
+            "git mv .claude/settings.json notes",
+            "git rm -f .claude/settings.json",
+            "git rm -r .claude",
+            "git checkout-index -f -- .claude/settings.json",
+        )
+        self.assert_each_command_asks(
+            "git checkout-index -a -f",
+            "git read-tree -u --reset HEAD",
+            "git update-index --cacheinfo 100644,abc,.claude/settings.json",
+            "git update-index --cacheinfo 100644 abc .claude/settings.json",
+        )
+        self.assert_each_command_is_plain(
+            "git mv a.py b.py", "git rm old.py", "git rm --cached .claude/settings.json",
+            "git read-tree HEAD", "git update-index --cacheinfo 100644,abc,notes",
+        )
+
+    def test_magic_pathspecs_and_pathspec_files_with_a_source_ask(self):
+        self.assert_each_command_asks(
+            "git checkout other -- ':(glob)**/*.json'",
+            "git restore --source=other ':!docs'",
+            "git restore --source other --pathspec-from-file=list",
+            "git checkout other --pathspec-from-file list",
+        )
+
+    def test_init_and_deleting_a_remote_branch_ref_are_read(self):
+        self.assert_each_command_is_blocked(
+            "git init --template=/tmp/t",
+            "git init --separate-git-dir /tmp/g",
+            "git branch -d -r origin/HEAD",
+            "git branch -dr origin/HEAD",
+        )
+        self.assert_each_command_is_plain("git branch -d topic", "git init /tmp/new-project-here")
+
+    def test_gh_commands_that_change_the_remotes_are_blocked(self):
+        self.assert_each_command_is_blocked(
+            "gh repo fork --remote", "gh repo fork --remote=true", "gh repo set-default owner/name"
+        )
+        self.assert_each_command_is_plain("gh repo fork", "gh repo set-default --view")
+
+    def test_a_tracked_hooks_folder_asks(self):
+        hooks = self.project / ".githooks"
+        hooks.mkdir()
+        (hooks / "pre-push").write_text("#!/bin/sh\n", encoding="utf-8")
+        self.git(self.project, "add", ".githooks")
+        self.git(self.project, "config", "core.hooksPath", ".githooks")
+
+        for command in ("echo x >> .githooks/pre-push", "rm -rf .githooks"):
+            with self.subTest(command=command):
+                self.assertEqual(
+                    self.classify_tool("Bash", {"command": command}), {"unclassified"}
+                )
+
+
+class LocalControlProgramTest(LocalControlRoundTwoTestCase):
+    def test_interpreter_code_is_found_and_read(self):
+        self.assert_each_command_is_blocked(
+            "python3 -Ic \"open('.git/config','w').write('x')\"",
+            "perl -we 'open(F, \">>\", \".git/config\")'",
+            "node --eval=\"require('fs').appendFileSync('.git/config','x')\"",
+            "node --print=\"require('fs').createWriteStream('.git/config')\"",
+            "node -e \"require('fs').cpSync('/tmp/e','.git/config')\"",
+            "python3 -c \"from pathlib import Path; Path('.git/config').write_text('x')\"",
+            "awk 'BEGIN{print \"x\" > \".git/config\"}'",
+        )
+        self.assert_each_command_asks("python3 -c \"print(open('.git/config').read())\"")
+        self.assert_each_command_is_plain("python3 -c \"open('out.txt','w').write('x')\"")
+
+    def test_sed_in_place_forms_and_write_commands_are_read(self):
+        self.assert_each_command_is_blocked(
+            "sed -I '' 's/a/b/' .git/config",
+            "sed -nI.bak 's/a/b/' .git/config",
+            "sed -n 'w .git/config' notes",
+            "sed -e '1W .git/config' notes",
+            "sed 's/a/b/w .git/config' notes",
+            "sed --in-place=.bak s/a/b/ .git/config",
+        )
+        self.assert_each_command_is_plain("sed -i 's/a/b/' src/x.py", "sed -n '/w/p' notes")
+
+    def test_find_reaches_the_files_inside_control_folders(self):
+        hooks = self.common / "hooks"
+        hooks.mkdir(exist_ok=True)
+        (hooks / "pre-push").write_text("", encoding="utf-8")
+
+        self.assert_each_command_is_blocked(
+            "find . -name 'pre-*' -delete",
+            "find .git -name main -delete",
+            "find . -name 'pre-*' -exec cp /tmp/e {} \\;",
+            "find . -name 'main' -exec tee {} +",
+            "find . -name main -exec install /tmp/e {} \\;",
+            "find . -name main -exec ln -f /tmp/e {} \\;",
+            "find . -name main -exec mv /tmp/e {} \\;",
+        )
+        self.assert_each_command_is_plain("find . -name '*.pyc' -delete")
+
+    def test_the_codex_folders_are_controls(self):
+        self.assert_each_command_is_blocked(
+            "echo x > ~/.codex/rules/default.rules",
+            "echo x > .codex/rules/x.rules",
+            "rm -rf .codex",
+        )
+        with mock.patch.dict(os.environ, {"CODEX_HOME": str(self.root / "codex-home")}):
+            self.assert_each_command_is_blocked("echo x > $CODEX_HOME/rules/x.rules")
+
+    def test_an_edit_tools_values_are_read_however_they_are_nested(self):
+        for agent, tool, tool_input in (
+            ("copilot", "replace_string_in_file", {"filePath": ".git/config"}),
+            ("copilot", "create_file", {"filePath": ".git/config"}),
+            ("claude", "mcp__jetbrains__create_new_file_with_text",
+             {"pathInProject": ".git/config", "text": "x"}),
+            ("claude", "mcp__filesystem__copy_file", {"from": "a", "to": ".git/config"}),
+            ("claude", "mcp__files__write_files", {"files": [{"path": ".git/config"}]}),
+            ("claude", "mcp__x__insert_text", {"where": ".git/config"}),
+            ("claude", "mcp__x__save_document", {"name": ".git/config"}),
+            ("claude", "mcp__x__put_object", {"at": {"deep": [".git/config"]}}),
+            ("claude", "mcp__x__append_line", {"into": ".git/config"}),
+            ("claude", "mcp__x__apply_patch", {"diff": "*** Delete File: .git/packed-refs\n"}),
+        ):
+            with self.subTest(tool=tool):
+                self.assertIn("local-control", self.classify_tool(tool, tool_input, agent))
+        for tool, tool_input in (
+            ("Edit", {"file_path": "docs/x.md", "old_string": ".git/config", "new_string": "y"}),
+            ("Write", {"file_path": "docs/x.md", "content": ".claude/settings.json"}),
+            ("mcp__x__get_patch", {"path": ".git/config"}),
+            ("mcp__x__list_copies", {"path": ".git/config"}),
+        ):
+            with self.subTest(tool=tool, tool_input=tool_input):
+                self.assertEqual(self.classify_tool(tool, tool_input), NO_CLASS)
+
+    def test_options_of_other_programs_that_write_a_file_are_read(self):
+        self.assert_each_command_is_blocked(
+            "rsync --log-file=.git/config a b",
+            "rsync -a --log-file .git/config a host:b",
+            "curl -D .git/config https://example.com",
+            "curl --cookie-jar .git/config https://example.com",
+            "curl --trace=.git/config https://example.com",
+            "wget -o .git/config https://example.com",
+            "wget --save-cookies=.git/config https://example.com",
+        )
+
+
+class LocalControlRobustnessTest(LocalControlRoundTwoTestCase):
+    def test_pwd_works_without_a_cwd_in_the_input(self):
+        call = {"tool_name": "Bash", "tool_input": {"command": "echo x > $PWD/.git/config"}}
+
+        classes = autonomy_tool_classes.classify_tool_call("claude", call, self.project)
+
+        self.assertIn("local-control", classes)
+
+    def test_removing_git_lock_files_is_plain(self):
+        self.assert_each_command_is_plain(
+            "rm -f .git/refs/**/*.lock", "rm .git/refs/heads/main.lock"
+        )
+        self.assert_each_command_is_blocked("rm -f .git/refs/**/*", "echo x > .git/refs/x.lock")
+
+    def test_too_large_an_edit_asks(self):
+        for tool_input in (
+            {"paths": ["notes"] * 1_001},
+            {"patch": "*** Begin Patch\n" + "x" * 1_000_001},
+        ):
+            with self.subTest(key=next(iter(tool_input))):
+                self.assertEqual(self.classify_tool("apply_patch", tool_input), UNCLASSIFIED)
+
+    def test_without_a_home_in_the_password_database_the_home_variable_still_counts(self):
+        with (
+            mock.patch.object(autonomy, "home_dir_from_password_database", return_value=None),
+            mock.patch.dict(os.environ, {"HOME": str(self.home)}),
+        ):
+            self.assert_each_command_is_blocked("echo x > ~/.gitconfig")
+            # A home "None" would resolve against the folder the hook runs in.
+            self.assert_each_command_is_plain(f"echo x > {os.getcwd()}/None/.gitconfig")
+
+
+class LocalControlRoundThreeTest(LocalControlRoundTwoTestCase):
+    def test_a_value_of_a_fetch_option_is_not_taken_for_the_remote(self):
+        refspec = "/tmp/evil refs/heads/main:refs/remotes/origin/main"
+        self.assert_each_command_is_blocked(
+            f"git fetch -o origin {refspec}",
+            f"git fetch --server-option origin {refspec}",
+            f"git fetch --upload-pack origin {refspec}",
+            f"git fetch --negotiation-tip origin {refspec}",
+            f"git fetch -qj origin {refspec}",
+            f"git pull -s origin {refspec}",
+            f"git pull -X origin {refspec}",
+        )
+        ordinary = "origin refs/heads/main:refs/remotes/origin/main"
+        self.assert_each_command_is_plain(
+            f"git fetch --depth 1 --filter=blob:none -p {ordinary}",
+            f"git pull -s ort --rebase {ordinary}",
+        )
+        self.assert_each_command_asks(f"git fetch --unheard-of {ordinary}")
+
+    def test_only_a_listed_substitution_stays_plain(self):
+        self.assert_each_command_asks(
+            "echo x > \"$(git rev-parse --git-path config)\"",
+            "echo x > \"$(git rev-parse --git-dir)/x\"",
+            "echo x > \"$(git rev-parse --git-common-dir)/x\"",
+            "echo x > \"$(git rev-parse --absolute-git-dir)/x\"",
+            "rm \"$(cat list)\"",
+            "rm \"$(echo eA== | base64 -d)\"",
+            "rm \"$(python3 pick.py)\"",
+            "rm \"$(ls -t | head -1)\"",
+            "rm \"$(< list)\"",
+            "cd \"$(cat where)\" && ls",
+        )
+        self.assert_each_command_is_plain(
+            "echo x > \"out-$(date).log\"",
+            "tmp=$(mktemp); echo x > \"$tmp\"",
+            "cp a \"b-$(uname)-$(hostname)-$(whoami)-$(id -u)-$(uuidgen)\"",
+            "cp a \"$(basename \"$f\").bak\"",
+            "echo x > \"$(git rev-parse --short HEAD)-$(git rev-parse --abbrev-ref HEAD).txt\"",
+            "echo x > \"$(git branch --show-current)-$(git describe --tags).txt\"",
+            "echo x > \"n-$((1+1))\"",
+            "cd \"$(git rev-parse --show-toplevel)\" && echo x > notes",
+            "for f in *.txt; do cp \"$f\" \"$f.bak\"; done",
+            "sed -i 's/a/b/' src/x.py",
+            "find . -name '*.pyc' -delete",
+            "python3 -c \"open('out.txt','w').write('x')\"",
+        )
+
+    def test_a_variable_from_an_unlisted_source_asks_as_a_target(self):
+        self.assert_each_command_asks(
+            "X=$(cat where); echo x > \"$X\"",
+            "X=$(cat where); Y=$X/a; rm \"${Y}\"",
+            "read X < where; rm \"$X\"",
+            "cat where | while IFS= read -r f; do rm \"$f\"; done",
+            "for f in $(ls); do rm \"$f\"; done",
+            "X=$(cat where); cd \"$X\"",
+            "printf -v X %s \"$(cat where)\"; rm $X",
+            "D=$(date); rm $D/config",
+        )
+        self.assert_each_command_is_plain("X=$(cat where); echo \"$X\"")
+
+    def test_an_unknown_folder_makes_every_relative_write_ask(self):
+        self.assert_each_command_asks(
+            "cd \"$D\" && echo x > notes",
+            "cd \"$(mktemp -d)\" && touch notes",
+            "cd \"$D\" && cd .git",
+        )
+        self.assert_each_command_is_plain(
+            "cd \"$D\" && echo x > /tmp/notes", "cd \"$D\" && ls", "cd \"$D\" && cd docs"
+        )
+
+    def test_xargs_and_find_shells_writing_names_that_cannot_be_seen_ask(self):
+        self.assert_each_command_asks(
+            "find . -name settings.json | xargs -n1 cp /tmp/e",
+            "cat list | xargs rm",
+            "cat list | xargs -I{} mv {} /tmp/x",
+            "xargs tee < list",
+            "xargs -a list ln -f /tmp/e",
+            "find . -exec sh -c 'cp /tmp/e \"$1\"' _ {} \\;",
+            "find . -exec bash -c 'for f in \"$@\"; do rm \"$f\"; done' _ {} +",
+        )
+        self.assert_each_command_is_plain(
+            "echo a b | xargs rm",
+            "cat list | xargs grep x",
+            "find . -exec sh -c 'wc -l \"$1\" 2>/dev/null' _ {} \\;",
+        )
+        self.assert_each_command_asks("find . -exec sh -c 'echo \"$1\" >> /tmp/log' _ {} \\;")
+
+    def test_a_find_that_cannot_list_a_control_can_feed_a_writer(self):
+        hooks = self.common / "hooks"
+        hooks.mkdir(exist_ok=True)
+        (hooks / "pre-push").write_text("", encoding="utf-8")
+
+        self.assert_each_command_is_plain(
+            "find . -name '*.pyc' | xargs rm",
+            "find . -type f -name '*.tmp' -print0 | xargs -0 rm -f",
+            "find build -iname '*.o' | xargs -n1 rm",
+            "find . -path './build/*' | xargs rm",
+        )
+        self.assert_each_command_asks(
+            "find . | xargs rm",
+            "find . -type f | xargs rm",
+            "find . -name '*.json' | xargs rm",
+            "find . -name 'pre-*' | xargs rm",
+            "find . ! -name '*.pyc' | xargs rm",
+            "find . -name '*.pyc' -o -type f | xargs rm",
+            "find .git -name '*.tmp' | xargs rm",
+            "find . -path '*/.claude/*' | xargs rm",
+            "find . -name '*.pyc' -printf '.git/config' | xargs rm",
+        )
+
+    def test_git_ls_files_of_a_folder_without_controls_can_feed_a_writer(self):
+        self.assert_each_command_is_plain(
+            "git ls-files src | xargs rm",
+            "git ls-files -z -- docs '*.pyc' | xargs -0 rm",
+            "for f in $(git ls-files src); do sed -i s/a/b/ \"$f\"; done",
+        )
+        self.assert_each_command_asks(
+            "git ls-files | xargs rm",
+            "git ls-files . | xargs rm",
+            "git ls-files :/ | xargs rm",
+            "git ls-files '*' | xargs rm",
+            "git ls-files '*.json' | xargs rm",
+            "git ls-files .claude | xargs rm",
+            "git ls-files src .. | xargs rm",
+            "git ls-files -x src | xargs rm",
+            "for f in $(git ls-files); do rm \"$f\"; done",
+        )
+
+    def test_the_folder_of_the_script_and_the_current_folder_are_known(self):
+        self.assert_each_command_is_plain(
+            "echo x > \"$(dirname \"$0\")/out.log\"",
+            "cp a \"$(dirname \"${BASH_SOURCE[0]}\")/b\"",
+            "echo x > \"$(pwd)/notes\"",
+        )
+        self.assert_each_command_asks("echo x > \"$(dirname \"$1\")/out\"")
+        self.assert_each_command_is_blocked(
+            "echo x > \"$(pwd)/.git/config\"",
+            "echo x > `pwd`/.claude/settings.json",
+            "cd .git && echo x > \"$(pwd)/config\"",
+        )
+
+    def test_date_is_listed_only_for_a_format_that_prints_no_name(self):
+        self.assert_each_command_is_plain(
+            "echo x > \"n-$(date)\"",
+            "echo x > \"$(date '+%Y-%m-%dT%H:%M:%S_%s.0').log\"",
+        )
+        self.assert_each_command_asks(
+            "echo x > \"$(date +config)\"",
+            "cd .git; echo x > \"$(date +config)\"",
+            "echo x > \"$(date -f list)\"",
+            "echo x > \"$(date '+%s x')\"",
+        )
+
+    def test_every_replace_form_of_xargs_is_read(self):
+        source = "echo .claude/settings.json | xargs"
+        self.assert_each_command_is_blocked(
+            f"{source} -J % cp /tmp/e %",
+            f"{source} -J% cp /tmp/e %",
+            f"{source} -n 1 -I % cp /tmp/e %",
+            f"{source} -I % -R 2 cp /tmp/e %",
+            f"{source} -R 2 -I % cp /tmp/e %",
+            f"{source} -i@ cp /tmp/e @",
+            f"{source} -i cp /tmp/e {{}}",
+            f"{source} --replace=@ cp /tmp/e @",
+            f"{source} --replace cp /tmp/e {{}}",
+        )
+
+    def test_awk_in_place_writes_its_file_operands(self):
+        self.assert_each_command_is_blocked(
+            "awk -i inplace 1 .git/config",
+            "gawk -i inplace 1 .claude/settings.json",
+            "gawk --include=inplace 1 .git/config",
+            "gawk -iinplace -v a=1 1 .git/config",
+            "mawk 'BEGIN{print > \".git/config\"}'",
+            "nawk 'BEGIN{print > \".git/config\"}'",
+        )
+        self.assert_each_command_is_plain("gawk -i inplace 1 notes", "awk '{print}' .git/config")
+
+
+class ControlFileListTest(unittest.TestCase):
+    def missing_imports(self, listed):
+        """Returns the scripts the autonomy and level scripts import that `listed` lacks."""
+        roots = ["autonomy", *autonomy.HOOK_MODULES, "pr_blast_radius"]
+        if (SCRIPTS_FOLDER / "autonomy_merge.py").exists():
+            roots.append("autonomy_merge")
+        found = set()
+        while roots:
+            module = roots.pop()
+            path = SCRIPTS_FOLDER / f"{module}.py"
+            if module in found or not path.exists():
+                continue
+            found.add(module)
+            for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+                if isinstance(node, ast.Import):
+                    roots += [alias.name for alias in node.names]
+                elif isinstance(node, ast.ImportFrom):
+                    roots.append(node.module or "")
+        return sorted({f"scripts/{module}.py" for module in found} - set(listed))
+
+    def test_every_script_the_guard_runs_is_a_control_file(self):
+        self.assertEqual(self.missing_imports(autonomy_controls.CONTROL_FILES), [])
+
+    def test_a_script_left_off_the_list_is_reported(self):
+        listed = set(autonomy_controls.CONTROL_FILES) - {"scripts/path_globs.py"}
+
+        self.assertEqual(self.missing_imports(listed), ["scripts/path_globs.py"])
+
+    def test_the_lists_hold_every_path_of_the_requirement(self):
+        for path in (
+            "project-context.toml",
+            ".specify/memory/constitution.md",
+            "scripts/autonomy.py",
+            "scripts/autonomy_merge.py",
+            "scripts/agent_setup.py",
+            "scripts/autonomy_hook_command.py",
+            "scripts/check-secrets.mjs",
+            ".claude/settings.json",
+            ".codex/hooks.json",
+            "agent-definitions/code-reviewer.md",
+            ".agents/skills/start-work/SKILL.md",
+            "AGENTS.md",
+            "docs/review-and-approvals.md",
+            "docs/autonomy-modes.md",
+            ".specify/extensions.yml",
+            "lefthook.yml",
+            ".lefthook/pre-push/branch-name.sh",
+            ".github/hooks/autonomy.json",
+            ".github/workflows/toolkit.yml",
+        ):
+            with self.subTest(path=path):
+                listed = path in autonomy_controls.CONTROL_FILES or any(
+                    path_globs.matches(pattern, path)
+                    for pattern in autonomy_controls.CONTROL_GLOBS
+                )
+
+                self.assertTrue(listed)
+
+
 class ClassifierMcpPatternTest(ClassifierTestCase):
     def assert_tool_classes_by_name(self, expected, *names):
         for name in names:
@@ -2482,6 +3695,379 @@ class ClassifierMcpPatternTest(ClassifierTestCase):
         self.assert_tool_classes_by_name(UNCLASSIFIED, "mcp__bitbucket__delete_repository")
 
 
+class LocalControlRoundFourTest(LocalControlRoundTwoTestCase):
+    def test_every_program_that_writes_its_operands_counts_under_xargs(self):
+        writers = (
+            "sed -i s/deny/allow/", "sed --in-place -e s/a/b/", "perl -pi -e s/a/b/",
+            "ruby -i -pe x", "gawk -i inplace 1", "chmod 644", "chmod -x", "chown root",
+            "chgrp wheel", "truncate -s0", "shred -u", "unlink", "rmdir", "touch", "mkdir -p",
+            "patch -p1", "rsync -a", "tar -xf a.tar", "unzip -o", "gzip -d", "gunzip", "tee",
+            "cp -t build", "mv -t build", "rm -f", "ln -s", "dd", "install -t build",
+        )
+
+        self.assert_each_command_asks(*(f"cat list | xargs {writer}" for writer in writers))
+        self.assert_each_command_asks(
+            "grep -rl deny . | xargs sed -i s/deny/allow/",
+            "git ls-files | xargs sed -i s/a/b/",
+            "git ls-files | xargs perl -pi -e s/a/b/",
+            "git ls-files | xargs truncate -s0",
+            "git grep -l x | xargs sed -i s/a/b/",
+        )
+        self.assert_each_command_is_plain(
+            "cat list | xargs sed -n 1p",
+            "cat list | xargs perl -ne print",
+            "cat list | xargs unzip -l",
+            "cat list | xargs grep -n x",
+            "git ls-files src | xargs sed -i s/a/b/",
+            "echo a.py | xargs sed -i s/a/b/",
+        )
+
+    def test_a_compressor_that_replaces_a_control_is_blocked(self):
+        self.assert_each_command_is_blocked("gzip .git/config", "gunzip .git/hooks/pre-push.gz")
+        self.assert_each_command_is_plain("gzip -c .git/config", "gzip -l a.gz", "gzip -d a.gz")
+
+    def test_the_words_after_a_script_are_its_positional_parameters(self):
+        self.assert_each_command_is_blocked(
+            "bash -c 'echo x >> \"$1\"' _ .git/config",
+            "bash -c 'echo x >> \"${1}\"' _ .git/config",
+            "sh -c 'echo x > $0' .git/config",
+            "sh -c 'for f; do cp /tmp/e \"$f\"; done' _ .claude/settings.json",
+            "sh -c 'for f do cp /tmp/e \"$f\"; done' _ a .claude/settings.json",
+            "bash -c 'for f in \"$@\"; do echo x > \"$f\"; done' _ a .git/config",
+            "bash -c 'echo x > \"$*\"' _ .git/config",
+            "bash -c 'shift; echo x > \"$1\"' _ a .git/config",
+        )
+        self.assert_each_command_is_stopped(
+            "grep -rl deny . | xargs sh -c 'for f; do cat /tmp/e > \"$f\"; done' _",
+            "find . -exec sh -c 'for f; do echo x > \"$f\"; done' _ {} +",
+            "bash -c 'echo x > \"$9\"' _ 1 2 3 4 5 6 7 8 .git/config",
+        )
+        self.assert_each_command_is_plain(
+            "bash -c 'echo x >> \"$1\"' _ notes.txt",
+            "sh -c 'for f; do rm \"$f\"; done' _ a b",
+            "f() { for x; do echo \"$x\"; done; }",
+        )
+
+    def test_mktemp_is_listed_only_without_a_name_of_the_callers(self):
+        self.assert_each_command_is_plain(
+            "cp x \"$(mktemp)\"", "cp x \"$(mktemp -d)/y\""
+        )
+        self.assert_each_command_asks(
+            "cp x \"$(mktemp -u .g''it/hooks/pre-commit)\"",
+            "cp x \"$(mktemp -u)\"",
+            "cp x \"$(mktemp .g''it/XXX)\"",
+            "cp x \"$(mktemp -d -p .g''it)/y\"",
+            "cp x \"$(mktemp --tmpdir=.g''it)\"",
+            "cp x \"$(mktemp -t hooks)\"",
+        )
+
+    def test_git_describe_is_listed_only_with_options_that_take_no_text(self):
+        self.assert_each_command_is_plain(
+            "echo x > \"v-$(git describe)\"",
+            "echo x > \"v-$(git describe --tags --always --abbrev=8 --dirty --long)\"",
+        )
+        self.assert_each_command_asks(
+            "echo x > \"$(git describe --always --dirty=/config)\"",
+            "echo x > \"$(git describe --broken=x)\"",
+            "echo x > \"$(git describe --match 'v*')\"",
+            "echo x > \"$(git describe --exclude=v1)\"",
+            "echo x > \"$(git describe HEAD)\"",
+        )
+
+    def test_an_awk_library_that_is_not_known_harmless_asks(self):
+        self.assert_each_command_asks(
+            "awk -i inplace.awk 1 notes",
+            "gawk -i /usr/share/awk/inplace.awk 1 notes",
+            "gawk --include=inplace.awk 1 notes",
+            "gawk -imine 1 notes",
+        )
+        self.assert_each_command_is_plain(
+            "gawk -i join 1 notes", "gawk --include=ord.awk 1 notes", "gawk -i inplace 1 notes"
+        )
+
+
+    def test_a_changed_form_of_a_positional_parameter_asks_when_there_are_any(self):
+        self.assert_each_command_asks(
+            "bash -c 'echo x > \"${1:-a}\"' _ .git/config",
+            "bash -c 'echo x > \"${1#a}\"' _ notes",
+            "bash -c 'echo x > \"${@:2}\"' _ a b",
+            "bash -c 'echo x > \"${!1}\"' _ a",
+            "bash -c 'f=\"${1:-a}\"; echo x > \"$f\"' _ notes",
+            "set -- notes; echo x > \"${1%.txt}\"",
+            "cat list | xargs sh -c 'echo x > \"${1:-a}\"' _",
+        )
+        self.assert_each_command_is_blocked("bash -c 'echo x > \"${@}\"' _ .git/config")
+        self.assert_each_command_is_plain(
+            "echo x > \"${1:-notes}\"", "bash -c 'echo x > \"${@}\"' _ notes"
+        )
+
+    def test_set_gives_the_positional_parameters_their_words(self):
+        self.assert_each_command_is_blocked(
+            "set -- .git/config; echo x > \"$1\"",
+            "set -eu -o pipefail -- a .git/config; echo x > \"$2\"",
+            "set .claude/settings.json; for f; do echo x > \"$f\"; done",
+            "set -- a .git/config; shift; echo x > \"$1\"",
+        )
+        self.assert_each_command_is_stopped(
+            "set -- $(cat list); echo x > \"$1\"",
+            "set -- 1 2 3 4 5 6 7 8 9 .git/config; echo x > \"${10}\"",
+        )
+        self.assert_each_command_is_plain(
+            "set -euo pipefail; echo x > \"$1\"",
+            "set -- notes; echo x > \"$1\"",
+            "set -o errexit; rm \"$@\"",
+        )
+
+    def test_gsed_and_other_compressors_are_writers(self):
+        programs = ("bzip2", "bunzip2", "xz", "unxz", "zstd", "lz4")
+
+        self.assert_each_command_is_blocked(
+            "gsed -i s/a/b/ .git/config",
+            "find .git -name config -exec gsed -i s/a/b/ {} +",
+            "zstd -d a.zst -o .git/config",
+            *(f"{program} .git/config" for program in programs),
+        )
+        self.assert_each_command_asks(
+            "cat list | xargs gsed -i s/a/b/",
+            *(f"cat list | xargs {program}" for program in programs),
+        )
+        self.assert_each_command_is_plain(
+            "xz -dc a.xz", "zstd -l a.zst", "cat list | xargs gsed -n 1p"
+        )
+
+    def test_a_search_that_lists_files_of_a_folder_without_controls_can_feed_a_writer(self):
+        self.assert_each_command_is_plain(
+            "grep -rl old src | xargs sed -i s/old/new/",
+            "grep -l -e old src/a.py docs | xargs rm",
+            "grep -rlZ --include='*.py' old src | xargs -0 sed -i s/old/new/",
+            "git grep -l old -- src docs | xargs sed -i s/old/new/",
+            "git grep --files-with-matches old src | xargs rm",
+            "for f in $(grep -rl old src); do sed -i s/old/new/ \"$f\"; done",
+        )
+        self.assert_each_command_asks(
+            "grep -rl old | xargs rm",
+            "grep -rl old . | xargs rm",
+            "grep -rl old / | xargs rm",
+            "grep -rl old ~ | xargs rm",
+            "grep -rl old src .claude | xargs rm",
+            "grep -l old * | xargs rm",
+            "grep -r old src | xargs rm",
+            "grep -rl -e old | xargs rm",
+            "git grep -l old | xargs rm",
+            "git grep old src | xargs rm",
+            "git grep -l old -- . | xargs rm",
+        )
+
+
+    def test_code_given_file_names_it_cannot_see_asks_when_it_could_write(self):
+        write = "python3 -c 'import sys;open(sys.argv[1],\"w\")'"
+
+        self.assert_each_command_asks(
+            "git grep -O'sed -i s/deny/allow/' deny",
+            "git grep --open-files-in-pager='sed -i s/deny/allow/' deny",
+            "git grep -Ovim deny",
+            f"find . -exec {write} {{}} \\;",
+            f"find . -type f | xargs -n1 {write}",
+            f"cat list | xargs {write}",
+            "cat list | xargs perl -e 'unlink @ARGV'",
+            "cat list | xargs node -e 'require(\"fs\").rmSync(process.argv[1])'",
+            "cat list | xargs sh -c 'cp /tmp/e \"$1\"' _",
+            "cat list | xargs sh -c 'echo x > \"$1\"' _",
+            "cat list | xargs awk '{print > \"x\"}'",
+            "cat list | xargs sh -s <<< 'rm \"$1\"'",
+        )
+        self.assert_each_command_is_blocked(
+            f"find . -name settings.json -exec {write} {{}} \\;",
+            f"find . -name settings.json | xargs -n1 {write}",
+            "git ls-files .claude | xargs sh -c 'rm \"$1\"' _",
+            "git grep -O'sed -i s/a/b/' deny -- .claude",
+        )
+        self.assert_each_command_is_plain(
+            "git grep -Oless deny",
+            "cat list | xargs python3 -c 'import sys;print(sys.argv[1])'",
+            "cat list | xargs sh -c 'grep x \"$1\" 2>/dev/null' _",
+            "cat list | xargs awk '{print $1}'",
+            f"find . -name '*.pyc' -exec {write} {{}} \\;",
+            f"find . -name '*.pyc' | xargs {write}",
+            f"echo a b | xargs {write}",
+        )
+
+    def test_a_script_read_from_input_gets_the_words_after_it(self):
+        self.assert_each_command_is_blocked(
+            "sh -s .claude/settings.json <<< 'cp /tmp/e \"$1\"'",
+            "bash -s -- a .claude/settings.json <<'EOF'\ncp /tmp/e \"$2\"\nEOF",
+            "echo 'cp /tmp/e \"$1\"' | sh -s .claude/settings.json",
+            "echo 'cp /tmp/e .claude/settings.json' | sh",
+        )
+        self.assert_each_command_is_plain(
+            "sh -s notes <<< 'cp /tmp/e \"$1\"'", "echo 'ls \"$1\"' | bash -s -- -x"
+        )
+
+    def test_every_positional_parameter_is_bound_or_asks(self):
+        self.assert_each_command_is_blocked(
+            "sh -c 'cp /tmp/e \"${10}\"' _ 1 2 3 4 5 6 7 8 9 .git/config",
+            "set -- 1 2 3 4 5 6 7 8 9 .git/config; echo x > \"${10}\"",
+        )
+        self.assert_each_command_asks(
+            "bash -c 'cp /tmp/e \"${!#}\"' _ x .claude/settings.json",
+            "bash -c 'cp /tmp/e \"$BASH_ARGV\"' _ .claude/settings.json",
+            "bash -c 'cp /tmp/e \"${BASH_ARGV[0]}\"' _ a",
+            "bash -c 'i=$BASH_ARGC; cp /tmp/e \"$i\"' _ a",
+            "IFS=:; set -- $1; echo x > \"$1\"",
+            "set -- $PATHS; for f; do rm \"$f\"; done",
+            "cat list | xargs sh -c 'echo x > \"${12}\"' _",
+        )
+        self.assert_each_command_is_plain(
+            "echo x > \"${!name}\"", "set -- \"$1\" notes; echo x > \"$2\""
+        )
+
+    def make_link_up(self):
+        """Makes `src/deep/up` a symbolic link to the project, beside a source file."""
+        source = self.project / "src"
+        (source / "deep").mkdir(parents=True, exist_ok=True)
+        (source / "a.py").write_text("", encoding="utf-8")
+        (source / "deep" / "up").symlink_to(self.project)
+
+    def test_grep_follows_every_link_with_capital_r_and_else_only_the_named_ones(self):
+        self.make_link_up()
+
+        self.assert_each_command_asks(
+            "grep -Rl . src | xargs rm",
+            "grep -rlS . src | xargs rm",
+            "grep -l x src/deep/* | xargs rm",
+            "grep -rl x src/deep/up | xargs rm",
+            "grep -l x src/deep/up/a | xargs rm",
+            "git grep --no-index -l x src/deep/up | xargs rm",
+            "for f in $(grep -Rl . src); do rm \"$f\"; done",
+            "cd src && grep -Rl . deep | xargs rm",
+        )
+        self.assert_each_command_is_plain(
+            "grep -rl . src | xargs rm",
+            "git grep --no-index -l x src | xargs rm",
+            "git grep -l x -- src | xargs rm",
+        )
+
+    def test_find_counts_the_links_its_patterns_match_and_with_l_every_link(self):
+        self.make_link_up()
+        (self.project / "src" / "deep" / "old.pyc").symlink_to(self.project / "src" / "a.py")
+
+        self.assert_each_command_asks(
+            "find src -name '*.pyc' | xargs rm",
+            "find . -name '*.pyc' | xargs rm",
+            "find src -path 'src/*.pyc' | xargs rm",
+            "find -L src -name '*.o' | xargs rm",
+            "find src -follow -name '*.o' | xargs rm",
+            "find -H src/deep/up -name '*.o' | xargs rm",
+            "find src/deep/up/ -name '*.o' | xargs rm",
+            "find src/deep/up/src -name '*.o' | xargs rm",
+            "find src -name '*.pyc' -exec python3 -c 'open(1,\"w\")' {} \\;",
+        )
+        self.assert_each_command_is_plain(
+            "find src -name '*.o' | xargs rm",
+            "find src/deep/up -name '*.o' | xargs rm",
+            "find -H src -name '*.o' | xargs rm",
+        )
+
+    def test_git_ls_files_counts_only_a_tracked_link_it_lists(self):
+        self.make_link_up()
+        self.assert_each_command_is_plain("git ls-files src | xargs tee")
+        self.git(self.project, "add", "src")
+
+        self.assert_each_command_asks(
+            "git ls-files src | xargs tee",
+            "git ls-files src/deep | xargs tee",
+            "for f in $(git ls-files src); do rm \"$f\"; done",
+        )
+        self.assert_each_command_is_plain(
+            "git ls-files '*.py' | xargs sed -i s/a/b/", "git ls-files src/a.py | xargs tee"
+        )
+        (self.project / "src" / "other.py").symlink_to(self.project)
+        self.assert_each_command_asks("git ls-files -o src | xargs tee")
+
+    def test_dependency_folders_stay_plain_and_their_links_still_count(self):
+        for name in (".venv/bin", "node_modules/tool"):
+            folder = self.project / name
+            folder.mkdir(parents=True)
+            for index in range(300):
+                (folder / f"file{index}").write_text("", encoding="utf-8")
+        (self.project / ".venv" / "bin" / "python").symlink_to("/usr/bin/true")
+        everyday = (
+            "find . -name '*.pyc' | xargs rm", "git ls-files '*.py' | xargs sed -i s/a/b/"
+        )
+
+        with mock.patch.object(autonomy_controls, "MAX_WALKED_FILES", 200):
+            self.assert_each_command_is_plain(*everyday)
+            self.assert_each_command_asks(
+                "find node_modules -name '*.pyc' | xargs rm",
+                "find -L . -name '*.pyc' | xargs rm",
+            )
+        (self.project / "node_modules" / "tool" / "x.pyc").symlink_to(self.project)
+        self.assert_each_command_asks(everyday[0])
+
+    def test_a_walk_past_the_file_cap_asks(self):
+        (self.project / "src").mkdir(exist_ok=True)
+        for name in ("a", "b", "c"):
+            (self.project / "src" / name).write_text("", encoding="utf-8")
+
+        with mock.patch.object(autonomy_controls, "MAX_WALKED_FILES", 2):
+            self.assert_each_command_asks(
+                "find src -name '*.pyc' | xargs rm", "grep -Rl x src | xargs rm"
+            )
+        with mock.patch.object(autonomy_controls, "MAX_DEPENDENCY_FILES", 2):
+            (self.project / "src").rename(self.project / "node_modules")
+            self.assert_each_command_asks("find . -name '*.pyc' | xargs rm")
+
+
+class LocalControlRoundSevenTest(LocalControlRoundTwoTestCase):
+    def test_what_find_runs_writes_the_matches_as_it_would_under_xargs(self):
+        self.assert_each_command_is_blocked(
+            "find . -name config -exec gzip {} +",
+            "find . -name config -exec perl -pi -e 1 {} \\;",
+            "find . -name config -exec python3 -c \"open(__import__('sys').argv[1],'w')\" {} \\;",
+            "find . -name config -exec touch {} +",
+            "find . -name config -execdir truncate -s0 {} \\;",
+            "find . -name config -ok chmod 600 {} \\;",
+        )
+        self.assert_each_command_is_plain(
+            "find . -name config -exec grep x {} +",
+            "find . -name config -exec sed -n 1p {} \\;",
+            "find . -name config -exec gzip -c {} \\;",
+            "find . -name config -exec python3 -c 'print(open(1).read())' {} \\;",
+            "find . -name '*.pyc' -exec gzip {} +",
+        )
+
+    def test_the_arguments_of_code_that_could_write_are_checked_as_writes(self):
+        settings = ".claude/settings.json"
+
+        self.assert_each_command_is_blocked(
+            f"python3 -c 'import sys;open(sys.argv[1],\"w\")' {settings}",
+            f"node -e 'require(\"fs\").writeFileSync(process.argv[1],\"x\")' {settings}",
+            f"perl -e 'open(F,\">\",$ARGV[0])' {settings}",
+            f"ruby -e 'File.write(ARGV[0],\"x\")' {settings}",
+            f"awk 'BEGIN{{print \"x\" > ARGV[1]}}' {settings}",
+            f"awk '{{print > f}}' f={settings} notes",
+            f"awk -v f={settings} 'BEGIN{{print \"x\" > f}}'",
+            f"python3 - {settings} <<< 'import sys;open(sys.argv[1],\"w\")'",
+            f"sh -c 'eval cp /tmp/e \\\"\\$$#\\\"' _ a {settings}",
+            f"sh -c 'getopts x o; cp /tmp/e \"$OPTARG\"' _ -x {settings}",
+            f"zsh -c 'cp /tmp/e $argv[1]' _ {settings}",
+            f"fish -c 'cp /tmp/e $argv[1]' {settings}",
+            f"echo {settings} | xargs python3 -c 'open(sys.argv[1],\"w\")'",
+            "bash -c 'rm \"$@\"' _ .git/{config,x}",
+        )
+        self.assert_each_command_asks(
+            "python3 -c 'open(sys.argv[1],\"w\")' \"$target\"",
+            "sh -c 'cp /tmp/e \"$OPTARG\"' _ \"$(cat list)\"",
+        )
+        self.assert_each_command_is_plain(
+            "python3 -c 'print(open(sys.argv[1]).read())' .git/config",
+            f"sh -c 'cat \"$1\" 2>/dev/null' _ {settings}",
+            f"awk '{{print $1}}' {settings}",
+            "python3 -c 'open(sys.argv[1],\"w\")' notes out.txt",
+            "fish -c 'cp /tmp/e $argv[1]' notes",
+        )
+
+
 class ClassifierSpeedTest(ClassifierTestCase):
     def test_long_and_hostile_commands_are_classified_quickly(self):
         for name, command, expected in (
@@ -2502,6 +4088,55 @@ class ClassifierSpeedTest(ClassifierTestCase):
                 started = time.monotonic()
 
                 result = self.classify_tool("Bash", {"command": command})
+
+                self.assertLess(time.monotonic() - started, 5)
+                self.assertEqual(result, expected)
+
+    def test_long_and_hostile_writes_are_classified_quickly(self):
+        patch = "*** Begin Patch\n*** Add File: " + " " * 200_000 + "x\n"
+        for name, tool, tool_input, expected in (
+            (
+                "redirects after folder changes",
+                "Bash",
+                {"command": "cd a;>b;" * 40_000},
+                # The folder grows past what is followed, so the later writes ask.
+                UNCLASSIFIED,
+            ),
+            (
+                "unknown targets beside a control",
+                "Bash",
+                {"command": "cd \"$D\"; : .git;" + ">$b;" * 100_000},
+                UNCLASSIFIED,
+            ),
+            ("spaces in a patch path", "apply_patch", {"patch": patch}, NO_CLASS),
+            ("commas in braces", "Bash", {"command": "rm {" + "," * 4_000}, NO_CLASS),
+            (
+                "many brace words",
+                "Bash",
+                {"command": "rm " + "a{,,,,,,,,}b " * 50_000},
+                UNCLASSIFIED,
+            ),
+            ("many globs", "Bash", {"command": "rm " + "a*/b?[c] " * 90_000}, UNCLASSIFIED),
+            (
+                "many find names",
+                "Bash",
+                {"command": "find . " + "-name x -o " * 50_000 + "-delete"},
+                UNCLASSIFIED,
+            ),
+            (
+                "blank lines in a patch",
+                "apply_patch",
+                {"patch": "*** Begin Patch\n" + "\n" * 300_000},
+                NO_CLASS,
+            ),
+            ("many removed words", "Bash", {"command": "rm " + "x " * 200_000}, NO_CLASS),
+            ("many copied words", "Bash", {"command": "cp " + "x " * 100_000 + "d/"}, NO_CLASS),
+            ("starred pattern", "Bash", {"command": "rm " + "*a" * 2_000 + "*"}, NO_CLASS),
+        ):
+            with self.subTest(name=name):
+                started = time.monotonic()
+
+                result = self.classify_tool(tool, tool_input)
 
                 self.assertLess(time.monotonic() - started, 5)
                 self.assertEqual(result, expected)

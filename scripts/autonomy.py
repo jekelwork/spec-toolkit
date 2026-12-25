@@ -29,10 +29,10 @@ MERGE_ACTION = "merge"
 COMMAND_LINE_DESCRIPTION = "Autonomy modes: print the active mode or answer allowed or ask for an action."
 NO_GIT_MESSAGE = "No git was found on the trusted PATH"
 OWN_SCRIPT_PATH = "scripts/autonomy.py"
-# The modules under scripts/ the hook loader runs after this one, from the same commit, in order.
-# A module imports only modules listed before it; autonomy_hooks holds hook().
-HOOK_MODULES = ("autonomy_shell_words", "autonomy_git_classes", "autonomy_shell_variables",
-                "autonomy_command_classes", "autonomy_tool_classes", "autonomy_hooks")
+# The hook loader runs these after this file, in order, each importing only earlier ones (hooks: hook()).
+HOOK_MODULES = tuple("""autonomy_shell_words autonomy_controls autonomy_git_classes
+autonomy_control_writes autonomy_program_writes autonomy_git_writes autonomy_shell_variables
+autonomy_invocations autonomy_command_classes autonomy_tool_classes autonomy_hooks""".split())
 # The time.monotonic() by which a hook call must be answered; only the hook loader sets it.
 GIT_DEADLINE_MONOTONIC = None
 

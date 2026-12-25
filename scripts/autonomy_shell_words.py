@@ -47,6 +47,8 @@ class ShellWord(str):
         word = super().__new__(cls, text)
         # True when an unquoted character makes the shell replace the word.
         word.expands = expands
+        # True when a variable or substitution stands in the word outside quotes.
+        word.splits = any(getattr(part, "unquoted", False) for part in parts)
         # The word without the substitutions in it, whose commands are read on their own.
         word.literal_text = "".join(
             part for part in parts if not isinstance(part, _SubstitutionText)
@@ -261,9 +263,17 @@ class _ShellSplitter:
             self.position += 2
             self.read_dollar_quoted_text(word_parts)
         elif not self.read_expansion(word_parts):
-            word_parts.append(character)
+            part = character
+            if character == "$" and self.peek(1) in tuple("0123456789@*"):
+                # `$1` or `$@`, which is split like any variable.
+                part = _ExpansionText(character)
+                part.unquoted = True
+            word_parts.append(part)
             self.position += 1
             return character in EXPANDING_CHARACTERS
+        else:
+            # Outside quotes, so the shell splits what it puts here into words.
+            word_parts[-1].unquoted = True
         return False
 
     def read_expandable_text(self, word_parts, closer):

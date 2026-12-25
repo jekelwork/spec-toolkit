@@ -5,8 +5,8 @@ class of what it does; what cannot be read is unclassified, which asks. It also 
 and holds what the other classifier modules share.
 
 The hook loader runs it from the default branch's Git blob (autonomy.HOOK_MODULES), so it imports
-only the standard library, autonomy and autonomy_shell_words, and starts Git only through
-autonomy.run_git.
+only the standard library, autonomy, autonomy_shell_words and autonomy_controls, and starts Git
+only through autonomy.run_git.
 """
 
 import os
@@ -15,12 +15,14 @@ import shlex
 
 import autonomy
 import autonomy_shell_words
+from autonomy_controls import MAX_PATH_LENGTH
 
 COMMIT_CLASS = "commit"
 PUSH_CLASS = "push"
 PULL_REQUEST_CLASS = "pull-request"
 MERGE_CLASS = "merge"
 WEAKENING_CLASS = "weakening"
+LOCAL_CONTROL_CLASS = "local-control"
 UNCLASSIFIED_CLASS = "unclassified"
 
 # `eval`, `sh -c` and alias texts nested deeper than this are not followed.
@@ -109,6 +111,30 @@ PUSH_LONG_OPTIONS = PUSH_LONG_OPTIONS_WITH_VALUE | PUSH_FORCE_OPTIONS | frozense
 # With these values of push.default a push without a refspec sends only the current branch.
 CURRENT_BRANCH_PUSH_DEFAULTS = frozenset(("simple", "current"))
 PUSH_CONFIG_PATTERN = r"^(push\.default|remote\..*\.(push|mirror))$"
+REMOTE_CONFIG_PATTERN = r"^remote\..*\.(fetch|mirror)$"
+PATH_OR_URL = re.compile(r"[/:]|^\.")
+ORIGIN_REFS = "refs/remotes/origin/"
+# The options of `git fetch` and `git pull`: the ones that take the next word as their value,
+# and the ones that take none or an attached one.
+FETCH_VALUE_OPTIONS = frozenset(
+    ("-o", "--server-option", "--upload-pack", "--depth", "--deepen", "--shallow-since",
+     "--shallow-exclude", "--negotiation-tip", "-j", "--jobs", "--filter",
+     "--recurse-submodules-default", "-s", "--strategy", "-X", "--strategy-option", "--refmap")
+)
+FETCH_FLAGS = frozenset(
+    """--all --append --atomic --dry-run --force --keep --multiple --prune --prune-tags --no-tags
+    --tags --update-head-ok --quiet --verbose --progress --unshallow --update-shallow --ipv4
+    --ipv6 --set-upstream --recurse-submodules --no-recurse-submodules --porcelain
+    --write-fetch-head --no-write-fetch-head --show-forced-updates --no-show-forced-updates
+    --auto-gc --no-auto-gc --auto-maintenance --no-auto-maintenance --refetch --prefetch
+    --write-commit-graph --no-write-commit-graph --rebase --no-rebase --ff --no-ff --ff-only
+    --commit --no-commit --edit --no-edit --squash --no-squash --stat --no-stat --log --no-log
+    --signoff --verify --no-verify --autostash --no-autostash --allow-unrelated-histories
+    --gpg-sign --verify-signatures --stdin""".split()
+)
+FETCH_SHORT_FLAGS = frozenset("afkmpPntuqv46")
+# Their value, if any, is attached: `-r` for rebase and `-S` for a signing key.
+FETCH_SHORT_ATTACHED = frozenset("rS")
 
 CONFIG_WRITE_OPTIONS = frozenset(
     ("--add", "--unset", "--unset-all", "--replace-all", "--rename-section", "--remove-section",
@@ -119,6 +145,43 @@ CONFIG_READ_OPTIONS = frozenset(
      "--list", "-l")
 )
 CONFIG_OPTIONS_WITH_VALUE = frozenset(("--file", "-f", "--blob", "--type", "--default", "--comment"))
+
+def writes_remote_refs(destination):
+    """True when the fetch destination is, or as a pattern covers, refs under `refs/remotes/`."""
+    if destination.startswith(("refs/remotes/", "remotes/")):
+        return True
+    return "*" in destination and "refs/remotes/".startswith(destination.partition("*")[0])
+
+
+def rewrites_policy_ref(remote, refspec, default):
+    """True when fetching `refspec` from `remote` can move origin's default branch or
+    `origin/HEAD`, which hold the policy, to anything but that branch on origin. `default` is
+    the default branch's name, or None when unknown: then any ref of origin counts."""
+    source, _colon, destination = refspec.removeprefix("+").partition(":")
+    if destination.startswith("remotes/"):
+        destination = f"refs/{destination}"
+    head, star, tail = destination.partition("*")
+    targets = (f"{ORIGIN_REFS}HEAD", f"{ORIGIN_REFS}{default}")
+    if default is None:
+        reaches = destination.startswith(ORIGIN_REFS) or bool(star) and ORIGIN_REFS.startswith(head)
+    elif star:
+        reaches = any(
+            target.startswith(head) and target.endswith(tail) and len(target) >= len(head + tail)
+            for target in targets
+        )
+    else:
+        reaches = destination in targets
+    if not reaches:
+        return False
+    branch = source.removeprefix("refs/heads/")
+    follows_origin = (
+        remote == "origin"
+        and source != branch
+        and destination == ORIGIN_REFS + branch
+        and (branch == default or "*" in branch)
+    )
+    return not follows_origin
+
 
 def runs_option_values(subcommand, arguments):
     """Returns the values of the options of `git <subcommand>` that git runs as commands."""
@@ -169,7 +232,42 @@ def change_directory(directory, target):
         return None
     if os.path.isabs(target):
         return target
-    return None if directory is None else os.path.join(directory, target)
+    if directory is None:
+        return None
+    joined = os.path.join(directory, target)
+    # Many changes of folder would otherwise build a path that takes quadratic time.
+    return joined if len(joined) <= MAX_PATH_LENGTH else None
+
+
+def parse_fetch_arguments(arguments):
+    """Returns (positionals, `--refmap` values, whether a word was left unparsed) of `git fetch`
+    or `git pull`: an unknown option can take the word that looks like the remote."""
+    positionals, refmaps, unparsed = [], [], False
+    words = iter(arguments)
+    for word in words:
+        if word == "--":
+            positionals.extend(words)
+        elif word.startswith("--"):
+            name, has_equals, attached = word.partition("=")
+            # Git accepts a shortened long option.
+            is_refmap = name.startswith("--refm") and "--refmap".startswith(name)
+            if is_refmap or name in FETCH_VALUE_OPTIONS:
+                value = attached if has_equals else next(words, "")
+                refmaps += [value] if is_refmap else []
+            else:
+                unparsed = unparsed or name not in FETCH_FLAGS
+        elif word.startswith("-") and len(word) > 1:
+            for position, letter in enumerate(word[1:], start=2):
+                if f"-{letter}" in FETCH_VALUE_OPTIONS:
+                    if not word[position:]:
+                        next(words, "")
+                    break
+                if letter in FETCH_SHORT_ATTACHED:
+                    break
+                unparsed = unparsed or letter not in FETCH_SHORT_FLAGS
+        else:
+            positionals.append(word)
+    return positionals, refmaps, unparsed
 
 
 class GitClassifier:
@@ -304,6 +402,25 @@ class GitClassifier:
     def classify_subcommand(self, invocation, subcommand, arguments, directory, git_dir):
         for script in runs_option_values(subcommand, arguments):
             self.classifier.classify_script(script, directory, invocation.nesting + 1, True)
+            if subcommand == "grep":
+                # It runs on the files that match, which the hook cannot see.
+                self.classifier.classes |= self.classifier.writes.pager_code(script, arguments)
+        self.classifier.classes |= self.classifier.writes.git_command(
+            subcommand, arguments, directory,
+            [*invocation.command.input_texts, *invocation.piped_texts], invocation.names_control,
+        )
+        if subcommand in ("fetch", "pull"):
+            self.check_fetch_refspecs(arguments)
+            self.check_remote_config(arguments, directory, git_dir)
+        elif subcommand == "remote":
+            operands = [word for word in arguments if not word.startswith("-")]
+            if operands[:1] == ["update"]:
+                self.check_remote_config(["--multiple", *operands[1:]], directory, git_dir)
+        elif subcommand == "init":
+            self.classify_init(arguments, directory)
+        # `xargs git stash apply`: the commit to apply comes from elsewhere.
+        if subcommand == "stash" and invocation.has_unknown_arguments:
+            self.ask_as_unclassified()
         if subcommand in GIT_COMMIT_SUBCOMMANDS:
             self.add_class(COMMIT_CLASS)
             if invocation.has_unknown_arguments:
@@ -320,7 +437,7 @@ class GitClassifier:
         elif subcommand == "update-ref":
             self.add_class(WEAKENING_CLASS)
         elif subcommand == "config":
-            self.classify_config_command(arguments)
+            self.classify_config_command(arguments, directory, invocation.names_control)
         elif subcommand in GIT_UNCLASSIFIED_SUBCOMMANDS:
             self.ask_as_unclassified()
         elif subcommand in BRANCH_CREATING_OPTIONS:
@@ -335,6 +452,83 @@ class GitClassifier:
             names = [word for word in arguments if not word.startswith("-")]
             if len(names) > 1 and names[0] == "HEAD":
                 self.switched_branch = "unknown"
+
+    def default_branch_name(self):
+        """Returns the name of origin's default branch, or None when origin/HEAD is unusable."""
+        ref = autonomy.default_branch_ref(self.project_root, self.environment)[0]
+        return None if ref is None else ref.removeprefix(ORIGIN_REFS)
+
+    def check_fetch_refspecs(self, arguments):
+        """Marks a `git fetch` or `git pull` whose own refspecs rewrite the policy ref."""
+        positionals, refmaps, unparsed = parse_fetch_arguments(arguments)
+        if "--stdin" in arguments:
+            self.ask_as_unclassified()
+        remote = positionals[0] if positionals else None
+        refspecs = [refspec for refspec in (*positionals[1:], *refmaps) if ":" in refspec]
+        if not refspecs:
+            return
+        default = self.default_branch_name()
+        # T031: the deny reason for `git fetch origin main:refs/remotes/origin/main` should say to
+        # write `refs/heads/main`, or to use plain `git fetch origin`.
+        if any(rewrites_policy_ref(remote, refspec, default) for refspec in refspecs):
+            self.add_class(LOCAL_CONTROL_CLASS)
+        elif unparsed and any(rewrites_policy_ref(None, spec, default) for spec in refspecs):
+            # The exemption for origin needs every word read.
+            self.ask_as_unclassified()
+        elif any(has_dynamic_part(refspec.partition(":")[2]) for refspec in refspecs):
+            self.ask_as_unclassified()
+
+    def check_remote_config(self, arguments, directory, git_dir):
+        """Marks a fetch whose configured remote rewrites other refs under `refs/remotes/`."""
+        if directory is None:
+            self.ask_as_unclassified()
+            return
+        selection = [] if git_dir is None else [f"--git-dir={git_dir}"]
+        result = self.query(
+            directory, [*selection, "config", "--get-regexp", REMOTE_CONFIG_PATTERN]
+        )
+        # Exit code 1 means no remote is configured.
+        if result is None or result.returncode not in (0, 1):
+            self.ask_as_unclassified()
+            return
+        entries = []
+        for line in result.stdout.splitlines():
+            key, _separator, value = line.partition(" ")
+            remote, _dot, setting = key.removeprefix("remote.").rpartition(".")
+            entries.append((remote, setting, value))
+        named = parse_fetch_arguments(arguments)[0]
+        if "--all" in arguments:
+            named = []
+        elif "--multiple" not in arguments:
+            named = named[:1]
+        configured = {remote for remote, _setting, _value in entries}
+        # A URL or a folder has no settings; any other unknown name, such as a group, can be any.
+        if named and all(name in configured or PATH_OR_URL.search(name) for name in named):
+            entries = [entry for entry in entries if entry[0] in named]
+        default = self.default_branch_name() if entries else None
+        for remote, setting, value in entries:
+            if setting == "mirror":
+                rewrites = value != "false"
+            else:
+                rewrites = rewrites_policy_ref(remote, value, default)
+            if rewrites:
+                self.add_class(LOCAL_CONTROL_CLASS)
+
+    def classify_init(self, arguments, directory):
+        """Marks `git init` that gives an existing repository other hooks or another Git folder."""
+        moves = any(word.startswith(("--templ", "--separate")) for word in arguments)
+        if not moves:
+            return
+        target = directory
+        takes_value = False
+        for word in arguments:
+            if not takes_value and not word.startswith("-"):
+                target = change_directory(directory, word)
+            takes_value = word in ("--template", "--separate-git-dir", "-b", "--initial-branch")
+        if target is None:
+            self.ask_as_unclassified()
+        elif os.path.isdir(target) and self.common_git_dir(target) is not None:
+            self.add_class(LOCAL_CONTROL_CLASS)
 
     def classify_history_options(self, arguments):
         """Reads a skipped check of a command that creates commits."""
@@ -431,7 +625,8 @@ class GitClassifier:
         else:
             self.ask_as_unclassified()
             return
-        refspecs = positionals[1:]
+        # With `--repo` no operand has to name the remote, so each can be a refspec.
+        refspecs = positionals if "--repo" in options else positionals[1:]
         if not refspecs:
             self.check_push_config(directory, selection)
         for refspec in refspecs:
@@ -498,16 +693,21 @@ class GitClassifier:
         else:
             self.switched_branch = "unknown"
 
-    def classify_config_command(self, arguments):
-        options, positionals = set(), []
+    def classify_config_command(self, arguments, directory, beside_control):
+        options, positionals, files = set(), [], []
         index = 0
         while index < len(arguments):
             word = arguments[index]
             index += 1
+            option, has_equals, attached = word.partition("=")
             if word in CONFIG_OPTIONS_WITH_VALUE:
+                if word in ("-f", "--file"):
+                    files.extend(arguments[index : index + 1])
                 index += 1
             elif word.startswith("-"):
-                options.add(word.partition("=")[0])
+                options.add(option)
+                if has_equals and option == "--file":
+                    files.append(attached)
             else:
                 positionals.append(word)
         verb = positionals[0] if positionals else ""
@@ -519,9 +719,17 @@ class GitClassifier:
             return
         elif not options & CONFIG_WRITE_OPTIONS and len(positionals) < 2:
             return
-        key = positionals[0].lower() if positionals else ""
-        # Writing these changes a local control; the local-control rule blocks it.
-        if key == "autonomy" or key.startswith(("autonomy.", "include")):
-            self.ask_as_unclassified()
+        # The written file can itself be a control, such as an agent's settings.
+        for file in files:
+            self.classifier.classes |= self.classifier.writes.write(directory, file, beside_control)
+        # A renamed section takes its keys to the new name; an editor can write any key.
+        renames = "--rename-section" in options or arguments[:1] == ["rename-section"]
+        keys = positionals[: 2 if renames else 1]
+        edits = "edit" in arguments[:1] or bool(options & {"--edit", "-e"})
+        if edits or any(
+            key.lower() == "autonomy" or key.lower().startswith(("autonomy.", "include"))
+            for key in keys
+        ):
+            self.add_class(LOCAL_CONTROL_CLASS)
         else:
             self.add_class(WEAKENING_CLASS)

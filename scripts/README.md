@@ -309,11 +309,18 @@ modules listed before it, and starts Git only through `autonomy.run_git`.
 pull request, merge, weakening, unclassified; 021 research R4). `autonomy_command_classes.py` does
 it for shell command text, which `autonomy_shell_words.py` splits into commands, and
 `autonomy_git_classes.py` for `git` commands, reading the person's aliases and push settings.
+`autonomy_invocations.py` holds one command as it is read and the programs that only wrap another.
 A program other than `git` and `gh` that gets no class but is given a git or gh command in text
 is unclassified. Exempt are the plain words of `echo`, `printf` and of programs that only read or
 move files, such as `cat`, `grep` and `ls`. A program that could run what a variable or
 substitution holds is unclassified too, when the script itself can have put git or gh text there,
 and so is passing such text on through the environment (`autonomy_shell_variables.py`).
+A further class, local-control, marks a change to a local control (021 research R4 and R7):
+`autonomy_controls.py` holds the control lists and the rule for a path,
+`autonomy_control_writes.py` works out the paths a target can name, and
+`autonomy_program_writes.py` and `autonomy_git_writes.py` say what programs and `git` write. A
+tool whose name says that it writes, creates, changes, moves or deletes counts as an edit tool, an
+MCP tool too, except one of a GitHub or Git server.
 `hook()` does not use the classes yet, and `sync` does not write hook files yet.
 
 ## gh_git.py
