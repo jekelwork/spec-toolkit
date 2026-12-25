@@ -7551,6 +7551,16 @@ class PythonScriptRunTest(unittest.TestCase):
         self.assertEqual(3, done.returncode)
         self.assertEqual("warned", done.stderr)
 
+    def test_an_unchecked_run_masks_tokens_in_both_returned_streams(self):
+        (self.root / "token.py").write_text(
+            "import sys\nvalue = 'ghp_' + 'a' * 36\n"
+            "sys.stdout.write('out ' + value)\nsys.stderr.write('err ' + value)\n")
+
+        done = bootstrap_steps.run_python_script(["python3", "token.py"], self.root)
+
+        self.assertEqual("out ***", done.stdout)
+        self.assertEqual("err ***", done.stderr)
+
     def test_a_failing_script_raises_with_its_stderr_and_stdout_when_checked(self):
         with self.assertRaises(gh_git.CommandError) as raised:
             bootstrap_steps.run_python_script(

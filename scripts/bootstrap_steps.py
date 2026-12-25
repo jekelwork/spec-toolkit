@@ -104,20 +104,22 @@ class RepositoryContext:
 
 
 def run_python_script(argv, cwd, check=False):
-    """Runs a `python3` toolkit script and returns `returncode`, `stdout` and `stderr`; with
-    `check`, a non-zero exit raises `gh_git.CommandError`, as does a script that cannot start."""
+    """Runs a `python3` toolkit script and returns `returncode`, `stdout` and `stderr`, with
+    tokens masked as `gh_git` does; with `check`, a non-zero exit raises `gh_git.CommandError`,
+    as does a script that cannot start."""
     command = " ".join(argv[:2])
     try:
         done = subprocess.run(argv, cwd=cwd, capture_output=True, text=True, check=False)
     except OSError as error:
         raise gh_git.CommandError(
             f"cannot run {argv[0]}: {gh_git.mask_tokens(str(error))}", command) from error
+    stdout, stderr = gh_git.mask_tokens(done.stdout), gh_git.mask_tokens(done.stderr)
     if check and done.returncode != 0:
-        reason = gh_git.mask_tokens(done.stderr.strip()) or f"exit {done.returncode}"
+        reason = stderr.strip() or f"exit {done.returncode}"
         raise gh_git.CommandError(
             f"python3 {' '.join(argv[1:])} failed: {reason}", command, done.returncode,
-            gh_git.mask_tokens(done.stdout), gh_git.mask_tokens(done.stderr))
-    return SimpleNamespace(returncode=done.returncode, stdout=done.stdout, stderr=done.stderr)
+            stdout, stderr)
+    return SimpleNamespace(returncode=done.returncode, stdout=stdout, stderr=stderr)
 
 
 def read_file(repo, branch, path, raw=False):
