@@ -355,8 +355,9 @@ the same variable, so it proves nothing.
 
 **Decision**: `scripts/toolkit-export.toml` publishes `.codex/hooks.json` and
 `.github/hooks/autonomy.json`. `.claude/settings.json` stays excluded because it also holds this
-repository's Langfuse `Stop` hook; instead the export writes the published `.claude/settings.json`
-from `agent_setup.py`'s own generator, which gives the autonomy hooks alone. In this repository,
+repository's Langfuse `Stop` hook; instead the export cuts the exported ref's own
+`.claude/settings.json` down to its autonomy hooks (`agent_hook_files.autonomy_settings_text`), so
+every exported file comes from the same commit. In this repository,
 `sync` owns only the autonomy entries under `hooks` in `.claude/settings.json` and `check`
 compares only those, so the hand-written Langfuse `Stop` hook is neither overwritten nor
 reported. A fresh-export test

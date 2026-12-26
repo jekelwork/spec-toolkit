@@ -10,7 +10,7 @@ script's own deadline.
 
 | Agent | File | Event and matchers |
 | --- | --- | --- |
-| Claude Code | `.claude/settings.json` (published copy generated alone, R11) | `PreToolUse`: all tools (`*`) |
+| Claude Code | `.claude/settings.json` (published copy cut down to its autonomy hooks, R11) | `PreToolUse`: all tools (`*`) |
 | Codex | `.codex/hooks.json` | `PreToolUse`: all tools |
 | Copilot | `.github/hooks/autonomy.json` | `preToolUse`: all tools (the script filters) |
 
