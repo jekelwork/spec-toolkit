@@ -57,9 +57,11 @@ exported (the script warns about them).
   hooks.
 
 Everything else is exported. The `Toolkit source` workflow's `Toolkit export` job runs
-`export_toolkit.py --check`; the export tests (`scripts/test_export_toolkit.py`) and
-`scripts/test_fresh_export.py` run in the `Repository tools` job. The fresh-export test exports the
-repository and checks that the export is uninitialized (`python3 scripts/project_context.py
+`export_toolkit.py --check` and `scripts/test_fresh_export.py`. The `Repository tools` job runs the
+export tests (`scripts/test_export_toolkit.py`) and the fresh-export tests too, except the slow one
+that runs the export's own unit tests: that one is skipped when `GITHUB_JOB` is `repository-tools`,
+so it runs only in `Toolkit export` (and in local runs). The fresh-export tests export the
+repository and check that the export is uninitialized (`python3 scripts/project_context.py
 --bootstrap-state` prints `uninitialized`), has none of the excluded files, has the files adopters
 need (with `.claude/skills` as a symlink), passes its own unit tests and passes
 `scripts/agent_setup.py check`.

@@ -1084,3 +1084,24 @@ progress; see [docs/roadmap-format.md](docs/roadmap-format.md) for the format.
   imported. Once Phase 1 is on `main`, a pull request of any entry, such as 006, 020 or 022, that
   rewords a listed message, renames a listed name or moves it to another file must fix that problem,
   because the check accepts no new baseline entry.
+
+### 024 — Ask before discarding local work [status: planned]
+
+- **Description:** The agent hooks of 021 also ask before a command that throws away work nobody
+  has committed or stashed yet, such as `git reset --hard`, `git checkout -- .`, `git restore .`,
+  `git clean -f` and `git stash drop` or `git stash clear`.
+- **Outcome:** In every mode, an agent that runs one of these commands is stopped with an ask that
+  names the command, so a person decides. Work that is already committed or pushed is not
+  affected.
+- **Scope (in):** A new class in the 021 hook modules for commands that discard uncommitted
+  changes, untracked files or stashes, asked in every mode; tests for each command form; a line in
+  `docs/autonomy-modes.md`.
+- **Scope (out):** Undo or backup of discarded work; files deleted with `rm` outside Git commands;
+  history rewrites (force push is already asked by 021); a new setting.
+- **Depends on:** none
+- **Notes:** Found in the 021 Phase 2 review on 2026-12-25: these commands get no decision from the
+  hooks because 021 covers commit, push, pull request, merge and local controls only. Lost work
+  cannot be recovered, so this is a real risk for an honest agent. It reuses 021's hook setup and
+  classifier, so it needs no new hook file. Depends on none because it uses 021 Phase 2's hooks,
+  which are already on `main`. Clarify may skip the ask on a clean working copy if the extra
+  `git status` call is worth it.

@@ -89,8 +89,7 @@ def when_initialized(argv, quiet=False):
 # (name, step, template only), in the order the job runs them.
 STEPS = (
     ("secret-scanner tests", secret_scanner, False),
-    ("unit tests", command_step(
-        [PYTHON, "-m", "unittest", "discover", "-s", "scripts", "-p", "test_*.py"]), False),
+    ("unit tests", command_step([PYTHON, "scripts/run_unit_tests.py"]), False),
     ("template stays uninitialized", template_stays_uninitialized, True),
     ("roadmap format", when_initialized([PYTHON, "scripts/check_roadmap.py"]), False),
     ("project context",

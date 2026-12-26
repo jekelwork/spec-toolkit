@@ -668,7 +668,8 @@ commands still to run.
 ## pr_blast_radius.py
 
 Rates a pull request low, normal or high from its changed files and line ranges and keeps one
-report comment on it. The level comes only from the default branch's code and `project-context.toml`
+report comment on it, headed `Review level:`. The script writes it from fixed sentences; no AI does.
+The level comes only from the default branch's code and `project-context.toml`
 (`[blast_radius]` routes and `irreversible_failures`); the pull request's own files are read as data
 through the GitHub API and never run. The report is advice: it never blocks a merge and must never
 be a required check. The [PR blast radius workflow](../.github/workflows/pr-blast-radius.yml) runs
@@ -687,17 +688,18 @@ python3 -m unittest scripts/test_pr_blast_radius.py scripts/test_pr_blast_radius
 - `<pr-number>` must be a positive whole number.
 
 The comment also lists the overlaps with other open work, in the classes of
-[`blast_radius.py`](#blast_radiuspy) (same lines, nearby lines, same file), and a `Compared` line
-with what was compared (`Overlaps: none` with its counts when nothing overlaps). The 30 most
-recently updated other open pull requests are compared by their changed lines (one with 100 or more
-files is skipped and counted), then the open typed issues and the features in progress (at most 10
-pages of issues); at most 20 overlap lines are shown, then `and <n> more`. The pull request's own
-issue and, for a Phase branch, its feature are left out for a branch of the same repository, never
-for a fork. When the overlaps cannot be checked the line says `Overlaps not checked:` with `GitHub
-could not be read.`, `the API budget is low.` (below 300 remaining `core` requests before the
-overlaps, or `core` or `graphql` before the features are read) or `too many open issues.`; the level
-never changes because of it, and the details go to the job log only. Reading the features needs
-`origin/main` in the checkout. The footer and the not-rated text link the workflow run when
+[`blast_radius.py`](#blast_radiuspy) (same lines, nearby lines, same file): one bullet per class,
+the tightest first, with one line per file. A `Compared` line says what was compared, and
+`none found among the <n> items compared` means nothing overlaps. The 30 most recently updated
+other open pull requests are compared by their changed lines (one with 100 or more files is skipped
+and counted), then the open typed issues and the features in progress (at most 10 pages of issues);
+at most 20 overlaps are shown, then `and <n> more overlaps`. The pull request's own issue and, for a
+Phase branch, its feature are left out for a branch of the same repository, never for a fork. When
+the overlaps cannot be checked the comment says `not checked, because` with `GitHub could not be
+read`, `the API budget is low` (below 300 remaining `core` requests before the overlaps, or `core`
+or `graphql` before the features are read) or `there are too many open issues`; the level never
+changes because of it, and the details go to the job log only. Reading the features needs
+`origin/main` in the checkout. The rated-commit line and the not-rated text link the workflow run when
 `GITHUB_SERVER_URL`, `GITHUB_REPOSITORY` and `GITHUB_RUN_ID` are all set and well formed.
 
 Exit codes: `0` the comment was printed or written, or skipped because the pull request changed
@@ -880,11 +882,28 @@ python3 -m unittest scripts.test_repository_checks
 
 The checks: the secret-scanner tests (`node --test`; reported as skipped when Node is not
 installed outside CI; with `GITHUB_ACTIONS` set a missing Node fails), the unit tests in
-`scripts/`, with `--template` the check that the template repository stays uninitialized, `check_roadmap.py` and `project_context.py` (both skipped with a notice while
+`scripts/` (through [`run_unit_tests.py`](#run_unit_testspy)), with `--template` the check that the template repository stays uninitialized, `check_roadmap.py` and `project_context.py` (both skipped with a notice while
 the repository is not initialized), `agent_setup.py check` and
 [`check_tool_neutral_text.py`](#check_tool_neutral_textpy). The job passes `--template` when
 the repository is a GitHub template; elsewhere leave it out. With `GITHUB_ACTIONS` set, messages
 use `::error::` and `::notice::` annotations. The last line of a failure is always `FAIL: <check>`.
+
+## run_unit_tests.py
+
+Runs every `test_*.py` file under `scripts/`, packages included, two at a time, the largest first.
+Each file name gets its own process, so files with one name in several packages run together. A test
+file in a folder without `__init__.py` fails the run, unless a file with the same name exists where
+it can be found. More at once slows down the time-limited tests. It takes no options.
+
+```bash
+python3 scripts/run_unit_tests.py
+python3 -m unittest scripts.test_run_unit_tests
+```
+
+It prints one line per finished file, the full output of each failed file, then the totals and the
+names of the failed files. It exits 1 when there is no test file or any file fails: a non-zero exit,
+no `Ran N tests` report, or no test run and none skipped. Every file runs even after a failure.
+To run one file, use `python3 -m unittest discover -s scripts -p <file name>`.
 
 ## Repositories created from the template
 
