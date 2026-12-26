@@ -1339,7 +1339,10 @@ when the PR body has no `Door: one-way` or `Door: two-way` line outside comments
 (the bootstrap branch is exempt; see
 [Merge danger](../docs/review-and-approvals.md#merge-danger)). A `<!--` hides the text after it,
 up to the next `-->` or the end of the body, even inside inline code or a code block; for inline
-code the error says how to write it instead.
+code the error says how to write it instead. It also fails when the visible text of the
+`## Merge danger` section uses the name of an irreversible failure from
+`[blast_radius]` in `project-context.toml` (whole word, any case): write what the failure does
+instead. A missing or unusable file means there are no names to check.
 It is run by the
 [PR conventions workflow](../.github/workflows/pr-conventions.yml) and, through
 `check-push`, by the `branch-name` pre-push hook in
