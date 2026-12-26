@@ -294,16 +294,50 @@ constitution or existing review and workflow gates.
 
 Answers how much an agent may do without asking, from the person's `autonomy.mode` Git config key
 and the `[autonomy] max_mode` ceiling on the default branch as last fetched (see
-[docs/autonomy-modes.md](../docs/autonomy-modes.md)). Standard library only, one file.
+[docs/autonomy-modes.md](../docs/autonomy-modes.md)). Standard library only; the command-line
+script is one file.
 
 ```bash
 python3 -I scripts/autonomy.py status [--json]
 python3 -I scripts/autonomy.py check <issue|branch|commit|push|pull-request|review-fix|merge> [--json]
-python3 -m unittest scripts.test_autonomy
+python3 -m unittest scripts.test_autonomy scripts.test_autonomy_hooks
 ```
 
 `check` exits `0` allowed, `1` ask, `2` could not decide (callers treat it as ask); `status` exits
-`0`, or `2` when it could not decide. With no setting every answer is ask.
+`0`, or `2` when it could not decide. With no setting every answer is ask. When `CODEX_*` variables
+are set, `status` also reminds you to trust the hook file with `/hooks`.
+
+`autonomy_hook_command()` in `autonomy_hook_command.py` builds the command of an agent hook: a
+shell guard that keeps the project's folders off `PATH`, then the loader. The loader runs the copy
+of `autonomy.py` and of the modules its `HOOK_MODULES` names on `origin`'s default branch as last
+fetched, all from one commit and never from the working copy, and calls `hook()` in
+`autonomy_hooks.py`. It denies on any failure, and one deadline
+covers the whole call. A hook module can import only the standard library, `autonomy` and the
+modules listed before it, and starts Git only through `autonomy.run_git`.
+
+`classify_tool_call()` in `autonomy_tool_classes.py` gives a tool call its classes (commit, push,
+pull request, merge, weakening, unclassified; 021 research R4). `autonomy_command_classes.py` does
+it for shell command text, which `autonomy_shell_words.py` splits into commands, and
+`autonomy_git_classes.py` for `git` commands, reading the person's aliases and push settings.
+`autonomy_invocations.py` holds one command as it is read and the programs that only wrap another.
+A program other than `git` and `gh` that gets no class but is given a git or gh command in text
+is unclassified. Exempt are the plain words of `echo`, `printf` and of programs that only read or
+move files, such as `cat`, `grep` and `ls`. A program that could run what a variable or
+substitution holds is unclassified too, when the script itself can have put git or gh text there,
+and so is passing such text on through the environment (`autonomy_shell_variables.py`).
+A further class, local-control, marks a change to a local control (021 research R4 and R7):
+`autonomy_controls.py` holds the control lists and the rule for a path,
+`autonomy_control_writes.py` works out the paths a target can name, and
+`autonomy_program_writes.py` and `autonomy_git_writes.py` say what programs and `git` write. A
+tool whose name says that it writes, creates, changes, moves or deletes counts as an edit tool, an
+MCP tool too, except one of a GitHub or Git server.
+`hook()` turns the classes into deny, ask or no decision by the table in 021
+`contracts/hook-protocol.md`, in each agent's output shape; only a call with a class reads the mode.
+The hooks guard against an agent's honest mistakes and are not a sandbox.
+
+`agent_hook_files.py` holds the three hook files that `agent_setup.py sync` writes and `check`
+compares (`.claude/settings.json`, `.codex/hooks.json`, `.github/hooks/autonomy.json`), each
+running that command for every tool call with a timeout above the loader's deadline.
 
 ## gh_git.py
 
@@ -1347,7 +1381,7 @@ Keeps one copy of each agent skill and sub-agent and one Spec Kit version (see [
 - a lefthook-generated `post-checkout`, `post-merge` or `post-rewrite` hook is left in the Git hooks directory (`core.hooksPath` is respected; other tools' hooks, such as Git LFS, are ignored). `lefthook install` does not delete hooks removed from the config, and a leftover one runs the checked-out branch's `lefthook.yml`, so the error prints `rm -f .git/hooks/post-checkout .git/hooks/post-merge .git/hooks/post-rewrite`. This fails only on a machine that has the files; CI and fresh clones pass. Lefthook also reads the config from the working tree whenever any hook runs, so use `git -c core.hooksPath=/dev/null` for checkouts and commits on untrusted branches;
 - Git tracks any file under `.github/agents/`, `.claude/agents/` or `.codex/agents/` (the three folders are git-ignored as a whole; run `git rm --cached <path>`). It is skipped outside a Git work tree; other Git failures (Git missing, dubious ownership, broken index) are reported.
 
-The generated files themselves are git-ignored, so `check` does not look at them.
+The generated sub-agent files are git-ignored, so `check` does not look at them. The autonomy hook files are committed: `check` also fails when `.codex/hooks.json`, `.github/hooks/autonomy.json` or the autonomy hook in `.claude/settings.json` differs from what `sync` writes. `sync` writes all three whatever tools are selected, and leaves every other setting and hook in `.claude/settings.json` alone.
 
 `sync` generates `.github/agents/<name>.agent.md`, `.claude/agents/<name>.md` and `.codex/agents/<name>.toml` from `agent-definitions/<name>.md` and `agents.toml`, and removes generated files without a source. It is run by `pnpm install` and `pnpm run setup-agents` (the latter after asking which tools you use); no Git hook runs it, because checking out a branch must not run its code, so run `python3 scripts/agent_setup.py sync` after switching branches (`bootstrap.py check` reports out-of-date files). The `agent-setup` pre-commit hook only runs `check`. Files you put in these folders yourself are not versioned and Git may delete them, so keep personal agents in your user-level folder (for example `~/.claude/agents/`). Run it after changing `agent-definitions/`.
 

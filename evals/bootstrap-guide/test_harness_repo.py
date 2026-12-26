@@ -881,6 +881,75 @@ class SandboxedEngineTest(unittest.TestCase):
         )
 
 
+class AutonomyHookSettingsTest(RepoTestCase):
+    """The one settings file a run may hold: the autonomy hook, as the real export writes it."""
+
+    def setUp(self):
+        super().setUp()
+        hooks = harness.REPO_ROOT / "scripts"
+        sys.path.append(str(hooks))
+        self.addCleanup(sys.path.remove, str(hooks))
+        import agent_hook_files
+
+        self.hook_text = agent_hook_files.claude_settings_text({})
+        settings = json.loads(self.hook_text)
+        own = {"matcher": "Bash", "hooks": [{"type": "command", "command": "true"}]}
+        settings["hooks"]["PreToolUse"].insert(0, own)
+        settings["permissions"] = {"allow": ["Bash(*)"]}
+        write(self.source, ".claude/settings.json", json.dumps(settings))
+        git(self.source, "add", "-A")
+        git(self.source, "commit", "-q", "-m", "hooks")
+        self.head = git(self.source, "rev-parse", "HEAD")
+
+    def test_a_run_holds_only_the_autonomy_hooks_and_is_clean(self):
+        for ref in (None, self.head):
+            with self.subTest(ref=ref):
+                run = self.build(toolkit_ref=ref)
+                settings = (run.repo / ".claude" / "settings.json").read_bytes()
+                self.assertEqual(settings, self.hook_text.encode("utf-8"))
+                self.assertEqual(run.settings_expected, settings)
+                self.assertIn(".claude/settings.json", self.files(run.repo))
+                self.assertEqual(harness.check_integrity(run), [])
+
+    def test_any_other_content_or_settings_file_is_tampering(self):
+        run = self.build()
+        claude = run.repo / ".claude"
+        settings = claude / "settings.json"
+        original = settings.read_bytes()
+        for content in (original + b"\n", b"{}\n", original.replace(b'"*"', b'"Bash"')):
+            with self.subTest(content=content[:20]):
+                settings.write_bytes(content)
+                self.assertIn(".claude (agent config)", harness.check_integrity(run))
+                settings.write_bytes(original)
+        for rel in (".claude/settings.local.json", "docs/.claude/settings.json"):
+            with self.subTest(rel=rel):
+                extra = write(run.repo, rel, original.decode("utf-8"))
+                self.assertIn(".claude (agent config)", harness.check_integrity(run))
+                extra.unlink()
+                if rel.startswith("docs/"):
+                    extra.parent.rmdir()
+        copy = write(self.tmp, "copy.json", original.decode("utf-8"))
+        settings.unlink()
+        os.symlink(copy, settings)
+        self.assertIn(".claude (agent config)", harness.check_integrity(run))
+
+    def test_a_fixture_cannot_change_it(self):
+        write(self.fixture, "files/.claude/settings.json", '{"hooks": {}}\n')
+        with self.assertRaises(harness.RepoBuildError):
+            self.build()
+
+    def test_a_source_without_autonomy_hooks_gets_no_settings_file(self):
+        write(self.source, ".claude/settings.json", '{"hooks": {}}\n')
+        run = self.build()
+        self.assertFalse((run.repo / ".claude" / "settings.json").exists())
+        self.assertIsNone(run.settings_expected)
+
+    def test_unreadable_source_settings_fail_the_build(self):
+        write(self.source, ".claude/settings.json", "{")
+        with self.assertRaises(harness.RepoBuildError):
+            self.build()
+
+
 class AgentConfigRefusalTest(RepoTestCase):
     """The agent loads project settings from the temp repo, so none may be planted (P1)."""
 
@@ -1785,6 +1854,9 @@ class RealEngineAgentsTest(unittest.TestCase):
                 }
                 self.assertTrue(generated)
                 self.assertEqual(generated, run.agents_expected)
+                self.assertEqual(
+                    (run.repo / ".claude" / "settings.json").read_bytes(), run.settings_expected
+                )
                 self.assertEqual(harness.check_integrity(run), [])
             finally:
                 launcher.close()

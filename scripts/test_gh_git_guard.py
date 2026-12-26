@@ -43,7 +43,9 @@ NOT_YET_MOVED = {
     "project_context.py",
 }
 
-# Permanent exceptions, path under `scripts/` -> reason: scripts that start `git` themselves.
+# Permanent exceptions, path under `scripts/` -> reason: scripts that start `git` themselves. The
+# hook loader in autonomy_hook_command.py also starts `git`, from program text no rule here reads:
+# it is how autonomy.py is read from the default branch, so it can use no module.
 SELF_CONTAINED = {
     "autonomy.py": "the agent hooks run the default branch's copy of this one file with "
                    "`python3 -I`, so it imports nothing from the repository (021 research R2)",
