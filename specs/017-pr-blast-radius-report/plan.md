@@ -122,12 +122,12 @@ Irreversible failure in reach: protection-weakened — a real repository's rules
 
 Irreversible failure in reach: leak-to-template — a published file names this repository, its maintainers or its issues, or carries a secret, and every new project copies it.
 - Escalated: shared contract changes; needs a `critical-review` review of this plan before the branch starts.
-- Files: `scripts/blast_radius.py`, `scripts/project_context.py`, `scripts/test_blast_radius.py`, `scripts/test_project_context.py`, `scripts/README.md`, `./project-context.toml`, `./project-context.example.toml`, `docs/ci-and-conventions.md`
+- Files: `scripts/blast_radius.py`, `scripts/project_context.py`, `scripts/test_blast_radius.py`, `scripts/test_project_context.py`, `scripts/README.md`, `./project-context.toml`, `./project-context.example.toml`, `docs/ci-and-conventions.md`, `scripts/pr_blast_radius.py`, `scripts/test_pr_blast_radius.py`, `scripts/test_pr_blast_radius_workflow.py`
 - Route: github-write · profile: critical-review
-- Overlaps: #45 changes the same file `scripts/README.md`: fine in parallel, expect merge conflicts; #221 changes the same file `scripts/README.md`: fine in parallel, expect merge conflicts; #291 changes the same file `scripts/README.md`: fine in parallel, expect merge conflicts; specs/005-github-app-as-the-preferred-board-credential changes the same file `scripts/README.md`: fine in parallel, expect merge conflicts
-- Compared: 11 issues and 4 features in progress (7 name no files; skipped 0 from outside contributors)
+- Overlaps: #45 changes the same file `scripts/README.md`: fine in parallel, expect merge conflicts; #221 changes the same file `scripts/README.md`: fine in parallel, expect merge conflicts; #412 changes the same file `scripts/README.md`: fine in parallel, expect merge conflicts; specs/021-autonomy-modes changes the same file `scripts/project_context.py`: fine in parallel, expect merge conflicts; specs/022-one-command-module-for-gh-and-git changes the same file `scripts/blast_radius.py`: fine in parallel, expect merge conflicts; specs/023-discoverable-code-checks-and-refactor changes the same file `scripts/blast_radius.py`: fine in parallel, expect merge conflicts
+- Compared: 12 issues and 7 features in progress (8 name no files; skipped 0 from outside contributors)
 
-<!-- blast-radius: route=github-write profile=critical-review compared=15 -->
+<!-- blast-radius: route=github-write profile=critical-review compared=19 -->
 
 ## Complexity Tracking
 

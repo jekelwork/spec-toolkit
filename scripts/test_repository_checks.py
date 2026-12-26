@@ -54,10 +54,9 @@ class CommandListTest(unittest.TestCase):
         code, _ = run_checks(fake)
         self.assertEqual(code, 0)
         self.assertEqual(fake.scripts(), [
-            "node", "-m", "check_roadmap.py", "project_context.py", "agent_setup.py",
+            "node", "run_unit_tests.py", "check_roadmap.py", "project_context.py", "agent_setup.py",
             "check_tool_neutral_text.py"])
-        self.assertIn([sys.executable, "-m", "unittest", "discover", "-s", "scripts", "-p", "test_*.py"],
-                      fake.calls)
+        self.assertIn([sys.executable, "scripts/run_unit_tests.py"], fake.calls)
 
     def test_stops_at_the_first_failure_and_names_it(self):
         fake = FakeRun(state="initialized", failing={"check_roadmap.py"})

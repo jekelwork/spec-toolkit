@@ -412,9 +412,9 @@ DOC_RULES = (
     "the API budget is low",
     "did not list every changed file",
     "risk configuration",
-    "files that set the level",
-    "in reach of",
-    "in the <route> route",
+    "files that set the review level",
+    "damage that a revert can't undo",
+    "the <route> route",
     "is in no route",
     "changes no files",
 )
@@ -423,12 +423,13 @@ DOC_SETTINGS = (
     "agent-definitions/agents.toml",
 )
 DOC_STATEMENTS = (
-    "Overlaps: none", "Compared:", "Overlaps not checked", "advice", "never proof",
+    "Review level", "Damage a revert can't undo", "none found among the",
+    "Compared:", "not checked, because", "no AI writes it", "advice", "never proof",
     "required check", "Allow GitHub Actions to create and approve pull requests",
     "fork", "default branch",
     "profile that `agent-definitions/agents.toml` does not define",
     "stand in for them",
-    "never says `Overlaps: none`",
+    "never says there is none",
 )
 
 
@@ -455,10 +456,11 @@ class AdopterDocsTest(unittest.TestCase):
             "the API budget is low": pr_blast_radius.rate([], True, config, budget_low=True),
             "did not list every changed file": pr_blast_radius.rate([], False, config),
             "risk configuration": pr_blast_radius.rate([], True, config, config_error=True),
-            "files that set the level": pr_blast_radius.rate(
+            "files that set the review level": pr_blast_radius.rate(
                 [changed("project-context.toml", None, ())], True, config),
-            "in reach of": pr_blast_radius.rate([changed("db/a.sql", None, ())], True, config),
-            "in the <route> route": pr_blast_radius.rate(
+            "damage that a revert can't undo": pr_blast_radius.rate(
+                [changed("db/a.sql", None, ())], True, config),
+            "the <route> route": pr_blast_radius.rate(
                 [changed("docs/a.md", None, ())], True, config),
             "is in no route": pr_blast_radius.rate([changed("x/a.md", None, ())], True, config),
             "changes no files": pr_blast_radius.rate([], True, config),

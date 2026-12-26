@@ -147,7 +147,7 @@ Each decision lists what was chosen, why, and what else was considered. The spec
   it out of reach, and a report on page 1 (where the first run writes it) is always found. A
   comment added after H2 can only be newer than the report, so missing it is harmless. It keeps
   those whose author is `github-actions[bot]`, whose body starts with
-  `## Blast radius:` and whose last line fullmatches the marker (contracts/comment-format.md). It
+  `## Review level:` and whose last line fullmatches the marker (contracts/comment-format.md). It
   updates the newest (`PATCH`) and deletes the others it read, or creates one (`POST`) when there
   is none. Comments by any other author are
   never read or changed. When a run fails after it found the comment, it replaces the body with
@@ -174,14 +174,14 @@ Each decision lists what was chosen, why, and what else was considered. The spec
     pull request becomes a work item `PR #n` with its old-side ranges.
   - Typed issues and features come from `blast_radius.read_items`, with the issue list capped at
     10 pages (a `max_pages` argument, default unlimited for 003's commands); past the cap the
-    overlaps show "Overlaps not checked: too many open issues.".
+    comment says the overlaps were not checked because there are too many open issues.
   - The pull request itself is a work item; `blast_radius.find_overlaps` classifies the pairs that
-    involve it with 003's thresholds; at most 20 overlap lines are shown, then "and <n> more".
+    involve it with 003's thresholds; at most 20 overlaps are shown, then "and <n> more overlaps".
   - Left out, for a branch of the same repository only: its issue (`pr_conventions.parse_branch`)
     and, for a Phase branch, the feature whose Phase issues include it. `WorkItem` gets an optional
     `issues` field (the Phase issue numbers of a feature) for that.
-  - A read failure keeps the level and shows the fixed phrase "Overlaps not checked: GitHub could
-    not be read." (FR-023); the details go to the job log through `display_text.printable`.
+  - A read failure keeps the level and shows the fixed phrase "not checked, because GitHub could
+    not be read" (FR-023); the details go to the job log through `display_text.printable`.
   - Pull request ids sort by number (`PR #9` before `PR #10`).
 - **Rationale**: A run costs at most about 100 requests: 30 file pages of its own, 31 for other
   pull requests, 10 issue pages, 10 comment pages and the linked-branch queries of features in
@@ -197,8 +197,9 @@ Each decision lists what was chosen, why, and what else was considered. The spec
 ## R9. The door note
 
 - **Decision**: The body's door is read with `pr_conventions.visible_pr_body_lines` and
-  `MERGE_DANGER_DOOR_LINE`. Only when it says two-way and the level is high does the comment add:
-  "The pull request says two-way; this change is rated high." The body is never echoed.
+  `MERGE_DANGER_DOOR_LINE`. Only when it says two-way and the level is high does the comment add
+  the door note (contracts/comment-format.md), which asks the reviewer to check the claim. The body
+  is never echoed.
 - **Rationale**: Reuses the parser the Door check already uses, so both read the same line.
 
 ## R10. File names in the comment and the log

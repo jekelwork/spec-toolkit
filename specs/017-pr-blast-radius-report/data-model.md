@@ -67,7 +67,7 @@ What the comment shows.
 ## Report comment lifecycle
 
 - **Absent** → the first run creates it.
-- **Rated** (author `github-actions[bot]`, starts with `## Blast radius:`, marker as last line) →
+- **Rated** (author `github-actions[bot]`, starts with `## Review level:`, marker as last line) →
   each run updates the newest in place and deletes any others it read.
 - **Not rated** → a run that failed after finding it replaced it, best effort; the next good run
   rates it again.

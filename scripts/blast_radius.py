@@ -445,12 +445,12 @@ def count_items(items, skipped):
 
 # -- the report lines ---------------------------------------------------------------------------
 
-ADVICE = {
+OVERLAP_ADVICE = {
     SAME_LINES: "don't work on both at once",
     SAME_AREA: "do one after the other",
     SAME_FILE: "fine in parallel, expect merge conflicts",
 }
-LABELS = {SAME_LINES: "the same lines", SAME_AREA: "nearby lines", SAME_FILE: "the same file"}
+OVERLAP_LABELS = {SAME_LINES: "the same lines", SAME_AREA: "nearby lines", SAME_FILE: "the same file"}
 NOTHING_COMPARED = (
     "Nothing compared: no open issue or feature in progress names a file in this repository."
 )
@@ -468,7 +468,8 @@ def item_sort_key(item_id):
     return (2, 0, item_id)
 
 
-def span(citation):
+def format_line_span(citation):
+    """The lines a citation names, as text: `40` for one line, `10-12` for several."""
     if citation.start == citation.end:
         return str(citation.start)
     return f"{citation.start}-{citation.end}"
@@ -487,14 +488,8 @@ def shown(path):
     return path if "/" in path else f"./{path}"
 
 
-def path_phrase(path, cls):
-    """What follows the class label: the path in backticks, after "in" unless the class is the file."""
-    return f" `{shown(path)}`" if cls == SAME_FILE else f" in `{shown(path)}`"
-
-
-def overlap_line(overlap, me=None, name=path_phrase):
-    """One overlap as a line. With `me`, only the other item is named, with its own range.
-    `name(path, cls)` is the text after the class label that names the path (default: `path_phrase`)."""
+def overlap_line(overlap, me=None):
+    """One overlap as a line. With `me`, only the other item is named, with its own range."""
     overlap = in_id_order(overlap)
     if me:
         index = 1 if overlap.items[0] == me else 0
@@ -503,10 +498,12 @@ def overlap_line(overlap, me=None, name=path_phrase):
     else:
         who, verb = " and ".join(overlap.items), "change"
         ranges = list(overlap.evidence)
-    place = f"{LABELS[overlap.cls]}{name(overlap.path, overlap.cls)}"
-    if overlap.cls != SAME_FILE:
-        place += f" ({' and '.join(map(span, ranges))})"
-    return f"{who} {verb} {place}: {ADVICE[overlap.cls]}"
+    if overlap.cls == SAME_FILE:
+        place = f"{OVERLAP_LABELS[overlap.cls]} `{shown(overlap.path)}`"
+    else:
+        place = (f"{OVERLAP_LABELS[overlap.cls]} in `{shown(overlap.path)}` "
+                 f"({' and '.join(map(format_line_span, ranges))})")
+    return f"{who} {verb} {place}: {OVERLAP_ADVICE[overlap.cls]}"
 
 
 def sorted_overlaps(overlaps):
@@ -651,7 +648,7 @@ PLAN_ESCALATION = "needs a `critical-review` review of this plan before the bran
 def cited(citation):
     if citation.start is None:
         return f"`{shown(citation.path)}`"
-    return f"`{shown(citation.path)}:{span(citation)}`"
+    return f"`{shown(citation.path)}:{format_line_span(citation)}`"
 
 
 def provenance_line(report):
