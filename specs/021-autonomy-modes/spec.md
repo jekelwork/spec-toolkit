@@ -83,6 +83,13 @@ setting that a script reads, not a grant the user retypes in every session."
   `check pull-request`; in `guarded` the Codex and Copilot cloud-agent hooks drop that ask like the
   commit and push asks (FR-011).
 
+### Session 2026-12-26
+
+- Q: Which calls that the hooks cannot classify as safe should `yolo` let through without asking?
+  → A: Only the five harmless kinds FR-028 lists. Letting through every call the hooks cannot read
+  was rejected, because a push, merge or delete could then pass without an ask.
+- Q: Does this change `guarded` or `auto`? → A: No, both keep today's answers for the five kinds.
+
 ## User Scenarios & Testing *(mandatory)*
 
 ### User Story 1 - Nothing changes without a setting (Priority: P1)
@@ -170,6 +177,10 @@ still stopped.
    stops it.
 4. **Given** the hook setup was changed by hand, **When** the repository checks run, **Then** they
    fail and name the sync command that regenerates it.
+5. **Given** the mode `yolo`, **When** the agent runs `git log` in another repository, **Then** the
+   hooks do not stop it; in `guarded` and `auto` they answer as before.
+6. **Given** the mode `yolo`, **When** the agent commits, pushes or discards work in another
+   repository, **Then** the hooks ask the person.
 
 ---
 
@@ -309,11 +320,11 @@ breaks none; the merge check refuses each of the first set, naming the rule, and
   or weaken the checks around a commit or push: `--no-verify`, variables or options that turn off
   Git hooks, a `git config` write to any key other than `autonomy.*` and `include*` (those are
   blocked, FR-014), a force push, and a push to a branch other than the current branch of the
-  worktree the command targets. They MUST also ask, with the same exception, for what they cannot
-  classify as safe: a command that mentions `git` or `gh` but cannot be parsed, `gh api` writes,
-  `gh auth token`, `gh alias set`, a request carrying a GitHub token, a Git command aimed at a
-  repository with a different Git common directory, and tools of GitHub or Git-capable MCP servers
-  that are not on a short read-only list. Other MCP servers are not affected.
+  worktree the command targets. They MUST also ask, with the same exception and that of FR-028, for
+  what they cannot classify as safe: a command that mentions `git` or `gh` but cannot be parsed,
+  `gh api` writes, `gh auth token`, `gh alias set`, a request carrying a GitHub token, a Git command
+  aimed at a repository with a different Git common directory, and tools of GitHub or Git-capable
+  MCP servers that are not on a short read-only list. Other MCP servers are not affected.
 - **FR-014**: The hooks MUST block, in every mode, changes to the local controls the agent or its
   harness loads, or the guard reads, on this machine: `git config` writes to `autonomy.*` or
   `include*` keys, edits to Git config files, the generated hook files and agent settings files in
@@ -330,6 +341,19 @@ breaks none; the merge check refuses each of the first set, naming the rule, and
   agents this applies to.
 - **FR-016**: The repository checks MUST fail when the generated hook setup differs from what sync
   writes.
+- **FR-028**: When the active mode is `yolo`, the hooks MUST NOT ask because of these harmless calls
+  alone; `guarded` and `auto` MUST answer them as FR-011 and FR-013 say:
+  1. a Git command that only reads, in another repository or in a folder the hooks cannot work out;
+  2. a variable passed to inline code, when the command itself sets it only to fixed values and none
+     of them reaches a local control (FR-014);
+  3. inline code that mentions `git` or `gh` only as text and holds nothing the hooks recognise as
+     starting another program;
+  4. a change of folder to a path whose name holds `git` or `gh`;
+  5. a `gh api` request that only renders Markdown.
+
+  Whatever else the same command does keeps its own answer. In `yolo` the hooks MUST still ask for a
+  change in another repository, for a variable passed to inline code that could write when its value
+  is unknown, and for inline code that mentions `git` or `gh` and can start a program.
 
 **The merge check (`yolo`)**
 
@@ -418,6 +442,9 @@ breaks none; the merge check refuses each of the first set, naming the rule, and
   by a test over every combination.
 - **SC-005**: A person can switch modes, or turn `yolo` off, with one `git config` command, and the
   next answer reflects it.
+- **SC-006**: Tests cover each of FR-028's five kinds in all three modes: `yolo` does not ask, and
+  `guarded` and `auto` answer as before. A test for each call FR-028 says must still ask shows that
+  it does.
 
 ## Assumptions
 
