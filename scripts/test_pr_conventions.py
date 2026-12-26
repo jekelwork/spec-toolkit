@@ -763,6 +763,125 @@ class MergeDangerDoorTest(unittest.TestCase):
                 self.assertEqual(code, result.returncode, result.stderr)
 
 
+LEAK_FAILURES = [("leak-to-template", "a published file names this repository")]
+
+
+class MergeDangerFailureNameTest(unittest.TestCase):
+    def check(self, body):
+        pr_conventions.check_merge_danger_failure_names(body, LEAK_FAILURES)
+
+    def assert_rejected(self, body):
+        with self.assertRaisesRegex(
+            pr_conventions.ConventionError,
+            "^Merge danger check failed: the Merge danger section uses the internal name "
+            "'leak-to-template'",
+        ):
+            self.check(body)
+
+    def test_rejects_a_failure_name_in_the_door_line(self):
+        self.assert_rejected("## Merge danger\n\n**Door:** one-way — leak-to-template.\n")
+
+    def test_rejects_a_failure_name_in_the_irreversible_failures_line(self):
+        self.assert_rejected(
+            "## Merge danger\n\n**Door:** two-way\n\n"
+            "**Irreversible failures in reach:** `Leak-To-Template`\n\n## Review\n"
+        )
+
+    def test_the_failure_name_error_gives_the_outcome_and_never_echoes_the_body(self):
+        with self.assertRaises(pr_conventions.ConventionError) as raised:
+            self.check("## Merge danger\n\nsecret-marker leak-to-template\n")
+        self.assertIn("a published file names this repository", str(raised.exception))
+        self.assertIn("docs/review-and-approvals.md#merge-danger", str(raised.exception))
+        self.assertNotIn("secret-marker", str(raised.exception))
+
+    def test_allows_a_failure_name_hidden_in_a_comment_or_code_block(self):
+        self.check(
+            "## Merge danger\n\n<!-- leak-to-template -->\n```\nleak-to-template\n```\n"
+        )
+
+    def test_allows_a_failure_name_outside_the_merge_danger_section(self):
+        self.check(
+            "## Summary\n\nleak-to-template\n\n## Merge danger\n\n**Door:** two-way\n\n"
+            "## Review\n\nleak-to-template\n"
+        )
+
+    def test_allows_a_longer_token_that_contains_the_failure_name(self):
+        self.check("## Merge danger\n\nleak-to-templates and no-leak-to-template\n")
+
+    def test_allows_a_body_without_a_merge_danger_section(self):
+        self.check("**Door:** two-way\n\nleak-to-template\n")
+
+    def test_allows_any_name_when_no_failures_are_configured(self):
+        pr_conventions.check_merge_danger_failure_names(
+            "## Merge danger\n\nleak-to-template\n", []
+        )
+
+
+class IrreversibleFailureLoaderTest(unittest.TestCase):
+    def load(self, text):
+        with tempfile.TemporaryDirectory() as directory:
+            if text is not None:
+                Path(directory, "project-context.toml").write_bytes(text.encode("utf-8"))
+            return pr_conventions.load_irreversible_failure_names(Path(directory))
+
+    def test_loads_failure_names_and_outcomes(self):
+        self.assertEqual(
+            [("data-loss", "records are lost")],
+            self.load(
+                "[[blast_radius.irreversible_failures]]\n"
+                'name = "data-loss"\noutcome = "records are lost"\n'
+            ),
+        )
+
+    def test_loads_no_failures_from_a_missing_or_unusable_project_context(self):
+        for text in (None,
+                     "not = [toml",
+                     "[project]\nname = \"x\"\n",
+                     "blast_radius = 1\n",
+                     "[blast_radius]\nirreversible_failures = 1\n",
+                     "[blast_radius]\nirreversible_failures = [1]\n",
+                     "[[blast_radius.irreversible_failures]]\nname = \"a\"\n",
+                     "[[blast_radius.irreversible_failures]]\nname = \"\"\noutcome = \"o\"\n"):
+            with self.subTest(text=text):
+                self.assertEqual([], self.load(text))
+
+    # Only the toolkit source has these names; adopting projects write their own file.
+    @unittest.skipUnless(SCRIPT.with_name("export_toolkit.py").is_file(), "toolkit source only")
+    def test_loads_the_failure_names_of_this_repository(self):
+        failures = pr_conventions.load_irreversible_failure_names(SCRIPT.parent.parent)
+
+        self.assertEqual(
+            ["protection-weakened", "leak-to-template"], [name for name, _ in failures]
+        )
+
+
+class MergeDangerFailureNameCommandTest(unittest.TestCase):
+    def test_check_merge_danger_command_rejects_a_configured_failure_name(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "scripts").mkdir()
+            script = root / "scripts" / SCRIPT.name
+            script.write_bytes(SCRIPT.read_bytes())
+            (root / "project-context.toml").write_text(
+                "[[blast_radius.irreversible_failures]]\n"
+                'name = "data-loss"\noutcome = "records are lost"\n',
+                encoding="utf-8",
+            )
+            body = root / "body.md"
+            body.write_text(
+                "## Merge danger\n\n**Door:** one-way — data-loss\n", encoding="utf-8"
+            )
+
+            result = subprocess.run(
+                [sys.executable, str(script), "check-merge-danger", "12-chore-add-template",
+                 "--body-file", str(body)],
+                capture_output=True, text=True, check=False,
+            )
+
+        self.assertEqual(1, result.returncode, result.stdout)
+        self.assertIn("internal name 'data-loss'", result.stderr)
+
+
 RULE_MAP = """# Rule map
 
 | Rule | Where | Kind | Enforcer | Notes |
