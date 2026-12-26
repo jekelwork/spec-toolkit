@@ -301,7 +301,7 @@ HEADING = "## Review level:"
 LEVEL_ADVICE = {
     HIGH: "Review this closely before you merge.",
     NORMAL: "Give this a normal review.",
-    LOW: "A quick review should be enough.",
+    LOW: "A quick review should be enough, unless the description says the door is one-way.",
 }
 DOOR_NOTE = ("**Check the door:** the description says a revert undoes this change (two-way). "
              "Make sure you agree.")
@@ -351,7 +351,7 @@ def damage_lines(rating):
     if rating.in_reach is None:
         return [f"{bullet} none configured: project-context.toml lists none."]
     if not rating.in_reach:
-        return [f"{bullet} none in reach of the changed files."]
+        return [f"{bullet} none in reach, judging by the list in project-context.toml."]
     return [f"{bullet} a mistake in the changed files can cause this:",
             *[f"  - {failure.outcome} ({failure.name})" for failure in rating.in_reach]]
 
@@ -368,8 +368,7 @@ def render_report(rating, head, rules, door_note=False, overlaps=None, run_url=N
     lines += ["This is advice: it never blocks the merge.", "",
               "<details>",
               "<summary>How CI worked this out</summary>", "",
-              "- A script compares the changed files with the rules in `project-context.toml`. "
-              "No AI is involved.",
+              "- A script compares the changed files with the project's rules. No AI is involved.",
               f"- Review profile: {rating.profile}"]
     if overlaps and overlaps.counts:
         lines.append(compared_text(overlaps.counts))
@@ -702,7 +701,11 @@ def overlap_bullets(overlaps):
     if overlaps.found is None:
         return [f"{same_files} not checked, because {overlaps.unchecked_cause}."]
     if not overlaps.found:
-        return [f"{same_files} none."]
+        counts = overlaps.counts
+        compared = (counts.pull_requests + counts.typed_issues + counts.features
+                    - counts.without_files)
+        return [f"{same_files} none found among the {plural(compared, 'item')} compared "
+                "(details below)."]
     shown = overlaps.found[:MAX_OVERLAPS]
     items_by_class = {}  # class -> path -> the other items, both in the order of `found`
     for overlap in shown:

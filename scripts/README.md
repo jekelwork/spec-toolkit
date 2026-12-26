@@ -690,7 +690,7 @@ python3 -m unittest scripts/test_pr_blast_radius.py scripts/test_pr_blast_radius
 The comment also lists the overlaps with other open work, in the classes of
 [`blast_radius.py`](#blast_radiuspy) (same lines, nearby lines, same file): one bullet per class,
 the tightest first, with one line per file. A `Compared` line says what was compared, and
-`Other open work on the same files: none.` means nothing overlaps. The 30 most recently updated
+`none found among the <n> items compared` means nothing overlaps. The 30 most recently updated
 other open pull requests are compared by their changed lines (one with 100 or more files is skipped
 and counted), then the open typed issues and the features in progress (at most 10 pages of issues);
 at most 20 overlaps are shown, then `and <n> more overlaps`. The pull request's own issue and, for a

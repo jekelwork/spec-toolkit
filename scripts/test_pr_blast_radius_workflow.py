@@ -423,7 +423,7 @@ DOC_SETTINGS = (
     "agent-definitions/agents.toml",
 )
 DOC_STATEMENTS = (
-    "Review level", "Damage a revert can't undo", "Other open work on the same files: none",
+    "Review level", "Damage a revert can't undo", "none found among the",
     "Compared:", "not checked, because", "no AI writes it", "advice", "never proof",
     "required check", "Allow GitHub Actions to create and approve pull requests",
     "fork", "default branch",

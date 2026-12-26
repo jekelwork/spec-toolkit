@@ -30,7 +30,7 @@ This is advice: it never blocks the merge.
 <details>
 <summary>How CI worked this out</summary>
 
-- A script compares the changed files with the rules in `project-context.toml`. No AI is involved.
+- A script compares the changed files with the project's rules. No AI is involved.
 - Review profile: <profile>
 - Compared: <p> pull requests, <i> issues and <f> features in progress (<k> name no files; <x> pull requests not compared[; older open pull requests may not be compared]; skipped <s> from outside contributors)
 - Rated commit <head short sha> with the rules at <rules short sha>[ in [this run](<run url>)].
@@ -46,7 +46,7 @@ The advice for each level:
 | --- | --- |
 | high | `Review this closely before you merge.` |
 | normal | `Give this a normal review.` |
-| low | `A quick review should be enough.` |
+| low | `A quick review should be enough, unless the description says the door is one-way.` |
 
 ## Not rated
 
@@ -92,7 +92,7 @@ At most five file names are shown, then `and <n> more`.
 | Case | Text |
 | --- | --- |
 | Failures in reach | `a mistake in the changed files can cause this:`, then one line per failure: `<outcome> (<name>)` |
-| None in reach | `none in reach of the changed files.` |
+| None in reach | `none in reach, judging by the list in project-context.toml.` |
 | No list in the configuration | `none configured: project-context.toml lists none.` |
 | The API budget, file list or configuration row decided | `not checked, because CI could not read everything it needs.` |
 
@@ -112,8 +112,10 @@ one).
 
 | Case | Bullet |
 | --- | --- |
-| No overlap | `- **Other open work on the same files:** none.` |
+| No overlap | `- **Other open work on the same files:** none found among the <n> items compared (details below).` |
 | Not checked | `- **Other open work on the same files:** not checked, because <cause>.` |
+
+`<n>` counts the compared items that name at least one file; one is `the 1 item compared`.
 
 The causes: `GitHub could not be read`, `the API budget is low (few GitHub requests are left this
 hour)` and `there are too many open issues`. A comment without checked overlaps has no Compared
