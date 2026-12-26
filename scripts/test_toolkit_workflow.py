@@ -153,7 +153,7 @@ class RepositoryToolsJobTest(unittest.TestCase):
     def test_the_command_list_is_not_repeated_in_the_workflow(self):
         text = WORKFLOW.read_text(encoding="utf-8")
         for command in ("unittest discover", "check-secrets.test.mjs", "check_roadmap.py",
-                        "--bootstrap-state", "agent_setup.py check"):
+                        "--bootstrap-state", "agent_setup.py check", "run_unit_tests.py"):
             self.assertNotIn(command, text.replace("scripts/repository_checks.py", ""))
 
 

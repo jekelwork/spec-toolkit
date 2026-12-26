@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
-"""Run every `scripts/test_*.py` file in its own process, two files at a time.
+"""Run every `test_*.py` file under `scripts/`, two file names at a time, each in its own process.
+
+A name found in several packages runs once, in one process.
 
     python3 scripts/run_unit_tests.py
 
@@ -10,8 +12,10 @@ when any file fails or there is no test file.
 Standard library only.
 """
 
+from collections import Counter
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass
+import os
 from pathlib import Path
 import re
 import subprocess
@@ -39,18 +43,28 @@ class UnitTestFileResult:
 
 
 def unit_test_files_largest_first(root: Path) -> list[Path]:
-    """The unit test files under `root/scripts`, largest first so the longest does not start last."""
-    return sorted((root / "scripts").glob("test_*.py"),
-                  key=lambda path: path.stat().st_size, reverse=True)
+    """One path per unit test file name under `root/scripts`, packages included, largest first.
+
+    One run of a name covers every package's file of that name, so their sizes add up.
+    """
+    paths_by_name = {}
+    sizes_by_name = Counter()
+    for path in sorted((root / "scripts").rglob("test_*.py")):
+        paths_by_name.setdefault(path.name, path)
+        sizes_by_name[path.name] += path.stat().st_size
+    # Largest first, so the longest run does not start last.
+    return [paths_by_name[name] for name, _ in sizes_by_name.most_common()]
 
 
 def run_unit_test_file(root: Path, name: str) -> UnitTestFileResult:
-    """Run one test file in its own `unittest discover` process, with `root` as the directory."""
+    """Run the test files called `name` in one `unittest discover` process, from `root`."""
     started = time.monotonic()
     process = subprocess.run(
         [sys.executable, "-m", "unittest", "discover", "-s", "scripts", "-p", name],
         cwd=root, check=False, stdin=subprocess.DEVNULL, capture_output=True,
-        text=True, encoding="utf-8", errors="replace")
+        text=True, encoding="utf-8", errors="replace",
+        # A coloured report (FORCE_COLOR, Python 3.13+) would hide the skip count.
+        env={**os.environ, "PYTHON_COLORS": "0"})
     seconds = time.monotonic() - started
 
     # unittest reports to stderr. Read only that: stdout is buffered, so in one shared pipe a
@@ -61,9 +75,10 @@ def run_unit_test_file(root: Path, name: str) -> UnitTestFileResult:
         tests = int(summaries[-1].group(1))
         skipped_count = SKIPPED_COUNT.search(process.stderr, summaries[-1].end())
         skipped = int(skipped_count.group(1)) if skipped_count else 0
-    # No summary means the process ended early. Python 3.11 exits 0 when no test ran.
+    # Nothing ran or skipped also covers a process that ended before its summary.
+    # Python 3.11 exits 0 when no test ran.
     ran_nothing = tests == 0 and skipped == 0
-    failed = process.returncode != 0 or not summaries or ran_nothing
+    failed = process.returncode != 0 or ran_nothing
     return UnitTestFileResult(name, tests, skipped, seconds, failed, process.stdout + process.stderr)
 
 

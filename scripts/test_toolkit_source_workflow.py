@@ -65,7 +65,7 @@ class ToolkitSourceWorkflowTest(unittest.TestCase):
 
     def test_toolkit_export_job_runs_its_steps_unconditionally(self):
         job = job_block(self.text, "Toolkit export")
-        self.assertNotRegex(job, r"(?m)^[ -]*(if|continue-on-error):")
+        self.assertNotRegex(job, r"(?m)^[ -]*(if|needs|continue-on-error):")
 
     def test_toolkit_export_job_has_a_timeout(self):
         job = job_block(self.text, "Toolkit export")

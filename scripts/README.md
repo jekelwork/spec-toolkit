@@ -888,8 +888,10 @@ use `::error::` and `::notice::` annotations. The last line of a failure is alwa
 
 ## run_unit_tests.py
 
-Runs every `scripts/test_*.py` file in its own process, two files at a time, the largest first.
-More at once slows down the time-limited tests. It takes no options.
+Runs every `test_*.py` file under `scripts/`, packages included, two at a time, the largest first.
+Each file name gets its own process, so files with one name in several packages run together. A test
+file in a folder without `__init__.py` fails the run, unless a file with the same name exists where
+it can be found. More at once slows down the time-limited tests. It takes no options.
 
 ```bash
 python3 scripts/run_unit_tests.py

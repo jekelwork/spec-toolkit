@@ -164,6 +164,8 @@ class FreshExportTest(unittest.TestCase):
     @unittest.skipIf(os.environ.get("GITHUB_JOB") == JOB_THAT_SKIPS_THE_EXPORT_SUITE,
                      'the "Toolkit export" job runs the export\'s unit tests')
     def test_the_exports_unit_tests_pass(self):
+        # In a local full run this starts two more files beside the one other running file;
+        # in CI it runs alone.
         result = self.run_script("scripts/run_unit_tests.py")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 

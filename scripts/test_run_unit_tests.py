@@ -2,11 +2,13 @@
 
 import contextlib
 import io
+import os
 from pathlib import Path
 import sys
 import tempfile
 import textwrap
 import unittest
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
@@ -97,6 +99,10 @@ class TemporaryRepositoryTest(unittest.TestCase):
     def write_test_file(self, name, source):
         (self.root / "scripts" / name).write_text(textwrap.dedent(source), encoding="utf-8")
 
+    def write_package(self, name):
+        (self.root / "scripts" / name).mkdir()
+        self.write_test_file(f"{name}/__init__.py", "")
+
     def run_the_tests(self):
         output = io.StringIO()
         with contextlib.redirect_stdout(output):
@@ -151,6 +157,46 @@ class ResultTest(TemporaryRepositoryTest):
         self.write_test_file("test_a.py", ALL_SKIPPED)
 
         code, output = self.run_the_tests()
+
+        self.assertEqual(code, 0, output)
+        self.assertRegex(output, r"(?m)^Total: 0 tests, 1 skipped, 1 files$")
+
+    def test_a_failing_test_file_in_a_package_fails_the_run(self):
+        self.write_test_file("test_a.py", PASSING)
+        self.write_package("pkg")
+        self.write_test_file("pkg/test_nested.py", FAILING)
+
+        code, output = self.run_the_tests()
+
+        self.assertEqual(code, 1, output)
+        self.assertEqual(output.splitlines()[-1], "Failed: test_nested.py")
+
+    def test_one_name_at_the_top_and_in_a_package_runs_each_file_once(self):
+        self.write_test_file("test_a.py", PASSING)
+        self.write_package("pkg")
+        self.write_test_file("pkg/test_a.py", PASSING)
+
+        code, output = self.run_the_tests()
+
+        self.assertEqual(code, 0, output)
+        self.assertRegex(output, r"(?m)^Total: 4 tests, 0 skipped, 1 files$")
+
+    def test_a_test_file_in_a_folder_that_is_no_package_fails_the_run(self):
+        self.write_test_file("test_a.py", PASSING)
+        (self.root / "scripts" / "loose").mkdir()
+        self.write_test_file("loose/test_loose.py", PASSING)
+
+        code, output = self.run_the_tests()
+
+        self.assertEqual(code, 1, output)
+        self.assertEqual(output.splitlines()[-1], "Failed: test_loose.py")
+
+    def test_skips_are_counted_when_colour_is_forced(self):
+        self.write_test_file("test_a.py", ALL_SKIPPED)
+
+        with mock.patch.dict(os.environ, {"FORCE_COLOR": "1"}):
+            os.environ.pop("PYTHON_COLORS", None)  # the runner that runs this test sets it
+            code, output = self.run_the_tests()
 
         self.assertEqual(code, 0, output)
         self.assertRegex(output, r"(?m)^Total: 0 tests, 1 skipped, 1 files$")
