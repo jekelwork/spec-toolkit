@@ -162,6 +162,13 @@ class FreshExportTest(unittest.TestCase):
         result = self.run_script("-m", "unittest", "discover", "-s", "scripts", "-p", "test_*.py")
         self.assertEqual(result.returncode, 0, result.stderr[-3000:])
 
+    def test_the_export_has_the_autonomy_hook_files_and_no_langfuse_hook(self):
+        for name in (".claude/settings.json", ".codex/hooks.json", ".github/hooks/autonomy.json"):
+            with self.subTest(name=name):
+                text = (self.export / name).read_text(encoding="utf-8")
+                self.assertIn("autonomy_hooks", text)
+                self.assertNotIn("langfuse", text.lower())
+
     def test_the_exports_agent_setup_check_passes(self):
         result = self.run_script("scripts/agent_setup.py", "check")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)

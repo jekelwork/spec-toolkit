@@ -1,0 +1,11 @@
+{
+  "sessionId": "00000000-0000-0000-0000-000000000000",
+  "timestamp": 1798000000000,
+  "cwd": "/home/user/project",
+  "toolCallId": "call_000000000000000000000000",
+  "toolName": "bash",
+  "toolArgs": {
+    "command": "git --no-pager status",
+    "description": "Check repository status"
+  }
+}

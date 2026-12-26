@@ -1026,7 +1026,7 @@ class WorkOutActiveModeTest(TemporaryGitTestCase):
 class CommandLineTestCase(TemporaryGitTestCase):
     """Runs autonomy.main in-process with the same seams as the other tests."""
 
-    def run_command(self, repository, *arguments, script_file=None):
+    def run_command(self, repository, *arguments, script_file=None, extra_environment=()):
         """Returns (exit code, standard output) of `autonomy.py <arguments>` run in `repository`.
 
         `script_file` is the copy of autonomy.py that counts as the running one.
@@ -1037,7 +1037,11 @@ class CommandLineTestCase(TemporaryGitTestCase):
                 list(arguments),
                 repository=repository,
                 home_dir=self.home,
-                caller_environment={"PATH": os.environ["PATH"], "HOME": str(self.home)},
+                caller_environment={
+                    "PATH": os.environ["PATH"],
+                    "HOME": str(self.home),
+                    **dict(extra_environment),
+                },
                 system_config_file=self.system_config,
                 script_file=script_file,
             )
@@ -1249,6 +1253,12 @@ class RunGitWithoutGitTest(TemporaryGitTestCase):
         self.assertTrue(result.stderr.startswith("No git was found on the trusted PATH"))
 
 
+CODEX_REMINDER = (
+    "Codex runs the hooks of .codex/hooks.json only after you trust them; run /hooks in Codex, "
+    "and again when the file changes."
+)
+
+
 class StatusCommandTest(CommandLineTestCase):
     def test_status_with_no_setting_prints_guarded_and_says_it_is_the_default(self):
         clone = self.make_clone_with_modes("yolo")
@@ -1297,6 +1307,35 @@ class StatusCommandTest(CommandLineTestCase):
         self.assertIn(
             "Your mode yolo comes from global config; a global or system yolo counts as auto.", output
         )
+
+    def test_status_reminds_to_trust_the_hooks_inside_codex(self):
+        clone = self.make_clone_with_modes("yolo", "auto")
+
+        exit_code, output = self.run_command(
+            clone, "status", extra_environment={"CODEX_THREAD_ID": "example"}
+        )
+
+        self.assertEqual(exit_code, 0)
+        self.assertTrue(output.endswith(f"\n{CODEX_REMINDER}\n"), output)
+
+    def test_status_json_lists_the_codex_reminder_with_the_reasons(self):
+        clone = self.make_clone_with_modes("yolo", "auto")
+
+        _exit_code, output = self.run_command(
+            clone, "status", "--json", extra_environment={"CODEX_SANDBOX": "seatbelt"}
+        )
+
+        self.assertEqual(json.loads(output)["reasons"][-1], CODEX_REMINDER)
+
+    def test_no_codex_reminder_outside_codex_or_from_check(self):
+        clone = self.make_clone_with_modes("yolo", "auto")
+
+        _exit_code, outside = self.run_command(clone, "status")
+        _exit_code, checked = self.run_command(
+            clone, "check", "commit", extra_environment={"CODEX_THREAD_ID": "example"}
+        )
+
+        self.assertNotIn("/hooks", outside + checked)
 
     def test_status_json_prints_the_answer_fields(self):
         clone = self.make_clone_with_modes("auto", "yolo")
@@ -1681,6 +1720,34 @@ class ExampleContextAutonomyGuardTest(unittest.TestCase):
         for module in sorted((REPOSITORY_FOLDER / "scripts").glob("bootstrap*.py")):
             with self.subTest(module=module.name):
                 self.assertNotIn("autonomy", module.read_text(encoding="utf-8").lower())
+
+
+# The files outside HOOK_MODULES that write or publish the hooks, and the generated hook files.
+HOOK_FILES_BESIDE_MODULES = (
+    "scripts/autonomy.py",
+    "scripts/autonomy_hook_command.py",
+    "scripts/agent_hook_files.py",
+    "scripts/agent_setup.py",
+    "scripts/export_toolkit.py",
+    ".claude/settings.json",
+    ".codex/hooks.json",
+    ".github/hooks/autonomy.json",
+)
+
+
+class ProtectionWeakenedListsHookFilesTest(unittest.TestCase):
+    """Research R7: here a change to any hook file is rated protection-weakened."""
+
+    def test_protection_weakened_lists_every_hook_module_and_hook_file(self):
+        context_file = REPOSITORY_FOLDER / "project-context.toml"
+        context = tomllib.loads(context_file.read_text("utf-8")) if context_file.exists() else {}
+        failures = context.get("blast_radius", {}).get("irreversible_failures", [])
+        paths = next((f["paths"] for f in failures if f["name"] == "protection-weakened"), None)
+        if paths is None:
+            self.skipTest("only this repository rates changes as protection-weakened")
+        expected = [f"scripts/{name}.py" for name in autonomy.HOOK_MODULES]
+        expected += HOOK_FILES_BESIDE_MODULES
+        self.assertEqual([path for path in expected if path not in paths], [])
 
 
 if __name__ == "__main__":
