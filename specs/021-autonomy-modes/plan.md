@@ -56,7 +56,7 @@ the pull request; no secrets; no finding text in comments; bootstrap untouched
 | II. Spec-driven | Pass: planned roadmap entry 021; spec and plan merge before tasks. |
 | III. Traceable work | Pass: Phases come from `tasks.md` on the Phase 1 branch (#322). |
 | IV. Test-first | Pass: every rule, source check and hook decision gets a failing test first; guard tests for the control list and for "never widen on bad input" are shown failing with the rule removed. |
-| V. Security | Pass: fail closed (the loader denies on any failure), default-branch code only, no secrets, author and edit checks on the proof, no count of security findings in the public proof, the reviewer's `auditor_needed` blocks a merge, pinned merge call, `--admin` never. `security-auditor` reviewed the spec and this plan; each Phase pull request gets its own pass, since each changes who may commit or merge. |
+| V. Security | Pass: fail closed (the loader denies on any failure), default-branch code only, no secrets, author and edit checks on the proof, no count of security findings in the public proof, the reviewer's `auditor_needed` blocks a merge, pinned merge call, `--admin` never. `security-auditor` reviewed the spec and this plan; each Phase pull request gets its own pass, since each changes who may commit or merge. FR-028 loosens `yolo` only, for five listed kinds, and each gets tests for the similar calls that must still ask. |
 | VI. Neutrality | Pass: no names of this repository in published files; this repository's ceiling and control paths stay in its unpublished `project-context.toml`. |
 | VII. Git workflow | Amendment needed (Complexity Tracking): agents committing, pushing and opening pull requests without per-change approval (Phase 1) and merging (Phase 3). |
 | VIII. Automated enforcement | Pass: `autonomy.py` is the enforcer and the three agents' hooks only call it, so enforcement does not depend on one agent; the approval rule moves from prose to the script; the one instruction-only part (agents without hooks never merge) is justified in research R9. |
@@ -94,6 +94,7 @@ scripts/
 ├── autonomy_git_classes.py      # new (Phase 2): git command classes
 ├── autonomy_tool_classes.py     # new (Phase 2): tool-call classes (shell, MCP, edits)
 ├── autonomy_controls.py         # new (Phase 2): local controls and control files
+├── autonomy_harmless_calls.py   # new (after Phase 2): the five harmless kinds (FR-028)
 ├── autonomy_hook_command.py     # new (Phase 2): shell guard and loader text
 │                                #   (more hook modules by concept as needed)
 ├── test_autonomy.py             # new (Phase 1)
@@ -153,18 +154,27 @@ repository; generated hook files sit where each agent looks for them.
    scratch-repository runs in the quickstart. The Phase pull request gets a `security-auditor`
    pass.
 
+**After Phase 2, in its own typed issue (FR-028, SC-006)**: the class for the five harmless kinds of
+research R4, which asks in `guarded` and `auto` and gives no decision in `yolo`. The list of reading
+Git commands and the marks of code that starts a program go in a new hook module,
+`scripts/autonomy_harmless_calls.py`, because both classifier modules are close to the 800-line
+limit; `HOOK_MODULES`, the control lists and the `protection-weakened` paths name it too. Tests
+first: each kind in all three modes, and next to each kind the similar calls that must still ask or
+be denied. `docs/autonomy-modes.md` gets the new table row and the two limits named in R4. The pull
+request gets a `security-auditor` pass.
+
 ## Blast radius
 
 Irreversible failure in reach: protection-weakened — a real repository's rulesets, required checks, approvals or board are weakened without notice, so changes merge unreviewed.
 
 Irreversible failure in reach: leak-to-template — a published file names this repository, its maintainers or its issues, or carries a secret, and every new project copies it.
 - Escalated: shared contract changes; needs a `critical-review` review of this plan before the branch starts.
-- Files: `scripts/autonomy.py`, `scripts/test_autonomy.py`, `scripts/agent_setup.py`, `scripts/test_agent_setup.py`, `scripts/project_context.py`, `scripts/test_project_context.py`, `scripts/fake_github.py`, `scripts/README.md`, `scripts/export_toolkit.py`, `scripts/toolkit-export.toml`, `scripts/test_export_toolkit.py`, `.claude/settings.json`, `agent-definitions/code-reviewer.md`, `./AGENTS.md`, `.agents/skills/start-work/SKILL.md`, `.agents/skills/open-pull-request/SKILL.md`, `.specify/memory/constitution.md`, `docs/rule-map.md`, `docs/autonomy-modes.md`, `./project-context.toml`, `./project-context.example.toml`
+- Files: `scripts/autonomy.py`, `scripts/test_autonomy.py`, `scripts/autonomy_git_classes.py`, `scripts/autonomy_program_writes.py`, `scripts/autonomy_command_classes.py`, `scripts/autonomy_hooks.py`, `scripts/test_autonomy_hooks.py`, `scripts/agent_setup.py`, `scripts/test_agent_setup.py`, `scripts/project_context.py`, `scripts/test_project_context.py`, `scripts/fake_github.py`, `scripts/README.md`, `scripts/export_toolkit.py`, `scripts/toolkit-export.toml`, `scripts/test_export_toolkit.py`, `.claude/settings.json`, `agent-definitions/code-reviewer.md`, `./AGENTS.md`, `.agents/skills/start-work/SKILL.md`, `.agents/skills/open-pull-request/SKILL.md`, `.specify/memory/constitution.md`, `docs/rule-map.md`, `docs/autonomy-modes.md`, `./project-context.toml`, `./project-context.example.toml`
 - Route: github-write · profile: critical-review
-- Overlaps: #45 changes the same file `scripts/README.md`: fine in parallel, expect merge conflicts; #221 changes the same file `scripts/README.md`: fine in parallel, expect merge conflicts; #396 changes the same file `./AGENTS.md`: fine in parallel, expect merge conflicts; #397 changes the same file `scripts/autonomy.py`: fine in parallel, expect merge conflicts; specs/022-one-command-module-for-gh-and-git changes the same file `scripts/autonomy.py`: fine in parallel, expect merge conflicts; specs/023-discoverable-code-checks-and-refactor changes the same file `scripts/agent_setup.py`: fine in parallel, expect merge conflicts
-- Compared: 13 issues and 5 features in progress (7 name no files; skipped 0 from outside contributors)
+- Overlaps: #45 changes the same file `scripts/README.md`: fine in parallel, expect merge conflicts; #221 changes the same file `scripts/README.md`: fine in parallel, expect merge conflicts; specs/022-one-command-module-for-gh-and-git changes the same file `scripts/autonomy.py`: fine in parallel, expect merge conflicts; specs/023-discoverable-code-checks-and-refactor changes the same file `scripts/agent_setup.py`: fine in parallel, expect merge conflicts
+- Compared: 12 issues and 5 features in progress (7 name no files; skipped 0 from outside contributors)
 
-<!-- blast-radius: route=github-write profile=critical-review compared=18 -->
+<!-- blast-radius: route=github-write profile=critical-review compared=17 -->
 
 ## Complexity Tracking
 

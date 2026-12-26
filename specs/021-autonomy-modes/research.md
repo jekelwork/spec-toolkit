@@ -221,7 +221,7 @@ classified:
 Before classifying, the hook unwraps wrapper commands (`env`, `command`, `exec`, `timeout`,
 `nice`, `sudo`, `xargs`, `find -exec`, `eval`, `sh -c`, `bash -c`), reads `VAR=value` prefixes and
 earlier `export`s, and skips Git's global options (`-C`, `-c`, `--git-dir`, `--work-tree`). It
-asks when:
+asks when (in `yolo` not for the harmless calls listed further down):
 
 - a command it cannot parse, or an interpreter's `-c` text, mentions `git` or `gh`;
 - `git commit` or `git push` carries an option it does not recognise (Git accepts shortened long
@@ -248,8 +248,68 @@ does not know asks. A command that gets no class but whose words, option values 
 `mkdir`, `rmdir`, `rm`, `cp` and `mv` are exempt, none of which runs a command, and only when no
 word holds a substitution, a backtick or (for `printf`) `-v`.
 
+**Harmless calls** (FR-028): five kinds of unclassified call get the class **harmless** instead. It
+asks in `guarded` and `auto` exactly as unclassified does, with the same reason and the same
+exception for Codex and the Copilot cloud agent (R1), and gives no decision in `yolo`. Only the
+decision step reads the mode; the classifier does not know it. The class never hides another one:
+the rest of the command is classified as if it were not there, and the backstop treats a command
+that has only this class as one without a class. The five kinds are:
+
+1. **A Git command that only reads**, aimed at another repository or at a folder the hooks cannot
+   work out. These count as reading:
+   - `annotate`, `blame`, `cat-file`, `check-attr`, `check-ignore`, `cherry`, `count-objects`,
+     `describe`, `diff`, `diff-files`, `diff-index`, `diff-tree`, `for-each-ref`, `grep`, `log`,
+     `ls-files`, `ls-tree`, `merge-base`, `name-rev`, `range-diff`, `rev-list`, `rev-parse`,
+     `shortlog`, `show`, `show-branch`, `show-ref`, `status`, `var` and `whatchanged`, unless an
+     option names a file to write (`--output`) or a command to run (`git grep -O`). A word the
+     hooks cannot read counts as a revision or a path here;
+   - these forms only, with every word readable: `branch` and `tag` with listing options (a name or
+     pattern only together with `--list`, `--contains`, `--no-contains`, `--merged`, `--no-merged`
+     or `--points-at`), `remote` alone or with `-v`, `show` or `get-url`, `stash list`,
+     `stash show`, `worktree list`, `reflog` alone or with `show`, `symbolic-ref` with one name and
+     no delete option, and a `config` call that the hooks already read as a read.
+
+   An alias counts as what it expands to; one that runs a shell command does not count as reading.
+2. **A variable passed to inline code that could write**, when the command itself sets every
+   variable in that word, and only to fixed text (a literal, or a loop over literals). A variable
+   that is also set in another way (a substitution, `read`, `+=`, a glob), one the command does not
+   set (`$HOME` included) and a changed form such as `${P%.x}` still ask. Each value is checked as a
+   write, as before, so one that reaches a local control is still denied.
+3. **Inline code that mentions `git` or `gh` only as text**: the backstop is the only rule that
+   asks, the program is an interpreter whose code the hooks see (`-c`, `-e`, a heredoc or piped
+   literal text), and that code holds none of these marks of starting another program, in any
+   letter case:
+   - `subprocess`, `popen`, `spawn`, `child_process`, `open3`, `proc_open`, `passthru`,
+     `shell_exec`, `Deno.Command`, `Deno.run`, or `pty` as a whole word;
+   - a call of `system`, `eval` or a name that starts with `exec`; Perl and Ruby can call these
+     without a parenthesis;
+   - `importlib`, `runpy`, `__import__`, or an import of a module whose name holds `git` or `gh`;
+   - in Perl, Ruby and PHP a backtick, `qx`, `%x` or a pipe given to `open`; in awk a pipe; in
+     JavaScript a `$` right before a backtick.
+
+   A variable the shell puts into the code changes nothing: code that does not mention `git` gets no
+   ask for one either, and a variable that holds `git` text keeps its own ask.
+4. **`cd` or `pushd` to a path whose name holds `git` or `gh`**, when the backstop is the only rule
+   that asks. The other asks for a folder stay, such as one for a substitution that can name a
+   control.
+5. **`gh api` that only renders Markdown**: a POST to exactly `markdown` or `markdown/raw`. An
+   option the hook does not know, or words that come from `xargs`, still ask.
+
 **Rationale**: Security review H4 and M5. Parsing every form is impossible, so the rule is: when
-unsure, ask.
+unsure, ask. FR-028 is the exception: in `yolo` nobody watches the session, so an ask about a
+harmless call leaves the agent idle and teaches the person to approve without reading. An
+approximate replay of 6,677 recorded calls gave 643 unclassified asks, and 298 with these five
+kinds let through. The lists name what is harmless, so a command that nobody thought of still asks;
+only the marks in kind 3 name what is dangerous, because code cannot be listed. The hooks miss code
+that starts Git through a module of the project, as they miss a script run by its name. A reading
+Git command can also run a program that the other repository's own settings name, such as a diff
+filter. A clone does not copy those settings, and the hooks do not stop an agent from running a
+program in another folder either.
+
+**Alternatives considered** (FR-028): Letting through every unclassified call in `yolo`: rejected in
+clarify, because a push, merge or delete that the hooks cannot read would pass too. Only the first
+two kinds: still 537 of the 643 asks. Giving the classifier the mode: every rule and its tests would
+then depend on the mode, while a class of its own keeps that in one place.
 
 ## R5. Review proof and audit comment
 
