@@ -198,43 +198,48 @@ class RatingTest(unittest.TestCase):
         rating = rate([changed("docs/a.md")], complete=False)
         self.assertEqual("high", rating.level)
         self.assertEqual("critical-review", rating.profile)
-        self.assertEqual("High: GitHub did not list every changed file, so the whole change counts.",
+        self.assertEqual("GitHub did not list every changed file, so CI assumes the highest level.",
                          rating.reason)
 
     def test_a_low_api_budget_is_high(self):
         rating = rate([], complete=False, budget_low=True)
         self.assertEqual("high", rating.level)
-        self.assertEqual("High: the API budget is low, so the files were not read.", rating.reason)
+        self.assertEqual("CI could not read the changed files because the API budget is low (few "
+                         "GitHub requests are left this hour), so it assumes the highest level.",
+                         rating.reason)
 
     def test_an_unreadable_configuration_is_high(self):
         rating = rate([changed("docs/a.md")], config=None, config_error=True)
         self.assertEqual(("high", "critical-review"), (rating.level, rating.profile))
-        self.assertEqual("High: the risk configuration in project-context.toml could not be read.",
-                         rating.reason)
+        self.assertEqual("CI could not read the risk configuration in project-context.toml, so it "
+                         "assumes the highest level.", rating.reason)
         self.assertIsNone(rating.in_reach)
 
     def test_a_level_setting_file_is_high_and_named(self):
         rating = rate([changed("docs/a.md"), changed("project-context.toml"),
                        changed("scripts/pr_blast_radius.py")])
         self.assertEqual("high", rating.level)
-        self.assertEqual("High: it changes files that set the level: `project-context.toml`, "
-                         "`scripts/pr_blast_radius.py`.", rating.reason)
+        self.assertEqual("It changes files that set the review level: `project-context.toml`, "
+                         "`scripts/pr_blast_radius.py`. That is always high, so that no pull "
+                         "request can lower its own level.", rating.reason)
 
-    def test_a_failure_in_reach_is_high_and_named(self):
+    def test_a_failure_in_reach_is_high_and_its_file_is_named(self):
         rating = rate([changed("docs/a.md"), changed("db/schema.sql")])
         self.assertEqual("high", rating.level)
-        self.assertEqual("High: it changes `db/schema.sql`, in reach of data-loss.", rating.reason)
+        self.assertEqual("It changes `db/schema.sql`. A mistake there can cause damage that a "
+                         "revert can't undo.", rating.reason)
         self.assertEqual(["data-loss"], [failure.name for failure in rating.in_reach])
 
-    def test_several_failures_are_joined_by_and_in_configuration_order(self):
+    def test_several_failures_in_reach_are_listed_in_configuration_order(self):
         rating = rate([changed("keys/a.pem"), changed("db/schema.sql")])
-        self.assertEqual("High: it changes `keys/a.pem`, `db/schema.sql`, in reach of data-loss "
-                         "and key-leak.", rating.reason)
+        self.assertEqual("It changes `keys/a.pem`, `db/schema.sql`. A mistake there can cause "
+                         "damage that a revert can't undo.", rating.reason)
         self.assertEqual(["data-loss", "key-leak"], [failure.name for failure in rating.in_reach])
 
     def test_a_previous_path_counts_like_a_new_one(self):
         rating = rate([changed("docs/new.md", "db/old.sql", "renamed")])
-        self.assertEqual("High: it changes `db/old.sql`, in reach of data-loss.", rating.reason)
+        self.assertEqual("It changes `db/old.sql`. A mistake there can cause damage that a revert "
+                         "can't undo.", rating.reason)
         rating = rate([changed("docs/new.md", "project-context.toml", "renamed")])
         self.assertIn("`project-context.toml`", rating.reason)
         self.assertEqual("high", rating.level)
@@ -248,22 +253,23 @@ class RatingTest(unittest.TestCase):
         rating = rate(everything, complete=False)
         self.assertIn("did not list every changed file", rating.reason)
         rating = rate(everything, config_error=True)
-        self.assertIn("could not be read", rating.reason)
+        self.assertIn("could not read the risk configuration", rating.reason)
         rating = rate(everything)
-        self.assertIn("set the level", rating.reason)
+        self.assertIn("set the review level", rating.reason)
         rating = rate(everything[1:])
-        self.assertIn("in reach of", rating.reason)
+        self.assertIn("a revert can't undo", rating.reason)
         rating = rate(everything[2:])
         self.assertIn("route", rating.reason)
 
     def test_a_route_gives_its_profiles_level(self):
-        cases = (("docs/a.md", "Low", "docs", "default"),
-                 ("src/a.py", "Normal", "code", "implementation"),
-                 ("ops/a.tf", "High", "ops", "critical-review"))
+        cases = (("docs/a.md", "low", "docs", "default"),
+                 ("src/a.py", "normal", "code", "implementation"),
+                 ("ops/a.tf", "high", "ops", "critical-review"))
         for path, level, route, profile in cases:
             rating = rate([changed(path)])
-            self.assertEqual((level.lower(), profile), (rating.level, rating.profile), path)
-            self.assertEqual(f"{level}: `{path}` is in the {route} route.", rating.reason)
+            self.assertEqual((level, profile), (rating.level, rating.profile), path)
+            self.assertEqual(f"The project rates changes to `{path}` as {level} (the {route} route "
+                             "in project-context.toml).", rating.reason)
 
     def test_a_profile_other_than_the_three_known_ones_is_normal(self):
         config = BlastConfig({"web": "web-review"}, [], {"web": ["web/**"]})
@@ -273,7 +279,8 @@ class RatingTest(unittest.TestCase):
     def test_a_path_in_no_route_is_normal_with_the_implementation_profile(self):
         rating = rate([changed("other/a.txt")])
         self.assertEqual(("normal", "implementation"), (rating.level, rating.profile))
-        self.assertEqual("Normal: `other/a.txt` is in no route.", rating.reason)
+        self.assertEqual("The project has no rating for `other/a.txt` (it is in no route), so the "
+                         "level is normal.", rating.reason)
 
     def test_a_route_without_paths_matches_no_file(self):
         rating = rate([changed("other/a.txt")])
@@ -281,49 +288,60 @@ class RatingTest(unittest.TestCase):
 
     def test_the_highest_level_wins_and_the_first_file_at_that_level_decides(self):
         rating = rate([changed("docs/a.md"), changed("src/b.py"), changed("src/c.py")])
-        self.assertEqual("Normal: `src/b.py` is in the code route.", rating.reason)
+        self.assertEqual("The project rates changes to `src/b.py` as normal (the code route in "
+                         "project-context.toml).", rating.reason)
         rating = rate([changed("src/b.py"), changed("ops/a.tf"), changed("ops/b.tf")])
         self.assertEqual(("high", "critical-review"), (rating.level, rating.profile))
-        self.assertEqual("High: `ops/a.tf` is in the ops route.", rating.reason)
+        self.assertEqual("The project rates changes to `ops/a.tf` as high (the ops route in "
+                         "project-context.toml).", rating.reason)
 
     def test_the_route_giving_the_higher_level_wins_when_a_file_matches_two(self):
         rating = rate([changed("notes/secret/a.txt")])
-        self.assertEqual("High: `notes/secret/a.txt` is in the strict route.", rating.reason)
+        self.assertEqual("The project rates changes to `notes/secret/a.txt` as high (the strict "
+                         "route in project-context.toml).", rating.reason)
         rating = rate([changed("ops/a.md")])  # docs (**/*.md) is low and earlier, ops is high
-        self.assertEqual("High: `ops/a.md` is in the ops route.", rating.reason)
+        self.assertEqual("The project rates changes to `ops/a.md` as high (the ops route in "
+                         "project-context.toml).", rating.reason)
 
     def test_on_a_tie_between_routes_the_first_in_file_order_wins(self):
         rating = rate([changed("notes/a.md")])  # docs (**/*.md) and notes, both default
-        self.assertEqual("Low: `notes/a.md` is in the docs route.", rating.reason)
+        self.assertEqual("The project rates changes to `notes/a.md` as low (the docs route in "
+                         "project-context.toml).", rating.reason)
         config = BlastConfig({"second": "default", "first": "default"}, [],
                              {"second": ["x/**"], "first": ["x/**"]})
         self.assertIn("second route", rate([changed("x/a")], config=config).reason)
 
     def test_a_renamed_file_takes_the_higher_level_of_its_new_or_previous_path(self):
         rating = rate([changed("docs/a.md", "ops/a.tf", "renamed")])
-        self.assertEqual("High: `ops/a.tf` is in the ops route.", rating.reason)
+        self.assertEqual("The project rates changes to `ops/a.tf` as high (the ops route in "
+                         "project-context.toml).", rating.reason)
         rating = rate([changed("ops/a.tf", "docs/a.md", "renamed")])
-        self.assertEqual("High: `ops/a.tf` is in the ops route.", rating.reason)
+        self.assertEqual("The project rates changes to `ops/a.tf` as high (the ops route in "
+                         "project-context.toml).", rating.reason)
 
     def test_a_renamed_file_in_equal_routes_takes_the_earlier_route_then_the_new_path(self):
         config = BlastConfig({"first": "web", "second": "web"}, [],
                              {"first": ["a/**"], "second": ["b/**"]})
         rating = rate([changed("b/x", "a/x", "renamed")], config=config)
-        self.assertEqual("Normal: `a/x` is in the first route.", rating.reason)
+        self.assertEqual("The project rates changes to `a/x` as normal (the first route in "
+                         "project-context.toml).", rating.reason)
         rating = rate([changed("a/x", "b/x", "renamed")], config=config)
-        self.assertEqual("Normal: `a/x` is in the first route.", rating.reason)
+        self.assertEqual("The project rates changes to `a/x` as normal (the first route in "
+                         "project-context.toml).", rating.reason)
         rating = rate([changed("a/new", "a/old", "renamed")], config=config)
-        self.assertEqual("Normal: `a/new` is in the first route.", rating.reason)
+        self.assertEqual("The project rates changes to `a/new` as normal (the first route in "
+                         "project-context.toml).", rating.reason)
 
     def test_no_files_is_low(self):
         rating = rate([])
         self.assertEqual(("low", "default"), (rating.level, rating.profile))
-        self.assertEqual("Low: the pull request changes no files.", rating.reason)
+        self.assertEqual("The pull request changes no files.", rating.reason)
 
     def test_without_a_route_table_every_file_is_normal(self):
         rating = rate([changed("docs/a.md")], config=BlastConfig({}, []))
         self.assertEqual(("normal", "implementation"), (rating.level, rating.profile))
-        self.assertEqual("Normal: `docs/a.md` is in no route.", rating.reason)
+        self.assertEqual("The project has no rating for `docs/a.md` (it is in no route), so the "
+                         "level is normal.", rating.reason)
 
     def test_the_profile_is_critical_review_whenever_the_level_is_high(self):
         for files, options in (([changed("db/a")], {}), ([changed("ops/a")], {}),
@@ -337,14 +355,15 @@ class RatingTest(unittest.TestCase):
 
     def test_failures_are_listed_even_when_an_earlier_rule_decided(self):
         rating = rate([changed("project-context.toml"), changed("db/a.sql")])
-        self.assertIn("set the level", rating.reason)
+        self.assertIn("set the review level", rating.reason)
         self.assertEqual(["data-loss"], [failure.name for failure in rating.in_reach])
 
     def test_at_most_five_names_are_shown_then_the_rest_are_counted(self):
         files = [changed(f"db/f{n}.sql") for n in range(7)]
         rating = rate(files)
-        self.assertEqual("High: it changes `db/f0.sql`, `db/f1.sql`, `db/f2.sql`, `db/f3.sql`, "
-                         "`db/f4.sql` and 2 more, in reach of data-loss.", rating.reason)
+        self.assertEqual("It changes `db/f0.sql`, `db/f1.sql`, `db/f2.sql`, `db/f3.sql`, "
+                         "`db/f4.sql` and 2 more. A mistake there can cause damage that a revert "
+                         "can't undo.", rating.reason)
 
 
 # -- the level-setting files (T005) -------------------------------------------------------------
@@ -522,69 +541,162 @@ def rating_of(*paths, **options):
     return pr_blast_radius.rate([changed(path) for path in paths], True, CONFIG, **options)
 
 
+def same_file_overlap(path, other):
+    """A same-file overlap of pull request 7 (the rated one) with `other`."""
+    citation = blast_radius.Citation(path)
+    return blast_radius.Overlap(("PR #7", other), blast_radius.SAME_FILE, path,
+                                (citation, citation))
+
+
+def line_overlap(cls, path, other, start, end):
+    """An overlap of pull request 7 (lines 1-2) with `other` (lines `start` to `end`)."""
+    return blast_radius.Overlap(
+        ("PR #7", other), cls, path,
+        (blast_radius.Citation(path, 1, 2), blast_radius.Citation(path, start, end)))
+
+
 class RenderingTest(unittest.TestCase):
-    def test_the_rated_comment_has_these_lines_in_this_order(self):
-        rating = rating_of("db/schema.sql")
-        text = pr_blast_radius.render_report(rating, HEAD, RULES)
-        self.assertEqual("\n".join([
-            "## Blast radius: high",
-            "",
-            "High: it changes `db/schema.sql`, in reach of data-loss.",
-            "",
-            "- Irreversible failures:",
-            "  - data-loss \u2014 rows are deleted for good",
-            "- Review profile: critical-review",
-            "",
-            "Rated aaaaaaa with the rules at bbbbbbb. The level is worked out by CI from the diff; "
-            "it never blocks the merge.",
-            "",
-            f"<!-- pr-blast-radius: level=high profile=critical-review rules={RULES} head={HEAD} -->",
-        ]), text)
+    def test_the_whole_rated_comment_reads_answer_first_then_reason_then_details(self):
+        report = pr_blast_radius.OverlapReport(
+            [same_file_overlap("src/x.py", "#12"), same_file_overlap("src/x.py", "#13")],
+            pr_blast_radius.PrCounts(2, 1, 0, 0, 0, 0, False), None, "PR #7")
+
+        text = pr_blast_radius.render_report(
+            rating_of("db/schema.sql"), HEAD, RULES, door_note=True, overlaps=report,
+            run_url="https://github.com/o/r/actions/runs/42")
+
+        self.assertEqual(f"""## Review level: high
+
+**Review this closely before you merge.** It changes `db/schema.sql`. A mistake there can cause damage that a revert can't undo.
+
+- **Damage a revert can't undo:** a mistake in the changed files can cause this:
+  - rows are deleted for good (data-loss)
+- **Other open work on the same file:** fine in parallel, expect merge conflicts
+  - `src/x.py`: #12, #13
+
+**Check the door:** the description says a revert undoes this change (two-way). Make sure you agree.
+
+This is advice: it never blocks the merge.
+
+<details>
+<summary>How CI worked this out</summary>
+
+- A script compares the changed files with the rules in `project-context.toml`. No AI is involved.
+- Review profile: critical-review
+- Compared: 2 pull requests, 1 issue and 0 features in progress (0 name no files; 0 pull requests not compared; skipped 0 from outside contributors)
+- Rated commit aaaaaaa with the rules at bbbbbbb in [this run](https://github.com/o/r/actions/runs/42).
+
+</details>
+
+<!-- pr-blast-radius: level=high profile=critical-review rules={RULES} head={HEAD} -->""", text)
+
+    def test_each_level_gives_its_own_advice_before_the_reason(self):
+        for path, expected in (
+                ("db/a", "## Review level: high\n\n**Review this closely before you merge.** It "),
+                ("src/a.py", "## Review level: normal\n\n**Give this a normal review.** The "),
+                ("docs/a.md", "## Review level: low\n\n**A quick review should be enough.** The ")):
+            text = pr_blast_radius.render_report(rating_of(path), HEAD, RULES)
+            self.assertTrue(text.startswith(expected), text)
 
     def test_every_failure_in_reach_has_its_own_line(self):
         text = pr_blast_radius.render_report(rating_of("db/a", "keys/b"), HEAD, RULES)
-        self.assertIn("- Irreversible failures:\n  - data-loss \u2014 rows are deleted for good\n"
-                      "  - key-leak \u2014 a signing key is exposed\n- Review profile:", text)
+        self.assertIn("this:\n  - rows are deleted for good (data-loss)\n"
+                      "  - a signing key is exposed (key-leak)\n\nThis is advice", text)
 
     def test_none_in_reach_and_none_configured_read_differently(self):
         text = pr_blast_radius.render_report(rating_of("docs/a.md"), HEAD, RULES)
-        self.assertIn("- Irreversible failures: none in reach\n", text)
-        self.assertIn("## Blast radius: low\n\nLow: `docs/a.md` is in the docs route.", text)
+        self.assertIn("- **Damage a revert can't undo:** none in reach of the changed files.\n",
+                      text)
         unconfigured = pr_blast_radius.rate([changed("a.txt")], True, BlastConfig({}, []))
         text = pr_blast_radius.render_report(unconfigured, HEAD, RULES)
-        self.assertIn("- Irreversible failures: none configured\n", text)
+        self.assertIn("- **Damage a revert can't undo:** none configured: project-context.toml "
+                      "lists none.\n", text)
         self.assertIn("- Review profile: implementation\n", text)
 
     def test_a_configuration_that_could_not_be_read_says_not_checked(self):
         rating = pr_blast_radius.rate([], True, None, config_error=True)
         text = pr_blast_radius.render_report(rating, HEAD, RULES)
-        self.assertIn("- Irreversible failures: not checked\n", text)
+        self.assertIn("- **Damage a revert can't undo:** not checked, because CI could not read "
+                      "everything it needs.\n", text)
         self.assertNotIn("none configured", text)
 
     def test_an_incomplete_file_list_or_a_low_budget_says_not_checked_even_with_a_partial_reach(self):
+        not_checked = ("- **Damage a revert can't undo:** not checked, because CI could not read "
+                       "everything it needs.\n\nThis is advice")
         for options in ({"complete": False}, {"budget_low": True}):
             rating = rate([changed("db/schema.sql")], **options)
             text = pr_blast_radius.render_report(rating, HEAD, RULES)
-            self.assertIn("- Irreversible failures: not checked\n- Review profile:", text, options)
-            self.assertNotIn("data-loss", text.split("Rated ")[0].split("- Irreversible")[1])
+            self.assertIn(not_checked, text, options)
+            self.assertNotIn("data-loss", text)
         rating = rate([], complete=False, budget_low=True)
-        self.assertIn("- Irreversible failures: not checked\n",
-                      pr_blast_radius.render_report(rating, HEAD, RULES))
+        self.assertIn(not_checked, pr_blast_radius.render_report(rating, HEAD, RULES))
 
     def test_a_checked_rating_still_lists_or_says_none(self):
         rating = rate([changed("db/schema.sql"), changed("project-context.toml")])
-        self.assertIn("  - data-loss —", pr_blast_radius.render_report(rating, HEAD, RULES))
+        self.assertIn("  - rows are deleted for good (data-loss)",
+                      pr_blast_radius.render_report(rating, HEAD, RULES))
 
     def test_at_most_five_names_then_the_count_reach_the_comment(self):
         text = pr_blast_radius.render_report(
             rating_of(*[f"db/f{n}.sql" for n in range(9)]), HEAD, RULES)
-        self.assertIn("`db/f4.sql` and 4 more, in reach of data-loss.", text)
+        self.assertIn("`db/f4.sql` and 4 more. A mistake there", text)
         self.assertNotIn("db/f5.sql", text)
 
-    def test_the_phase_one_comment_has_no_overlaps_or_compared_line(self):
+    def test_a_comment_without_overlaps_has_no_overlap_bullet_or_compared_line(self):
         text = pr_blast_radius.render_report(rating_of("docs/a.md"), HEAD, RULES)
-        self.assertNotIn("Overlaps", text)
+        self.assertNotIn("Other open work", text)
         self.assertNotIn("Compared", text)
+
+    def overlap_bullets_of(self, *overlaps):
+        report = pr_blast_radius.OverlapReport(
+            blast_radius.sorted_overlaps(overlaps), pr_blast_radius.NO_COUNTS, None, "PR #7")
+        text = pr_blast_radius.render_report(rating_of("docs/a.md"), HEAD, RULES, overlaps=report)
+        bullets = text.split("changed files.\n", 1)[1]
+        return bullets.split("\n\nThis is advice", 1)[0]
+
+    def test_several_items_on_one_file_share_one_line(self):
+        bullets = self.overlap_bullets_of(
+            same_file_overlap("src/x.py", "specs/900-example"),
+            same_file_overlap("src/x.py", "PR #9"),
+            same_file_overlap("src/x.py", "#12"),
+            same_file_overlap("src/y.py", "#12"))
+
+        self.assertEqual(
+            "- **Other open work on the same file:** fine in parallel, expect merge conflicts\n"
+            "  - `src/x.py`: #12, PR #9, specs/900-example\n"
+            "  - `src/y.py`: #12", bullets)
+
+    def test_each_class_of_overlap_has_its_own_bullet_tightest_first(self):
+        bullets = self.overlap_bullets_of(
+            same_file_overlap("src/x.py", "#12"),
+            line_overlap(blast_radius.SAME_AREA, "src/x.py", "#13", 40, 40),
+            line_overlap(blast_radius.SAME_LINES, "src/x.py", "#14", 10, 12),
+            line_overlap(blast_radius.SAME_LINES, "src/x.py", "PR #9", 40, 40))
+
+        self.assertEqual(
+            "- **Other open work on the same lines:** don't work on both at once\n"
+            "  - `src/x.py`: #14 (lines 10-12), PR #9 (line 40)\n"
+            "- **Other open work on nearby lines:** do one after the other\n"
+            "  - `src/x.py`: #13 (line 40)\n"
+            "- **Other open work on the same file:** fine in parallel, expect merge conflicts\n"
+            "  - `src/x.py`: #12", bullets)
+
+    def test_two_files_with_unsafe_names_stay_two_lines(self):
+        bullets = self.overlap_bullets_of(same_file_overlap("src/a b.py", "#12"),
+                                          same_file_overlap("src/c d.py", "#13"))
+
+        self.assertEqual(
+            "- **Other open work on the same file:** fine in parallel, expect merge conflicts\n"
+            "  - a file whose name cannot be shown: #12\n"
+            "  - a file whose name cannot be shown: #13", bullets)
+
+    def test_the_twenty_overlap_limit_counts_overlaps_and_not_lines(self):
+        bullets = self.overlap_bullets_of(
+            *[same_file_overlap("src/x.py", f"#{number}") for number in range(100, 121)])
+
+        self.assertIn("#119\n- and 1 more overlap", bullets)
+        self.assertTrue(bullets.endswith("- and 1 more overlap"), bullets)
+        self.assertNotIn("#120", bullets)
 
     def test_the_marker_line_is_the_last_line_and_fullmatches_the_contract(self):
         for rating in (rating_of("docs/a.md"), rating_of("src/a.py"), rating_of("db/a"),
@@ -595,6 +707,11 @@ class RenderingTest(unittest.TestCase):
             self.assertEqual((rating.level, rating.profile), found.groups())
         self.assertTrue(pr_blast_radius.REPORT_MARKER.fullmatch(last))
 
+    def test_the_marker_follows_the_closed_details_block(self):
+        text = pr_blast_radius.render_report(rating_of("docs/a.md"), HEAD, RULES)
+        self.assertIn("<details>\n<summary>How CI worked this out</summary>\n\n- A script", text)
+        self.assertRegex(text, r"at bbbbbbb\.\n\n</details>\n\n<!-- pr-blast-radius: [^\n]+-->\Z")
+
     def test_a_profile_the_marker_cannot_hold_is_written_as_none(self):
         config = BlastConfig({"web": "Web_Review"}, [], {"web": ["web/**"]})
         rating = pr_blast_radius.rate([changed("web/a.js")], True, config)
@@ -602,29 +719,28 @@ class RenderingTest(unittest.TestCase):
         self.assertIn("- Review profile: Web_Review\n", text)
         self.assertRegex(text.split("\n")[-1], r" profile=none ")
 
-    def test_the_door_note_follows_the_review_profile_line(self):
+    def test_the_door_note_sits_between_the_bullets_and_the_advice_line(self):
         text = pr_blast_radius.render_report(rating_of("db/a"), HEAD, RULES, door_note=True)
-        self.assertIn("- Review profile: critical-review\n\n"
-                      "The pull request says two-way; this change is rated high.\n\nRated ", text)
+        self.assertIn("(data-loss)\n\n**Check the door:** the description says a revert undoes "
+                      "this change (two-way). Make sure you agree.\n\nThis is advice: it never "
+                      "blocks the merge.\n", text)
         text = pr_blast_radius.render_report(rating_of("db/a"), HEAD, RULES)
         self.assertNotIn("two-way", text)
 
-    def test_the_rated_footer_links_the_run_when_there_is_a_run_url(self):
+    def test_the_rated_commit_line_links_the_run_when_there_is_a_run_url(self):
         url = "https://github.com/o/r/actions/runs/42"
         text = pr_blast_radius.render_report(rating_of("docs/a.md"), HEAD, RULES, run_url=url)
-        self.assertIn(f"Rated aaaaaaa with the rules at {RULES[:7]} in [this run]({url}). "
-                      "The level is worked out by CI from the diff; it never blocks the merge.",
+        self.assertIn(f"- Rated commit aaaaaaa with the rules at {RULES[:7]} in [this run]({url}).\n",
                       text)
         self.assertTrue(MARKER.fullmatch(text.split("\n")[-1]))
         plain = pr_blast_radius.render_report(rating_of("docs/a.md"), HEAD, RULES)
-        self.assertIn(f"with the rules at {RULES[:7]}. The level is worked out", plain)
+        self.assertIn(f"- Rated commit aaaaaaa with the rules at {RULES[:7]}.\n", plain)
         self.assertNotIn("this run", plain)
 
     def test_the_not_rated_form_links_the_run_when_there_is_a_run_url(self):
         url = "https://github.com/o/r/actions/runs/42"
         text = pr_blast_radius.render_not_rated(HEAD, RULES, run_url=url)
-        self.assertIn(f"could not rate aaaaaaa; see [the workflow run]({url}). The next push",
-                      text)
+        self.assertIn(f"(aaaaaaa). [The workflow run]({url}) shows why. The next push", text)
         self.assertTrue(MARKER.fullmatch(text.split("\n")[-1]))
 
     def test_the_run_url_needs_all_three_variables_well_formed(self):
@@ -669,9 +785,10 @@ class RenderingTest(unittest.TestCase):
     def test_the_not_rated_form_replaces_the_whole_body(self):
         text = pr_blast_radius.render_not_rated(HEAD, RULES)
         self.assertEqual("\n".join([
-            "## Blast radius: not rated",
+            "## Review level: not rated",
             "",
-            "The latest run could not rate aaaaaaa; see the workflow run. The next push rates it again.",
+            "CI could not rate the latest commit (aaaaaaa). The workflow run shows why. The next "
+            "push rates it again.",
             "",
             f"<!-- pr-blast-radius: level=none profile=none rules={RULES} head={HEAD} -->",
         ]), text)
@@ -726,21 +843,25 @@ class SafeNameTest(unittest.TestCase):
                 continue
             path = "db/" + name.removeprefix("src/")
             rating = rating_of(path)
-            self.assertEqual(f"High: it changes {NO_NAME}, in reach of data-loss.", rating.reason)
+            self.assertEqual(f"It changes {NO_NAME}. A mistake there can cause damage that a "
+                             "revert can't undo.", rating.reason)
             self.assertEqual("high", rating.level)
 
     def test_an_unsafe_name_in_a_route_reason_is_not_shown_and_still_counts(self):
         rating = rating_of("src/@team.py")
-        self.assertEqual(f"Normal: {NO_NAME} is in the code route.", rating.reason)
+        self.assertEqual(f"The project rates changes to {NO_NAME} as normal (the code route in "
+                         "project-context.toml).", rating.reason)
 
     def test_an_unsafe_level_setting_name_is_not_shown_and_still_counts(self):
         rating = rating_of(".github/workflows/a b.yml", "project-context.toml")
-        self.assertEqual(f"High: it changes files that set the level: {NO_NAME}, "
-                         "`project-context.toml`.", rating.reason)
+        self.assertEqual(f"It changes files that set the review level: {NO_NAME}, "
+                         "`project-context.toml`. That is always high, so that no pull request "
+                         "can lower its own level.", rating.reason)
 
     def test_an_unsafe_previous_name_is_not_shown_and_still_counts(self):
         rating = pr_blast_radius.rate([changed("docs/a.md", "db/@x.sql", "renamed")], True, CONFIG)
-        self.assertEqual(f"High: it changes {NO_NAME}, in reach of data-loss.", rating.reason)
+        self.assertEqual(f"It changes {NO_NAME}. A mistake there can cause damage that a revert "
+                         "can't undo.", rating.reason)
 
     def test_unsafe_names_never_reach_the_comment(self):
         for name in UNSAFE_NAMES:
@@ -753,8 +874,9 @@ class SafeNameTest(unittest.TestCase):
     def test_the_names_beyond_five_are_counted_whether_or_not_they_can_be_shown(self):
         paths = [f"db/{n}.sql" for n in range(3)] + [f"db/a b{n}.sql" for n in range(4)]
         rating = rating_of(*paths)
-        self.assertEqual(f"High: it changes `db/0.sql`, `db/1.sql`, `db/2.sql`, {NO_NAME}, "
-                         f"{NO_NAME} and 2 more, in reach of data-loss.", rating.reason)
+        self.assertEqual(f"It changes `db/0.sql`, `db/1.sql`, `db/2.sql`, {NO_NAME}, "
+                         f"{NO_NAME} and 2 more. A mistake there can cause damage that a revert "
+                         "can't undo.", rating.reason)
 
 
 # -- running the command (T008, T009) -----------------------------------------------------------
@@ -884,7 +1006,7 @@ class ReadOrderTest(RunTestCase):
         code, out, err = self.run_main("7")
         self.assertEqual(0, code, err)
         self.assertEqual([], self.fake.mutations())
-        self.assertTrue(out.startswith("## Blast radius: low\n"), out)
+        self.assertTrue(out.startswith("## Review level: low\n"), out)
         self.assertIn(f"head={head} -->", out.rstrip("\n").split("\n")[-1])
         self.assertIn(f"rules={self.rules} ", out)
 
@@ -905,7 +1027,7 @@ class ReadOrderTest(RunTestCase):
         self.assertEqual(0, code, err)
         (args, text), = writes
         self.assertIn("body=@-", args)
-        self.assertTrue(text.startswith("## Blast radius: low"), text)
+        self.assertTrue(text.startswith("## Review level: low"), text)
         self.assertEqual(text, self.fake.comments[self.PR][0]["body"])
 
     def test_a_pull_request_that_moved_while_it_was_rated_writes_nothing(self):
@@ -933,29 +1055,29 @@ class ReadOrderTest(RunTestCase):
     def test_the_diff_is_rated_with_the_rules_of_the_checkout(self):
         self.add_pr([entry("db/schema.sql")])
         self.run_main("7", "--apply")
-        self.assertIn("## Blast radius: high", self.bodies()[0])
-        self.assertIn("in reach of data-loss", self.bodies()[0])
+        self.assertIn("## Review level: high", self.bodies()[0])
+        self.assertIn("rows are deleted for good (data-loss)", self.bodies()[0])
 
     def test_a_pull_request_that_changes_no_files_is_low(self):
         self.add_pr([])
         self.run_main("7", "--apply")
         self.assertEqual(["rate_limit", "pulls/7", "pulls/7"], self.endpoints()[:3])
-        self.assertIn("## Blast radius: low\n\nLow: the pull request changes no files.",
+        self.assertIn("## Review level: low\n\n**A quick review should be enough.** The pull request changes no files.",
                       self.bodies()[0])
 
     def test_a_configuration_that_cannot_be_read_makes_the_level_high(self):
         (self.root / "project-context.toml").write_text("this is [not toml", encoding="utf-8")
         self.add_pr([entry("docs/a.md")])
         self.run_main("7", "--apply")
-        self.assertIn("High: the risk configuration in project-context.toml could not be read.",
+        self.assertIn("CI could not read the risk configuration in project-context.toml",
                       self.bodies()[0])
 
     def test_a_missing_configuration_means_nothing_is_configured(self):
         (self.root / "project-context.toml").unlink()
         self.add_pr([entry("docs/a.md")])
         self.run_main("7", "--apply")
-        self.assertIn("## Blast radius: normal", self.bodies()[0])
-        self.assertIn("- Irreversible failures: none configured", self.bodies()[0])
+        self.assertIn("## Review level: normal", self.bodies()[0])
+        self.assertIn("none configured: project-context.toml lists none.", self.bodies()[0])
 
     def test_the_door_note_is_added_for_a_two_way_door_and_a_high_level(self):
         self.add_pr([entry("db/schema.sql")], body="## Merge danger\n\nDoor: two-way\n")
@@ -985,7 +1107,7 @@ class ReadOrderTest(RunTestCase):
         env = {"GITHUB_SERVER_URL": "https://github.com", "GITHUB_RUN_ID": "99"}
         with patch.dict(os.environ, env):
             self.assertEqual(0, self.run_main("7", "--apply")[0])
-        self.assertIn("in [this run](https://github.com/o/r/actions/runs/99). The level",
+        self.assertIn("in [this run](https://github.com/o/r/actions/runs/99).\n\n</details>",
                       self.bodies()[0])
         self.assertEqual(0, self.run_main("7", "--apply")[0])
         self.assertNotIn("this run", self.bodies()[0])
@@ -1013,7 +1135,7 @@ class ReadOrderTest(RunTestCase):
         env = {"GITHUB_SERVER_URL": "https://github.com", "GITHUB_RUN_ID": "99"}
         with patch.dict(os.environ, env):
             self.assertEqual(0, self.run_main("7", "--not-rated")[0])
-        self.assertIn("see [the workflow run](https://github.com/o/r/actions/runs/99).",
+        self.assertIn("[The workflow run](https://github.com/o/r/actions/runs/99) shows why.",
                       self.bodies()[0])
 
     def test_a_system_exit_is_not_turned_into_an_error(self):
@@ -1051,13 +1173,13 @@ class BoundsTest(RunTestCase):
         self.add_pr([entry("docs/a.md")], changed_files=3000)
         self.run_main("7", "--apply")
         self.assertNotIn("pulls/7/files", self.endpoints())
-        self.assertIn("High: GitHub did not list every changed file, so the whole change counts.",
+        self.assertIn("GitHub did not list every changed file, so CI assumes the highest level.",
                       self.bodies()[0])
 
     def test_fewer_entries_than_changed_files_are_high(self):
         self.add_pr([entry("docs/a.md")], changed_files=2)
         self.run_main("7", "--apply")
-        self.assertIn("High: GitHub did not list every changed file", self.bodies()[0])
+        self.assertIn("GitHub did not list every changed file", self.bodies()[0])
 
     def test_every_file_page_is_read_and_all_files_count(self):
         files = [entry(f"docs/f{n}.md") for n in range(250)] + [entry("db/last.sql")]
@@ -1066,21 +1188,22 @@ class BoundsTest(RunTestCase):
         pages = [call for call in self.fake.calls if "pulls/7/files" in " ".join(call)]
         self.assertEqual(3, len(pages))
         self.assertTrue(all("per_page=100" in " ".join(call) for call in pages))
-        self.assertIn("in reach of data-loss", self.bodies()[0])
+        self.assertIn("rows are deleted for good (data-loss)", self.bodies()[0])
 
     def test_below_one_hundred_remaining_requests_no_file_page_is_read(self):
         self.add_pr([entry("docs/a.md")])
         self.fake.rate_limit["core"] = 99
         self.run_main("7", "--apply")
         self.assertNotIn("pulls/7/files", self.endpoints())
-        self.assertIn("High: the API budget is low, so the files were not read.", self.bodies()[0])
+        self.assertIn("CI could not read the changed files because the API budget is low",
+                      self.bodies()[0])
 
     def test_exactly_one_hundred_remaining_requests_still_read_the_files(self):
         self.add_pr([entry("docs/a.md")])
         self.fake.rate_limit["core"] = 100
         self.run_main("7", "--apply")
         self.assertIn("pulls/7/files", self.endpoints())
-        self.assertIn("## Blast radius: low", self.bodies()[0])
+        self.assertIn("## Review level: low", self.bodies()[0])
 
     def test_the_quota_is_read_again_before_every_page_after_the_first(self):
         self.add_pr([entry(f"docs/f{n}.md") for n in range(250)])
@@ -1105,12 +1228,13 @@ class BoundsTest(RunTestCase):
         self.fake.before_call = drain
         self.run_main("7", "--apply")
         self.assertEqual(1, self.endpoints().count("pulls/7/files"))
-        self.assertIn("High: the API budget is low, so the files were not read.", self.bodies()[0])
+        self.assertIn("CI could not read the changed files because the API budget is low",
+                      self.bodies()[0])
 
 
 class CommentWritingTest(RunTestCase):
     def report(self, head="1" * 40, level="normal"):
-        rating = pr_blast_radius.Rating(level, "implementation", f"{level.capitalize()}: x.", [])
+        rating = pr_blast_radius.Rating(level, "implementation", "x.", [])
         return pr_blast_radius.render_report(rating, head, self.rules)
 
     def comment(self, body, login="github-actions[bot]"):
@@ -1135,14 +1259,14 @@ class CommentWritingTest(RunTestCase):
         code, out, err = self.run_main("7", "--apply")
         self.assertEqual(0, code, err)
         self.assertEqual(1, len(self.bodies()))
-        self.assertTrue(self.bodies()[0].startswith("## Blast radius: low"))
+        self.assertTrue(self.bodies()[0].startswith("## Review level: low"))
         self.assertEqual(1, len([c for c in self.fake.calls if "POST" in c]))
 
     def test_the_log_gets_one_summary_line_and_not_the_comment(self):
         head = self.add_pr([entry("docs/a.md")])
         code, out, err = self.run_main("7", "--apply")
         self.assertEqual(f"level=low profile=default head={head}\n", out)
-        self.assertNotIn("Blast radius", out + err)
+        self.assertNotIn("Review level", out + err)
 
     def test_the_newest_report_is_updated_and_the_others_deleted(self):
         self.add_pr([entry("docs/a.md")])
@@ -1155,7 +1279,7 @@ class CommentWritingTest(RunTestCase):
         comments = self.fake.comments[self.PR]
         self.assertIsNone(comments[oldest - 1])
         self.assertIsNone(comments[middle - 1])
-        self.assertTrue(comments[newest - 1]["body"].startswith("## Blast radius: low"))
+        self.assertTrue(comments[newest - 1]["body"].startswith("## Review level: low"))
         self.assertEqual("a human comment", comments[1]["body"])
         self.assertEqual(1, len(self.patches()))
         self.assertEqual(2, len([c for c in self.fake.calls if "DELETE" in c]))
@@ -1164,9 +1288,9 @@ class CommentWritingTest(RunTestCase):
     def test_comments_that_are_not_the_report_are_neither_updated_nor_deleted(self):
         self.add_pr([entry("docs/a.md")])
         forged = self.comment(self.report("1" * 40), login="mallory")
-        quoted = self.comment("## Blast radius: high\n\n" + self.report().split("\n")[-1]
+        quoted = self.comment("## Review level: high\n\n" + self.report().split("\n")[-1]
                               + "\n\nsome other workflow's text")
-        headless = self.comment("Blast radius is fine\n\n" + self.report().split("\n")[-1])
+        headless = self.comment("Review level is fine\n\n" + self.report().split("\n")[-1])
         trailing = self.comment(self.report() + "\n\nmore text")
         before = [dict(c) for c in self.fake.comments[self.PR]]
         code, out, err = self.run_main("7", "--apply")
@@ -1177,14 +1301,14 @@ class CommentWritingTest(RunTestCase):
         self.assertEqual([], self.patches())
         self.assertEqual([], [c for c in self.fake.calls if "DELETE" in c])
         self.assertEqual(5, len(after))  # a new report was created
-        self.assertTrue(after[-1]["body"].startswith("## Blast radius: low"))
+        self.assertTrue(after[-1]["body"].startswith("## Review level: low"))
 
     def test_a_report_whose_line_endings_are_crlf_still_counts(self):
         self.add_pr([entry("docs/a.md")])
         number = self.comment(self.report().replace("\n", "\r\n") + "\r\n")
         self.run_main("7", "--apply")
         self.assertEqual(1, len(self.patches()))
-        self.assertTrue(self.fake.comments[self.PR][number - 1]["body"].startswith("## Blast"))
+        self.assertTrue(self.fake.comments[self.PR][number - 1]["body"].startswith("## Review level:"))
 
     def test_comments_are_read_from_page_one_and_the_last_pages_backwards_at_most_ten_pages(self):
         self.add_pr([entry("docs/a.md")])
@@ -1196,7 +1320,7 @@ class CommentWritingTest(RunTestCase):
         # Page 1, then the last nine pages: ten in all, newest last pages first.
         self.assertEqual([1, 15, 14, 13, 12, 11, 10, 9, 8, 7], self.comment_pages())
         self.assertEqual([], [c for c in self.fake.calls if "POST" in c])
-        self.assertEqual("## Blast radius: low", self.fake.comments[self.PR][1]["body"].split("\n")[0])
+        self.assertEqual("## Review level: low", self.fake.comments[self.PR][1]["body"].split("\n")[0])
 
     def test_the_newest_report_is_the_one_updated_even_when_an_older_one_is_on_page_one(self):
         self.add_pr([entry("docs/a.md")])
@@ -1208,7 +1332,7 @@ class CommentWritingTest(RunTestCase):
         self.assertEqual(0, code, err)
         comments = self.fake.comments[self.PR]
         self.assertIsNone(comments[old - 1])
-        self.assertTrue(comments[newer - 1]["body"].startswith("## Blast radius: low"))
+        self.assertTrue(comments[newer - 1]["body"].startswith("## Review level: low"))
         self.assertEqual([], [c for c in self.fake.calls if "POST" in c])
 
     def test_not_rated_reads_the_newest_report_too(self):
@@ -1221,7 +1345,7 @@ class CommentWritingTest(RunTestCase):
         comments = self.fake.comments[self.PR]
         self.assertEqual(pr_blast_radius.render_not_rated(head, self.rules),
                          comments[newer - 1]["body"])
-        self.assertTrue(comments[old - 1]["body"].startswith("## Blast radius: normal"))
+        self.assertTrue(comments[old - 1]["body"].startswith("## Review level: normal"))
 
     def test_up_to_ten_pages_are_all_read(self):
         self.add_pr([entry("docs/a.md")])
@@ -1292,7 +1416,7 @@ class CommentWritingTest(RunTestCase):
         code, out, err = self.run_main("7", "--apply")
         self.assertEqual(0, code, err)
         self.assertTrue(self.fake.comments[self.PR][found - 1]["body"].startswith(
-            "## Blast radius: low"))
+            "## Review level: low"))
         self.assertEqual([], [c for c in self.fake.calls if "POST" in c])
 
     def test_apply_and_not_rated_exit_one_outside_github_actions(self):
@@ -1353,7 +1477,7 @@ class CommentWritingTest(RunTestCase):
         self.assertEqual(2, code)
         self.assertTrue(err.startswith("Error:"), err)
         body = self.fake.comments[self.PR][newest - 1]["body"]
-        self.assertTrue(body.startswith("## Blast radius: low"), body)
+        self.assertTrue(body.startswith("## Review level: low"), body)
         self.assertNotIn("not rated", body)
 
     def test_a_failed_quota_read_exits_two_and_writes_nothing(self):
@@ -1425,7 +1549,7 @@ class CommentWritingTest(RunTestCase):
         self.assertEqual(0, code, err)
         self.assertEqual([], self.fake.mutations())
         self.assertTrue(self.fake.comments[self.PR][number - 1]["body"].startswith(
-            "## Blast radius: normal"))
+            "## Review level: normal"))
 
     def test_not_rated_without_a_report_writes_nothing(self):
         self.add_pr([entry("docs/a.md")])
@@ -1445,9 +1569,14 @@ class CommentWritingTest(RunTestCase):
 LINES_10_12 = "@@ -10,3 +10,3 @@\n-a\n-b\n-c\n+d\n+e\n+f"
 LINES_40_41 = "@@ -40,2 +40,2 @@\n-a\n-b\n+c\n+d"
 LINES_300_301 = "@@ -300,2 +300,2 @@\n-a\n-b\n+c\n+d"
-UNREADABLE = "Overlaps not checked: GitHub could not be read."
-BUDGET_LOW = "Overlaps not checked: the API budget is low."
-TOO_MANY = "Overlaps not checked: too many open issues."
+NOT_CHECKED = "- **Other open work on the same files:** not checked, because "
+UNREADABLE = f"{NOT_CHECKED}GitHub could not be read."
+BUDGET_LOW = f"{NOT_CHECKED}the API budget is low (few GitHub requests are left this hour)."
+TOO_MANY = f"{NOT_CHECKED}there are too many open issues."
+NONE_FOUND = "- **Other open work on the same files:** none."
+SAME_LINES = "- **Other open work on the same lines:** don't work on both at once"
+NEARBY_LINES = "- **Other open work on nearby lines:** do one after the other"
+SAME_FILE = "- **Other open work on the same file:** fine in parallel, expect merge conflicts"
 FEATURE_DIR = "specs/900-example"
 
 
@@ -1478,7 +1607,10 @@ class OverlapTestCase(RunTestCase):
         return found[0]
 
     def overlaps(self, text=None):
-        return self.line(text or self.comment_text(), "- Overlaps: ")
+        """The overlap bullets of the comment: from the first one to the blank line after them."""
+        lines = (text or self.comment_text()).split("\n")
+        first = next(i for i, line in enumerate(lines) if line.startswith("- **Other open work"))
+        return "\n".join(lines[first:lines.index("", first)])
 
     def compared(self, text=None):
         return self.line(text or self.comment_text(), "- Compared: ")
@@ -1503,8 +1635,7 @@ class OtherPullRequestsTest(OverlapTestCase):
     def test_this_pull_request_is_not_compared_with_itself(self):
         self.add_pr([entry("src/x.py", patch=LINES_10_12)])
         text = self.comment_text()
-        self.assertEqual("- Overlaps: none",
-                         self.overlaps(text))
+        self.assertEqual(NONE_FOUND, self.overlaps(text))
         self.assertIn("0 pull requests", self.compared(text))
 
     def test_a_short_page_does_not_say_older_pull_requests_may_be_missing(self):
@@ -1517,8 +1648,7 @@ class OtherPullRequestsTest(OverlapTestCase):
         self.other(8, [entry(f"docs/f{n}.md") for n in range(100)] + [entry("src/x.py")])
         self.other(9, [entry("src/x.py", patch=LINES_10_12)])
         text = self.comment_text()
-        self.assertEqual("- Overlaps: PR #9 changes the same lines in `src/x.py` (10-12): "
-                         "don't work on both at once", self.overlaps(text))
+        self.assertEqual(f"{SAME_LINES}\n  - `src/x.py`: PR #9 (lines 10-12)", self.overlaps(text))
         self.assertEqual("- Compared: 1 pull request, 0 issues and 0 features in progress "
                          "(0 name no files; 1 pull request not compared; skipped 0 from outside "
                          "contributors)", self.compared(text))
@@ -1534,45 +1664,45 @@ class OtherPullRequestsTest(OverlapTestCase):
         self.other(13, [entry("src/x.py", status="renamed", filename="src/new.py",
                               previous_filename="src/x.py", patch=LINES_10_12)])
         text = self.comment_text()
-        same = "PR #{} changes the same lines in `src/x.py` (10-12): don't work on both at once"
-        self.assertEqual(
-            "- Overlaps: " + "; ".join([
-                same.format(9), same.format(10), same.format(13),
-                "PR #11 changes nearby lines in `src/x.py` (40-41): do one after the other",
-                "PR #12 changes the same file `src/x.py`: fine in parallel, expect merge conflicts",
-            ]), self.overlaps(text))
+        self.assertEqual("\n".join([
+            SAME_LINES,
+            "  - `src/x.py`: PR #9 (lines 10-12), PR #10 (lines 10-12), PR #13 (lines 10-12)",
+            NEARBY_LINES,
+            "  - `src/x.py`: PR #11 (lines 40-41)",
+            SAME_FILE,
+            "  - `src/x.py`: PR #12",
+        ]), self.overlaps(text))
 
     def test_a_file_without_a_patch_is_a_whole_file_citation(self):
         self.add_pr([entry("src/x.py", patch=LINES_10_12)])
         self.other(8, [{"filename": "src/x.py", "status": "modified"}])
-        self.assertEqual("- Overlaps: PR #8 changes the same file `src/x.py`: fine in parallel, "
-                         "expect merge conflicts", self.overlaps())
+        self.assertEqual(f"{SAME_FILE}\n  - `src/x.py`: PR #8", self.overlaps())
 
     def test_a_copied_file_is_cited_at_its_new_path_and_not_its_source(self):
         self.add_pr([entry("src/y.py", status="copied", previous_filename="src/x.py",
                            patch=LINES_10_12)])
         self.other(8, [entry("src/x.py", patch=LINES_10_12)])
-        self.assertEqual("- Overlaps: none", self.overlaps())
+        self.assertEqual(NONE_FOUND, self.overlaps())
 
     def test_a_renamed_file_is_cited_at_its_previous_path(self):
         self.add_pr([entry("src/y.py", status="renamed", previous_filename="src/x.py",
                            patch=LINES_10_12)])
         self.other(8, [entry("src/x.py", patch=LINES_10_12)])
-        self.assertIn("PR #8 changes the same lines in `src/x.py` (10-12)", self.overlaps())
+        self.assertEqual(f"{SAME_LINES}\n  - `src/x.py`: PR #8 (lines 10-12)", self.overlaps())
 
-    def test_the_same_file_with_an_unsafe_name_reads_one_whose_name_cannot_be_shown(self):
+    def test_the_same_file_with_an_unsafe_name_reads_a_file_whose_name_cannot_be_shown(self):
         bad = "src/we ird.py"
         self.add_pr([entry(bad, patch=LINES_10_12)])
         self.other(8, [{"filename": bad, "status": "modified"}])
-        self.assertEqual("- Overlaps: PR #8 changes the same file, one whose name cannot be shown: "
-                         "fine in parallel, expect merge conflicts", self.overlaps())
+        self.assertEqual(f"{SAME_FILE}\n  - a file whose name cannot be shown: PR #8",
+                         self.overlaps())
 
     def test_an_incomplete_file_list_is_not_compared(self):
         self.add_pr([entry("src/x.py")], changed_files=2)
         self.other(8, [entry("src/x.py")])
         code, out, err = self.run_main("7")
         self.assertEqual(0, code, err)
-        self.assertEqual(f"- Overlaps: {UNREADABLE}", self.line(out, "- Overlaps: "))
+        self.assertEqual(UNREADABLE, self.overlaps(out))
         self.assertNotIn("- Compared:", out)
         self.assertNotIn("pulls", self.endpoints())
 
@@ -1595,44 +1725,43 @@ class OtherPullRequestsTest(OverlapTestCase):
         self.add_pr([entry("docs/a.md")], base_ref=None)
         code, out, err = self.run_main("7")
         self.assertEqual(0, code, err)
-        self.assertEqual(f"- Overlaps: {UNREADABLE}", self.line(out, "- Overlaps: "))
+        self.assertEqual(UNREADABLE, self.overlaps(out))
         self.assertNotIn("pulls", self.endpoints())
 
     def test_a_base_branch_that_is_not_text_is_a_read_error(self):
         self.add_pr([entry("docs/a.md")], base_ref=5)
-        self.assertEqual(f"- Overlaps: {UNREADABLE}", self.overlaps())
+        self.assertEqual(UNREADABLE, self.overlaps())
 
     def test_no_overlap_and_nothing_compared_read_differently(self):
         self.add_pr([entry("src/x.py", patch=LINES_10_12)])
         self.other(8, [entry("src/y.py")])
         text = self.comment_text()
-        self.assertEqual("- Overlaps: none", self.overlaps(text))
+        self.assertEqual(NONE_FOUND, self.overlaps(text))
         self.assertIn("1 pull request", self.compared(text))
         self.fake.pull_requests[8]["files"] = []
         text = self.comment_text()
-        self.assertEqual("- Overlaps: none",
-                         self.overlaps(text))
+        self.assertEqual(NONE_FOUND, self.overlaps(text))
         self.assertIn("(1 names no files;", self.compared(text))
 
     def test_a_pull_request_that_changes_no_files_has_no_overlap_and_reads_nothing(self):
         self.add_pr([])
         self.other(8, [entry("src/y.py")])
         text = self.comment_text()
-        self.assertEqual("- Overlaps: none", self.overlaps(text))
+        self.assertEqual(NONE_FOUND, self.overlaps(text))
         self.assertEqual("- Compared: 0 pull requests, 0 issues and 0 features in progress "
                          "(0 name no files; 0 pull requests not compared; skipped 0 from outside "
                          "contributors)", self.compared(text))
         self.assertNotIn("pulls", self.endpoints())
 
-    def test_at_most_twenty_lines_are_shown_then_the_rest_are_counted(self):
+    def test_at_most_twenty_overlaps_are_shown_then_the_rest_are_counted(self):
         self.add_pr([entry("src/x.py", patch=LINES_10_12)])
         for number in range(100, 123):
             self.other(number, [entry("src/x.py", patch=LINES_10_12)])
         text = self.overlaps()
-        self.assertEqual(20, text.count("changes the same lines"))
-        self.assertTrue(text.endswith("; and 3 more"), text)
+        self.assertEqual(20, text.count("(lines 10-12)"))
+        self.assertTrue(text.endswith("\n- and 3 more overlaps"), text)
 
-    def test_exactly_twenty_lines_have_no_more_note(self):
+    def test_exactly_twenty_overlaps_have_no_more_note(self):
         self.add_pr([entry("src/x.py", patch=LINES_10_12)])
         for number in range(100, 120):
             self.other(number, [entry("src/x.py", patch=LINES_10_12)])
@@ -1643,20 +1772,17 @@ class OtherPullRequestsTest(OverlapTestCase):
         self.add_pr([entry(bad, patch=LINES_10_12)])
         self.other(8, [entry(bad, patch=LINES_10_12)])
         text = self.comment_text()
-        self.assertIn("PR #8 changes the same lines in a file whose name cannot be shown (10-12)",
-                      text)
+        self.assertIn("  - a file whose name cannot be shown: PR #8 (lines 10-12)\n", text)
         self.assertNotIn("irdx", text.replace(" ", ""))
         self.assertNotIn("@team", text)
 
-    def test_the_overlap_line_is_one_line_of_the_comment(self):
+    def test_the_compared_line_is_in_the_details_after_the_review_profile(self):
         self.add_pr([entry("src/x.py", patch=LINES_10_12)])
         self.other(8, [entry("src/x.py", patch=LINES_10_12)])
         lines = self.comment_text().split("\n")
-        self.assertEqual(["- Review profile: implementation"], [
-            line for line in lines if line.startswith("- Review profile")])
         index = lines.index("- Review profile: implementation")
-        self.assertTrue(lines[index + 1].startswith("- Overlaps: "))
-        self.assertTrue(lines[index + 2].startswith("- Compared: "))
+        self.assertGreater(index, lines.index("<details>"))
+        self.assertTrue(lines[index + 1].startswith("- Compared: "))
 
 
 class IssuesAndFeaturesTest(OverlapTestCase):
@@ -1677,10 +1803,12 @@ class IssuesAndFeaturesTest(OverlapTestCase):
         self.fake.add_issue(20, "touches `src/x.py:11-14`", title="FIX: thing")
         self.fake.add_issue(30, phase_issue(), title="Phase 1: x")
         text = self.comment_text()
-        self.assertEqual(
-            "- Overlaps: #20 changes the same lines in `src/x.py` (11-14): don't work on both at once"
-            "; specs/900-example changes the same file `src/y.py`: fine in parallel, expect merge "
-            "conflicts", self.overlaps(text))
+        self.assertEqual("\n".join([
+            SAME_LINES,
+            "  - `src/x.py`: #20 (lines 11-14)",
+            SAME_FILE,
+            "  - `src/y.py`: specs/900-example",
+        ]), self.overlaps(text))
         self.assertEqual("- Compared: 0 pull requests, 1 issue and 1 feature in progress "
                          "(0 name no files; 0 pull requests not compared; skipped 0 from outside "
                          "contributors)", self.compared(text))
@@ -1690,8 +1818,7 @@ class IssuesAndFeaturesTest(OverlapTestCase):
         self.fake.add_issue(20, "`src/x.py`", title="FIX: thing", author="out",
                             author_association="NONE")
         text = self.comment_text()
-        self.assertEqual("- Overlaps: none",
-                         self.overlaps(text))
+        self.assertEqual(NONE_FOUND, self.overlaps(text))
         self.assertIn("skipped 1 from outside contributors", self.compared(text))
 
     def test_a_same_repository_issue_branch_leaves_out_its_own_issue(self):
@@ -1699,7 +1826,7 @@ class IssuesAndFeaturesTest(OverlapTestCase):
         self.fake.add_issue(20, "touches `src/x.py:11-14`", title="FIX: thing")
         self.fake.add_issue(21, "touches `src/x.py:11-14`", title="FIX: other")
         text = self.comment_text()
-        self.assertIn("- Overlaps: #21 changes", self.overlaps(text))
+        self.assertIn("`src/x.py`: #21 (", self.overlaps(text))
         self.assertNotIn("#20", text)
         self.assertIn("1 issue", self.compared(text))
 
@@ -1709,8 +1836,7 @@ class IssuesAndFeaturesTest(OverlapTestCase):
         self.fake.add_issue(31, phase_issue(key="phase-2"), title="Phase 2: y")
         text = self.comment_text()
         self.assertNotIn(FEATURE_DIR, text)
-        self.assertEqual("- Overlaps: none",
-                         self.overlaps(text))
+        self.assertEqual(NONE_FOUND, self.overlaps(text))
         self.assertIn("0 features", self.compared(text))
 
     def test_a_fork_phase_branch_leaves_out_no_feature(self):
@@ -1741,8 +1867,8 @@ class OverlapFailureTest(OverlapTestCase):
     def assert_unchecked(self, phrase, level="low"):
         code, out, err = self.run_main("7")
         self.assertEqual(0, code, err)
-        self.assertTrue(out.startswith(f"## Blast radius: {level}\n"), out)
-        self.assertEqual(f"- Overlaps: {phrase}", self.line(out, "- Overlaps: "))
+        self.assertTrue(out.startswith(f"## Review level: {level}\n"), out)
+        self.assertEqual(phrase, self.overlaps(out))
         self.assertNotIn("- Compared:", out)
         return out
 
@@ -1777,7 +1903,9 @@ class OverlapFailureTest(OverlapTestCase):
     def test_exactly_three_hundred_still_checks_the_overlaps(self):
         self.add_pr([entry("docs/a.md")])
         self.fake.rate_limit["core"] = 300
-        self.assertIn("- Overlaps: none\n- Compared:", self.comment_text())
+        text = self.comment_text()
+        self.assertEqual(NONE_FOUND, self.overlaps(text))
+        self.assertIn("- Compared:", text)
 
     def test_the_quota_is_read_again_before_the_overlaps(self):
         self.add_pr([entry("docs/a.md")])
@@ -1796,7 +1924,7 @@ class OverlapFailureTest(OverlapTestCase):
         self.add_pr([entry("docs/a.md")])
         self.fake.rate_limit["core"] = 99
         out = self.assert_unchecked(BUDGET_LOW, level="high")
-        self.assertIn("High: the API budget is low, so the files were not read.", out)
+        self.assertIn("CI could not read the changed files because the API budget is low", out)
 
     def test_a_failed_quota_read_before_the_overlaps_gives_the_read_phrase(self):
         self.add_pr([entry("docs/a.md")])
@@ -1850,7 +1978,9 @@ class OverlapFailureTest(OverlapTestCase):
     def test_a_low_graphql_quota_does_not_matter_without_features(self):
         self.add_pr([entry("docs/a.md")])
         self.fake.rate_limit["graphql"] = 0
-        self.assertIn("- Overlaps: none\n- Compared:", self.comment_text())
+        text = self.comment_text()
+        self.assertEqual(NONE_FOUND, self.overlaps(text))
+        self.assertIn("- Compared:", text)
 
     def test_more_than_ten_issue_pages_say_there_are_too_many_open_issues(self):
         self.add_pr([entry("docs/a.md")])
@@ -1862,7 +1992,9 @@ class OverlapFailureTest(OverlapTestCase):
         self.add_pr([entry("docs/a.md")])
         for number in range(100, 1099):  # with the pull request, exactly 1,000 entries
             self.fake.add_issue(number, "a question", title="Question")
-        self.assertIn("- Overlaps: none\n- Compared:", self.comment_text())
+        text = self.comment_text()
+        self.assertEqual(NONE_FOUND, self.overlaps(text))
+        self.assertIn("- Compared:", text)
 
     def test_no_text_from_githubs_answers_reaches_the_comment(self):
         evil = "<!-- x --> @team #99 [a](b) `c`"

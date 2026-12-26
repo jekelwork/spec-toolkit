@@ -24,8 +24,8 @@ and a human reviewer knows where to look.
   request, on a stronger model than the implementing agent by default. It rates each finding by
   severity, and every finding goes to you. A security auditor covers sensitive changes.
 - **Reviewers know where to slow down.** Each pull request says whether its door is one-way or
-  two-way, and gets a [blast radius comment](docs/ci-and-conventions.md#pr-blast-radius-report) rating
-  it low, normal or high, with other open work that touches the same files. It is advice and never
+  two-way, and gets a [comment with its review level](docs/ci-and-conventions.md#pr-blast-radius-report):
+  low, normal or high, with other open work that touches the same files. It is advice and never
   blocks a merge. Skim the low-rated, two-way changes and read the risky ones slowly.
 - **Collisions show up before you start.** Plans and typed issues list overlapping work and, once you
   list them in `project-context.toml`, which of your can't-undo failures are in reach.
@@ -40,14 +40,14 @@ and a human reviewer knows where to look.
 
 An example of the pull request comment, shortened and with made-up names:
 
-> **Blast radius: high**
+> **Review level: high**
 >
-> High: it changes `migrations/0042_drop_old_orders.sql`, in reach of data-loss.
+> **Review this closely before you merge.** It changes `migrations/0042_drop_old_orders.sql`. A mistake there can cause damage that a revert can't undo.
 >
-> - Irreversible failures:
->   - data-loss — a migration deletes production records without a backup: every affected record is lost
-> - Review profile: critical-review
-> - Overlaps: PR #57 changes nearby lines in `src/orders/repository.ts` (88-94): do one after the other
+> - **Damage a revert can't undo:** a mistake in the changed files can cause this:
+>   - a migration deletes production records without a backup: every affected record is lost (data-loss)
+> - **Other open work on nearby lines:** do one after the other
+>   - `src/orders/repository.ts`: PR #57 (lines 88-94)
 
 ## Before you start
 

@@ -85,14 +85,14 @@ The [PR blast radius workflow](../.github/workflows/pr-blast-radius.yml) runs
 
 ### What the comment says
 
-- **Heading and reason**: `Blast radius: low`, `normal` or `high`, and one sentence for the first rule below that applies.
-- **Irreversible failures**: the failures from `irreversible_failures` that the changed files are in reach of, or `none in reach`, `none configured` or `not checked`.
-- **Review profile**: the agent profile from `agent-definitions/agents.toml` that suits the change.
-- **Overlaps**: other open pull requests, issues and features in progress that touch the same lines, nearby lines or the same file, with advice. `Overlaps: none` when there are none. When they could not be checked, the line says `Overlaps not checked:` with the reason: GitHub could not be read, the API budget is low, or too many open issues. The level does not change because of it.
-- **Compared:** how many pull requests, issues and features in progress were compared, and how many were skipped.
+The review level says how closely to review the pull request; the `Blast radius` line in the pull request body says, in the author's words, what stops working if the change is wrong. A script writes the comment from fixed sentences: no AI writes it.
+
+- **Heading, advice and reason**: `Review level: low`, `normal` or `high`, what to do (for example `Review this closely before you merge.`), and one sentence for the first rule below that applies.
+- **Damage a revert can't undo**: the failures from `irreversible_failures` that the changed files are in reach of, or `none in reach of the changed files`, `none configured` or `not checked`.
+- **Other open work**: other open pull requests, issues and features in progress that touch the same lines, nearby lines or the same file, with advice and one line per file. `Other open work on the same files: none.` when there are none. When they could not be checked, it says `not checked, because` with the cause: GitHub could not be read, the API budget is low, or there are too many open issues. The level does not change because of it.
 - A note when the pull request body says `Door: two-way` and the level is high.
+- A collapsed part, `How CI worked this out`: the **review profile** (the agent profile from `agent-definitions/agents.toml` that suits the change), a `Compared:` line with how many pull requests, issues and features in progress were compared and how many were skipped, and the rated commit with a link to the workflow run.
 - When a run fails, is cancelled or times out, the comment says `not rated` until the next push.
-- The footer links the workflow run that wrote the comment.
 
 The comment names a file only when its name is plain text; any other name is shown as `a file whose name cannot be shown`.
 
@@ -102,13 +102,13 @@ The first rule that applies sets the level and the reason:
 
 | Rule | Level and reason |
 | --- | --- |
-| The API budget is low | High: the files were not read. |
-| GitHub did not list every changed file | High: the whole change counts. |
+| The API budget is low | High: the changed files could not be read. |
+| GitHub did not list every changed file | High. |
 | The risk configuration could not be read | High: `project-context.toml` is invalid or unreadable, or a route names a profile that `agent-definitions/agents.toml` does not define. |
-| The change touches files that set the level | High: `project-context.toml`, `agent-definitions/agents.toml`, the scripts it runs or imports, files in `scripts/` that could stand in for them, every workflow and `.github/actions/`. A pull request must not be able to lower its own rating. |
-| The change touches files in reach of an irreversible failure | High: it names the failure. |
-| The change touches files in a route | The level of the route's profile: `default` is low, `critical-review` is high, any other profile is normal. The highest level wins. The reason reads `<file> is in the <route> route`. |
-| The change touches files in no route | Normal: `<file> is in no route`. |
+| The change touches files that set the review level | High: `project-context.toml`, `agent-definitions/agents.toml`, the scripts it runs or imports, files in `scripts/` that could stand in for them, every workflow and `.github/actions/`. A pull request must not be able to lower its own level. |
+| The change touches files in reach of an irreversible failure | High: the reason names the files and says they can cause damage that a revert can't undo. |
+| The change touches files in a route | The level of the route's profile: `default` is low, `critical-review` is high, any other profile is normal. The highest level wins. The reason names the file and `the <route> route`. |
+| The change touches files in no route | Normal: the reason says the file `is in no route`. |
 | The pull request changes no files | Low. |
 
 ### Settings
@@ -126,7 +126,7 @@ The report reads `[blast_radius]` in `project-context.toml` and the profiles in 
 - `[[blast_radius.irreversible_failures]]` lists outcomes nobody can undo, each with `name`, `outcome` and `paths`. A change to a matching path is high.
 - See [`project-context.example.toml`](../project-context.example.toml) for the whole section.
 
-Without `[blast_radius]`, no route matches, so every pull request is normal (`is in no route`), unless it changes no files (low), touches a level-setting file, or the report cannot read the files or the configuration (high). The comment says `Irreversible failures: none configured`.
+Without `[blast_radius]`, no route matches, so every pull request is normal (`is in no route`), unless it changes no files (low), touches a level-setting file, or the report cannot read the files or the configuration (high). The comment says `Damage a revert can't undo: none configured`.
 
 ### Fork pull requests
 
@@ -134,7 +134,7 @@ The workflow uses `pull_request_target`, so it runs on fork pull requests with t
 
 ### Quota and many issues
 
-The report uses the workflow's `GITHUB_TOKEN` API quota. When the quota is nearly used up, overlaps are turned off and the pull request can be rated high (`the API budget is low`). When there are too many open issues, overlaps are turned off, and the level stays the same. Either way the comment says the overlaps were not checked; it never says `Overlaps: none`.
+The report uses the workflow's `GITHUB_TOKEN` API quota. When the quota is nearly used up, overlaps are turned off and the pull request can be rated high (`the API budget is low`). When there are too many open issues, overlaps are turned off, and the level stays the same. Either way the comment says the overlaps were not checked; it never says there is none.
 
 ### Settings to keep
 

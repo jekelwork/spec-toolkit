@@ -170,7 +170,7 @@ MAX_NAMES = 5
 class Rating(NamedTuple):
     level: str
     profile: str
-    reason: str
+    reason: str  # the sentence that says which rule gave the level
     in_reach: list | None  # failures in reach; None when the project sets no failure list
     checked: bool = True  # False when the failures were not fully checked
 
@@ -255,33 +255,39 @@ def rate(files, complete, config, config_error=False, budget_low=False):
         return Rating(HIGH, blast_radius.ESCALATED_PROFILE, reason, reach, checked)
 
     if budget_low:
-        return high("High: the API budget is low, so the files were not read.", checked=False)
+        return high("CI could not read the changed files because the API budget is low (few GitHub "
+                    "requests are left this hour), so it assumes the highest level.", checked=False)
     if not complete:
-        return high("High: GitHub did not list every changed file, so the whole change counts.",
+        return high("GitHub did not list every changed file, so CI assumes the highest level.",
                     checked=False)
     if config_error:
-        return high("High: the risk configuration in project-context.toml could not be read.",
-                    checked=False)
+        return high("CI could not read the risk configuration in project-context.toml, so it "
+                    "assumes the highest level.", checked=False)
     setting = [path for changed in files for path in changed.paths if is_level_setting(changed, path)]
     if setting:
-        return high(f"High: it changes files that set the level: {names_text(setting)}.")
+        return high(f"It changes files that set the review level: {names_text(setting)}. That is "
+                    "always high, so that no pull request can lower its own level.")
     if reach:
         in_reach = [path for path in paths
                     if any(path_globs.matches(pattern, path)
                            for failure in reach for pattern in failure.paths)]
-        return high(f"High: it changes {names_text(in_reach)}, in reach of "
-                    f"{' and '.join(failure.name for failure in reach)}.")
+        return high(f"It changes {names_text(in_reach)}. A mistake there can cause damage that a "
+                    "revert can't undo.")
     if not files:
-        return Rating(LOW, blast_radius.DEFAULT_PROFILE, "Low: the pull request changes no files.",
+        return Rating(LOW, blast_radius.DEFAULT_PROFILE, "The pull request changes no files.",
                       reach)
     level, route, profile, path = max(
         (route_of(config, changed) for changed in files),
         key=lambda found: LEVELS.index(found[0]))
     if level == HIGH:
         profile = blast_radius.ESCALATED_PROFILE
-    place = f"the {route} route" if route else "no route"
-    return Rating(level, profile or IMPLEMENTATION_PROFILE,
-                  f"{level.capitalize()}: {shown_path(path)} is in {place}.", reach)
+    if route:
+        reason = (f"The project rates changes to {shown_path(path)} as {level} "
+                  f"(the {route} route in project-context.toml).")
+    else:
+        reason = (f"The project has no rating for {shown_path(path)} (it is in no route), "
+                  f"so the level is {level}.")
+    return Rating(level, profile or IMPLEMENTATION_PROFILE, reason, reach)
 
 
 # -- the comment --------------------------------------------------------------------------------
@@ -290,8 +296,15 @@ REPORT_MARKER = re.compile(
     r"<!-- pr-blast-radius: level=(low|normal|high|none) profile=([a-z0-9-]+|none) "
     r"rules=[0-9a-f]{40} head=[0-9a-f]{40} -->")
 MARKER_PROFILE = re.compile(r"[a-z0-9-]+")
-HEADING = "## Blast radius:"
-DOOR_NOTE = "The pull request says two-way; this change is rated high."
+HEADING = "## Review level:"
+# The bold sentence that opens the comment, telling the reader what to do at each level.
+LEVEL_ADVICE = {
+    HIGH: "Review this closely before you merge.",
+    NORMAL: "Give this a normal review.",
+    LOW: "A quick review should be enough.",
+}
+DOOR_NOTE = ("**Check the door:** the description says a revert undoes this change (two-way). "
+             "Make sure you agree.")
 
 
 SERVER_URL = re.compile(r"https://[A-Za-z0-9.-]+")
@@ -330,41 +343,50 @@ def door_mismatch(body, level):
     return False
 
 
-def failure_lines(rating):
-    in_reach = rating.in_reach
+def damage_lines(rating):
+    """The bullet about damage that a revert can't undo, with one line per failure in reach."""
+    bullet = "- **Damage a revert can't undo:**"
     if not rating.checked:
-        return ["- Irreversible failures: not checked"]
-    if in_reach is None:
-        return ["- Irreversible failures: none configured"]
-    if not in_reach:
-        return ["- Irreversible failures: none in reach"]
-    return ["- Irreversible failures:"] + [f"  - {failure.name} \u2014 {failure.outcome}"
-                                           for failure in in_reach]
+        return [f"{bullet} not checked, because CI could not read everything it needs."]
+    if rating.in_reach is None:
+        return [f"{bullet} none configured: project-context.toml lists none."]
+    if not rating.in_reach:
+        return [f"{bullet} none in reach of the changed files."]
+    return [f"{bullet} a mistake in the changed files can cause this:",
+            *[f"  - {failure.outcome} ({failure.name})" for failure in rating.in_reach]]
 
 
 def render_report(rating, head, rules, door_note=False, overlaps=None, run_url=None):
     """The rated comment; `head` and `rules` are 40-character commit ids. `overlaps` is an
-    `OverlapReport`; without one the comment has no Overlaps and Compared lines. `run_url`, when
-    given, links the workflow run in the footer."""
-    lines = [f"{HEADING} {rating.level}", "", rating.reason, "",
-             *failure_lines(rating), f"- Review profile: {rating.profile}",
-             *overlap_report_lines(overlaps), ""]
+    `OverlapReport`; without one the comment has no overlap bullet and no Compared line. `run_url`,
+    when given, links the workflow run next to the rated commit."""
+    lines = [f"{HEADING} {rating.level}", "",
+             f"**{LEVEL_ADVICE[rating.level]}** {rating.reason}", "",
+             *damage_lines(rating), *overlap_bullets(overlaps), ""]
     if door_note:
         lines += [DOOR_NOTE, ""]
+    lines += ["This is advice: it never blocks the merge.", "",
+              "<details>",
+              "<summary>How CI worked this out</summary>", "",
+              "- A script compares the changed files with the rules in `project-context.toml`. "
+              "No AI is involved.",
+              f"- Review profile: {rating.profile}"]
+    if overlaps and overlaps.counts:
+        lines.append(compared_text(overlaps.counts))
     run = f" in [this run]({run_url})" if run_url else ""
-    lines += [f"Rated {head[:7]} with the rules at {rules[:7]}{run}. The level is worked out by CI "
-              "from the diff; it never blocks the merge.", "",
+    lines += [f"- Rated commit {head[:7]} with the rules at {rules[:7]}{run}.", "",
+              "</details>", "",
               marker_line(rating.level, rating.profile, rules, head)]
     return "\n".join(lines)
 
 
 def render_not_rated(head, rules, run_url=None):
     """The comment of a run that failed, was cancelled or timed out; it replaces the whole body."""
-    run = f"[the workflow run]({run_url})" if run_url else "the workflow run"
+    run = f"[The workflow run]({run_url})" if run_url else "The workflow run"
     return "\n".join([
         f"{HEADING} not rated", "",
-        f"The latest run could not rate {head[:7]}; see {run}. The next push rates it "
-        "again.", "",
+        f"CI could not rate the latest commit ({head[:7]}). {run} shows why. The next push "
+        "rates it again.", "",
         marker_line("none", "none", rules, head)])
 
 
@@ -485,13 +507,12 @@ OTHER_PULL_REQUESTS = 30
 PULL_REQUEST_PAGE = OTHER_PULL_REQUESTS + 1  # one more shows whether older ones exist
 FILES_PAGE = 100  # a pull request whose one page of files is full has 100 or more files
 MAX_ISSUE_PAGES = 10
-MAX_OVERLAP_LINES = 20
+MAX_OVERLAPS = 20
 
-NOT_CHECKED = "Overlaps not checked: "
-UNREADABLE = f"{NOT_CHECKED}GitHub could not be read."
-BUDGET_LOW = f"{NOT_CHECKED}the API budget is low."
-TOO_MANY_ISSUES = f"{NOT_CHECKED}too many open issues."
-NO_OVERLAP = "none"
+# Why the overlaps were not checked, as the comment words it.
+UNREADABLE = "GitHub could not be read"
+BUDGET_LOW = "the API budget is low (few GitHub requests are left this hour)"
+TOO_MANY_ISSUES = "there are too many open issues"
 OLDER_MAY_EXIST = "older open pull requests may not be compared"
 
 
@@ -510,16 +531,17 @@ class PrCounts(NamedTuple):
 
 
 class OverlapReport(NamedTuple):
-    lines: list | None  # the overlap lines; None when the overlaps were not checked
+    found: list | None  # sorted `blast_radius.Overlap`s; None when the overlaps were not checked
     counts: PrCounts | None
-    note: str | None  # the fixed "Overlaps not checked" phrase when `lines` is None
+    unchecked_cause: str | None  # the fixed phrase saying why, when `found` is None
+    own_id: str | None = None  # this pull request's item id in `found`, so only the other is named
 
 
 NO_COUNTS = PrCounts(0, 0, 0, 0, 0, 0, False)
 
 
-def not_checked(phrase):
-    return OverlapReport(None, None, phrase)
+def not_checked(cause):
+    return OverlapReport(None, None, cause)
 
 
 def citations_of(files):
@@ -603,19 +625,10 @@ def without_own_work(items, issue_number, is_phase):
     return [item for item in items if item.id != f"#{issue_number}"]
 
 
-def overlap_name(path, cls):
-    """The text after the class label that names the path; an unsafe name is never shown."""
-    if SAFE_NAME.fullmatch(path):
-        return blast_radius.path_phrase(path, cls)
-    if cls == blast_radius.SAME_FILE:
-        return ", one whose name cannot be shown"
-    return f" in {NAME_NOT_SHOWN}"
-
-
-def describe_overlaps(me, others):
+def find_own_overlaps(me, others):
+    """The overlaps of the work item `me` with each of `others`, the tightest class first."""
     found = [overlap for other in others if (overlap := blast_radius.tightest_overlap(me, other))]
-    return [blast_radius.overlap_line(overlap, me.id, overlap_name)
-            for overlap in blast_radius.sorted_overlaps(found)]
+    return blast_radius.sorted_overlaps(found)
 
 
 def read_overlaps(api, root, number, pull, files):
@@ -643,8 +656,7 @@ def read_overlaps(api, root, number, pull, files):
         sum(1 for item in work if item.kind == "feature"),
         sum(1 for item in compared if not item.citations), not_compared,
         counts.skipped_untrusted, older)
-    lines = describe_overlaps(me, compared)
-    return OverlapReport(lines, totals, None)
+    return OverlapReport(find_own_overlaps(me, compared), totals, None, me.id)
 
 
 def check_overlaps(api, root, number, pull, files, budget_low):
@@ -669,16 +681,44 @@ def check_overlaps(api, root, number, pull, files, budget_low):
         return not_checked(UNREADABLE)
 
 
-def overlaps_text(overlaps):
-    """The Overlaps line of the comment."""
-    if overlaps.lines is None:
-        return f"- Overlaps: {overlaps.note}"
-    if overlaps.lines:
-        shown_lines = overlaps.lines[:MAX_OVERLAP_LINES]
-        more = len(overlaps.lines) - len(shown_lines)
-        text = "; ".join(shown_lines) + (f"; and {more} more" if more else "")
-        return f"- Overlaps: {text}"
-    return f"- Overlaps: {NO_OVERLAP}"
+def overlapping_item(overlap, own_id):
+    """The other item of an overlap with `own_id`, with the lines it changes unless the class is
+    only the same file."""
+    index = 1 if overlap.items[0] == own_id else 0
+    item = overlap.items[index]
+    if overlap.cls == blast_radius.SAME_FILE:
+        return item
+    cited = overlap.evidence[index]
+    noun = "line" if cited.start == cited.end else "lines"
+    return f"{item} ({noun} {blast_radius.format_line_span(cited)})"
+
+
+def overlap_bullets(overlaps):
+    """The bullets about other open work: one per overlap class, tightest first, with one line per
+    file. At most `MAX_OVERLAPS` overlaps are shown; none in a report made without overlaps."""
+    if overlaps is None:
+        return []
+    same_files = "- **Other open work on the same files:**"
+    if overlaps.found is None:
+        return [f"{same_files} not checked, because {overlaps.unchecked_cause}."]
+    if not overlaps.found:
+        return [f"{same_files} none."]
+    shown = overlaps.found[:MAX_OVERLAPS]
+    items_by_class = {}  # class -> path -> the other items, both in the order of `found`
+    for overlap in shown:
+        items_by_path = items_by_class.setdefault(overlap.cls, {})
+        items_by_path.setdefault(overlap.path, []).append(
+            overlapping_item(overlap, overlaps.own_id))
+    bullets = []
+    for cls, items_by_path in items_by_class.items():
+        bullets.append(f"- **Other open work on {blast_radius.OVERLAP_LABELS[cls]}:** "
+                       f"{blast_radius.OVERLAP_ADVICE[cls]}")
+        bullets += [f"  - {shown_path(path)}: {', '.join(items)}"
+                    for path, items in items_by_path.items()]
+    more = len(overlaps.found) - len(shown)
+    if more:
+        bullets.append(f"- and {plural(more, 'more overlap')}")
+    return bullets
 
 
 def plural(count, noun):
@@ -694,16 +734,6 @@ def compared_text(counts):
             f"in progress ({counts.without_files} {'names' if one else 'name'} no files; "
             f"{plural(counts.not_compared, 'pull request')} not compared{older}; "
             f"skipped {counts.skipped_untrusted} from outside contributors)")
-
-
-def overlap_report_lines(overlaps):
-    """The Overlaps and Compared lines; none in a report made without overlaps."""
-    if overlaps is None:
-        return []
-    found = [overlaps_text(overlaps)]
-    if overlaps.counts:
-        found.append(compared_text(overlaps.counts))
-    return found
 
 
 # -- the report comment -------------------------------------------------------------------------
@@ -725,7 +755,7 @@ def as_report(comment):
     """The comment as a `ReportComment` when it is the report, else None.
 
     It is the report only when its author is `github-actions[bot]`, its body starts with
-    `## Blast radius:` and its last line is the marker. Anyone with write access can still write as
+    `## Review level:` and its last line is the marker. Anyone with write access can still write as
     that author, so the marker is a hint for people, never proof of the level.
     """
     if not isinstance(comment, dict):
