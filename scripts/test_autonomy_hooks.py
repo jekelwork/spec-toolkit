@@ -970,7 +970,8 @@ class HookFailureTest(HookLoaderTestCase):
                 result = self.run_hook(agent, clone, deadline_seconds=1)
 
                 self.assert_denied(agent, result, "no decision within 1 seconds")
-                self.assertLess(time.monotonic() - started, CLASSIFY_SECONDS_LIMIT)
+                # Stops near the 1-second deadline, not after the 30-second sleep.
+                self.assertLess(time.monotonic() - started, 10)
 
     def hang_git_on(self, argument_pattern):
         """Makes git calls matching `argument_pattern` hang; returns the file with their PID."""
