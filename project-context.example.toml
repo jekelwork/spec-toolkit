@@ -29,6 +29,31 @@ name = "data-loss"
 outcome = "a migration deletes production records without a backup: every affected record is lost"
 paths = ["migrations/**"]
 
+# The autonomy hooks decide what agents may do; a change to them weakens that protection.
+# [[blast_radius.irreversible_failures]]
+# name = "protection-weakened"
+# outcome = "agents commit, push or merge without the checks the autonomy hooks enforce"
+# paths = [
+#   "scripts/autonomy.py",
+#   "scripts/autonomy_shell_words.py",
+#   "scripts/autonomy_controls.py",
+#   "scripts/autonomy_git_classes.py",
+#   "scripts/autonomy_control_writes.py",
+#   "scripts/autonomy_program_writes.py",
+#   "scripts/autonomy_git_writes.py",
+#   "scripts/autonomy_shell_variables.py",
+#   "scripts/autonomy_invocations.py",
+#   "scripts/autonomy_command_classes.py",
+#   "scripts/autonomy_tool_classes.py",
+#   "scripts/autonomy_hooks.py",
+#   "scripts/autonomy_hook_command.py",
+#   "scripts/agent_hook_files.py",
+#   "scripts/agent_setup.py",
+#   ".claude/settings.json",
+#   ".codex/hooks.json",
+#   ".github/hooks/autonomy.json",
+# ]
+
 # Optional, and no bootstrap step writes it. The most any person's agent may do here; see
 # docs/autonomy-modes.md. Leave it commented out to keep the default, guarded.
 # [autonomy]

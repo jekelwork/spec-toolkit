@@ -214,8 +214,9 @@ def settings(profile, run_dir, home, extra_read=(), extra_write=()):
     run_dir = str(run_dir)
     return {
         "autoMemoryEnabled": False,
-        # Hooks would run outside the sandbox; the harness refuses to build a repository with
-        # project settings, and this switches off any other source.
+        # Hooks would run outside the sandbox. The harness refuses project settings, except the
+        # toolkit's autonomy hook in `.claude/settings.json`, byte for byte: that settings hook
+        # is accepted because this switches it off, as it does any other source.
         "disableAllHooks": True,
         "sandbox": {
             "enabled": True,

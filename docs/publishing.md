@@ -48,10 +48,13 @@ exported (the script warns about them).
   `knowit/langfuse-tracing`, is for this repository only. Its ignore rules (`/.langfuse.env`,
   `/.langfuse.env.*.tmp`, `/.langfuse/`) go in each clone's `.git/info/exclude`, not in the
   exported `.gitignore`; then run `python3 scripts/langfuse_tracing.py setup`. Without keys the
-  hooks do nothing. `.claude/settings.json` holds only the tracing hook, so it is committed here
-  rather than kept personal (see [Coding agents](coding-agents.md)). The committed hooks run the
-  checked-out branch's scripts on every agent turn: do not run a coding agent in a checkout of an
-  untrusted branch.
+  hooks do nothing. `.claude/settings.json` holds the tracing hook and the generated autonomy hook
+  and is committed here rather than kept personal (see [Coding agents](coding-agents.md)). The
+  committed tracing hooks run the checked-out branch's scripts on every agent turn: do not run a
+  coding agent in a checkout of an untrusted branch.
+- The autonomy hooks are published: `.codex/hooks.json` and `.github/hooks/autonomy.json` as they
+  are, and a `.claude/settings.json` cut down from the exported ref's own file to its autonomy
+  hooks.
 
 Everything else is exported. The `Toolkit source` workflow's `Toolkit export` job runs
 `export_toolkit.py --check`; the export tests (`scripts/test_export_toolkit.py`) and

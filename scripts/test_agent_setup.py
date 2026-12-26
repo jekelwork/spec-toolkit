@@ -14,8 +14,14 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+import agent_hook_files  # noqa: E402
+import autonomy_hook_command  # noqa: E402
 import display_text  # noqa: E402
 from skill_text_helpers import BOOTSTRAP_GUIDE_REFERENCES  # noqa: E402
+
+CLAUDE_SETTINGS = ".claude/settings.json"
+CODEX_HOOKS = ".codex/hooks.json"
+COPILOT_HOOKS = ".github/hooks/autonomy.json"
 
 SCRIPT_PATH = Path(__file__).with_name("agent_setup.py")
 SPEC = importlib.util.spec_from_file_location("agent_setup", SCRIPT_PATH)
@@ -417,10 +423,9 @@ class AgentSetupTest(unittest.TestCase):
 
         self.assertEqual(0, code)
         self.assertFalse((self.root / ".github/agents").exists())
-        self.assertFalse((self.root / ".codex").exists())
+        self.assertFalse((self.root / ".codex/agents").exists())
         self.assertIn("removed .github/agents/\n", output)
         self.assertIn("removed .codex/agents/\n", output)
-        self.assertIn("removed .codex/\n", output)
         self.assertTrue((self.root / ".claude/agents/code-reviewer.md").is_file())
 
     def test_sync_never_removes_github_or_claude_folders(self):
@@ -462,7 +467,7 @@ class AgentSetupTest(unittest.TestCase):
         self.sync(["claude"])
 
         self.assertFalse((self.root / ".github/agents").exists())
-        self.assertFalse((self.root / ".codex").exists())
+        self.assertFalse((self.root / ".codex/agents").exists())
 
     def test_sync_creates_folders_of_selected_tools(self):
         shutil.rmtree(self.root / ".github/agents")
@@ -481,7 +486,7 @@ class AgentSetupTest(unittest.TestCase):
         _, second = self.sync(["claude"])
 
         self.assertIn("removed .codex/agents/", first)
-        self.assertFalse((self.root / ".codex").exists())
+        self.assertFalse((self.root / ".codex/agents").exists())
         self.assertEqual("", second)
 
     def test_sync_accepts_repeated_tools_and_regenerates_a_removed_tool(self):
@@ -1272,6 +1277,187 @@ class AgentSetupTest(unittest.TestCase):
         self.assertEqual(
             before, (self.root / ".claude/agents/code-reviewer.md").read_text(encoding="utf-8")
         )
+
+    def read_hook_json(self, path):
+        return json.loads((self.root / path).read_text(encoding="utf-8"))
+
+    def claude_group(self):
+        return self.read_hook_json(CLAUDE_SETTINGS)["hooks"]["PreToolUse"][-1]
+
+    def assert_hook_problem(self, path):
+        self.assertEqual(
+            [
+                f"{path}: its autonomy hook differs from what sync writes; "
+                "run `python3 scripts/agent_setup.py sync`"
+            ],
+            self.problems(),
+        )
+
+    def test_sync_writes_the_three_hook_files_with_catch_all_matchers(self):
+        for path, agent in ((CLAUDE_SETTINGS, "claude"), (CODEX_HOOKS, "codex")):
+            with self.subTest(path=path):
+                (group,) = self.read_hook_json(path)["hooks"]["PreToolUse"]
+                self.assertEqual("*", group["matcher"])
+                (hook,) = group["hooks"]
+                self.assertEqual(
+                    ("command", autonomy_hook_command.autonomy_hook_command(agent)),
+                    (hook["type"], hook["command"]),
+                )
+        document = self.read_hook_json(COPILOT_HOOKS)
+        self.assertEqual(1, document["version"])
+        (hook,) = document["hooks"]["preToolUse"]
+        self.assertEqual(
+            ("command", autonomy_hook_command.autonomy_hook_command("copilot")),
+            (hook["type"], hook["bash"]),
+        )
+
+    def test_every_hook_timeout_leaves_the_loader_its_deadline(self):
+        least = autonomy_hook_command.AUTONOMY_LOADER_DEADLINE_SECONDS + 5
+        timeouts = (
+            self.claude_group()["hooks"][0]["timeout"],
+            self.read_hook_json(CODEX_HOOKS)["hooks"]["PreToolUse"][0]["hooks"][0]["timeout"],
+            self.read_hook_json(COPILOT_HOOKS)["hooks"]["preToolUse"][0]["timeoutSec"],
+        )
+
+        for timeout in timeouts:
+            self.assertGreaterEqual(timeout, least)
+
+    def test_sync_writes_the_hook_files_whatever_tools_are_selected(self):
+        for path in (CODEX_HOOKS, COPILOT_HOOKS, CLAUDE_SETTINGS):
+            (self.root / path).unlink()
+
+        self.sync(["claude"])
+
+        self.assertEqual([], self.problems())
+        for path in (CODEX_HOOKS, COPILOT_HOOKS, CLAUDE_SETTINGS):
+            self.assertTrue((self.root / path).is_file(), path)
+
+    def test_check_compares_every_hook_file_whatever_git_config_selects(self):
+        self.git("init", "-q")
+        self.git("config", "agent-setup.tools", "claude")
+        (self.root / COPILOT_HOOKS).unlink()
+
+        self.assert_hook_problem(COPILOT_HOOKS)
+
+    def test_check_reports_a_changed_or_missing_hook_file_and_sync_restores_it(self):
+        for path in (CODEX_HOOKS, COPILOT_HOOKS):
+            written = (self.root / path).read_text(encoding="utf-8")
+            for label, change in (
+                ("changed", lambda file: write(self.root, path, written.replace("30", "1"))),
+                ("missing", lambda file: (self.root / file).unlink()),
+            ):
+                with self.subTest(path=path, change=label):
+                    change(path)
+
+                    self.assert_hook_problem(path)
+                    _code, output = self.sync()
+
+                    self.assertIn(f"wrote {path}\n", output)
+                    self.assertEqual(written, (self.root / path).read_text(encoding="utf-8"))
+
+    def test_check_reports_a_changed_or_removed_claude_autonomy_entry(self):
+        settings = self.read_hook_json(CLAUDE_SETTINGS)
+        narrowed = json.loads(json.dumps(settings))
+        narrowed["hooks"]["PreToolUse"][0]["matcher"] = "Bash"
+        for label, changed in (("narrowed", narrowed), ("removed", {"hooks": {}})):
+            with self.subTest(label):
+                write_json(self.root, CLAUDE_SETTINGS, changed)
+
+                self.assert_hook_problem(CLAUDE_SETTINGS)
+                self.sync()
+
+                self.assertEqual(settings, self.read_hook_json(CLAUDE_SETTINGS))
+
+    def test_other_claude_settings_and_hooks_are_neither_reported_nor_overwritten(self):
+        stop = [{"hooks": [{"type": "command", "command": "python3 trace.py", "timeout": 30}]}]
+        own = {"matcher": "Bash", "hooks": [{"type": "command", "command": "python3 own.py"}]}
+        write_json(
+            self.root,
+            CLAUDE_SETTINGS,
+            {"permissions": {"allow": ["Bash(ls)"]}, "hooks": {"PreToolUse": [own], "Stop": stop}},
+        )
+
+        self.sync()
+
+        settings = self.read_hook_json(CLAUDE_SETTINGS)
+        self.assertEqual(["permissions", "hooks"], list(settings))
+        self.assertEqual(stop, settings["hooks"]["Stop"])
+        self.assertEqual(own, settings["hooks"]["PreToolUse"][0])
+        self.assertEqual(2, len(settings["hooks"]["PreToolUse"]))
+        self.assertEqual([], self.problems())
+
+    def test_sync_leaves_settings_with_the_right_entry_byte_for_byte(self):
+        compact = json.dumps(self.read_hook_json(CLAUDE_SETTINGS))
+        write(self.root, CLAUDE_SETTINGS, compact)
+
+        self.sync()
+
+        self.assertEqual(compact, (self.root / CLAUDE_SETTINGS).read_text(encoding="utf-8"))
+
+    def test_an_autonomy_hook_in_another_place_is_moved_without_its_neighbors(self):
+        group = self.claude_group()
+        own = {"type": "command", "command": "python3 own.py"}
+        stale = {"type": "command", "command": group["hooks"][0]["command"] + " # old"}
+        write_json(
+            self.root,
+            CLAUDE_SETTINGS,
+            {
+                "hooks": {
+                    "PreToolUse": [{**group, "hooks": [*group["hooks"], own]}],
+                    "PostToolUse": [{"hooks": [stale]}],
+                }
+            },
+        )
+
+        self.assert_hook_problem(CLAUDE_SETTINGS)
+        self.sync()
+
+        hooks = self.read_hook_json(CLAUDE_SETTINGS)["hooks"]
+        self.assertEqual({"PreToolUse": [{**group, "hooks": [own]}, group]}, hooks)
+
+    def test_unreadable_claude_settings_are_reported_and_left_alone(self):
+        for label, text in (
+            ("not JSON", "{"),
+            ("not an object", "[]"),
+            ("hooks not an object", '{"hooks": []}'),
+            ("event not a list", '{"hooks": {"Stop": {}}}'),
+        ):
+            with self.subTest(label):
+                write(self.root, CLAUDE_SETTINGS, text)
+
+                (problem,) = self.problems()
+                code, output = self.sync()
+
+                self.assertTrue(problem.startswith("Cannot read the hooks of "), problem)
+                self.assertIn(CLAUDE_SETTINGS, problem)
+                self.assertEqual((1, f"::error::{problem}\n"), (code, output))
+                self.assertEqual(text, (self.root / CLAUDE_SETTINGS).read_text(encoding="utf-8"))
+
+
+class AutonomySettingsTextTest(unittest.TestCase):
+    AUTONOMY = {"type": "command", "command": f"{agent_hook_files.AUTONOMY_HOOK_MARKER} v1"}
+    OWN = {"type": "command", "command": "true"}
+
+    def test_only_the_autonomy_hooks_stay_with_their_matcher(self):
+        settings = {
+            "permissions": {"allow": ["Bash(*)"]},
+            "hooks": {
+                "PreToolUse": [
+                    {"matcher": "Bash", "hooks": [self.OWN]},
+                    {"matcher": "*", "hooks": [self.OWN, self.AUTONOMY]},
+                ],
+                "Stop": [{"hooks": [self.OWN]}],
+            },
+        }
+        self.assertEqual(
+            json.loads(agent_hook_files.autonomy_settings_text(settings)),
+            {"hooks": {"PreToolUse": [{"matcher": "*", "hooks": [self.AUTONOMY]}]}},
+        )
+
+    def test_without_an_autonomy_hook_there_is_no_text(self):
+        for settings in ({}, {"hooks": {"Stop": [{"hooks": [self.OWN]}]}}):
+            with self.subTest(settings=settings):
+                self.assertIsNone(agent_hook_files.autonomy_settings_text(settings))
 
 
 class GuideReferencesViaToolEntryPointTest(unittest.TestCase):

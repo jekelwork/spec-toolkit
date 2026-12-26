@@ -10,6 +10,7 @@ tree.
 import argparse
 import gzip
 import io
+import json
 import os
 import shutil
 import subprocess
@@ -20,6 +21,7 @@ import tomllib
 import unicodedata
 from pathlib import Path, PurePosixPath
 
+import agent_hook_files
 # The glob functions live in path_globs (shared with blast_radius.py); the names stay reachable here.
 from path_globs import GlobError, compile_pattern, matches, segment_matches  # noqa: F401
 
@@ -215,6 +217,32 @@ def blob(repo, sha):
     return git(repo, "cat-file", "blob", sha).stdout
 
 
+def file_data(repo, source):
+    """Returns the content of an entry: `source` is a blob's SHA, or the bytes of a generated
+    file."""
+    return source if isinstance(source, bytes) else blob(repo, source)
+
+
+def add_autonomy_claude_settings(repo, entries, included):
+    """Adds the ref's Claude Code settings cut down to their autonomy hooks, when it has any.
+
+    The repository's own settings also hold other hooks, so the manifest excludes the file; an
+    adopter gets the autonomy hooks exactly as the exported ref has them (021 research R11).
+    """
+    path = agent_hook_files.CLAUDE_SETTINGS.as_posix()
+    if path not in entries or path in included:
+        return entries, included
+    try:
+        settings = json.loads(blob(repo, entries[path][1]))
+        text = agent_hook_files.autonomy_settings_text(settings)
+    except (ValueError, AttributeError, TypeError) as error:
+        raise ExportError(f"cannot read the hooks of {path} at the exported ref: {error}") from error
+    if text is None:
+        return entries, included
+    entries = {**entries, path: ("100644", text.encode("utf-8"))}
+    return entries, sorted([*included, path])
+
+
 def check_collisions(included):
     """Refuse paths that would collide on a case- or normalization-insensitive disk."""
     seen = {}
@@ -390,7 +418,7 @@ def write_tree(repo, entries, included, destination):
         mode, sha = entries[path]
         parent = safe_parent(destination, path)
         target = parent / path.rsplit("/", 1)[-1]
-        data = blob(repo, sha)
+        data = file_data(repo, sha)
         if mode == "120000":
             os.symlink(data.decode("utf-8"), target)
             links.append(target)
@@ -420,7 +448,7 @@ def write_tarball(repo, entries, included, handle, top_name):
                 tar.addfile(info)
             for path in included:
                 mode, sha = entries[path]
-                data = blob(repo, sha)
+                data = file_data(repo, sha)
                 info = tarfile.TarInfo(f"{top_name}/{path}")
                 info.mtime = 0
                 if mode == "120000":
@@ -557,6 +585,7 @@ def run(args):
             f"(only {args.ref} is): " + ", ".join(dirty),
             file=sys.stderr,
         )
+    entries, included = add_autonomy_claude_settings(repo, entries, included)
     if args.list:
         print("\n".join(included))
     elif args.output:
