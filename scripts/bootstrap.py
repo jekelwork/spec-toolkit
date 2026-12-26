@@ -24,6 +24,7 @@ import bootstrap_steps
 import display_text
 import gh_git
 import project_context
+from toml_text import toml_string
 
 
 ROOT = project_context.ROOT
@@ -73,30 +74,6 @@ def parse_remote(url):
         if match and github_host(match.group("host"), scp):
             return match.group("owner"), match.group("repo")
     return None
-
-
-def toml_string(value):
-    out = ['"']
-    for char in value:
-        code = ord(char)
-        if char == '"':
-            out.append('\\"')
-        elif char == "\\":
-            out.append("\\\\")
-        elif char == "\n":
-            out.append("\\n")
-        elif char == "\r":
-            out.append("\\r")
-        elif char == "\t":
-            out.append("\\t")
-        elif display_text.is_output_unsafe(char) and not 0xD800 <= code <= 0xDFFF:
-            # TOML basic strings take \uXXXX and \UXXXXXXXX (never a surrogate: `validate` rejects
-            # a value that cannot be written as UTF-8)
-            out.append(f"\\u{code:04x}" if code <= 0xFFFF else f"\\U{code:08x}")
-        else:
-            out.append(char)
-    out.append('"')
-    return "".join(out)
 
 
 def toml_value(value):

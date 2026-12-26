@@ -38,6 +38,7 @@ import gh_git
 import pr_conventions
 import roadmap_issues
 import roadmap_status
+from work_command_errors import CommandFailed, CommandRefused
 
 PREFIXES = [work_id.upper() for work_id in pr_conventions.ISSUE_WORK_IDS]
 TYPED_TITLE = re.compile(rf"({'|'.join(PREFIXES)}):[ \t]+(\S.*)")
@@ -57,22 +58,9 @@ EDITED_QUERY = ("query($owner: String!, $name: String!, $number: Int!) { reposit
                 "name: $name) { issue(number: $number) { lastEditedAt } } }")
 
 
-class Refused(Exception):
-    """A rule is broken; nothing was changed (exit 1)."""
-
-
 def command_failed(error):
-    """The `Failed` that carries the text of a `gh_git.CommandError` as it is."""
-    return Failed(str(error))
-
-
-class Failed(Exception):
-    """Git or GitHub failed (exit 2); `done` lists what was changed before it."""
-
-    def __init__(self, message, progress=None):
-        super().__init__(message)
-        self.done = list(progress.done) if progress else []
-        self.todo = list(progress.todo) if progress else []
+    """The `CommandFailed` that carries the text of a `gh_git.CommandError` as it is."""
+    return CommandFailed(str(error))
 
 
 class Progress:
@@ -101,9 +89,9 @@ def read_issue(api, number):
     result = gh_git.run_gh("api", f"{api}/issues/{number}", check=False)
     if result.returncode != 0:
         if blast_radius.NOT_FOUND.search(result.stderr):
-            raise Refused(f"#{number} is not an issue of this repository. Give the number of "
-                          f"an open issue: {KINDS}.")
-        raise Failed(f"Could not read #{number}: {result.stderr.strip()}")
+            raise CommandRefused(f"#{number} is not an issue of this repository. Give the number "
+                                 f"of an open issue: {KINDS}.")
+        raise CommandFailed(f"Could not read #{number}: {result.stderr.strip()}")
     try:
         data = json.loads(result.stdout)
         login = (data.get("user") or {}).get("login") or ""
@@ -113,10 +101,11 @@ def read_issue(api, number):
             login.endswith("[bot]")
             or data.get("author_association") in roadmap_issues.TRUSTED_ASSOCIATIONS)
     except (ValueError, KeyError, TypeError, AttributeError):
-        raise Failed(f"Could not read #{number}: GitHub's answer was not understood") from None
+        raise CommandFailed(f"Could not read #{number}: GitHub's answer was not "
+                            "understood") from None
     if "pull_request" in data or data.get("state") != "open":
-        raise Refused(f"#{number} is a pull request or is not open. Give the number of an open "
-                      f"issue: {KINDS}.")
+        raise CommandRefused(f"#{number} is a pull request or is not open. Give the number of an "
+                             f"open issue: {KINDS}.")
     return issue
 
 
@@ -125,20 +114,20 @@ def read_comments(api, number):
                            "--jq", ".[] | {body, author_association, created_at, login: .user.login}",
                            check=False)
     if result.returncode != 0:
-        raise Failed(f"Could not read the comments of #{number}: {result.stderr.strip()}")
+        raise CommandFailed(f"Could not read the comments of #{number}: {result.stderr.strip()}")
     try:
         return [json.loads(line) for line in result.stdout.splitlines()]
     except ValueError:
-        raise Failed(f"Could not read the comments of #{number}: GitHub's answer was not "
-                     "understood") from None
+        raise CommandFailed(f"Could not read the comments of #{number}: GitHub's answer was not "
+                            "understood") from None
 
 
 def read_roadmap(root):
     """The text of ROADMAP.md on `origin/main`: the working copy may be behind."""
     result = gh_git.run_git("show", f"{blast_radius.MAIN_REF}:ROADMAP.md", cwd=root, check=False)
     if result.returncode != 0:
-        raise Failed(f"Could not read ROADMAP.md on {blast_radius.MAIN_REF}: "
-                     f"{result.stderr.strip()}")
+        raise CommandFailed(f"Could not read ROADMAP.md on {blast_radius.MAIN_REF}: "
+                            f"{result.stderr.strip()}")
     return result.stdout
 
 
@@ -151,22 +140,23 @@ def classify(issue):
     planning = PLANNING_MARKER.search(issue.body)
     if "Planning" in issue.labels and planning:
         if not re.match(rf"SPEC:[ \t]+{planning['id']}(?!\d)", issue.title.strip()):
-            raise Refused(f"#{issue.number} is a spec-and-plan issue, so its title must start "
-                          f"with `SPEC: {planning['id']}`. Fix the title, then run this again.")
+            raise CommandRefused(f"#{issue.number} is a spec-and-plan issue, so its title must "
+                                 f"start with `SPEC: {planning['id']}`. Fix the title, then run "
+                                 "this again.")
         return "planning", planning["id"]
     if "Story" in issue.labels and PHASE_TITLE.match(roadmap_issues.strip_phase_title_id(issue.title)):
         marker = ROADMAP_PHASE_MARKER.search(issue.body)
         feature = blast_radius.PHASE_MARKER.search(issue.body)
         if not (marker or feature):
-            raise Refused(f"#{issue.number} has the Story label but no roadmap marker; Phase "
-                          "issues come from the roadmap sync.")
+            raise CommandRefused(f"#{issue.number} has the Story label but no roadmap marker; "
+                                 "Phase issues come from the roadmap sync.")
         roadmap_id = (marker["id"] if marker else
                       roadmap_issues.roadmap_id_for_path(feature["feature"]) if feature else None)
         return "phase", roadmap_id
     if TYPED_TITLE.fullmatch(issue.title.strip()):
         return "typed", None
-    raise Refused(f"#{issue.number} is not an issue this command starts. Expected {KINDS}. "
-                  "Fix the title or the label.")
+    raise CommandRefused(f"#{issue.number} is not an issue this command starts. Expected {KINDS}. "
+                         "Fix the title or the label.")
 
 
 def branch_name(issue, kind):
@@ -179,13 +169,13 @@ def branch_name(issue, kind):
         stem = prefix.lower()
     slug = roadmap_issues.slugify(name)
     if not slug:
-        raise Refused(f"The title of #{issue.number} has no letters or digits to make a branch "
-                      "name from. Rename the issue, then run this again.")
+        raise CommandRefused(f"The title of #{issue.number} has no letters or digits to make a "
+                             "branch name from. Rename the issue, then run this again.")
     branch = f"{issue.number}-{stem}-{slug}"
     try:
         pr_conventions.validate_issue(pr_conventions.parse_branch(branch), issue.title, "OPEN")
     except pr_conventions.ConventionError as error:
-        raise Refused(f"The branch name {branch} breaks the branch rules: {error}") from None
+        raise CommandRefused(f"The branch name {branch} breaks the branch rules: {error}") from None
     return branch
 
 
@@ -193,8 +183,8 @@ def find_block(issue):
     """The lines of the one Blast radius block, which must be well formed and shown by GitHub.
     The text reading (`blast_radius.scan`) only finds the heading and provenance line; whether
     the block is shown is GitHub's answer (`blast_radius.rendered_visible`), so this needs `gh`
-    signed in and a network. When the renderer cannot be reached this raises `Failed` (exit 2),
-    never a guess."""
+    signed in and a network. When the renderer cannot be reached this raises `CommandFailed`
+    (exit 2), never a guess."""
     lines = issue.body.split("\n")
     fenced = blast_radius.scan(lines)[0]
     plain = [i for i, line in enumerate(lines) if not fenced[i]]
@@ -203,19 +193,19 @@ def find_block(issue):
     fix = (f"Write it with: python3 scripts/blast_radius.py issue-block {issue.number} "
            "--files <path>... --apply")
     if not starts or not ends:
-        raise Refused(f"#{issue.number} has no Blast radius block (rule: typed issues carry "
-                      f"one). {fix}")
+        raise CommandRefused(f"#{issue.number} has no Blast radius block (rule: typed issues carry "
+                             f"one). {fix}")
     if len(starts) > 1 or len(ends) > 1:
-        raise Refused(f"#{issue.number} has more than one Blast radius block, visible or hidden. "
-                      f"Leave one. {fix}")
+        raise CommandRefused(f"#{issue.number} has more than one Blast radius block, visible or "
+                             f"hidden. Leave one. {fix}")
     try:
         bounds, problem = blast_radius.classify_block(
             lines, hides_block=blast_radius.rendered_hides_block)
     except blast_radius.RenderError as error:
-        raise Failed(str(error)) from None
+        raise CommandFailed(str(error)) from None
     if not bounds or problem:
-        raise Refused(f"The Blast radius block of #{issue.number} is not well formed, or GitHub "
-                      f"does not show it. {fix}")
+        raise CommandRefused(f"The Blast radius block of #{issue.number} is not well formed, or "
+                             f"GitHub does not show it. {fix}")
     return [line.rstrip("\r") for line in lines[bounds[0]:bounds[1] + 1]]
 
 
@@ -224,7 +214,7 @@ def has_plan(body):
     must come back from the renderer as an `<h2>`, with text before the next `<h2>`. Each
     `## Plan` line carries a random marker of letters and digits in the copy that is rendered.
     Needs `gh` signed in and a network (`blast_radius.render_markdown`); when the renderer cannot
-    be reached this raises `Failed` (exit 2), never a guess."""
+    be reached this raises `CommandFailed` (exit 2), never a guess."""
     lines = body.split("\n")
     headings = [i for i, line in enumerate(lines) if PLAN_HEADING.fullmatch(line.rstrip("\r"))]
     if not headings:
@@ -235,7 +225,7 @@ def has_plan(body):
     try:
         rendered = blast_radius.render_markdown("\n".join(marked))
     except blast_radius.RenderError as error:
-        raise Failed(str(error)) from None
+        raise CommandFailed(str(error)) from None
     # defensive: the API already removes comments from the HTML
     html = re.sub(r"<!--.*?-->", "", rendered, flags=re.DOTALL)
     for marker in markers.values():
@@ -261,10 +251,10 @@ def check_blast_radius(issue, comments, repo):
         missing.append(f"a comment whose first line is `{APPROVAL}`, written by an owner, member "
                        f"or collaborator{latest}")
     if missing:
-        raise Refused(f"#{issue.number} can cause an irreversible failure or changes a shared "
-                      "contract, so its branch needs a plan and a review first (rule: "
-                      "escalation). Missing:\n- " + "\n- ".join(missing) +
-                      "\nAdd them, then run this again.")
+        raise CommandRefused(f"#{issue.number} can cause an irreversible failure or changes a "
+                             "shared contract, so its branch needs a plan and a review first "
+                             "(rule: escalation). Missing:\n- " + "\n- ".join(missing) +
+                             "\nAdd them, then run this again.")
     check_review_is_current(issue, review, repo)
 
 
@@ -281,13 +271,14 @@ def check_review_is_current(issue, review, repo):
         edited = json.loads(result.stdout)["data"]["repository"]["issue"]["lastEditedAt"]
         stale = edited is not None and parse_time(edited) > parse_time(review["created_at"])
     except (ValueError, KeyError, TypeError):
-        raise Failed(f"Could not read when #{issue.number} was last edited: "
-                     f"{result.stderr.strip() or 'the answer was not understood'}") from None
+        raise CommandFailed(f"Could not read when #{issue.number} was last edited: "
+                            f"{result.stderr.strip() or 'the answer was not understood'}") from None
     if result.returncode != 0:
-        raise Failed(f"Could not read when #{issue.number} was last edited: {result.stderr.strip()}")
+        raise CommandFailed(f"Could not read when #{issue.number} was last edited: "
+                            f"{result.stderr.strip()}")
     if stale:
-        raise Refused(f"#{issue.number} changed after the review; review it again and post a new "
-                      f"`{APPROVAL}` comment.")
+        raise CommandRefused(f"#{issue.number} changed after the review; review it again and post "
+                             f"a new `{APPROVAL}` comment.")
     login = review.get("login") or ""
     answer = gh_git.run_gh("api", f"repos/{repo}/collaborators/{login}/permission", check=False)
     try:
@@ -296,9 +287,9 @@ def check_review_is_current(issue, review, repo):
     except (ValueError, AttributeError):
         allowed = False
     if not login or answer.returncode != 0 or not allowed:
-        raise Refused(f"The approving comment on #{issue.number} is by {login or 'an unknown user'}"
-                      ", who does not have write access to this repository. A person with write "
-                      "access must review it.")
+        raise CommandRefused(f"The approving comment on #{issue.number} is by "
+                             f"{login or 'an unknown user'}, who does not have write access to "
+                             "this repository. A person with write access must review it.")
 
 
 def deciding_review(comments):
@@ -331,13 +322,15 @@ def roadmap_blockers(roadmap_id, roadmap_text):
     try:
         data = json.loads(output.getvalue())
     except ValueError:
-        raise Failed("Could not read the roadmap status.") from None
+        raise CommandFailed("Could not read the roadmap status.") from None
     try:
         if data["result"] == "error":
-            raise Failed("Could not read the roadmap status: " + "; ".join(data["diagnostics"]))
+            raise CommandFailed("Could not read the roadmap status: "
+                                + "; ".join(data["diagnostics"]))
         return sorted(item["id"] for item in data["dependencies"] if not item["satisfied"])
     except (KeyError, TypeError):
-        raise Failed("Could not read the roadmap status: the answer was not understood") from None
+        raise CommandFailed("Could not read the roadmap status: the answer was not "
+                            "understood") from None
 
 
 def roadmap_entry(roadmap_id, roadmap_text):
@@ -345,10 +338,10 @@ def roadmap_entry(roadmap_id, roadmap_text):
     try:
         entries = check_roadmap.validate_roadmap_text(roadmap_text)
     except dependencies.InvalidData as error:
-        raise Refused(f"ROADMAP.md on origin/main is not valid: {error}. Fix it with the "
-                      "`roadmap-write` skill first.") from None
+        raise CommandRefused(f"ROADMAP.md on origin/main is not valid: {error}. Fix it with the "
+                             "`roadmap-write` skill first.") from None
     if roadmap_id not in entries:
-        raise Refused(f"Roadmap entry {roadmap_id} is not in ROADMAP.md on origin/main.")
+        raise CommandRefused(f"Roadmap entry {roadmap_id} is not in ROADMAP.md on origin/main.")
     return entries[roadmap_id]
 
 
@@ -356,29 +349,31 @@ def check_entry(entry):
     """The roadmap entry check (the `roadmap-entry-check` skill) of a spec-and-plan issue."""
     roadmap_id = entry["id"]
     if entry["status"] != "planned":
-        raise Refused(f"Roadmap entry {roadmap_id} has the status {entry['status']}; it must be "
-                      "planned before its spec is written.")
+        raise CommandRefused(f"Roadmap entry {roadmap_id} has the status {entry['status']}; it "
+                             "must be planned before its spec is written.")
 
 
 def check_acknowledged(issue, kind, blockers, given, here=False):
     """Blockers stop a Phase unless `--acknowledge` names exactly the current set."""
     if kind != "phase" and given:
-        raise Refused("--acknowledge applies only to Phase issues. Run it without the option.")
+        raise CommandRefused("--acknowledge applies only to Phase issues. Run it without the "
+                             "option.")
     if not blockers and not given:
         return
     option = (f"python3 scripts/start_work.py {issue.number}{' --here' if here else ''} "
               f"--acknowledge {','.join(blockers)}")
     if not blockers:
-        raise Refused(f"#{issue.number} has no unfinished roadmap prerequisites, so "
-                      "--acknowledge is not needed. Run it without the option.")
+        raise CommandRefused(f"#{issue.number} has no unfinished roadmap prerequisites, so "
+                             "--acknowledge is not needed. Run it without the option.")
     if given is None:
-        raise Refused(f"#{issue.number} depends on unfinished roadmap entries: "
-                      f"{', '.join(blockers)} (rule: check roadmap dependencies before "
-                      "implementing). Ask the person whether to start anyway; only if they agree, "
-                      f"run: {option}")
+        raise CommandRefused(f"#{issue.number} depends on unfinished roadmap entries: "
+                             f"{', '.join(blockers)} (rule: check roadmap dependencies before "
+                             "implementing). Ask the person whether to start anyway; only if they "
+                             f"agree, run: {option}")
     if sorted(given) != blockers:
-        raise Refused(f"--acknowledge {','.join(sorted(given))} is not the current set of "
-                      f"blockers, {', '.join(blockers)}. Ask the person again, then run: {option}")
+        raise CommandRefused(f"--acknowledge {','.join(sorted(given))} is not the current set of "
+                             f"blockers, {', '.join(blockers)}. Ask the person again, then run: "
+                             f"{option}")
 
 
 def origin_url(root):
@@ -397,8 +392,8 @@ def check_host(root, api_url):
     gh_host, origin = host_of(api_url).lower(), host_of(origin_url(root)).lower()
     alias = origin.startswith(("github-", "github.com-")) or "." not in origin
     if origin != gh_host and not alias:
-        raise Refused(f"git would use the host {origin} but gh would use {gh_host}. Both must "
-                      "name the same host: log gh in to the host of origin.")
+        raise CommandRefused(f"git would use the host {origin} but gh would use {gh_host}. Both "
+                             "must name the same host: log gh in to the host of origin.")
 
 
 def check_origin(root, repo):
@@ -406,7 +401,7 @@ def check_origin(root, repo):
     reads = bootstrap_steps.OriginReads(lambda: bootstrap.remote_defaults(root))
     stop = reads.stop(repo, bootstrap_steps.MISMATCH_ISSUE)
     if stop:
-        raise Refused(f"{stop['title']}. {stop['text']} Try: {stop['command']}")
+        raise CommandRefused(f"{stop['title']}. {stop['text']} Try: {stop['command']}")
 
 
 def check_branch_free(root, branch, worktree):
@@ -416,14 +411,14 @@ def check_branch_free(root, branch, worktree):
     remote = gh_git.run_git("ls-remote", "--exit-code", "--heads", "origin", branch, cwd=root,
                             check=False)
     if remote.returncode not in (0, 2):
-        raise Failed(f"git ls-remote failed: {remote.stderr.strip()}")
+        raise CommandFailed(f"git ls-remote failed: {remote.stderr.strip()}")
     if taken or remote.returncode == 0:
-        raise Refused(f"The branch {branch} already exists. Continue on it instead of starting "
-                      f"again: git worktree add {worktree or '<folder>'} {branch}  (or: git "
-                      f"checkout {branch})")
+        raise CommandRefused(f"The branch {branch} already exists. Continue on it instead of "
+                             f"starting again: git worktree add {worktree or '<folder>'} {branch}  "
+                             f"(or: git checkout {branch})")
     if worktree and worktree.exists():
-        raise Refused(f"The folder {worktree} already exists, so no worktree is made there. Move "
-                      "or remove it, or use --here.")
+        raise CommandRefused(f"The folder {worktree} already exists, so no worktree is made there. "
+                             "Move or remove it, or use --here.")
 
 
 # -- starting -----------------------------------------------------------------------------------
@@ -447,7 +442,7 @@ def install_dependencies(path):
 
 def step(result, what, progress):
     if result.returncode != 0:
-        raise Failed(f"{what} failed: {result.stderr.strip()}", progress)
+        raise CommandFailed(f"{what} failed: {result.stderr.strip()}", progress)
 
 
 def linked_worktrees(root):
@@ -526,12 +521,12 @@ def remove_merged_worktrees(root, repo):
                             ("update-ref", "-d", f"refs/heads/{branch}", tip)):
                 result = gh_git.run_git(*command, cwd=root, check=False)
                 if result.returncode != 0:
-                    raise Failed(f"git {command[0]} failed: {result.stderr.strip()}")
+                    raise CommandFailed(f"git {command[0]} failed: {result.stderr.strip()}")
             removed += 1
             print(display_text.printable(f"Removed the worktree {path} and its branch {branch}: "
                                          f"pull request #{number} merged."))
-        except (Failed, gh_git.CommandError, blast_radius.ReadError, OSError, ValueError, KeyError,
-                TypeError) as error:
+        except (CommandFailed, gh_git.CommandError, blast_radius.ReadError, OSError, ValueError,
+                KeyError, TypeError) as error:
             print(display_text.printable(f"Warning: could not clean up {path} ({branch}): {error}"))
     return removed
 
@@ -586,30 +581,31 @@ def start(args, root):
     here = args.here
     current = gh_git.run_git("branch", "--show-current", cwd=root).stdout.strip()
     if not here and current != "main":
-        raise Refused("Run this from the checkout that has main checked out, or add --here to use "
-                      "this checkout.")
+        raise CommandRefused("Run this from the checkout that has main checked out, or add --here "
+                             "to use this checkout.")
     if gh_git.run_git("status", "--porcelain", "--untracked-files=no", cwd=root).stdout.strip():
-        raise Refused("This checkout has uncommitted changes: commit or stash them first.")
+        raise CommandRefused("This checkout has uncommitted changes: commit or stash them first.")
     fetched = gh_git.run_git("fetch", "origin", cwd=root, check=False)
     if fetched.returncode != 0:
-        raise Failed(f"git fetch failed: {fetched.stderr.strip()}")
+        raise CommandFailed(f"git fetch failed: {fetched.stderr.strip()}")
 
     try:
         api = blast_radius.repository_api()
     except blast_radius.ReadError as error:
-        raise Failed(str(error)) from None
+        raise CommandFailed(str(error)) from None
     repo = api.removeprefix("repos/")
     check_origin(root, repo)
     try:
         with blast_radius.as_read_error("the repository URL"):
             api_url = gh_git.run_gh("repo", "view", "--json", "url", "--jq", ".url").stdout.strip()
     except blast_radius.ReadError as error:
-        raise Failed(str(error)) from None
+        raise CommandFailed(str(error)) from None
     check_host(root, api_url)
     issue = read_issue(api, args.issue)
     if not issue.insider:
-        raise Refused(f"#{issue.number} was opened by someone outside the project. File an issue "
-                      f"owned by the project that links to #{issue.number}, and start that one.")
+        raise CommandRefused(f"#{issue.number} was opened by someone outside the project. File an "
+                             f"issue owned by the project that links to #{issue.number}, and start "
+                             "that one.")
     kind, roadmap_id = classify(issue)
     branch = branch_name(issue, kind)
 
@@ -659,7 +655,7 @@ def start(args, root):
         try:
             install_dependencies(where)
         except (OSError, subprocess.SubprocessError) as error:
-            raise Failed(str(error), progress) from None
+            raise CommandFailed(str(error), progress) from None
         progress.did("installed the dependencies")
     print(f"Started #{issue.number} on {branch}.")
     print(f"Work in: {where}")
@@ -692,10 +688,10 @@ def main(argv=None, root=None):
             start(args, Path(top))
         except gh_git.CommandError as error:
             raise command_failed(error) from error
-    except (Refused, blast_radius.UsageError) as error:
+    except (CommandRefused, blast_radius.UsageError) as error:
         print(display_text.printable_lines(f"Refused: {error}"), file=sys.stderr)
         return 1
-    except Failed as error:
+    except CommandFailed as error:
         done = "\n".join(f"- {item}" for item in error.done)
         state = f"Already done:\n{done}" if done else "Nothing was changed."
         if error.todo:
