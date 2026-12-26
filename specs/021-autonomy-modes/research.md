@@ -260,51 +260,73 @@ that has only this class as one without a class. The five kinds are:
    - `annotate`, `blame`, `cat-file`, `check-attr`, `check-ignore`, `cherry`, `count-objects`,
      `describe`, `diff`, `diff-files`, `diff-index`, `diff-tree`, `for-each-ref`, `grep`, `log`,
      `ls-files`, `ls-tree`, `merge-base`, `name-rev`, `range-diff`, `rev-list`, `rev-parse`,
-     `shortlog`, `show`, `show-branch`, `show-ref`, `status`, `var` and `whatchanged`, unless an
-     option names a file to write (`--output`) or a command to run (`git grep -O`). A word the
+     `shortlog`, `show`, `show-branch`, `show-ref`, `status`, `var` and `whatchanged`. A word the
      hooks cannot read counts as a revision or a path here;
-   - these forms only, with every word readable: `branch` and `tag` with listing options (a name or
-     pattern only together with `--list`, `--contains`, `--no-contains`, `--merged`, `--no-merged`
-     or `--points-at`), `remote` alone or with `-v`, `show` or `get-url`, `stash list`,
-     `stash show`, `worktree list`, `reflog` alone or with `show`, `symbolic-ref` with one name and
-     no delete option, and a `config` call that the hooks already read as a read.
+   - these forms only, with every word readable and none that comes from `xargs` or `find -exec`:
+     - `branch` and `tag`, alone or with only these options: `--list`, `-l`, `--contains`,
+       `--no-contains`, `--merged`, `--no-merged`, `--points-at`, `--sort`, `--format`, `--column`,
+       `--color`, `--ignore-case`, `-i`, and for `branch` also `-a`, `-r`, `-v`, `-vv`,
+       `--show-current`, for `tag` also `-n`. A name or pattern counts only together with one of the
+       first seven;
+     - `remote` alone or with `-v`, `show` or `get-url`; `stash list` and `stash show`;
+       `worktree list`; `reflog` alone or with `show`; `symbolic-ref` with one name and no delete
+       option;
+     - `config` with `get`, `list`, a reading option written in full, or one key and no option.
 
-   An alias counts as what it expands to; one that runs a shell command does not count as reading.
-2. **A variable passed to inline code that could write**, when the command itself sets every
-   variable in that word, and only to fixed text (a literal, or a loop over literals). A variable
-   that is also set in another way (a substitution, `read`, `+=`, a glob), one the command does not
-   set (`$HOME` included) and a changed form such as `${P%.x}` still ask. Each value is checked as a
-   write, as before, so one that reaches a local control is still denied.
+   In both lists an option that names a file to write (`--output`) or a command to run
+   (`git grep -O`) still asks. An alias counts as what it expands to; one that runs a shell command
+   does not count as reading.
+2. **A variable passed to inline code that could write**, when every variable in that word has only
+   fixed values:
+   - the command sets it before the call, in a statement of its own (`P=x`, also with `export`,
+     `declare`, `local` or `readonly`) or as the variable of a `for` loop over literal words. A
+     prefix (`P=x python3 …`), an operand of `env` and an argument of another program
+     (`echo P=x`) do not count, because the shell does not use them for `$P` in that call;
+   - each value is fixed text; it can use other variables that have only fixed values;
+   - nothing else sets it, such as a substitution, `read`, `+=` or a glob.
+
+   A variable the command does not set (`$HOME` included), a changed form such as `${P%.x}`, and an
+   unquoted variable whose value holds a blank or a glob character still ask. Each value is checked
+   as a write, as before, so one that reaches a local control is still denied.
 3. **Inline code that mentions `git` or `gh` only as text**: the backstop is the only rule that
-   asks, the program is an interpreter whose code the hooks see (`-c`, `-e`, a heredoc or piped
-   literal text), and that code holds none of these marks of starting another program, in any
-   letter case:
-   - `subprocess`, `popen`, `spawn`, `child_process`, `open3`, `proc_open`, `passthru`,
-     `shell_exec`, `Deno.Command`, `Deno.run`, or `pty` as a whole word;
+   asks, and the program is an interpreter that runs text the hooks see: the word of a code option
+   or awk's program word, or a heredoc or piped literal text when the interpreter reads its script
+   from there. With a script file or a `-m` module the text is only its input, so the call still
+   asks, as it does when another argument or other input mentions `git` or `gh`. The code holds none
+   of these marks of starting another program, in any letter case:
+   - `subprocess`, `popen`, `spawn`, `child_process`, `open2`, `open3`, `proc_open`, `passthru`,
+     `shell_exec`, `pcntl_exec`, `readpipe`, `pexpect`, `Deno.Command`, `Deno.run`,
+     `api.github.com`, or `pty` as a whole word;
    - a call of `system`, `eval` or a name that starts with `exec`; Perl and Ruby can call these
      without a parenthesis;
-   - `importlib`, `runpy`, `__import__`, or an import of a module whose name holds `git` or `gh`;
-   - in Perl, Ruby and PHP a backtick, `qx`, `%x` or a pipe given to `open`; in awk a pipe; in
-     JavaScript a `$` right before a backtick.
+   - `importlib`, `runpy`, `__import__`, or an `import`, `from`, `require` or `use` that names a
+     module or a member whose name holds `git` or `gh`, or the module `sh`, `plumbum` or `invoke`;
+   - in Perl, Ruby and PHP a backtick, `qx`, `%x`, a pipe given to `open` or a string that starts
+     with a pipe; in awk a pipe; in JavaScript a `$` right before a backtick.
 
    A variable the shell puts into the code changes nothing: code that does not mention `git` gets no
    ask for one either, and a variable that holds `git` text keeps its own ask.
 4. **`cd` or `pushd` to a path whose name holds `git` or `gh`**, when the backstop is the only rule
    that asks. The other asks for a folder stay, such as one for a substitution that can name a
    control.
-5. **`gh api` that only renders Markdown**: a POST to exactly `markdown` or `markdown/raw`. An
-   option the hook does not know, or words that come from `xargs`, still ask.
+5. **`gh api` that only renders Markdown**: a POST to exactly `markdown` or `markdown/raw`, with or
+   without a leading slash. An option the hook does not know, or words that come from `xargs`, still
+   ask.
+
+A call still asks in kinds 2 and 3 when the code names a local control (FR-014), or `.config`
+together with `git` or `gh`, and in kind 4 when the folder is or holds one: the hooks cannot follow
+a path that code builds.
 
 **Rationale**: Security review H4 and M5. Parsing every form is impossible, so the rule is: when
 unsure, ask. FR-028 is the exception: in `yolo` nobody watches the session, so an ask about a
 harmless call leaves the agent idle and teaches the person to approve without reading. An
-approximate replay of 6,677 recorded calls gave 643 unclassified asks, and 298 with these five
-kinds let through. The lists name what is harmless, so a command that nobody thought of still asks;
-only the marks in kind 3 name what is dangerous, because code cannot be listed. The hooks miss code
-that starts Git through a module of the project, as they miss a script run by its name. A reading
-Git command can also run a program that the other repository's own settings name, such as a diff
-filter. A clone does not copy those settings, and the hooks do not stop an agent from running a
-program in another folder either.
+approximate replay of 6,677 recorded calls gave 643 unclassified asks, and 325 with these five kinds
+let through. The lists name what is harmless, so a command that nobody thought of still asks; only
+the marks in kind 3 name what is dangerous, because code cannot be listed. The hooks miss code that
+starts Git through a module of the project or another library, as they miss a script run by its
+name. A reading Git command can also run a program that the other repository's own settings name,
+such as a diff filter. A clone does not copy those settings, and the hooks do not stop an agent from
+running a program in another folder either.
 
 **Alternatives considered** (FR-028): Letting through every unclassified call in `yolo`: rejected in
 clarify, because a push, merge or delete that the hooks cannot read would pass too. Only the first

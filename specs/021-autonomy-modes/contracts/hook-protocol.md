@@ -34,7 +34,7 @@ and decides:
 | --- | --- |
 | changes a local control (FR-014) | deny, every mode |
 | weakens checks, or cannot be classified as safe (FR-013; the asks of [research.md R4](../research.md#r4-which-commands-the-hooks-recognise), including GitHub and Git-capable MCP tools off the read-only list), except the next row | ask, every mode |
-| one of the five harmless kinds (FR-028; "Harmless calls" in [research.md R4](../research.md#r4-which-commands-the-hooks-recognise)); any other row that fits the same call wins | ask in `guarded` and `auto`; no decision in `yolo` |
+| one of the five harmless kinds (FR-028; "Harmless calls" in [research.md R4](../research.md#r4-which-commands-the-hooks-recognise)) | in `guarded` and `auto` exactly as the row above; in `yolo` this row adds nothing and the call's other rows decide |
 | commit or push | `check commit` / `check push` |
 | open a pull request | `check pull-request` |
 | merge | allowed only if `can-merge` passes now and the call is exactly `gh pr merge <n> --repo <owner>/<name> --merge --match-head-commit <checked sha>`, alone and without prefixes; else ask; `--admin` is always deny |
@@ -42,12 +42,12 @@ and decides:
 
 In `guarded` mode the Codex hook and the Copilot cloud-agent hook keep every deny (the first row,
 every merge and `--admin`, with the reason that agents do not merge in `guarded`) and drop every
-ask: commit, push, pull request, weakening, unclassified and harmless calls get no decision and asking stays an instruction,
-because there an ask becomes a refusal (FR-011). The cloud agent is Copilot with
-`GITHUB_ACTIONS=true` in the hook's own environment, since no hook input field tells it from
-Copilot CLI ([research.md R1](../research.md#r1-what-the-three-agents-hooks-can-do)); Copilot CLI
-elsewhere keeps its asks. A sub-agent's call (`agent_id`, Copilot `agentId`) to commit, push, open
-a pull request or merge is denied in every mode (FR-027).
+ask: commit, push, pull request, weakening, unclassified and harmless calls get no decision and
+asking stays an instruction, because there an ask becomes a refusal (FR-011). The cloud agent is
+Copilot with `GITHUB_ACTIONS=true` in the hook's own environment, since no hook input field tells
+it from Copilot CLI ([research.md R1](../research.md#r1-what-the-three-agents-hooks-can-do));
+Copilot CLI elsewhere keeps its asks. A sub-agent's call (`agent_id`, Copilot `agentId`) to commit,
+push, open a pull request or merge is denied in every mode (FR-027).
 
 Output per agent:
 

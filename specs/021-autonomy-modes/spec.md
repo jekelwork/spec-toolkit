@@ -89,6 +89,8 @@ setting that a script reads, not a grant the user retypes in every session."
   → A: Only the five harmless kinds FR-028 lists. Letting through every call the hooks cannot read
   was rejected, because a push, merge or delete could then pass without an ask.
 - Q: Does this change `guarded` or `auto`? → A: No, both keep today's answers for the five kinds.
+- Q: Do the five kinds cover inline code, or a change of folder, that names a local control?
+  → A: No, those calls still ask.
 
 ## User Scenarios & Testing *(mandatory)*
 
@@ -353,7 +355,8 @@ breaks none; the merge check refuses each of the first set, naming the rule, and
 
   Whatever else the same command does keeps its own answer. In `yolo` the hooks MUST still ask for a
   change in another repository, for a variable passed to inline code that could write when its value
-  is unknown, and for inline code that mentions `git` or `gh` and can start a program.
+  is unknown, and for inline code that mentions `git` or `gh` and can start a program. They MUST
+  also still ask when inline code, or the folder in kind 4, names a local control (FR-014).
 
 **The merge check (`yolo`)**
 
