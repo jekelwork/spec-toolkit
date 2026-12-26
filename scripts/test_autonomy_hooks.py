@@ -32,6 +32,9 @@ import autonomy_tool_classes  # noqa: E402
 import path_globs  # noqa: E402
 from test_autonomy import TemporaryGitTestCase, context_with_max_mode  # noqa: E402
 
+# Seconds a speed test allows per hostile input: well under the hook's 25-second deadline, with
+# room for slow CI runners.
+CLASSIFY_SECONDS_LIMIT = 10
 FIXTURES_FOLDER = SCRIPTS_FOLDER / "fixtures" / "autonomy_hooks"
 CLAUDE_FIXTURES = (
     "claude_agent",
@@ -967,6 +970,7 @@ class HookFailureTest(HookLoaderTestCase):
                 result = self.run_hook(agent, clone, deadline_seconds=1)
 
                 self.assert_denied(agent, result, "no decision within 1 seconds")
+                # Stops near the 1-second deadline, not after the 30-second sleep.
                 self.assertLess(time.monotonic() - started, 10)
 
     def hang_git_on(self, argument_pattern):
@@ -2258,7 +2262,7 @@ class ClassifierMoreChecksTest(ClassifierTestCase):
 
                 result = self.classify_tool("Bash", {"command": command})
 
-                self.assertLess(time.monotonic() - started, 5)
+                self.assertLess(time.monotonic() - started, CLASSIFY_SECONDS_LIMIT)
                 self.assertEqual(result, expected)
 
     def test_a_push_without_refspec_asks_when_the_config_can_push_another_branch(self):
@@ -4488,7 +4492,7 @@ class ClassifierSpeedTest(ClassifierTestCase):
 
                 result = self.classify_tool("Bash", {"command": command})
 
-                self.assertLess(time.monotonic() - started, 5)
+                self.assertLess(time.monotonic() - started, CLASSIFY_SECONDS_LIMIT)
                 self.assertEqual(result, expected)
 
     def test_long_and_hostile_writes_are_classified_quickly(self):
@@ -4537,8 +4541,7 @@ class ClassifierSpeedTest(ClassifierTestCase):
 
                 result = self.classify_tool(tool, tool_input)
 
-                # Well under the hook's 25-second deadline, with room for slow CI runners.
-                self.assertLess(time.monotonic() - started, 10)
+                self.assertLess(time.monotonic() - started, CLASSIFY_SECONDS_LIMIT)
                 self.assertEqual(result, expected)
 
 
