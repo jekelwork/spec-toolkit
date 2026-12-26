@@ -20,6 +20,9 @@ import export_toolkit  # noqa: E402
 
 REPO = Path(__file__).resolve().parent.parent
 GIT_IDENTITY = ("-c", "user.name=Test", "-c", "user.email=test@example.invalid")
+# GitHub sets GITHUB_JOB to the job id. The "Toolkit export" job runs these tests too, so this job
+# skips the slow one. If the id changes, the test runs in both jobs instead of in neither.
+JOB_THAT_SKIPS_THE_EXPORT_SUITE = "repository-tools"
 DISCOVERABLE_CODE_FILES = (
     "scripts/check_discoverable_code.py",
     "scripts/test_check_discoverable_code.py",
@@ -158,9 +161,11 @@ class FreshExportTest(unittest.TestCase):
                      ".agents/skills/open-pull-request/SKILL.md"):
             self.assertTrue((self.export / name).is_file(), name)
 
+    @unittest.skipIf(os.environ.get("GITHUB_JOB") == JOB_THAT_SKIPS_THE_EXPORT_SUITE,
+                     'the "Toolkit export" job runs the export\'s unit tests')
     def test_the_exports_unit_tests_pass(self):
-        result = self.run_script("-m", "unittest", "discover", "-s", "scripts", "-p", "test_*.py")
-        self.assertEqual(result.returncode, 0, result.stderr[-3000:])
+        result = self.run_script("scripts/run_unit_tests.py")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
     def test_the_export_has_the_autonomy_hook_files_and_no_langfuse_hook(self):
         for name in (".claude/settings.json", ".codex/hooks.json", ".github/hooks/autonomy.json"):

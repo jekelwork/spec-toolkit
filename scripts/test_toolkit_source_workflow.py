@@ -7,9 +7,11 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+from test_fresh_export import JOB_THAT_SKIPS_THE_EXPORT_SUITE  # noqa: E402
 from test_workflow_action_pins import unpinned  # noqa: E402
 
 WORKFLOW = Path(__file__).resolve().parent.parent / ".github/workflows/toolkit-source.yml"
+TOOLKIT_WORKFLOW = WORKFLOW.parent / "toolkit.yml"
 
 
 def job_block(text, job_name):
@@ -17,6 +19,20 @@ def job_block(text, job_name):
     match = re.search(rf"(?ms)^    name: {re.escape(job_name)}$(.*?)(?=^  \S|\Z)", text)
     if match is None:
         raise AssertionError(f"no job named {job_name}")
+    return match.group(0)
+
+
+def job_id(text, job_name):
+    """Return the id of the job whose `name:` is job_name; GitHub sets GITHUB_JOB to it."""
+    before_name = text[:text.index(job_block(text, job_name))]
+    return re.findall(r"(?m)^  ([\w-]+):$", before_name)[-1]
+
+
+def setup_node_step(job):
+    """Return the `actions/setup-node` step of a job: the pinned `uses:` line and its `with:`."""
+    match = re.search(r"(?m)^      - uses: actions/setup-node@.*\n(?:        .*\n)*", job)
+    if match is None:
+        raise AssertionError("no setup-node step")
     return match.group(0)
 
 
@@ -41,12 +57,36 @@ class ToolkitSourceWorkflowTest(unittest.TestCase):
         job_names = re.findall(r"(?m)^    name: (.+)$", self.text)
         self.assertEqual(job_names, ["Toolkit export", "Discoverable code"])
 
-    def test_toolkit_export_job_runs_only_the_manifest_check(self):
-        # The Repository tools job already runs the export and fresh-export tests.
+    def test_toolkit_export_job_runs_the_manifest_check_and_the_fresh_export_tests(self):
         job = job_block(self.text, "Toolkit export")
-        self.assertIn("python3 scripts/export_toolkit.py --check", job)
-        self.assertNotIn("unittest", job)
-        self.assertNotIn("setup-node", job)
+        self.assertRegex(job, r"(?m)^        run: python3 scripts/export_toolkit\.py --check$")
+        self.assertRegex(
+            job, r"(?m)^        run: python3 -m unittest discover -s scripts -p test_fresh_export\.py$")
+
+    def test_toolkit_export_job_runs_its_steps_unconditionally(self):
+        job = job_block(self.text, "Toolkit export")
+        self.assertNotRegex(job, r"(?m)^[ -]*(if|continue-on-error):")
+
+    def test_toolkit_export_job_has_a_timeout(self):
+        job = job_block(self.text, "Toolkit export")
+        self.assertRegex(job, r"(?m)^    timeout-minutes: 10$")
+
+    def test_toolkit_export_job_sets_up_node_like_the_repository_tools_job(self):
+        # Some exported tests are skipped without Node.
+        toolkit_job = job_block(TOOLKIT_WORKFLOW.read_text(encoding="utf-8"), "Repository tools")
+
+        job = job_block(self.text, "Toolkit export")
+
+        self.assertEqual(setup_node_step(job), setup_node_step(toolkit_job))
+
+    def test_toolkit_export_job_is_not_the_job_that_skips_the_export_suite(self):
+        self.assertEqual(job_id(self.text, "Toolkit export"), "toolkit-export")
+        self.assertNotEqual(job_id(self.text, "Toolkit export"), JOB_THAT_SKIPS_THE_EXPORT_SUITE)
+
+    def test_the_job_that_skips_the_export_suite_is_the_repository_tools_job(self):
+        text = TOOLKIT_WORKFLOW.read_text(encoding="utf-8")
+
+        self.assertEqual(job_id(text, "Repository tools"), JOB_THAT_SKIPS_THE_EXPORT_SUITE)
 
     def test_discoverable_code_job_checks_out_the_full_history_without_credentials(self):
         job = job_block(self.text, "Discoverable code")

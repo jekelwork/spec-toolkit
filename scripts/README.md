@@ -880,11 +880,26 @@ python3 -m unittest scripts.test_repository_checks
 
 The checks: the secret-scanner tests (`node --test`; reported as skipped when Node is not
 installed outside CI; with `GITHUB_ACTIONS` set a missing Node fails), the unit tests in
-`scripts/`, with `--template` the check that the template repository stays uninitialized, `check_roadmap.py` and `project_context.py` (both skipped with a notice while
+`scripts/` (through [`run_unit_tests.py`](#run_unit_testspy)), with `--template` the check that the template repository stays uninitialized, `check_roadmap.py` and `project_context.py` (both skipped with a notice while
 the repository is not initialized), `agent_setup.py check` and
 [`check_tool_neutral_text.py`](#check_tool_neutral_textpy). The job passes `--template` when
 the repository is a GitHub template; elsewhere leave it out. With `GITHUB_ACTIONS` set, messages
 use `::error::` and `::notice::` annotations. The last line of a failure is always `FAIL: <check>`.
+
+## run_unit_tests.py
+
+Runs every `scripts/test_*.py` file in its own process, two files at a time, the largest first.
+More at once slows down the time-limited tests. It takes no options.
+
+```bash
+python3 scripts/run_unit_tests.py
+python3 -m unittest scripts.test_run_unit_tests
+```
+
+It prints one line per finished file, the full output of each failed file, then the totals and the
+names of the failed files. It exits 1 when there is no test file or any file fails: a non-zero exit,
+no `Ran N tests` report, or no test run and none skipped. Every file runs even after a failure.
+To run one file, use `python3 -m unittest discover -s scripts -p <file name>`.
 
 ## Repositories created from the template
 
