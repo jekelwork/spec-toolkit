@@ -63,9 +63,12 @@ approval.
   still names its enforcer. Write an irreversible failure as its `outcome` from
   `project-context.toml`, not its name (CI fails a Merge danger section that uses the name), and
   any other internal label as what it means. Keep the `Door:` and `Rule change:` markers as the
-  template has them, since CI reads them, and follow each with a plain sentence. For example, not "Door: one-way — the diff touches
-  `scripts/project_board.py` (protection-weakened)" but "Door: one-way — a wrong board setting
-  written to a real repository stays after a revert; someone must fix it on GitHub by hand."
+  template has them, since CI reads them, and follow each with a plain sentence. For example, not
+  "Door: one-way — the diff touches `scripts/project_board.py` (protection-weakened)" but "Door:
+  one-way — a wrong board setting written to a real repository stays after a revert; someone must
+  fix it on GitHub by hand." File and line ranges go on the optional Where to look line: up to
+  three, each with a few words on why, only when the door is one-way or one spot carries most of
+  the risk.
 - **Fill the Rule change line when the pull request changes a rule.** A change to `AGENTS.md`, an
   agent definition, a skill, `docs/rule-map.md` or a file the rule map names writes `none` for
   wording only, `check - <enforcer>` for a rule a script, CI job, hook or ruleset now enforces, or

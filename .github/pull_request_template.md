@@ -14,6 +14,7 @@
 Each line starts with its marker, then the answer, then the reason, in plain words. Say what the change does to the reader's world ("the scripts that set up branch protection on GitHub"), not file names or internal labels.
 Door: a two-way door is cheap to walk back: a revert undoes it. A one-way door is not (it deletes data, publishes something others copy, writes to a real repository, or changes a contract others depend on). It is one-way when the change touches a path of an irreversible failure in [blast_radius] of project-context.toml, unless you say why that failure is out of reach. Write one-way or two-way, then after a dash whether a revert undoes a mistake, and if not, what someone would have to fix by hand. CI fails the pull request until this line is filled in.
 Blast radius: what stops working if the change is wrong, and how someone would notice (an error message, a failed job, or nothing visible).
+Where to look: optional. When the door is one-way or one spot carries most of the risk, up to three file and line ranges, each with a few words on why. Leave the line out otherwise.
 Irreversible failures in reach: "none", "none configured" when project-context.toml has no [blast_radius] section, or each failure's outcome from it in plain words. CI fails the pull request when this section uses a failure's name.
 Rule change: when the pull request changes AGENTS.md, an agent definition, a skill, docs/rule-map.md or a file the rule map names, write none (wording only), check - and the enforcer of the new or changed rule, or prose - and why no check can enforce it. CI fails the pull request until this line is filled in; it passes when no such file changed.
 Keep security details out of this section. See docs/review-and-approvals.md#merge-danger.
@@ -22,6 +23,8 @@ Keep security details out of this section. See docs/review-and-approvals.md#merg
 **Door:** one-way | two-way — <can a revert undo a mistake? If not, what must someone fix by hand?>
 
 **Blast radius:** <what stops working if this is wrong, and how someone would notice>
+
+**Where to look:** <optional: path:lines — why, at most three>
 
 **Irreversible failures in reach:** <none, none configured, or what each could do, in plain words>
 
