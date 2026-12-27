@@ -21,10 +21,10 @@ import argparse
 import os
 import re
 from pathlib import Path
-import subprocess
 import sys
 
 import blast_radius
+import gh_git
 
 ALLOW_LABEL = "combined-spec-pr-approved"
 DESIGN_FILES = ("spec.md", "plan.md")
@@ -70,17 +70,18 @@ def find_unmerged_plan_features(changes, base_ref):
 def missing_on_ref(feature, ref):
     missing = []
     for name in DESIGN_FILES:
-        result = subprocess.run(
-            ["git", "cat-file", "-e", f"{ref}:{feature}/{name}"],
-            capture_output=True,
-        )
+        result = gh_git.run_git("cat-file", "-e", f"{ref}:{feature}/{name}",
+                                cwd=Path.cwd(), check=False)
         if result.returncode != 0:
             missing.append(name)
     return missing
 
 
 def run_plan_merged(args):
-    subprocess.run(["git", "fetch", "--quiet", "origin", "main"], check=False)
+    fetched = gh_git.run_git("fetch", "--quiet", "origin", "main", cwd=Path.cwd(), check=False)
+    if fetched.returncode != 0:
+        # Best effort: the refs already here are checked, but say why they may be old.
+        print(fetched.stderr, end="", file=sys.stderr)
     feature = args.feature.rstrip("/")
     missing = missing_on_ref(feature, args.ref)
     if not missing:
@@ -152,10 +153,11 @@ def plans_with_status(changes, *statuses):
 
 def read_on_ref(ref, path):
     """The text of `path` on `ref`, or None when it is not there."""
-    result = subprocess.run(["git", "show", f"{ref}:{path}"], capture_output=True)
+    result = gh_git.run_git("show", f"{ref}:{path}",
+                            cwd=Path.cwd(), check=False, errors="replace")
     if result.returncode != 0:
         return None
-    return result.stdout.decode("utf-8", errors="replace")
+    return result.stdout
 
 
 def has_clarifications(text):

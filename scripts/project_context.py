@@ -6,11 +6,11 @@ import json
 import os
 from pathlib import Path
 import re
-import subprocess
 import sys
 import tomllib
 
 import display_text
+import gh_git
 import path_globs
 
 
@@ -403,11 +403,9 @@ def unmatched_path_warnings(context, root=ROOT):
     try:
         # -z keeps every path as it is, not quoted. A path that is not UTF-8 is kept as escaped
         # bytes: it is only matched against patterns, never printed.
-        listing = subprocess.run(["git", "ls-files", "-z"],
-                                 cwd=root, capture_output=True, encoding="utf-8",
-                                 errors="surrogateescape",
-                                 stdin=subprocess.DEVNULL, check=False)
-    except OSError:
+        listing = gh_git.run_git("ls-files", "-z", cwd=root, check=False,
+                                 errors="surrogateescape")
+    except gh_git.CommandError:
         return []
     if listing.returncode != 0:
         return []

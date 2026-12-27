@@ -11,8 +11,6 @@ It parses every Python file in `scripts/` with `ast` and reports `file:line` for
     f  an import of unittest (test mode relies on no script importing it)
 
 Message text such as `action("gh auth login")`, an f-string or a docstring is not a hit.
-`NOT_YET_MOVED` lists the files not yet moved onto the module; the guard skips them and fails when
-a listed file no longer has a hit, so the list only shrinks.
 `SELF_CONTAINED` lists, for good, the scripts the agent hooks run on their own: the guard drops only
 their rule (a) and (b) hits for `git`, and fails when one imports anything outside the standard
 library or no longer starts `git`.
@@ -31,17 +29,6 @@ IN_REPOSITORY = (SCRIPTS / "toolkit-export.toml").exists()
 
 SKIPPED_FILE_NAMES = {"gh_git.py", "fake_github.py", "langfuse_tracing.py"}
 SKIPPED_DIRECTORIES = {"langfuse_tracing_lib", "__pycache__"}
-
-# Files that still start `gh` or `git` themselves. Each Phase's test task removes the files it
-# moves; Phase 3 deletes the list.
-NOT_YET_MOVED = {
-    "agent_setup.py",
-    "check_discoverable_code.py",
-    "check_spec_pr_phases.py",
-    "export_toolkit.py",
-    "pr_ready.py",
-    "project_context.py",
-}
 
 # Permanent exceptions, path under `scripts/` -> reason: scripts that start `git` themselves. The
 # hook loader in autonomy_hook_command.py also starts `git`, from program text no rule here reads:
@@ -165,21 +152,15 @@ def non_stdlib_imports(source):
     return sorted(imports)
 
 
-def guard_failures(sources, not_yet_moved, in_repository=True, self_contained=frozenset()):
-    """One message per problem in `sources` (path -> source text): a hit in a file not on
-    `not_yet_moved` as `path:line: ...`, and a listed file that has no hit. A file on
-    `self_contained` may start `git` (not `gh`), must import only the standard library and must
-    still start `git`. A listed file that is absent counts as having no hit, except in the toolkit
-    export (`in_repository` false), which leaves some scripts out."""
-    stale = "{}: listed in NOT_YET_MOVED but has no direct gh or git call; remove it from the list"
+def guard_failures(sources, in_repository=True, self_contained=frozenset()):
+    """One message per problem in `sources` (path -> source text): a hit as `path:line: ...`. A
+    file on `self_contained` may start `git` (not `gh`), must import only the standard library and
+    must still start `git`. A listed file that is absent counts as starting no `git`, except in the
+    toolkit export (`in_repository` false), which leaves some scripts out."""
     stale_self_contained = "{}: listed in SELF_CONTAINED but starts no git; remove it from the list"
     failures = []
     for path, source in sorted(sources.items()):
         hits = find_program_hits(source)
-        if path in not_yet_moved:
-            if not hits:
-                failures.append(stale.format(path))
-            continue
         if path in self_contained:
             git_hits = [hit for hit in hits if hit[2] == "git"]
             if not git_hits:
@@ -190,7 +171,6 @@ def guard_failures(sources, not_yet_moved, in_repository=True, self_contained=fr
                             for line, module in non_stdlib_imports(source))
         failures.extend(f"{path}:{line}: {RULES[rule]}" for line, rule, _program in hits)
     if in_repository:
-        failures.extend(stale.format(path) for path in sorted(not_yet_moved - sources.keys()))
         failures.extend(stale_self_contained.format(path)
                         for path in sorted(set(self_contained) - sources.keys()))
     return failures
@@ -209,8 +189,8 @@ def read_scripts():
 
 
 class GuardOnScriptsTests(unittest.TestCase):
-    def test_no_script_outside_the_not_yet_moved_list_starts_gh_or_git(self):
-        failures = guard_failures(read_scripts(), NOT_YET_MOVED, in_repository=IN_REPOSITORY,
+    def test_no_script_but_the_self_contained_ones_starts_gh_or_git(self):
+        failures = guard_failures(read_scripts(), in_repository=IN_REPOSITORY,
                                   self_contained=SELF_CONTAINED)
 
         self.assertEqual(failures, [])
@@ -304,34 +284,10 @@ class FindHitsRuleTests(unittest.TestCase):
 class GuardFailureTests(unittest.TestCase):
     PLANTED = 'import subprocess\nsubprocess.run(["gh", "api", "user"])\n'
 
-    def test_a_planted_call_in_a_file_not_on_the_list_fails_with_file_and_line(self):
-        failures = guard_failures({"planted.py": self.PLANTED}, not_yet_moved=set())
+    def test_a_planted_call_fails_with_file_and_line(self):
+        failures = guard_failures({"planted.py": self.PLANTED})
 
         self.assertEqual(failures, [f"planted.py:2: {RULES['a']}"])
-
-    def test_a_hit_in_a_listed_file_is_skipped(self):
-        failures = guard_failures({"old.py": self.PLANTED}, not_yet_moved={"old.py"})
-
-        self.assertEqual(failures, [])
-
-    def test_a_listed_file_without_a_hit_is_a_stale_entry(self):
-        failures = guard_failures({"moved.py": "x = 1\n"}, not_yet_moved={"moved.py"})
-
-        self.assertEqual(failures, ["moved.py: listed in NOT_YET_MOVED but has no direct gh or "
-                                    "git call; remove it from the list"])
-
-    def test_in_the_repository_a_listed_file_that_is_absent_is_a_stale_entry(self):
-        failures = guard_failures({}, not_yet_moved={"deleted.py"}, in_repository=True)
-
-        self.assertEqual(failures, ["deleted.py: listed in NOT_YET_MOVED but has no direct gh or "
-                                    "git call; remove it from the list"])
-
-    def test_in_the_export_a_listed_file_that_is_absent_is_not_a_failure(self):
-        # The toolkit export leaves some scripts out (`export_toolkit.py`), and its copy of this
-        # test must still pass.
-        failures = guard_failures({}, not_yet_moved={"not_exported.py"}, in_repository=False)
-
-        self.assertEqual(failures, [])
 
     def test_the_repository_is_told_from_the_export_by_the_export_manifest(self):
         self.assertEqual(IN_REPOSITORY, (SCRIPTS / "toolkit-export.toml").exists())
@@ -348,8 +304,7 @@ class SelfContainedExceptionTests(unittest.TestCase):
     STARTS_GIT = 'import subprocess\nsubprocess.run(["git", "status"])\n'
 
     def failures_for(self, source):
-        return guard_failures({"alone.py": source}, not_yet_moved=set(),
-                              self_contained={"alone.py": "reason"})
+        return guard_failures({"alone.py": source}, self_contained={"alone.py": "reason"})
 
     def test_git_list_and_git_command_string_in_a_self_contained_script_pass(self):
         failures = self.failures_for(self.STARTS_GIT + 'subprocess.run("git status")\n')
@@ -357,7 +312,7 @@ class SelfContainedExceptionTests(unittest.TestCase):
         self.assertEqual(failures, [])
 
     def test_git_in_a_script_that_is_not_self_contained_fails(self):
-        failures = guard_failures({"other.py": self.STARTS_GIT}, not_yet_moved=set(),
+        failures = guard_failures({"other.py": self.STARTS_GIT},
                                   self_contained={"alone.py": "reason"}, in_repository=False)
 
         self.assertEqual(failures, [f"other.py:2: {RULES['a']}"])
@@ -378,8 +333,7 @@ class SelfContainedExceptionTests(unittest.TestCase):
 
         self.assertEqual(failures, [f"alone.py:2: {RULES['b']}"])
 
-    def test_no_script_is_both_not_yet_moved_and_self_contained_and_each_has_a_reason(self):
-        self.assertEqual(NOT_YET_MOVED & SELF_CONTAINED.keys(), set())
+    def test_every_self_contained_script_has_a_reason(self):
         self.assertNotIn("", [reason.strip() for reason in SELF_CONTAINED.values()])
 
     def test_planted_shell_true_in_a_self_contained_script_fails(self):
@@ -423,14 +377,16 @@ class SelfContainedExceptionTests(unittest.TestCase):
                                     "remove it from the list"])
 
     def test_in_the_repository_an_absent_self_contained_script_is_a_stale_entry(self):
-        failures = guard_failures({}, not_yet_moved=set(), in_repository=True,
+        failures = guard_failures({}, in_repository=True,
                                   self_contained={"deleted.py": "reason"})
 
         self.assertEqual(failures, ["deleted.py: listed in SELF_CONTAINED but starts no git; "
                                     "remove it from the list"])
 
     def test_in_the_export_an_absent_self_contained_script_is_not_a_failure(self):
-        failures = guard_failures({}, not_yet_moved=set(), in_repository=False,
+        # The toolkit export leaves some scripts out (`export_toolkit.py`), and its copy of this
+        # test must still pass.
+        failures = guard_failures({}, in_repository=False,
                                   self_contained={"not_exported.py": "reason"})
 
         self.assertEqual(failures, [])
