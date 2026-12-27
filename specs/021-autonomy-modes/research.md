@@ -285,22 +285,25 @@ that has only this class as one without a class. The five kinds are:
    - each value is fixed text; it can use other variables that have only fixed values;
    - nothing else sets it, such as a substitution, `read`, `+=` or a glob.
 
-   A variable the command does not set (`$HOME` included), a changed form such as `${P%.x}`, and an
-   unquoted variable whose value holds a blank or a glob character still ask. Each value is checked
-   as a write, as before, so one that reaches a local control is still denied.
+   A variable the command does not set (`$HOME` included), a changed form such as `${P%.x}`, an
+   array such as `${P[@]}`, a variable after an `=` in the word (`--out="$P"`), and an unquoted
+   variable whose value holds a blank or a glob character still ask. Each value is checked as a
+   write, as before, so one that reaches a local control is still denied.
 3. **Inline code that mentions `git` or `gh` only as text**: the backstop is the only rule that
-   asks, and the program is an interpreter that runs text the hooks see: the word of a code option
+   asks, and the program is one of the interpreters the hooks know (Python, Node, Deno, Bun, Ruby,
+   Perl, PHP and awk; any other still asks) and runs text the hooks see: the word of a code option
    or awk's program word, or a heredoc or piped literal text when the interpreter reads its script
    from there. With a script file or a `-m` module the text is only its input, so the call still
    asks, as it does when another argument or other input mentions `git` or `gh`. The code holds none
    of these marks of starting another program, in any letter case:
    - `subprocess`, `popen`, `spawn`, `child_process`, `open2`, `open3`, `proc_open`, `passthru`,
-     `shell_exec`, `pcntl_exec`, `readpipe`, `pexpect`, `Deno.Command`, `Deno.run`,
-     `api.github.com`, or `pty` as a whole word;
+     `shell_exec`, `pcntl_exec`, `readpipe`, `pexpect`, `os.system`, `Deno.Command`, `Deno.run`,
+     `api.github.com`, `octokit`, or `pty` as a whole word;
    - a call of `system`, `eval` or a name that starts with `exec`; Perl and Ruby can call these
      without a parenthesis;
    - `importlib`, `runpy`, `__import__`, or an `import`, `from`, `require` or `use` that names a
-     module or a member whose name holds `git` or `gh`, or the module `sh`, `plumbum` or `invoke`;
+     module or a member whose name holds `git` or `gh`, or the module `sh`, `plumbum`, `invoke` or
+     `rake`;
    - in Perl, Ruby and PHP a backtick, `qx`, `%x`, a pipe given to `open` or a string that starts
      with a pipe; in awk a pipe; in JavaScript a `$` right before a backtick.
 
@@ -313,14 +316,18 @@ that has only this class as one without a class. The five kinds are:
    without a leading slash. An option the hook does not know, or words that come from `xargs`, still
    ask.
 
-A call still asks in kinds 2 and 3 when the code names a local control (FR-014), or `.config`
-together with `git` or `gh`, and in kind 4 when the folder is or holds one: the hooks cannot follow
-a path that code builds.
+A call that names a local control (FR-014) still asks:
+
+- in kinds 2 and 3, when the code matches `CONTROL_NAME`, which finds `.git`, `.claude` and `.codex`
+  also without the rest of the path, or holds `.github` together with `hooks`, or `.config` together
+  with `git` or `gh`;
+- in kind 4, when the folder is a control, lies inside one or is a leading folder under (c), such as
+  `~/.config/git`. A working copy's root and the home folder do not count.
 
 **Rationale**: Security review H4 and M5. Parsing every form is impossible, so the rule is: when
 unsure, ask. FR-028 is the exception: in `yolo` nobody watches the session, so an ask about a
 harmless call leaves the agent idle and teaches the person to approve without reading. An
-approximate replay of 6,677 recorded calls gave 643 unclassified asks, and 325 with these five kinds
+approximate replay of 6,677 recorded calls gave 643 unclassified asks, and 327 with these five kinds
 let through. The lists name what is harmless, so a command that nobody thought of still asks; only
 the marks in kind 3 name what is dangerous, because code cannot be listed. The hooks miss code that
 starts Git through a module of the project or another library, as they miss a script run by its
