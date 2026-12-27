@@ -38,6 +38,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import display_text  # noqa: E402
 import gh_git  # noqa: E402
 import pr_conventions  # noqa: E402
+import project_board  # noqa: E402
 import project_context  # noqa: E402
 import roadmap_issues  # noqa: E402
 import github_issue_comments  # noqa: E402
@@ -766,8 +767,6 @@ def sync_project(owner, repo, args, phase_issues, feature, apply, removed=()):
     Retired Phases leave the Project (the issue stays closed as not planned): a Phase retired
     in an earlier run is removed on any later run, and `removed` Phases are previewed in a dry run.
     """
-    import project_board  # noqa: PLC0415  (project_board loads this module; import lazily)
-
     project = project_board.Project(args.project_owner, args.project_number)
     changed = 0
     for phase in feature["phases"]:

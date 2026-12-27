@@ -2,6 +2,7 @@ import contextlib
 import io
 import json
 from pathlib import Path
+import subprocess
 import sys
 import unittest
 from unittest.mock import patch
@@ -27,6 +28,23 @@ class ProjectBoardTest(unittest.TestCase):
 
     def item(self, fake, number, owner="example-org", project_number=123):
         return project_board.project_item(OWNER, REPO, number, owner, project_number)
+
+
+class ProjectBoardImportTest(unittest.TestCase):
+    PROGRAM = """
+import sys
+sys.path.insert(0, sys.argv[1])
+import project_board
+print("sync_task_issues" in sys.modules)
+"""
+
+    def test_importing_the_board_helpers_does_not_load_the_task_issue_sync(self):
+        scripts = str(Path(__file__).resolve().parent)
+
+        result = subprocess.run(
+            [sys.executable, "-c", self.PROGRAM, scripts], capture_output=True, text=True, check=True)
+
+        self.assertEqual("False\n", result.stdout)
 
 
 class ProjectItemTest(ProjectBoardTest):
