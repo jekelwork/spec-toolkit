@@ -50,8 +50,6 @@ Run from the repository root.
 import argparse
 import hashlib
 import json
-import os
-import subprocess
 import sys
 import tomllib
 from pathlib import Path, PurePosixPath
@@ -60,6 +58,7 @@ from pathlib import Path, PurePosixPath
 # tampering, so importing the sibling module must not write __pycache__.
 sys.dont_write_bytecode = True
 import agent_hook_files  # noqa: E402
+import gh_git  # noqa: E402
 import spec_kit_hooks  # noqa: E402
 from toml_text import toml_string  # noqa: E402
 
@@ -461,16 +460,6 @@ def stale_generated_files(root, expected):
                 yield file
 
 
-def run_git(root, *args):
-    """Run git in root with messages in English; raises OSError when git cannot be started."""
-    return subprocess.run(
-        ["git", "-C", str(root), *args],
-        capture_output=True,
-        text=True,
-        env={**os.environ, "LC_ALL": "C"},
-    )
-
-
 def git_failure(result):
     reason = result.stderr.strip() or f"git exited with {result.returncode}"
     return f"could not check Git state: {reason}"
@@ -479,8 +468,8 @@ def git_failure(result):
 def inside_work_tree(root):
     """Return (inside, error): whether root is in a Git work tree, or why that is unknown."""
     try:
-        result = run_git(root, "rev-parse", "--is-inside-work-tree")
-    except OSError as error:
+        result = gh_git.run_git("rev-parse", "--is-inside-work-tree", cwd=root, check=False)
+    except gh_git.CommandError as error:
         return False, f"could not check Git state: {error}"
     if result.returncode != 0:
         if "not a git repository" in result.stderr.lower():
@@ -501,8 +490,8 @@ def find_git_problems(root):
         return []
     try:
         folders = [directory.as_posix() for directory, _ in GENERATED_PATTERNS]
-        listed = run_git(root, "ls-files", "-z", "--", *folders)
-    except OSError as error:
+        listed = gh_git.run_git("ls-files", "-z", "--", *folders, cwd=root, check=False)
+    except gh_git.CommandError as error:
         return [f"could not check Git state: {error}"]
     if listed.returncode != 0:
         return [git_failure(listed)]
@@ -517,10 +506,10 @@ REMOVED_HOOKS = ("post-checkout", "post-merge", "post-rewrite")
 
 def hooks_directory(root):
     """Return the directory Git runs hooks from (core.hooksPath, else the Git directory's hooks)."""
-    configured = run_git(root, "config", "--get", "core.hooksPath")
+    configured = gh_git.run_git("config", "--get", "core.hooksPath", cwd=root, check=False)
     if configured.returncode == 0 and configured.stdout.strip():
         return (Path(root) / Path(configured.stdout.strip()).expanduser()).resolve()
-    located = run_git(root, "rev-parse", "--git-path", "hooks")
+    located = gh_git.run_git("rev-parse", "--git-path", "hooks", cwd=root, check=False)
     if located.returncode != 0:
         return None
     return (Path(root) / located.stdout.strip()).resolve()
@@ -536,7 +525,7 @@ def find_leftover_hooks(root):
     try:
         inside, error = inside_work_tree(root)
         directory = hooks_directory(root) if inside and not error else None
-    except OSError:
+    except (OSError, gh_git.CommandError):
         return []
     if directory is None:
         return []
@@ -648,12 +637,8 @@ CONFIG_ORIGIN = "git config agent-setup.tools"
 def configured_names(root):
     """Return the tool names in Git config agent-setup.tools (empty when unset or no Git)."""
     try:
-        result = subprocess.run(
-            ["git", "-C", str(root), "config", "--get", "agent-setup.tools"],
-            capture_output=True,
-            text=True,
-        )
-    except OSError:
+        result = gh_git.run_git("config", "--get", "agent-setup.tools", cwd=root, check=False)
+    except gh_git.CommandError:
         return []
     configured = result.stdout.strip() if result.returncode == 0 else ""
     return [name.strip() for name in configured.split(",") if name.strip()]
@@ -794,13 +779,14 @@ def ask_tools(ask, current=()):
 
 def save_tools(root, tools):
     """Save the tools in Git config agent-setup.tools; print the error and return False on failure."""
-    result = subprocess.run(
-        ["git", "-C", str(root), "config", "--local", "agent-setup.tools", ",".join(tools)],
-        capture_output=True,
-        text=True,
-    )
-    if result.returncode != 0:
-        print(f"::error::could not save the choice: {result.stderr.strip()}")
+    try:
+        result = gh_git.run_git("config", "--local", "agent-setup.tools", ",".join(tools),
+                                cwd=root, check=False)
+        problem = result.stderr.strip() if result.returncode != 0 else None
+    except gh_git.CommandError as error:
+        problem = str(error)
+    if problem is not None:
+        print(f"::error::could not save the choice: {problem}")
         return False
     return True
 

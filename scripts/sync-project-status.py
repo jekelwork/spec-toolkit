@@ -29,8 +29,9 @@ import gh_git
 import project_board
 import project_context
 import pr_conventions
+import sync_task_issues_loader
 
-sync = project_board.sync
+sync = sync_task_issues_loader.sync
 REPO_API = "repos/{owner}/{repo}"
 
 

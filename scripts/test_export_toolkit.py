@@ -15,6 +15,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import agent_hook_files  # noqa: E402
 import export_toolkit  # noqa: E402
+import gh_git  # noqa: E402
 from skill_text_helpers import BOOTSTRAP_GUIDE_REFERENCES  # noqa: E402
 
 SCRIPT = Path(__file__).with_name("export_toolkit.py")
@@ -1159,6 +1160,87 @@ class PathHardeningTest(CraftedTreeCase):
         r = self.run_script("--ref", ref, "--list")
         self.assertEqual(r.returncode, 1)
         self.assertIn("undeclared symlink", r.stderr)
+
+
+class GitCallsThroughTheModuleTest(ExportCase):
+    """Every `git` call of the export goes through `gh_git.run_git`, isolated from the caller's."""
+
+    def export_in_process(self, *args, run_git=None, manifest=True):
+        real_run_git = gh_git.run_git
+        calls = []
+
+        def recording_run_git(*git_args, **options):
+            calls.append((git_args, options))
+            return (run_git or real_run_git)(*git_args, **options)
+
+        out, err = io.StringIO(), io.StringIO()
+        with mock.patch.object(gh_git, "run_git", recording_run_git), \
+                contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = export_toolkit.main(
+                ["--repo", str(self.repo),
+                 *(["--manifest", str(self.manifest)] if manifest else []), *args]
+            )
+        return code, err.getvalue(), calls
+
+    def commit_default_manifest(self):
+        text = MANIFEST.replace('include = [', 'include = ["scripts/**", ', 1)
+        self.write(export_toolkit.DEFAULT_MANIFEST, text)
+        self.commit("manifest")
+
+    def test_reading_the_committed_manifest_is_isolated_too(self):
+        self.standard()
+        self.commit_default_manifest()
+        hostile = {"GIT_DIR": str(self.tmp / "nowhere"), "GIT_INDEX_FILE": str(self.tmp / "none")}
+
+        with mock.patch.dict(os.environ, hostile):
+            code, err, calls = self.export_in_process("--check", manifest=False)
+
+        self.assertEqual(code, 0, err)
+        self.assertIn(True, [args[-1].endswith(export_toolkit.DEFAULT_MANIFEST)
+                             for args, _options in calls])
+        self.assertEqual({options["isolated"] for _args, options in calls}, {True})
+
+    def test_every_git_call_of_an_export_is_isolated_and_runs_in_the_repository(self):
+        self.standard()
+
+        code, err, calls = self.export_in_process("--output", str(self.tmp / "out"))
+
+        self.assertEqual(code, 0, err)
+        options_seen = [(options["cwd"], options["isolated"]) for _args, options in calls]
+        self.assertEqual(options_seen, [(self.repo, True)] * len(calls))
+        self.assertIn("status", [argument for args, _options in calls for argument in args])
+
+    def test_file_contents_and_nul_separated_listings_are_read_as_bytes(self):
+        self.standard()
+
+        _code, _err, calls = self.export_in_process("--output", str(self.tmp / "out"))
+
+        read_as_bytes = {
+            args[0] if args[0] != "-c" else args[2]
+            for args, options in calls
+            if options.get("binary")
+        }
+        self.assertEqual(read_as_bytes, {"cat-file", "ls-tree", "status"})
+        self.assertEqual((self.tmp / "out/tools/a.py").read_bytes(), b"print('a')\x00\xff")
+
+    def test_a_calling_hooks_git_dir_and_index_file_do_not_reach_the_export(self):
+        self.standard()
+        hostile = {"GIT_DIR": str(self.tmp / "nowhere"), "GIT_INDEX_FILE": str(self.tmp / "none")}
+
+        with mock.patch.dict(os.environ, hostile):
+            code, err, _calls = self.export_in_process("--output", str(self.tmp / "out"))
+
+        self.assertEqual(code, 0, err)
+        self.assertEqual((self.tmp / "out/README.md").read_bytes(), b"readme")
+
+    def test_a_git_failure_is_a_clean_error_with_exit_1(self):
+        def failing_run_git(*git_args, **options):
+            raise gh_git.CommandError("git rev-parse failed: fatal: boom", "git rev-parse", 128)
+
+        code, err, _calls = self.export_in_process("--check", run_git=failing_run_git)
+
+        self.assertEqual(code, 1)
+        self.assertEqual(err, "error: git rev-parse failed: fatal: boom\n")
 
 
 class MainRobustnessTest(ExportCase):

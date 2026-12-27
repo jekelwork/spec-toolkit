@@ -9,11 +9,11 @@ import sys
 import bootstrap_github
 import check_roadmap_dependencies as dependencies
 import gh_git
-import project_board
 import project_context
 import roadmap_issues
+import sync_task_issues_loader
 
-sync = project_board.sync
+sync = sync_task_issues_loader.sync
 ROOT = Path(__file__).resolve().parent.parent
 
 

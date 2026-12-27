@@ -184,7 +184,7 @@ class ProjectContextTest(unittest.TestCase):
             script = scripts / SCRIPT.name
             script.write_text(SCRIPT.read_text(encoding="utf-8"), encoding="utf-8")
             # The leaf modules the script imports from its own directory.
-            for name in ("display_text.py", "path_globs.py"):
+            for name in ("display_text.py", "path_globs.py", "gh_git.py"):
                 sibling = SCRIPT.with_name(name)
                 (scripts / name).write_text(sibling.read_text(encoding="utf-8"), encoding="utf-8")
             (Path(repository) / "project-context.toml").write_text(VALID, encoding="utf-8")
@@ -1104,6 +1104,23 @@ class UnmatchedPathWarningTest(unittest.TestCase):
                 warnings = project_context.unmatched_path_warnings(context, root)
         self.assertEqual(len(warnings), 1)
         self.assertIn("gone/**", warnings[0])
+
+    def test_tracked_files_are_listed_through_the_module_keeping_undecodable_bytes(self):
+        from unittest import mock
+
+        import gh_git
+        import project_context
+
+        root = Path("/some/repository")
+        context = {"blast_radius": {"irreversible_failures": [
+            {"paths": ["gone/**"], "outcome": "x"}]}}
+        listing = gh_git.Result(0, "a.sql\0", "")
+        with mock.patch.object(gh_git, "run_git", return_value=listing) as run_git:
+            warnings = project_context.unmatched_path_warnings(context, root)
+
+        run_git.assert_called_once_with(
+            "ls-files", "-z", cwd=root, check=False, errors="surrogateescape")
+        self.assertEqual(len(warnings), 1)
 
     def test_matching_patterns_and_a_context_without_the_section_print_no_warning(self):
         self.assertEqual(self.run_command(VALID + FAILURE).stderr, "")

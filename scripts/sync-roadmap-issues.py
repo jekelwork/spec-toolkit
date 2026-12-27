@@ -19,8 +19,9 @@ import project_board  # noqa: E402
 import project_context  # noqa: E402
 import roadmap_issues  # noqa: E402
 import github_issue_comments  # noqa: E402
+import sync_task_issues_loader  # noqa: E402
 
-sync = project_board.sync
+sync = sync_task_issues_loader.sync
 
 PLANNING_LABELS = ("Planning",)
 # The labels a new Epic and a new provisional Phase 1 start with (a Planning issue gets no status

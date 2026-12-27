@@ -4,33 +4,12 @@ Every call is marked `board=True`, so `gh_git` gives it the board credential (`B
 and no other call gets it. Tests use `gh_git.using`.
 """
 
-import importlib.util
 import json
 import re
-from pathlib import Path
 import sys
 import time
 
 import gh_git
-
-SCRIPTS = Path(__file__).resolve().parent
-
-
-def _load_sync():
-    """Load sync-task-issues.py once per process so every importer shares one module."""
-    module = sys.modules.get("sync_task_issues")
-    if module is None:
-        spec = importlib.util.spec_from_file_location(
-            "sync_task_issues", SCRIPTS / "sync-task-issues.py"
-        )
-        module = importlib.util.module_from_spec(spec)
-        sys.modules["sync_task_issues"] = module
-        spec.loader.exec_module(module)
-    return module
-
-
-sync = _load_sync()
-
 
 # gh exits non-zero and GitHub's GraphQL error text is the only signal that the item already
 # exists in the project.

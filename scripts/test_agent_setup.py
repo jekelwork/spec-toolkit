@@ -17,6 +17,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import agent_hook_files  # noqa: E402
 import autonomy_hook_command  # noqa: E402
 import display_text  # noqa: E402
+import gh_git  # noqa: E402
 from skill_text_helpers import BOOTSTRAP_GUIDE_REFERENCES  # noqa: E402
 
 CLAUDE_SETTINGS = ".claude/settings.json"
@@ -646,14 +647,48 @@ class AgentSetupTest(unittest.TestCase):
     def test_save_tools_reports_a_failed_save(self):
         output = io.StringIO()
         with mock.patch.object(
-            setup.subprocess,
-            "run",
-            return_value=subprocess.CompletedProcess([], 1, "", "boom"),
-        ), contextlib.redirect_stdout(output):
+            gh_git, "run_git", return_value=gh_git.Result(1, "", "boom\nhint: run the remedy\n")
+        ) as run_git, contextlib.redirect_stdout(output):
             saved = setup.save_tools(self.root, ["claude"])
 
         self.assertFalse(saved)
-        self.assertIn("::error::could not save the choice: boom", output.getvalue())
+        self.assertIn(
+            "::error::could not save the choice: boom\nhint: run the remedy\n", output.getvalue()
+        )
+        self.assertEqual(run_git.call_args.kwargs, {"cwd": self.root, "check": False})
+
+    def test_save_tools_reports_a_missing_git_program_without_a_traceback(self):
+        output = io.StringIO()
+
+        with mock.patch.dict(os.environ, {"PATH": ""}), contextlib.redirect_stdout(output):
+            saved = setup.save_tools(self.root, ["claude"])
+
+        self.assertFalse(saved)
+        self.assertIn("::error::could not save the choice: cannot run git", output.getvalue())
+
+    def test_a_missing_git_program_leaves_the_saved_tools_empty(self):
+        self.git("init")
+        self.git("config", "agent-setup.tools", "codex")
+
+        with mock.patch.dict(os.environ, {"PATH": ""}):
+            names = setup.configured_names(self.root)
+
+        self.assertEqual([], names)
+
+    def test_check_skips_leftover_hooks_when_git_cannot_read_the_hooks_folder(self):
+        real_run_git = gh_git.run_git
+        self.git("init")
+        self.write_hook("post-checkout")
+
+        def run_git_without_config(*args, **options):
+            if args[0] == "config":
+                raise gh_git.CommandError("cannot run git: gone", "git config")
+            return real_run_git(*args, **options)
+
+        with mock.patch.object(gh_git, "run_git", run_git_without_config):
+            found = setup.find_leftover_hooks(self.root)
+
+        self.assertEqual([], found)
 
     def test_setup_ends_with_the_rerun_line(self):
         self.git("init")
@@ -884,17 +919,17 @@ class AgentSetupTest(unittest.TestCase):
     def test_check_reports_git_failures_instead_of_skipping_the_tracked_files_check(self):
         self.git("init")
         failures = {
-            "git missing": FileNotFoundError("git"),
-            "dubious ownership": subprocess.CompletedProcess(
-                [], 128, "", "fatal: detected dubious ownership in repository"
+            "git missing": gh_git.CommandError("cannot run git: not found", "git rev-parse"),
+            "dubious ownership": gh_git.Result(
+                128, "", "fatal: detected dubious ownership in repository"
             ),
         }
         for name, failure in failures.items():
             with self.subTest(name):
                 if isinstance(failure, Exception):
-                    patch = mock.patch.object(setup.subprocess, "run", side_effect=failure)
+                    patch = mock.patch.object(gh_git, "run_git", side_effect=failure)
                 else:
-                    patch = mock.patch.object(setup.subprocess, "run", return_value=failure)
+                    patch = mock.patch.object(gh_git, "run_git", return_value=failure)
                 with patch:
                     problems = self.problems()
 
