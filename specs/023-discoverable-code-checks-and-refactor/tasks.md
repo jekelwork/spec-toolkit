@@ -141,7 +141,7 @@ then the names and messages (T039–T044).
 
 ### Constitution amendment
 
-- [ ] T033 Through `speckit-constitution`, in its own pull request approved by the maintainer, make a PATCH amendment that rewords principle III's reference to the `sync-roadmap-issues.py` section of `scripts/README.md` as "the roadmap sync section of `scripts/README.md`" in `.specify/memory/constitution.md`, and update every link that points at that heading (FR-012, research D12). The rename pull request starts only after this merges (depends on T032).
+- [x] T033 Through `speckit-constitution`, in its own pull request approved by the maintainer, make a PATCH amendment that rewords principle III's reference to the `sync-roadmap-issues.py` section of `scripts/README.md` as "the roadmap sync section of `scripts/README.md`" in `.specify/memory/constitution.md`, and update every link that points at that heading (FR-012, research D12). The rename pull request starts only after this merges (depends on T032).
 
 ### Sync script renames (US3)
 
