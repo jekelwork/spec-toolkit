@@ -1165,7 +1165,7 @@ class PathHardeningTest(CraftedTreeCase):
 class GitCallsThroughTheModuleTest(ExportCase):
     """Every `git` call of the export goes through `gh_git.run_git`, isolated from the caller's."""
 
-    def export_in_process(self, *args, run_git=None):
+    def export_in_process(self, *args, run_git=None, manifest=True):
         real_run_git = gh_git.run_git
         calls = []
 
@@ -1177,9 +1177,28 @@ class GitCallsThroughTheModuleTest(ExportCase):
         with mock.patch.object(gh_git, "run_git", recording_run_git), \
                 contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
             code = export_toolkit.main(
-                ["--repo", str(self.repo), "--manifest", str(self.manifest), *args]
+                ["--repo", str(self.repo),
+                 *(["--manifest", str(self.manifest)] if manifest else []), *args]
             )
         return code, err.getvalue(), calls
+
+    def commit_default_manifest(self):
+        text = MANIFEST.replace('include = [', 'include = ["scripts/**", ', 1)
+        self.write(export_toolkit.DEFAULT_MANIFEST, text)
+        self.commit("manifest")
+
+    def test_reading_the_committed_manifest_is_isolated_too(self):
+        self.standard()
+        self.commit_default_manifest()
+        hostile = {"GIT_DIR": str(self.tmp / "nowhere"), "GIT_INDEX_FILE": str(self.tmp / "none")}
+
+        with mock.patch.dict(os.environ, hostile):
+            code, err, calls = self.export_in_process("--check", manifest=False)
+
+        self.assertEqual(code, 0, err)
+        self.assertIn(True, [args[-1].endswith(export_toolkit.DEFAULT_MANIFEST)
+                             for args, _options in calls])
+        self.assertEqual({options["isolated"] for _args, options in calls}, {True})
 
     def test_every_git_call_of_an_export_is_isolated_and_runs_in_the_repository(self):
         self.standard()

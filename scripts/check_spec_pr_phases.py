@@ -79,9 +79,8 @@ def missing_on_ref(feature, ref):
 
 def run_plan_merged(args):
     fetched = gh_git.run_git("fetch", "--quiet", "origin", "main", cwd=Path.cwd(), check=False)
-    if fetched.returncode != 0:
-        # Best effort: the refs already here are checked, but say why they may be old.
-        print(fetched.stderr, end="", file=sys.stderr)
+    # Best effort: the refs already here are checked, but show Git's errors and warnings.
+    print(fetched.stderr, end="", file=sys.stderr)
     feature = args.feature.rstrip("/")
     missing = missing_on_ref(feature, args.ref)
     if not missing:

@@ -161,6 +161,16 @@ class CheckSpecPrPhasesTest(unittest.TestCase):
 
         self.assertTrue(stderr.getvalue().startswith("fatal: no network\nhint: retry later\n"))
 
+    @patch.object(gh_git, "run_git",
+                  return_value=gh_git.Result(0, "", "warning: redirecting to elsewhere\n"))
+    def test_a_successful_fetch_still_prints_gits_warning(self, run_git):
+        args = type("A", (), {"feature": FEATURE, "ref": "origin/main"})()
+
+        with patch("sys.stderr", io.StringIO()) as stderr, patch("sys.stdout", io.StringIO()):
+            check.run_plan_merged(args)
+
+        self.assertEqual("warning: redirecting to elsewhere\n", stderr.getvalue())
+
     @patch.object(gh_git, "run_git", return_value=gh_git.Result(1, "", ""))
     def test_plan_merged_message_names_the_principle_not_its_number(self, run_git):
         # An adopter's constitution numbers its principles freely; refer to them by name.

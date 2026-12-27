@@ -35,7 +35,7 @@ class ProjectBoardImportTest(unittest.TestCase):
 import sys
 sys.path.insert(0, sys.argv[1])
 import project_board
-print("sync_task_issues" in sys.modules)
+print("sync_task_issues_loader" in sys.modules, "sync_task_issues" in sys.modules)
 """
 
     def test_importing_the_board_helpers_does_not_load_the_task_issue_sync(self):
@@ -44,7 +44,7 @@ print("sync_task_issues" in sys.modules)
         result = subprocess.run(
             [sys.executable, "-c", self.PROGRAM, scripts], capture_output=True, text=True, check=True)
 
-        self.assertEqual("False\n", result.stdout)
+        self.assertEqual("False False\n", result.stdout)
 
 
 class ProjectItemTest(ProjectBoardTest):
