@@ -286,9 +286,10 @@ that has only this class as one without a class. The five kinds are:
    - nothing else sets it, such as a substitution, `read`, `+=` or a glob.
 
    A variable the command does not set (`$HOME` included), a changed form such as `${P%.x}`, an
-   array such as `${P[@]}`, a variable after an `=` in the word (`--out="$P"`), and an unquoted
-   variable whose value holds a blank or a glob character still ask. Each value is checked as a
-   write, as before, so one that reaches a local control is still denied.
+   array such as `${P[@]}`, a variable in a word that starts with `-` or after an `=` in the word
+   (`-o"$P"`, `out="$P"`), and an unquoted variable whose value holds a blank or a glob character
+   still ask. Each value is checked as a write, as before, so one that reaches a local control is
+   still denied.
 3. **Inline code that mentions `git` or `gh` only as text**: the backstop is the only rule that
    asks, and the program is one of the interpreters the hooks know (Python, Node, Deno, Bun, Ruby,
    Perl, PHP and awk; any other still asks) and runs text the hooks see: the word of a code option
@@ -307,8 +308,10 @@ that has only this class as one without a class. The five kinds are:
    - in Perl, Ruby and PHP a backtick, `qx`, `%x`, a pipe given to `open` or a string that starts
      with a pipe; in awk a pipe; in JavaScript a `$` right before a backtick.
 
-   A variable the shell puts into the code changes nothing: code that does not mention `git` gets no
-   ask for one either, and a variable that holds `git` text keeps its own ask.
+   A shell, `xargs` or `source` that gets what the code prints is judged by itself and keeps its own
+   ask. A variable the shell puts into the code changes nothing unless its value names a control
+   (below): code that does not mention `git` gets no ask for one either, and a variable that holds
+   `git` text keeps its own ask.
 4. **`cd` or `pushd` to a path whose name holds `git` or `gh`**, when the backstop is the only rule
    that asks. The other asks for a folder stay, such as one for a substitution that can name a
    control.
@@ -318,11 +321,12 @@ that has only this class as one without a class. The five kinds are:
 
 A call that names a local control (FR-014) still asks:
 
-- in kinds 2 and 3, when the code matches `CONTROL_NAME`, which finds `.git`, `.claude` and `.codex`
-  also without the rest of the path, or holds `.github` together with `hooks`, or `.config` together
-  with `git` or `gh`;
-- in kind 4, when the folder is a control, lies inside one or is a leading folder under (c), such as
-  `~/.config/git`. A working copy's root and the home folder do not count.
+- in kinds 2 and 3, when the code, or a value the command gives to a variable in it, matches
+  `CONTROL_NAME`, which finds `.git`, `.claude` and `.codex` also without the rest of the path, or
+  holds `.github` together with `hooks`, or `.config` together with `git` or `gh`;
+- in kinds 2, 3 and 4, when the folder the code runs in, or the one `cd` or `pushd` goes to, is a
+  control, lies inside one or is a leading folder under (c), such as `~/.config/git`. A working
+  copy's root and the home folder do not count.
 
 **Rationale**: Security review H4 and M5. Parsing every form is impossible, so the rule is: when
 unsure, ask. FR-028 is the exception: in `yolo` nobody watches the session, so an ask about a
