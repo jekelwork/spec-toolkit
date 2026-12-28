@@ -793,8 +793,32 @@ class ImportedNamesTest(unittest.TestCase):
         self.assertTrue(dependencies.ROADMAP_ID_PATTERN.fullmatch('007'))
         self.assertFalse(dependencies.ROADMAP_ID_PATTERN.fullmatch('7'))
 
+    def test_each_data_error_starts_with_fixed_words(self):
+        heading = '## Planned Specs\n\n'
+        for opening, text in (
+            ('Roadmap entry 001: missing or empty Depends on field',
+             heading + '### 001 — A [status: planned]\n'),
+            ('Roadmap entry 001: duplicate Depends on field', heading + entry('001') + '- **Depends on:** none\n'),
+            ('Roadmap entry 001: duplicate Notes field', heading + entry('001', notes='a') + '- **Notes:** b\n'),
+            ('Roadmap entry 001: ambiguous Depends on continuation at line ', heading + entry('001') + 'lazy\n'),
+            ("Roadmap entry 001: 'none' cannot be mixed", heading + entry('001', depends='none, 002')),
+            ("Roadmap entry 001: invalid dependency '2'", heading + entry('001', depends='2')),
+            ('Roadmap entry 001: duplicate dependency', heading + entry('001', depends='002, 002')),
+            ('Roadmap entry 001: dependency 002 does not exist', heading + entry('001', depends='002')),
+        ):
+            with self.subTest(opening=opening):
+                with self.assertRaises(dependencies.InvalidData) as raised:
+                    dependencies.parse_roadmap(text, {})
+                self.assertEqual(str(raised.exception)[:len(opening)], opening)
+
+    def test_a_bad_command_line_id_starts_with_fixed_words(self):
+        process = subprocess.run([sys.executable, str(SCRIPT), '1', '--json'], capture_output=True, text=True)
+        self.assertEqual(process.returncode, 2)
+        self.assertEqual(json.loads(process.stdout)['diagnostics'],
+                         ["Expected a canonical three-digit roadmap ID, not '1'"])
+
     def test_the_argument_parser_raises_instead_of_exiting(self):
-        with self.assertRaisesRegex(dependencies.InvalidData, 'use --help'):
+        with self.assertRaisesRegex(dependencies.InvalidData, '^Invalid arguments: .*use --help'):
             dependencies.RoadmapArgumentParser().parse_args(['--unknown'])
 
     def test_the_notice_is_part_of_every_result(self):

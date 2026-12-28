@@ -384,7 +384,19 @@ class StartWorkTest(unittest.TestCase):
         number = self.typed(body=ESCALATED_BLOCK + PLAN)
         self.fake.add_comment(number, APPROVE)
         self.render.side_effect = shows_block_then_fails
-        self.assertFailedWithoutChange(number, "Could not render the body: down")
+        self.assertFailedWithoutChange(number,
+                                       "Error: Cannot check the ## Plan section: Could not render the body: down")
+
+    def test_a_renderer_failure_on_the_block_names_the_check_first(self):
+        number = self.typed(body=PLAIN_BLOCK)
+        self.render.side_effect = blast_radius.RenderError("Could not render the body: down")
+        self.assertFailedWithoutChange(
+            number, "Error: Cannot check the Blast radius block: Could not render the body: down")
+
+    def test_a_repository_name_that_cannot_be_read_names_github_first(self):
+        number = self.typed()
+        self.fake.fail_on = lambda args: args[:2] == ("repo", "view")
+        self.assertFailedWithoutChange(number, "Error: GitHub read failed: could not read the repository name: ")
 
     def test_a_plan_that_is_hidden_or_empty_is_not_a_plan(self):
         bodies = {
@@ -789,7 +801,7 @@ class StartWorkTest(unittest.TestCase):
     def test_an_origin_that_is_another_repository_than_gh_uses_is_refused(self):
         number = self.typed()
         self.origin_repo = ("x", "y")
-        self.assertRefused(number, says=("x/y", "o/r"))
+        self.assertRefused(number, says=("Refused: Repository check failed: ", "x/y", "o/r"))
 
     def test_a_gh_host_that_is_not_the_origin_host_is_refused(self):
         number = self.typed()
@@ -924,6 +936,7 @@ class StartWorkTest(unittest.TestCase):
         code, out, err = self.run_command(number)
         self.assertEqual(2, code)
         done, todo = err.split("Already done")[1].split("Still to do")
+        self.assertTrue(err.startswith("Error: Start step failed: Assigning #5: "), err)
         self.assertIn("5-chore-tidy-the-readme", done)
         self.assertIn(str(self.worktree(number)), done)
         self.assertIn("gh issue edit 5", todo)
@@ -934,7 +947,7 @@ class StartWorkTest(unittest.TestCase):
         self.install.side_effect = subprocess.SubprocessError("pnpm install failed in /w: boom")
         code, _, err = self.run_command(number)
         self.assertEqual(2, code)
-        self.assertIn("Error: pnpm install failed in /w: boom", err)
+        self.assertIn("Error: Could not install the dependencies: pnpm install failed in /w: boom", err)
         self.assertIn(f"assigned #{number} to you", err.split("Already done")[1])
 
     def test_a_git_that_cannot_start_exits_2_with_its_message(self):
@@ -1227,7 +1240,8 @@ class RulesTest(unittest.TestCase):
         self.render.side_effect = blast_radius.RenderError("Could not render the body: down")
         with self.assertRaises(start_work.CommandFailed) as caught:
             start_work.has_plan("## Plan\n\nThe approach.\n")
-        self.assertEqual(str(caught.exception), "Could not render the body: down")
+        self.assertEqual(str(caught.exception),
+                         "Cannot check the ## Plan section: Could not render the body: down")
 
     def test_text_before_the_first_heading_is_not_a_plan(self):
         self.assertFalse(start_work.has_plan("Intro.\n\n## Goal\n\nMake it faster.\n"))

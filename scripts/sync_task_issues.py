@@ -350,7 +350,7 @@ def blocked_removed_phases(api, repository, removed):
 
 def stop_for_removed_phases(feature_path, blocked):
     sys.exit(
-        f"{feature_path}/tasks.md no longer defines "
+        f"Sync stopped: {feature_path}/tasks.md no longer defines "
         + ", ".join(f"{key} (#{issue['number']}, {status})" for key, issue, status in blocked)
         + ". Phase issues that are In progress, In review or Done are never closed or reused "
         "silently. Resolve it, then re-run the sync:\n"
@@ -820,7 +820,7 @@ def sync_phase_statuses(owner, repo, args, state_changes, apply, *, write_labels
 
 
 def project_arguments(args):
-    """Fill the Project board owner and number arguments from project-context.toml."""
+    """Fill the Project board owner and number from project-context.toml, or skip the board."""
     if args.skip_project:
         return
     if args.project_owner is None or args.project_number is None:

@@ -202,7 +202,7 @@ def find_block(issue):
         bounds, problem = blast_radius.classify_block(
             lines, hides_block=blast_radius.rendered_hides_block)
     except blast_radius.RenderError as error:
-        raise CommandFailed(str(error)) from None
+        raise CommandFailed(f"Cannot check the Blast radius block: {error}") from None
     if not bounds or problem:
         raise CommandRefused(f"The Blast radius block of #{issue.number} is not well formed, or "
                              f"GitHub does not show it. {fix}")
@@ -225,7 +225,7 @@ def has_plan(body):
     try:
         rendered = blast_radius.render_markdown("\n".join(marked))
     except blast_radius.RenderError as error:
-        raise CommandFailed(str(error)) from None
+        raise CommandFailed(f"Cannot check the ## Plan section: {error}") from None
     # defensive: the API already removes comments from the HTML
     html = re.sub(r"<!--.*?-->", "", rendered, flags=re.DOTALL)
     for marker in markers.values():
@@ -401,7 +401,7 @@ def check_origin(root, repo):
     reads = bootstrap_steps.OriginReads(lambda: bootstrap.remote_defaults(root))
     stop = reads.stop(repo, bootstrap_steps.MISMATCH_ISSUE)
     if stop:
-        raise CommandRefused(f"{stop['title']}. {stop['text']} Try: {stop['command']}")
+        raise CommandRefused(f"Repository check failed: {stop['title']}. {stop['text']} Try: {stop['command']}")
 
 
 def check_branch_free(root, branch, worktree):
@@ -442,7 +442,7 @@ def install_dependencies(path):
 
 def step(result, what, progress):
     if result.returncode != 0:
-        raise CommandFailed(f"{what} failed: {result.stderr.strip()}", progress)
+        raise CommandFailed(f"Start step failed: {what}: {result.stderr.strip()}", progress)
 
 
 def linked_worktrees(root):
@@ -592,14 +592,14 @@ def start(args, root):
     try:
         api = blast_radius.repository_api()
     except blast_radius.ReadError as error:
-        raise CommandFailed(str(error)) from None
+        raise CommandFailed(f"GitHub read failed: {error}") from None
     repo = api.removeprefix("repos/")
     check_origin(root, repo)
     try:
         with blast_radius.as_read_error("the repository URL"):
             api_url = gh_git.run_gh("repo", "view", "--json", "url", "--jq", ".url").stdout.strip()
     except blast_radius.ReadError as error:
-        raise CommandFailed(str(error)) from None
+        raise CommandFailed(f"GitHub read failed: {error}") from None
     check_host(root, api_url)
     issue = read_issue(api, args.issue)
     if not issue.insider:
@@ -655,7 +655,7 @@ def start(args, root):
         try:
             install_dependencies(where)
         except (OSError, subprocess.SubprocessError) as error:
-            raise CommandFailed(str(error), progress) from None
+            raise CommandFailed(f"Could not install the dependencies: {error}", progress) from None
         progress.did("installed the dependencies")
     print(f"Started #{issue.number} on {branch}.")
     print(f"Work in: {where}")

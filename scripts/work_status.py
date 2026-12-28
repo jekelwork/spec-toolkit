@@ -32,7 +32,7 @@ def read_json(what, *args):
         with blast_radius.as_read_error(what):
             return json.loads(gh_git.run_gh(*args).stdout)
     except blast_radius.ReadError as error:
-        raise CommandFailed(str(error)) from None
+        raise CommandFailed(f"GitHub read failed: {error}") from None
     except ValueError:
         raise CommandFailed(f"Could not read {what}: GitHub's answer was not understood") from None
 

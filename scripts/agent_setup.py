@@ -249,19 +249,19 @@ def read_agent(root, agent):
     try:
         fields, continued = read_frontmatter(agent)
     except ValueError as error:
-        raise ValueError(f"{source}: {error}") from error
+        raise ValueError(f"Agent file {source}: {error}") from error
     for key in ("name", "description"):
         # Only plain one-line values are copied: a wrapped value would be cut to its first line,
         # and quoted or block YAML would be copied verbatim.
         if key in continued or fields.get(key, "").startswith(('"', "'", ">", "|")):
-            raise ValueError(f"{source}: write '{key}' as a plain one-line value")
+            raise ValueError(f"Agent file {source}: write '{key}' as a plain one-line value")
         if not fields.get(key):
-            raise ValueError(f"{source}: frontmatter needs '{key}'")
+            raise ValueError(f"Agent file {source}: frontmatter needs '{key}'")
     if fields["name"] != agent.stem:
-        raise ValueError(f"{source}: 'name' must match the file name ({agent.stem})")
+        raise ValueError(f"Agent file {source}: 'name' must match the file name ({agent.stem})")
     for key in CONFIG_KEYS:
         if key in fields:
-            raise ValueError(f"{source}: remove '{key}'; set it in {AGENT_CONFIG.as_posix()}")
+            raise ValueError(f"Agent file {source}: remove '{key}'; set it in {AGENT_CONFIG.as_posix()}")
     return source, fields
 
 
@@ -742,7 +742,7 @@ RERUN_HINT = (
 
 
 def parse_choice(answer):
-    """Return the tools named by menu numbers or tool names, in TOOLS order; None if invalid."""
+    """Return the tools named by menu numbers or tool names, in AGENT_TOOLS order; None if invalid."""
     chosen = set()
     for token in answer.replace(",", " ").split():
         if token.isascii() and token.isdigit() and 1 <= int(token) <= len(MENU):
@@ -755,7 +755,7 @@ def parse_choice(answer):
 
 
 def ask_tools(ask, current=()):
-    """Show the menu and return the chosen tools in TOOLS order, or None when cancelled.
+    """Show the menu and return the chosen tools in AGENT_TOOLS order, or None when cancelled.
 
     `current` is the saved choice: Enter keeps it, and all tools when it is empty. The caller
     checks for a terminal; this only calls `ask`.

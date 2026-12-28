@@ -449,6 +449,14 @@ class SyncTaskIssuesTest(unittest.TestCase):
 
         self.assertEqual([("phase-2", 3)], [(key, issue["number"]) for key, issue in removed])
 
+    def test_the_stop_for_removed_phases_starts_with_fixed_words(self):
+        with self.assertRaises(SystemExit) as raised:
+            sync_task_issues.stop_for_removed_phases(
+                "specs/004-example-state", [("phase-2", {"number": 3}, "In progress")])
+
+        opening = "Sync stopped: specs/004-example-state/tasks.md no longer defines phase-2 (#3, In progress)"
+        self.assertEqual(opening, str(raised.exception.code)[:len(opening)])
+
     def test_retires_removed_phases_as_not_planned_once(self):
         fake = FakeGitHub()
         fake.add_issue(2, "Phase 2")

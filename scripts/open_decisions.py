@@ -36,7 +36,7 @@ def checked_repository_api(root):
             api_url = gh_git.run_gh("repo", "view", "--json", "url", "--jq", ".url").stdout.strip()
         start_work.check_host(root, api_url)
     except (blast_radius.ReadError, gh_git.CommandError) as error:
-        raise CommandFailed(str(error)) from None
+        raise CommandFailed(f"Repository check failed: {error}") from None
     return api
 
 
@@ -46,7 +46,7 @@ def current_login():
         with blast_radius.as_read_error("the gh user"):
             login = gh_git.run_gh("api", "user", "--jq", ".login").stdout.strip()
     except blast_radius.ReadError as error:
-        raise CommandFailed(str(error)) from None
+        raise CommandFailed(f"GitHub read failed: {error}") from None
     if not login:
         raise CommandFailed("Could not read the gh user: GitHub's answer was empty")
     return login
@@ -100,14 +100,14 @@ def set_items(api, number, path):
     try:
         data = Path(path).read_bytes()
         if len(data) > MAX_FILE_BYTES:
-            raise CommandRefused(f"{path} is larger than 64 KB. Keep the items short.")
+            raise CommandRefused(f"File {path} is larger than 64 KB. Keep the items short.")
         text = data.decode("utf-8").strip()
     except OSError as error:
         raise CommandRefused(f"Cannot read {path}: {error.strerror or error}") from None
     except UnicodeDecodeError:
         raise CommandRefused(f"Cannot read {path}: not UTF-8 text") from None
     if MARKER in text:
-        raise CommandRefused(f"{path} contains {MARKER}; the command adds the marker itself.")
+        raise CommandRefused(f"File {path} contains {MARKER}; the command adds the marker itself.")
     existing = one_comment(read_comments(api, number), number, current_login())
     comments = f"{api}/issues/comments/{existing['id']}" if existing else None
     if not text:

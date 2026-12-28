@@ -1165,6 +1165,7 @@ class ForkApprovalTest(GitHubTestCase):
         code, _, err = self.github(run, "--apply")
 
         self.assertEqual(2, code)
+        self.assertIn("Could not set the fork pull request approval policy: ", err)
         self.assertIn("repository admin", err)
 
     def test_a_denied_read_names_admin_rights(self):
@@ -2392,6 +2393,7 @@ class GhModuleCallsTest(GitHubTestCase):
 
         _, _, err = self.github(run, "--apply")
 
+        self.assertIn("Could not write the ruleset: ", err)
         self.assertIn("ask a repository admin", err)
 
     def test_the_plan_hint_is_found_on_a_later_stderr_line(self):

@@ -136,12 +136,13 @@ class OpenDecisionsTest(unittest.TestCase):
     def test_file_over_64_kb_is_refused(self):
         code, _, err = self.set("x" * (64 * 1024 + 1))
         self.assertEqual(1, code)
-        self.assertIn("64 KB", err)
+        self.assertTrue(err.startswith(f"Refused: File {self.dir / 'items.md'} is larger than 64 KB"), err)
         self.assertEqual([], self.bodies())
 
     def test_items_with_the_marker_are_refused(self):
         code, _, err = self.set(f"- A {MARKER}\n")
         self.assertEqual(1, code)
+        self.assertTrue(err.startswith(f"Refused: File {self.dir / 'items.md'} contains "), err)
         self.assertEqual([], self.bodies())
 
     def test_missing_file_is_refused(self):
@@ -160,6 +161,17 @@ class OpenDecisionsTest(unittest.TestCase):
         code, _, err = run_main("show", "5", root=self.root)
         self.assertEqual(2, code)
         self.assertIn("Error", err)
+
+    def test_a_github_read_that_fails_is_named_first(self):
+        for opening, command in (
+            ("Error: Repository check failed: could not read the repository name: ", ("repo", "view")),
+            ("Error: GitHub read failed: could not read the gh user: ", ("api", "user")),
+        ):
+            with self.subTest(opening=opening):
+                self.fake.fail_on = lambda args, command=command: args[:2] == command
+                code, _, err = self.set("- A\n")
+                self.assertEqual(2, code)
+                self.assertEqual(opening, err[:len(opening)])
 
     def test_only_the_marked_comments_of_the_login_are_picked(self):
         comments = [{"login": "tester", "body": f"{MARKER}\n- A"},

@@ -652,8 +652,12 @@ def main() -> None:
         updated_body, changed = ensure(body, args.issue_number, args.repository)
         args.output_file.write_text(updated_body, encoding="utf-8")
         print("updated" if changed else "unchanged")
-    except (ConventionError, OSError) as error:
-        sys.exit(str(error))
+    except ConventionError as error:
+        # Each convention error already starts with its own words: print it as it is.
+        print(error, file=sys.stderr)
+        sys.exit(1)
+    except OSError as error:
+        sys.exit(f"Could not read or write a file: {error}")
 
 
 if __name__ == "__main__":

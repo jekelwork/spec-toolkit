@@ -200,6 +200,13 @@ class WorkStatusTest(unittest.TestCase):
         code, _, err = run_main(root=self.root / "nowhere")
         self.assertEqual(2, code)
 
+    def test_a_failed_github_read_names_github_first(self):
+        self.fake.fail_on = lambda args: args[:2] == ("repo", "view")
+        with self.assertRaises(work_status.CommandFailed) as caught:
+            work_status.read_json("the repository", "repo", "view")
+        opening = "GitHub read failed: could not read the repository: "
+        self.assertEqual(opening, str(caught.exception)[:len(opening)])
+
 
 if __name__ == "__main__":
     unittest.main()

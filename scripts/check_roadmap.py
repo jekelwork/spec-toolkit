@@ -71,14 +71,14 @@ def validate_roadmap_text(text):
         for name in REQUIRED_FIELDS:
             if name not in entry_fields:
                 raise dependencies.InvalidData(
-                    f"{number}: missing required field {name!r}"
+                    f"Roadmap entry {number}: missing required field {name!r}"
                 )
         spec_dir = entry_fields.get("Spec dir")
         if spec_dir:
             normalized = spec_dir.strip("`").rstrip("/")
             if not re.match(rf"^specs/{re.escape(number)}-[^/]+$", normalized):
                 raise dependencies.InvalidData(
-                    f"{number}: Spec dir prefix must be specs/{number}-<slug>/"
+                    f"Roadmap entry {number}: Spec dir prefix must be specs/{number}-<slug>/"
                 )
 
     return entries
@@ -91,7 +91,7 @@ def validate_roadmap(root=ROOT):
         text = roadmap_path.read_text(encoding="utf-8")
     except FileNotFoundError as error:
         raise dependencies.InvalidData(
-            f"{project_context.ROADMAP_MISSING_HINT}: {roadmap_path}"
+            f"ROADMAP.md is missing; {project_context.ROADMAP_CREATE_REMEDY}: {roadmap_path}"
         ) from error
     except (OSError, UnicodeError) as error:
         raise dependencies.InvalidData(
@@ -101,7 +101,7 @@ def validate_roadmap(root=ROOT):
     entries = validate_roadmap_text(text)
     spec_errors = check_roadmap_spec_ids.find_spec_id_errors(Path(root))
     if spec_errors:
-        raise dependencies.InvalidData("\n".join(spec_errors))
+        raise dependencies.InvalidData("Spec ID check failed:\n" + "\n".join(spec_errors))
     return entries
 
 

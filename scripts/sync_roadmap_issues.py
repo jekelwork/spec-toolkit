@@ -860,7 +860,7 @@ def apply_sync(args, root):
     try:
         all_entries = roadmap_issues.parse_roadmap(roadmap_path.read_text(encoding="utf-8"))
     except FileNotFoundError:
-        sys.exit(f"{project_context.ROADMAP_MISSING_HINT}: {roadmap_path}")
+        sys.exit(f"ROADMAP.md is missing; {project_context.ROADMAP_CREATE_REMEDY}: {roadmap_path}")
     except OSError as error:
         sys.exit(f"Cannot read {roadmap_path}: {error}")
     for entry in all_entries.values():

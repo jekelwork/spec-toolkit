@@ -1028,8 +1028,8 @@ class CollisionsTest(unittest.TestCase):
         (self.root / "agent-definitions" / "agents.toml").unlink()
         code, out, err = self.collisions()
         self.assertEqual(code, 1)
-        self.assertEqual(err.strip(), "Error: agent-definitions/agents.toml not found: "
-                                      "it is needed to check the [blast_radius] routes.")
+        self.assertEqual(err.strip(), "Error: Cannot check the routes: Profiles file agent-definitions/agents.toml "
+                                      "not found: it is needed to check the [blast_radius] routes.")
         self.assertEqual(out, "")
 
     def test_a_broken_agents_toml_is_named_and_not_blamed_on_the_context(self):
@@ -1244,8 +1244,8 @@ class ErrorOutputTest(unittest.TestCase):
         code, out, err = self.run_main({"project-context.toml": CONTEXT, "a.py": ""},
                                        "--item", "x\x1b[31m\ny")
         self.assertEqual((code, out), (1, ""))
-        self.assertEqual(err, "Error: 'x\\x1b[31m\\ny' is not an issue number or a feature "
-                              "directory such as specs/001-name\n")
+        self.assertEqual(err, "Error: Not an issue number or a feature directory such as specs/001-name: "
+                              "'x\\x1b[31m\\ny'\n")
 
     def test_a_read_error_from_gh_is_escaped_on_one_line_for_every_command(self):
         failing = gh_git.Result(1, "", "bad\nthing \x1b[31m")
@@ -2648,7 +2648,7 @@ class IssueBlockTest(unittest.TestCase):
                 code, out, err = self.run_block("--apply")
                 self.assertEqual(code, 1)
                 self.assertEqual(out, "")
-                self.assertEqual(err, "Error: #5 was opened by someone outside the project, so its "
+                self.assertEqual(err, "Error: Issue #5 was opened by someone outside the project, so its "
                                       "body was not changed. File a typed issue owned by the project "
                                       "that links to #5, and write the block there.\n")
                 self.assertEqual(self.fake.mutations(), [])
@@ -2658,7 +2658,7 @@ class IssueBlockTest(unittest.TestCase):
         code, out, err = self.run_block()
         self.assertEqual(code, 0)
         self.assertTrue(out.startswith("## Blast radius\n"))
-        self.assertEqual(err, "#5 was opened by someone outside the project, so --apply would not "
+        self.assertEqual(err, "Issue #5 was opened by someone outside the project, so --apply would not "
                               "change it.\n")
         self.assertEqual(self.fake.mutations(), [])
 
@@ -2669,7 +2669,7 @@ class IssueBlockTest(unittest.TestCase):
                 code, out, err = self.run_block()
                 self.assertEqual(code, 0)
                 self.assertTrue(out.startswith("## Blast radius\n"))
-                self.assertEqual(err, "#5 was opened by someone outside the project, so --apply "
+                self.assertEqual(err, "Issue #5 was opened by someone outside the project, so --apply "
                                       "would not change it.\n")
 
     def test_a_bot_or_an_insider_may_be_written_whatever_the_labels(self):
@@ -2695,7 +2695,7 @@ class IssueBlockTest(unittest.TestCase):
         code, out, err = self.run_block("--apply")
         self.assertEqual(code, 2)
         self.assertEqual(out, "")
-        self.assertEqual(err, "Error: #5 changed after it was read, so nothing was written. "
+        self.assertEqual(err, "Error: Issue #5 changed after it was read, so nothing was written. "
                               "Run the command again.\n")
         self.assertEqual(self.edits(), [])
         self.assertEqual(self.fake.issues[5]["body"], "Plan, edited by someone else")
@@ -3580,6 +3580,55 @@ class ImportedNamesTest(unittest.TestCase):
     def test_the_argument_parser_raises_instead_of_exiting(self):
         with self.assertRaises(blast_radius.UsageError):
             blast_radius.BlastRadiusArgumentParser().parse_args(["--unknown"])
+
+
+class MessageOpeningTest(unittest.TestCase):
+    """Each usage error starts with fixed words, so a search finds the line that raises it."""
+
+    def setUp(self):
+        self.root, directory = make_repo({f"{FEATURE}/tasks.md": "tasks\n"})
+        self.addCleanup(directory.cleanup)
+        set_origin_main(self.root)
+        self.fake = FakeGitHub()
+        self.enterContext(gh_git.using(gh=self.fake))
+
+    def usage_error(self, call):
+        with self.assertRaises(blast_radius.UsageError) as raised:
+            call()
+        return str(raised.exception)
+
+    def test_a_bad_value_is_named_after_the_words_that_say_what_is_wrong(self):
+        outside = self.root / "outside.md"
+        for opening, call in (
+            ("Invalid arguments: ", lambda: blast_radius.BlastRadiusArgumentParser().parse_args(["--unknown"])),
+            ("Not a feature folder in this repository: specs/999-x",
+             lambda: blast_radius.feature_folder("specs/999-x", self.root)),
+            ("Not a file inside this repository: plan.md",
+             lambda: blast_radius.read_plan(outside, "plan.md", self.root)),
+        ):
+            with self.subTest(opening=opening):
+                self.assertEqual(self.usage_error(call)[:len(opening)], opening)
+
+    def test_the_recheck_command_says_what_is_wrong_first(self):
+        self.fake.add_issue(8, phase_body(), title="Phase 1: x")
+        for opening, args in (
+            ("Error: Not a feature directory such as specs/001-name: '5'", ("--feature", "5")),
+            (f"Error: Not an issue number: '{FEATURE}'", ("--issue", FEATURE)),
+            ("Error: Phase issue #8: use --feature <feature dir>", ("--issue", "8")),
+        ):
+            with self.subTest(opening=opening):
+                out, err = io.StringIO(), io.StringIO()
+                with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                    code = blast_radius.main(["recheck", *args], root=self.root)
+                self.assertEqual(code, 1)
+                self.assertEqual(err.getvalue()[:len(opening)], opening)
+
+    def test_issue_block_names_a_feature_directory_as_not_an_issue_number(self):
+        err = io.StringIO()
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(err):
+            code = blast_radius.main(["issue-block", FEATURE, "--files", "a.py"], root=self.root)
+        self.assertEqual(code, 1)
+        self.assertTrue(err.getvalue().startswith(f"Error: Not an issue number: '{FEATURE}'"), err.getvalue())
 
 
 if __name__ == "__main__":

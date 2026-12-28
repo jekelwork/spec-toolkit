@@ -274,7 +274,7 @@ def validate_symlinks(repo, entries, included, declared):
         parts = path.split("/")
         for i in range(1, len(parts)):
             if "/".join(parts[:i]) in declared:
-                raise ExportError(f"{path} lies below the symlink {'/'.join(parts[:i])}")
+                raise ExportError(f"Exported path {path} lies below the symlink {'/'.join(parts[:i])}")
     for path, target in sorted(declared.items()):
         entry = entries.get(path)
         if entry is None:
@@ -334,13 +334,13 @@ def refuse_inside_repo(destination, top):
     while not os.path.exists(probe) and probe.parent != probe:
         if os.path.islink(probe):
             raise ExportError(
-                f"{destination} passes through the dangling symlink {probe}"
+                f"Output path {destination} passes through the dangling symlink {probe}"
             )
         probe = probe.parent  # '..' components are kept, so the OS resolves them
     real = Path(os.path.realpath(probe))
     for candidate in (real, *real.parents):
         if os.path.samefile(candidate, top):
-            raise ExportError(f"{destination} is inside the repository work tree {top}")
+            raise ExportError(f"Output path {destination} is inside the repository work tree {top}")
 
 
 def uncommitted_exported(repo, include, exclude):
@@ -388,9 +388,9 @@ def safe_parent(root, relative):
         if not current.exists():
             current.mkdir()
         elif not current.is_dir():
-            raise ExportError(f"{current} exists and is not a directory")
+            raise ExportError(f"Parent path {current} exists and is not a directory")
     if not current.resolve().is_relative_to(root.resolve()):
-        raise ExportError(f"{relative} would be written outside {root}")
+        raise ExportError(f"Export path {relative} would be written outside {root}")
     return current
 
 
@@ -510,7 +510,7 @@ def export_tarball(repo, entries, included, tb):
         try:
             os.link(name, tb)  # fails if the file appeared meanwhile
         except FileExistsError as error:
-            raise ExportError(f"{tb} already exists") from error
+            raise ExportError(f"Tarball {tb} already exists") from error
     except BaseException:
         discard(name)
         remove_created(created)
@@ -530,9 +530,9 @@ def check_destinations(args, top):
             )
         refuse_inside_repo(out, top)
         if out.is_symlink():
-            raise ExportError(f"{out} is a symbolic link")
+            raise ExportError(f"Output folder {out} is a symbolic link")
         if out.exists() and (not out.is_dir() or any(out.iterdir())):
-            raise ExportError(f"{out} exists and is not an empty directory")
+            raise ExportError(f"Output folder {out} exists and is not an empty directory")
     if args.tarball:
         tb = Path(args.tarball)
         stem = tb.name[: -len(TARBALL_SUFFIX)]
@@ -542,11 +542,11 @@ def check_destinations(args, top):
             or "\\" in stem
         ):
             raise ExportError(
-                f"{tb} must be a .tar.gz file whose name is a single safe path component"
+                f"Tarball {tb} must be a .tar.gz file whose name is a single safe path component"
             )
         refuse_inside_repo(tb, top)
         if tb.exists() or tb.is_symlink():
-            raise ExportError(f"{tb} already exists")
+            raise ExportError(f"Tarball {tb} already exists")
 
 
 def run(args):

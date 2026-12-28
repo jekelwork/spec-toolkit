@@ -141,6 +141,10 @@ class TemplateOnlyTest(unittest.TestCase):
         self.assertEqual(code, 0, output)
         self.assertNotIn("FAIL", output)
 
+    def test_a_skipped_step_says_the_repository_is_not_initialized(self):
+        _, output = run_checks(FakeRun(state="uninitialized"))
+        self.assertIn("this repository is not initialized yet (no ROADMAP.md, ", output)
+
     def test_a_failing_state_query_fails_in_template_mode(self):
         code, output = run_checks(FakeRun(state=None), template=True)
         self.assertEqual(code, 1)

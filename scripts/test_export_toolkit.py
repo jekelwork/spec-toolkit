@@ -1,3 +1,4 @@
+import argparse
 import contextlib
 import io
 import json
@@ -1400,6 +1401,56 @@ class SharedGlobModuleTest(unittest.TestCase):
     def test_a_bad_manifest_pattern_is_still_an_export_error(self):
         with self.assertRaisesRegex(export_toolkit.ExportError, "invalid pattern"):
             export_toolkit.parse_manifest('include = ["a[b"]\nexclude = []\n', "test")
+
+
+class MessageOpeningTest(ExportCase):
+    """Each refusal starts with fixed words, so a search finds the line that raises it."""
+
+    def refusal(self, call):
+        with self.assertRaises(export_toolkit.ExportError) as raised:
+            call()
+        return str(raised.exception)
+
+    def assert_opening(self, call, opening):
+        self.assertEqual(self.refusal(call)[:len(opening)], opening)
+
+    def check(self, **destinations):
+        args = argparse.Namespace(output=None, tarball=None)
+        vars(args).update(destinations)
+        export_toolkit.check_destinations(args, self.repo)
+
+    def test_a_refused_destination_says_what_it_is_first(self):
+        full = self.tmp / "full"
+        full.mkdir()
+        (full / "f").write_text("x", encoding="utf-8")
+        os.symlink(full, self.tmp / "ln")
+        os.symlink(self.tmp / "nowhere", self.tmp / "dangling")
+        taken = self.tmp / "taken.tar.gz"
+        taken.write_text("x", encoding="utf-8")
+        for opening, destinations in (
+            (f"Output folder {full} exists and is not an empty directory", {"output": str(full)}),
+            (f"Output folder {self.tmp / 'ln'} is a symbolic link", {"output": str(self.tmp / "ln")}),
+            (f"Output path {self.repo / 'o'} is inside the repository work tree",
+             {"output": str(self.repo / "o")}),
+            (f"Output path {self.tmp / 'dangling' / 'o'} passes through the dangling symlink",
+             {"output": str(self.tmp / "dangling" / "o")}),
+            (f"Tarball {self.tmp / 'x.zip'} must be a .tar.gz file", {"tarball": str(self.tmp / "x.zip")}),
+            (f"Tarball {taken} already exists", {"tarball": str(taken)}),
+        ):
+            with self.subTest(opening=opening):
+                self.assert_opening(lambda: self.check(**destinations), opening)
+
+    def test_a_refused_export_path_says_what_it_is_first(self):
+        (self.tmp / "file").write_text("x", encoding="utf-8")
+        self.assert_opening(lambda: export_toolkit.safe_parent(self.tmp, "file/a"),
+                            f"Parent path {self.tmp / 'file'} exists and is not a directory")
+        inside = self.tmp / "inside"
+        inside.mkdir()
+        self.assert_opening(lambda: export_toolkit.safe_parent(inside, "../a"),
+                            "Export path ../a would be written outside ")
+        self.assert_opening(
+            lambda: export_toolkit.validate_symlinks(self.repo, {}, ["S", "S/f"], {"S": "tools"}),
+            "Exported path S/f lies below the symlink S")
 
 
 def autonomy_hook(version):

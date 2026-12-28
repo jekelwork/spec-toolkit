@@ -32,9 +32,8 @@ REPOSITORY_ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_CONFIG = REPOSITORY_ROOT / "project-context.toml"
 BOOTSTRAP_GUIDE = "docs/bootstrap.md"
 NOT_INITIALIZED_MESSAGE = f"Not initialized yet: no ROADMAP.md. See {BOOTSTRAP_GUIDE}."
-ROADMAP_MISSING_HINT = (
-    f"ROADMAP.md is missing; the `roadmap-write` skill creates it (see {BOOTSTRAP_GUIDE})"
-)
+ROADMAP_CREATE_REMEDY = f"the `roadmap-write` skill creates it (see {BOOTSTRAP_GUIDE})"
+ROADMAP_MISSING_HINT = f"ROADMAP.md is missing; {ROADMAP_CREATE_REMEDY}"
 SKIP_NOTICE_PREFIX = "::notice::Board sync skipped"
 NO_CREDENTIAL_NOTICE = (
     f"{SKIP_NOTICE_PREFIX}: configure the GitHub App secrets PROJECT_STATUS_APP_ID and "
@@ -85,12 +84,11 @@ DESCRIPTION_REMOVED_MESSAGE = (
 
 
 class InvalidValue(ValueError):
-    """A value for an `init` flag that failed validation. The message is
-    `<flag>: <shown value> <requirement>`; the flag and the requirement are kept apart so a
-    caller can print the requirement without the value."""
+    """A value for an `init` flag that failed validation. The flag and the requirement are
+    also kept apart from the message, so a caller can print the requirement without the value."""
 
-    def __init__(self, flag, shown, requirement):
-        super().__init__(f"{flag}: {shown} {requirement}")
+    def __init__(self, message, flag, requirement):
+        super().__init__(message)
         self.flag = flag
         self.requirement = requirement
 
@@ -119,7 +117,7 @@ def bootstrap_state(root=REPOSITORY_ROOT):
         return "initialized"
     if not (root / "scripts" / "project_context.py").is_file():
         raise ValueError(
-            f"{root} is not a repository root (scripts/project_context.py not found)"
+            f"Not a repository root: {root} (scripts/project_context.py not found)"
         )
     return "uninitialized"
 
@@ -194,7 +192,7 @@ def parse_context(text):
     unknown_sections = set(context) - set(SCHEMA) - {"blast_radius", "autonomy"}
     missing_sections = set(REQUIRED_SECTIONS) - set(context)
     if missing_sections == {"review"} and not unknown_sections:
-        raise ValueError(MISSING_REVIEW_MESSAGE)
+        raise ValueError(f"Incomplete settings: {MISSING_REVIEW_MESSAGE}")
     if unknown_sections or missing_sections:
         problems = []
         if unknown_sections:
@@ -202,14 +200,14 @@ def parse_context(text):
         if missing_sections:
             problems.append(f"missing sections: {', '.join(sorted(missing_sections))}")
         raise ValueError(
-            f"{'; '.join(problems)} (required sections: {', '.join(REQUIRED_SECTIONS)})"
+            f"Invalid sections: {'; '.join(problems)} (required sections: {', '.join(REQUIRED_SECTIONS)})"
         )
     for section, keys in SCHEMA.items():
         if section not in context:
             continue
         values = context[section]
         if not isinstance(values, dict):
-            raise ValueError(f"{section} must be a table")
+            raise ValueError(f"Settings section {section} must be a table")
         missing = keys - values.keys()
         unknown = values.keys() - keys - IGNORED_KEYS.get(section, set())
         if unknown:
@@ -284,28 +282,28 @@ def validate_blast_radius(section):
     for index, failure in enumerate(failures):
         where = f"blast_radius.irreversible_failures[{index}]"
         if not isinstance(failure, dict):
-            raise ValueError(f"{where} must be a table")
+            raise ValueError(f"Setting {where} must be a table")
         for key in failure:
             if key not in FAILURE_KEYS:
-                raise ValueError(f"{where}.{display_text.cut_text(key)} is not a known field")
+                raise ValueError(f"Setting {where}.{display_text.cut_text(key)} is not a known field")
         for key in FAILURE_KEYS:
             if key not in failure:
-                raise ValueError(f"{where}.{key} is missing")
+                raise ValueError(f"Setting {where}.{key} is missing")
         name = failure["name"]
         if not isinstance(name, str) or not NAME_PATTERN.fullmatch(name):
-            raise ValueError(f"{where}.name must be lowercase words joined by hyphens")
+            raise ValueError(f"Setting {where}.name must be lowercase words joined by hyphens")
         if name in names:
-            raise ValueError(f'{where}.name "{name}" is already used by entry {names.index(name)}')
+            raise ValueError(f'Setting {where}.name "{name}" is already used by entry {names.index(name)}')
         names.append(name)
         outcome = failure["outcome"]
         if (not isinstance(outcome, str) or not outcome.strip()
                 or any(display_text.is_input_forbidden(char) for char in outcome)):
-            raise ValueError(f"{where}.outcome must be a non-empty single line")
+            raise ValueError(f"Setting {where}.outcome must be a non-empty single line")
         if re.search(r"[<>@]", outcome):
-            raise ValueError(f'{where}.outcome: "{outcome}" must not contain <, > or @')
+            raise ValueError(f'Setting {where}.outcome: "{outcome}" must not contain <, > or @')
         paths = failure["paths"]
         if not isinstance(paths, list) or not paths:
-            raise ValueError(f"{where}.paths must be a non-empty list of path patterns")
+            raise ValueError(f"Setting {where}.paths must be a non-empty list of path patterns")
         validate_path_patterns(where, paths, "a non-empty list of path patterns")
 
 
@@ -319,9 +317,9 @@ def validate_route_table(route, table):
     where = f"blast_radius.routes.{route}"
     for key in table:
         if key not in ROUTE_KEYS:
-            raise ValueError(f"{where}.{display_text.cut_text(key)} is not a known field")
+            raise ValueError(f"Setting {where}.{display_text.cut_text(key)} is not a known field")
     if not is_profile_name(table.get("profile")):
-        raise ValueError(f"{where}.profile must be a non-empty profile name")
+        raise ValueError(f"Setting {where}.profile must be a non-empty profile name")
     if "paths" in table:
         validate_path_patterns(where, table["paths"], "a list of path patterns")
 
@@ -329,22 +327,23 @@ def validate_route_table(route, table):
 def validate_path_patterns(where, paths, expected):
     """Check the `paths` of a failure or a route: each a plain relative glob."""
     if not isinstance(paths, list) or not all(isinstance(path, str) and path.strip() for path in paths):
-        raise ValueError(f"{where}.paths must be {expected}")
+        raise ValueError(f"Setting {where}.paths must be {expected}")
     if not all(is_relative_pattern(path) for path in paths):
         raise ValueError(
-            f'{where}.paths must be relative patterns without ".." or control characters'
+            f'Setting {where}.paths must be relative patterns without ".." or control characters'
         )
     for path in paths:
         if (path != path.strip() or "\\" in path or path.endswith("/")
                 or any(part in ("", ".") for part in path.split("/"))):
             raise ValueError(
-                f'{where}.paths: "{path}" must not have an empty or "." segment, a trailing '
+                f'Setting {where}.paths: "{path}" must not have an empty or "." segment, a trailing '
                 '"/", a backslash, or leading or trailing whitespace'
             )
         try:
             path_globs.compile_pattern(path)
         except path_globs.GlobError as error:
-            raise ValueError(f"{where}.paths: invalid pattern {display_text.quoted_value(path)}: {error}") from None
+            raise ValueError(
+                f"Setting {where}.paths: invalid pattern {display_text.quoted_value(path)}: {error}") from None
 
 
 def is_relative_pattern(path):
@@ -372,10 +371,10 @@ def profile_names(root=REPOSITORY_ROOT):
         return set(tomllib.loads(path.read_bytes().decode("utf-8")).get("profiles", {}))
     except FileNotFoundError:
         raise AgentsFileError(
-            f"{AGENTS_FILE} not found: it is needed to check the [blast_radius] routes."
+            f"Profiles file {AGENTS_FILE} not found: it is needed to check the [blast_radius] routes."
         ) from None
     except (tomllib.TOMLDecodeError, UnicodeDecodeError) as error:
-        raise AgentsFileError(f"{AGENTS_FILE} is not valid: {error}") from None
+        raise AgentsFileError(f"Profiles file {AGENTS_FILE} is not valid: {error}") from None
     except OSError as error:
         raise AgentsFileError(f"cannot read {AGENTS_FILE}: {error.strerror or error}") from None
 

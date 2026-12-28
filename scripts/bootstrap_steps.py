@@ -238,7 +238,7 @@ def project_scope(auth_output):
 
 
 def saved_agent_tools(root):
-    """The saved `agent-setup.tools` names: known ones in `TOOLS` order, then unknown ones in
+    """The saved `agent-setup.tools` names: known ones in `AGENT_TOOLS` order, then unknown ones in
     saved order, duplicates dropped; None when unset (research D17). A local git read, no GitHub call."""
     saved = agent_setup.configured_names(root)
     if not saved:
@@ -675,7 +675,8 @@ def detect_github_settings(root, repo, ctx, warning):
     try:
         if ctx.bootstrap_merged:
             if ctx.context_text is None:
-                raise ValueError(ctx.error or "project-context.toml is not readable")
+                raise ValueError("Could not read the project context: "
+                                 f"{ctx.error or 'project-context.toml is not readable'}")
             context = project_context.parse_context(ctx.context_text)
         else:
             path = root / CONTEXT_FILE
@@ -841,7 +842,8 @@ def _board_context(root, ctx):
     """The parsed project-context.toml: the default branch's once merged, else the local one."""
     if ctx.bootstrap_merged:
         if ctx.context_text is None:
-            raise ValueError(ctx.error or "project-context.toml is not readable")
+            raise ValueError("Could not read the project context: "
+                             f"{ctx.error or 'project-context.toml is not readable'}")
         return project_context.parse_context(ctx.context_text)
     path = root / CONTEXT_FILE
     if not path.is_file():

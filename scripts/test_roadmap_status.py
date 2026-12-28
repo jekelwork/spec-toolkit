@@ -421,7 +421,7 @@ class UninitializedRepositoryTest(unittest.TestCase):
             with contextlib.redirect_stdout(output), contextlib.redirect_stderr(io.StringIO()):
                 code = roadmap_status.run_roadmap_status(["--roadmap", str(Path(directory) / "typo" / "ROADMAP.md"), "--json"])
         self.assertEqual(code, 2)
-        self.assertIn("not a repository root", output.getvalue())
+        self.assertIn('"Not a repository root: ', output.getvalue())
 
 
 if __name__ == "__main__":

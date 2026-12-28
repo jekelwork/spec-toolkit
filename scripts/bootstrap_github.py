@@ -655,7 +655,7 @@ def plan_ruleset(repo, approvals, allow_weaken=False):
             send_api_body(method, path, body)
         except gh_git.CommandError as error:
             if is_denied(error):
-                raise ValueError(f"{error}; {denied_hint(error)}") from error
+                raise ValueError(f"Could not write the ruleset: {error}; {denied_hint(error)}") from error
             raise
 
     if current is None:
@@ -727,7 +727,9 @@ def plan_fork_approval(repo):
             send_api_body("PUT", path, {"approval_policy": FORK_APPROVAL_WANTED})
         except gh_git.CommandError as error:
             if is_denied(error):
-                raise ValueError(f"{error}; {FORK_APPROVAL_HINT}") from error
+                raise ValueError(
+                    f"Could not set the fork pull request approval policy: {error}; {FORK_APPROVAL_HINT}"
+                ) from error
             raise
 
     plan.add("Actions", f"fork PR approval {current} → {FORK_APPROVAL_WANTED}", write)
@@ -960,7 +962,8 @@ def run_github(args, root, remote_default, out=print, hint=True, plan_out=None):
 
     path = root / project_context.DEFAULT_CONFIG.name
     if not path.exists():
-        raise ValueError(project_context.missing_context_message(path))
+        raise ValueError(
+            f"Cannot plan the GitHub settings: {project_context.missing_context_message(path)}")
     context = project_context.load_context(path)
     repo = repository_name(root, remote_default)
     board_off = "github_project" not in context

@@ -860,7 +860,7 @@ def parse_arguments(argv):
     args = build_parser().parse_args(argv)
     if not POSITIVE_INTEGER.fullmatch(args.pr_number) or int(args.pr_number) == 0:
         raise blast_radius.UsageError(
-            f"{display_text.quoted_value(args.pr_number)} is not a positive pull request number")
+            f"Not a positive pull request number: {display_text.quoted_value(args.pr_number)}")
     args.number = int(args.pr_number)
     if (args.apply or args.not_rated) and os.environ.get("GITHUB_ACTIONS") != "true":
         raise blast_radius.UsageError(

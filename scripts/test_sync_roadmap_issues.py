@@ -2272,7 +2272,7 @@ class UninitializedRepositoryTest(unittest.TestCase):
 
     def test_an_initialized_repository_without_a_roadmap_fails_clearly(self):
         code, _, _ = self.run_main("specs/001-x")
-        self.assertIn("ROADMAP.md is missing", str(code))
+        self.assertTrue(str(code).startswith("ROADMAP.md is missing; "), code)
         self.assertIn("docs/bootstrap.md", str(code))
 
     def test_a_mistyped_root_is_an_error_not_uninitialized(self):
@@ -2284,7 +2284,7 @@ class UninitializedRepositoryTest(unittest.TestCase):
                 self.assertRaises(SystemExit) as raised,
             ):
                 sync_roadmap_issues.main(["--skip-project"])
-        self.assertIn("not a repository root", str(raised.exception.code))
+        self.assertIn("Not a repository root: ", str(raised.exception.code))
         self.assertEqual(output.getvalue(), "")
 
 

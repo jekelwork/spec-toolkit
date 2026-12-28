@@ -73,7 +73,7 @@ class RoadmapArgumentParser(argparse.ArgumentParser):
     """Argument parser that raises InvalidData instead of exiting."""
 
     def error(self, message):
-        raise InvalidData(f'{message}; use --help for usage')
+        raise InvalidData(f'Invalid arguments: {message}; use --help for usage')
 
 
 def standalone_backtick_span(line):
@@ -509,39 +509,41 @@ def parse_roadmap(text, entries, *, statuses=STATUSES):
             name, value = field.groups()
             value = value or ''
             if name.lower().strip() == 'depends on' and name != 'Depends on':
-                raise InvalidData(f"{current['id']}: malformed Depends on field at line {line_number}")
+                raise InvalidData(f"Roadmap entry {current['id']}: malformed Depends on field at line {line_number}")
             if name == 'Depends on':
                 if current['depends'] is not None:
-                    raise InvalidData(f"{current['id']}: duplicate Depends on field")
+                    raise InvalidData(f"Roadmap entry {current['id']}: duplicate Depends on field")
                 current['depends'] = value
             elif name == 'Notes':
                 if current.get('_has_notes'):
-                    raise InvalidData(f"{current['id']}: duplicate Notes field")
+                    raise InvalidData(f"Roadmap entry {current['id']}: duplicate Notes field")
                 current['_has_notes'] = True
                 current['notes'] = value
         elif active_field == 'Notes':
             current['notes'] += '\n' + line
         elif active_field == 'Depends on' and line.strip():
-            raise InvalidData(f"{current['id']}: ambiguous Depends on continuation at line {line_number}")
+            raise InvalidData(
+                f"Roadmap entry {current['id']}: ambiguous Depends on continuation at line {line_number}")
 
     if not entries:
         raise InvalidData('no roadmap entries found; check the roadmap headings')
     for number, item in entries.items():
         value = item['depends']
         if value is None or not value.strip():
-            raise InvalidData(f'{number}: missing or empty Depends on field')
+            raise InvalidData(f'Roadmap entry {number}: missing or empty Depends on field')
         value = value.strip()
         if value == 'none':
             dependencies = []
         else:
             dependencies = [part.strip() for part in value.split(',')]
             if 'none' in dependencies:
-                raise InvalidData(f"{number}: 'none' cannot be mixed with dependencies")
+                raise InvalidData(f"Roadmap entry {number}: 'none' cannot be mixed with dependencies")
             for dependency in dependencies:
                 if not ROADMAP_ID_PATTERN.fullmatch(dependency):
-                    raise InvalidData(f'{number}: invalid dependency {dependency!r}; use canonical three-digit IDs')
+                    raise InvalidData(
+                        f'Roadmap entry {number}: invalid dependency {dependency!r}; use canonical three-digit IDs')
             if len(set(dependencies)) != len(dependencies):
-                raise InvalidData(f'{number}: duplicate dependency in Depends on')
+                raise InvalidData(f'Roadmap entry {number}: duplicate dependency in Depends on')
         item['depends'] = dependencies
         item['notes'] = item['notes'].rstrip('\n')
         item.pop('_has_notes', None)
@@ -549,7 +551,7 @@ def parse_roadmap(text, entries, *, statuses=STATUSES):
     for number, item in entries.items():
         for dependency in item['depends']:
             if dependency not in entries:
-                raise InvalidData(f'{number}: dependency {dependency} does not exist in roadmap')
+                raise InvalidData(f'Roadmap entry {number}: dependency {dependency} does not exist in roadmap')
 
     # Iterative depth-first traversal avoids Python recursion limits on long graphs.
     finished = set()
@@ -645,7 +647,7 @@ def main(argv=None):
     try:
         args = parser.parse_args(argv)
         if not ROADMAP_ID_PATTERN.fullmatch(args.id):
-            raise InvalidData(f'{args.id!r}: expected a canonical three-digit roadmap ID')
+            raise InvalidData(f'Expected a canonical three-digit roadmap ID, not {args.id!r}')
         try:
             text = args.roadmap.read_text(encoding='utf-8')
         except (OSError, UnicodeError) as error:

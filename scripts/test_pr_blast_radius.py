@@ -973,6 +973,7 @@ class ArgumentsTest(RunTestCase):
             self.assertEqual(1, code, repr(value))
             self.assertTrue(err.startswith("Error:"), err)
         self.assertEqual([], self.fake.calls)
+        self.assertTrue(self.run_main("abc")[2].startswith("Error: Not a positive pull request number: 'abc'"))
 
     def test_apply_and_not_rated_cannot_be_combined(self):
         self.assertEqual(1, self.run_main("7", "--apply", "--not-rated")[0])

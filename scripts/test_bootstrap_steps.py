@@ -1444,6 +1444,11 @@ class GitHubSettingsTest(LocalFilesTestCase):
 
         self.assertEqual("not_checked", step.state)
 
+    def test_an_unread_default_branch_context_says_what_could_not_be_read(self):
+        step = self.detect(settings_github(), context(True, text=None, error="HTTP 500: boom"))
+
+        self.assertIn("Could not read the project context: HTTP 500: boom", step.title)
+
     def test_a_gh_error_is_not_checked_with_the_first_line(self):
         step = self.detect(settings_github(board=False))
 

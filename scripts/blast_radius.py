@@ -591,7 +591,7 @@ def load_blast_config(root):
     try:
         project_context.check_route_profiles(context, root)
     except project_context.AgentsFileError as error:
-        raise UsageError(str(error)) from None
+        raise UsageError(f"Cannot check the routes: {error}") from None
     except ValueError as error:
         raise UsageError(f"project-context.toml: {error}") from None
     return blast_config(context)
@@ -1075,7 +1075,7 @@ class BlastRadiusArgumentParser(argparse.ArgumentParser):
     """Argument parser that raises UsageError instead of exiting."""
 
     def error(self, message):
-        raise UsageError(message)
+        raise UsageError(f"Invalid arguments: {message}")
 
 
 def normalize_id(value):
@@ -1086,7 +1086,8 @@ def normalize_id(value):
         return f"#{number.group(1)}"
     if value.startswith("specs/") and len(value.rstrip("/")) > len("specs/"):
         return value.rstrip("/")
-    raise UsageError(f"{display_text.quoted_value(value)} is not an issue number or a feature directory such as specs/001-name")
+    raise UsageError("Not an issue number or a feature directory such as specs/001-name: "
+                     f"{display_text.quoted_value(value)}")
 
 
 def repository_api():
@@ -1155,7 +1156,7 @@ def feature_folder(feature_id, root):
     """The folder of a feature in the working tree; a usage error when it is not one inside `root`."""
     folder = root / feature_id
     if not FEATURE_PATH.fullmatch(feature_id) or not folder.is_dir() or not inside(folder, root):
-        raise UsageError(f"{feature_id} is not a feature folder in this repository")
+        raise UsageError(f"Not a feature folder in this repository: {feature_id}")
     return folder
 
 
@@ -1167,7 +1168,7 @@ def feature_draft(feature_id, folder, root, tracked):
         if not path.is_file():
             continue
         if not inside(path, root):
-            raise UsageError(f"{feature_id}/{name} is not a file inside this repository")
+            raise UsageError(f"Not a file inside this repository: {feature_id}/{name}")
         try:
             text = path.read_text(encoding="utf-8")
         except (UnicodeDecodeError, OSError) as error:
@@ -1183,11 +1184,12 @@ def recheck_overlaps(args, root, api):
     if args.feature:
         item_id = normalize_id(args.feature)
         if item_id.startswith("#"):
-            raise UsageError(f"{display_text.quoted_value(args.feature)} is not a feature directory such as specs/001-name")
+            raise UsageError(
+                f"Not a feature directory such as specs/001-name: {display_text.quoted_value(args.feature)}")
     else:
         item_id = normalize_id(args.issue)
         if not item_id.startswith("#"):
-            raise UsageError(f"{display_text.quoted_value(args.issue)} is not an issue number")
+            raise UsageError(f"Not an issue number: {display_text.quoted_value(args.issue)}")
     # No load_blast_config: a never-blocking warning must not exit 1 on a broken [blast_radius]
     # section, and recheck uses nothing from it.
     folder = feature_folder(item_id, root) if args.feature else None  # before any gh call
@@ -1199,7 +1201,7 @@ def recheck_overlaps(args, root, api):
         else:
             body = read_open_issue(api, item_id[1:]).body
             if PHASE_MARKER.search(body):
-                raise UsageError(f"{item_id} is a Phase issue; use --feature <feature dir> "
+                raise UsageError(f"Phase issue {item_id}: use --feature <feature dir> "
                                  "(for example specs/001-name) for it")
             draft = WorkItem(item_id, "draft", extract_citations(body, tracked), "issue body")
         items, counts = read_items(api, root, tracked)
@@ -1306,7 +1308,7 @@ def left_in_place_note(noun, where, reason, outcome, rendered=False):
 def issue_block(args, root, api):
     item_id = normalize_id(args.number)
     if not item_id.startswith("#"):
-        raise UsageError(f"{display_text.quoted_value(args.number)} is not an issue number")
+        raise UsageError(f"Not an issue number: {display_text.quoted_value(args.number)}")
     config = load_blast_config(root)
     tracked = tracked_files(root)
     files = parse_files(args.files, tracked)
@@ -1317,7 +1319,7 @@ def issue_block(args, root, api):
     issue = read_open_issue(api, item_id[1:])  # last, so the read-modify-write window is short
     body = issue.body
     if args.apply and not issue.insider:
-        raise UsageError(f"{item_id} was opened by someone outside the project, so its body was "
+        raise UsageError(f"Issue {item_id} was opened by someone outside the project, so its body was "
                          f"not changed. File a typed issue owned by the project that links to "
                          f"{item_id}, and write the block there.")
     report = build_report(item_id, files, items, counts.skipped_untrusted, config, args.route,
@@ -1334,7 +1336,7 @@ def issue_block(args, root, api):
         # Read again just before writing, so an edit made since the first read is not lost; only
         # the moment between this read and the write is left open.
         if read_open_issue(api, item_id[1:]).body != body:
-            raise WriteError(f"{item_id} changed after it was read, so nothing was written. "
+            raise WriteError(f"Issue {item_id} changed after it was read, so nothing was written. "
                              "Run the command again.")
         new_body = replace_block(body, block, hides_block=lambda lines, bounds: reason == HIDDEN)
         new_lines = new_body.split("\n")
@@ -1351,7 +1353,7 @@ def issue_block(args, root, api):
         if issue.insider:
             notes("would be added")
         else:  # --apply would write nothing, so no note about what it would add
-            print(f"{item_id} was opened by someone outside the project, so --apply would not "
+            print(f"Issue {item_id} was opened by someone outside the project, so --apply would not "
                   "change it.", file=sys.stderr)
 
 
@@ -1359,7 +1361,7 @@ def read_plan(path, name, root):
     """The text of `plan.md` exactly as stored (no line-end translation); a usage error when the
     file is not one inside `root`, a `ReadError` when it cannot be read."""
     if not path.is_file() or not inside(path, root):
-        raise UsageError(f"{name} is not a file inside this repository")
+        raise UsageError(f"Not a file inside this repository: {name}")
     try:
         return path.read_bytes().decode("utf-8")
     except (UnicodeDecodeError, OSError) as error:
