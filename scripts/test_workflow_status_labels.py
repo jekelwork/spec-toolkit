@@ -47,9 +47,9 @@ SHARED_STATUS_LABEL_NAMES = ("STATUS_LABELS", "STATUS_LABEL_OF_BOARD_STATUS")
 # The scripts that may name a status label (FR-020).
 STATUS_LABEL_SCRIPTS = (
     "bootstrap_github.py",
-    "sync-project-status.py",
-    "sync-roadmap-issues.py",
-    "sync-task-issues.py",
+    "sync_project_status.py",
+    "sync_roadmap_issues.py",
+    "sync_task_issues.py",
     "roadmap_status.py",
 )
 

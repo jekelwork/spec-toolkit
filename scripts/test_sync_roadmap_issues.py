@@ -1,6 +1,5 @@
 import contextlib
 import copy
-import importlib.util
 import io
 import os
 import re
@@ -18,15 +17,8 @@ import gh_git  # noqa: E402
 import check_roadmap  # noqa: E402
 import check_roadmap_dependencies  # noqa: E402
 import roadmap_issues  # noqa: E402
-import sync_task_issues_loader  # noqa: E402
-
-# The one module instance the script under test uses, so patches on it reach the script.
-sync_task_issues = sync_task_issues_loader.sync
-
-SCRIPT_PATH = Path(__file__).with_name("sync-roadmap-issues.py")
-SPEC = importlib.util.spec_from_file_location("sync_roadmap_issues", SCRIPT_PATH)
-sync_roadmap_issues = importlib.util.module_from_spec(SPEC)
-SPEC.loader.exec_module(sync_roadmap_issues)
+import sync_roadmap_issues  # noqa: E402
+import sync_task_issues  # noqa: E402  (the one copy the script under test uses, so patches reach it)
 
 
 ENTRY_008 = {"id": "008", "title": "Example"}
@@ -2301,12 +2293,10 @@ class DryRunOrderTest(unittest.TestCase):
     recomputes: it must not depend on per-process hash randomisation (set iteration order)."""
 
     PROGRAM = """
-import importlib.util, sys
+import sys
 sys.path.insert(0, sys.argv[1])
 import project_board
-spec = importlib.util.spec_from_file_location("sync_roadmap_issues", sys.argv[2])
-module = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(module)
+import sync_roadmap_issues as module
 ids = ["%03d" % number for number in range(1, 9)]
 entries = {i: {"id": i, "status": "planned",
                "fields": {"Depends on": " ".join(d for d in ids if d != i)}} for i in ids}
@@ -2315,7 +2305,7 @@ module.sync_dependencies("repos/o/r", set(ids), entries, {}, False)
 
     def stdout_under(self, seed):
         result = subprocess.run(
-            [sys.executable, "-c", self.PROGRAM, str(SCRIPT_PATH.parent), str(SCRIPT_PATH)],
+            [sys.executable, "-c", self.PROGRAM, str(Path(__file__).resolve().parent)],
             env={**os.environ, "PYTHONHASHSEED": str(seed)},
             capture_output=True, text=True, check=True)
         return result.stdout

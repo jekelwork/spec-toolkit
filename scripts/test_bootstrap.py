@@ -913,7 +913,7 @@ READ_COMMANDS = (
     ["git", "rev-parse"], ["git", "merge-base", "--is-ancestor"], ["git", "cat-file", "-e"],
     ["git", "config", "--get"],  # only the exact read of a value; `git config key value` writes
     # the first-sync dry run: the script without --apply (is_read rejects any argv with it)
-    ["python3", "scripts/sync-roadmap-issues.py"],
+    ["python3", "scripts/sync_roadmap_issues.py"],
 )
 
 
@@ -926,8 +926,8 @@ def is_read(argv, body=None):
     """
     if not any(argv[: len(prefix)] == prefix for prefix in READ_COMMANDS):
         return False
-    if argv[0] == "python3" and (argv[1:] not in (["scripts/sync-roadmap-issues.py"],
-                                                  ["scripts/sync-roadmap-issues.py",
+    if argv[0] == "python3" and (argv[1:] not in (["scripts/sync_roadmap_issues.py"],
+                                                  ["scripts/sync_roadmap_issues.py",
                                                    "--skip-project"])):
         return False  # only the exact dry-run argv; never --apply or anything else
     if argv[:2] == ["gh", "api"]:
@@ -949,12 +949,12 @@ class IsReadTest(unittest.TestCase):
                      ["git", "merge-base", "--is-ancestor", "a", "HEAD"],
                      ["gh", "pr", "list", "--repo", "o/r"],
                      ["gh", "pr", "view", "5", "--repo", "o/r", "--json", "headRefOid"],
-                     ["python3", "scripts/sync-roadmap-issues.py"],
-                     ["python3", "scripts/sync-roadmap-issues.py", "--skip-project"]):
+                     ["python3", "scripts/sync_roadmap_issues.py"],
+                     ["python3", "scripts/sync_roadmap_issues.py", "--skip-project"]):
             with self.subTest(argv=argv):
                 self.assertTrue(is_read(argv))
-        for argv in (["python3", "scripts/sync-roadmap-issues.py", "--apply"],
-                     ["python3", "scripts/sync-roadmap-issues.py", "--skip-project", "--apply"],
+        for argv in (["python3", "scripts/sync_roadmap_issues.py", "--apply"],
+                     ["python3", "scripts/sync_roadmap_issues.py", "--skip-project", "--apply"],
                      ["python3", "scripts/other.py"], ["git", "merge-base", "HEAD"] + ["--x"]):
             with self.subTest(argv=argv):
                 self.assertFalse(is_read(argv))
@@ -1194,7 +1194,7 @@ class CheckJsonTest(unittest.TestCase):
                               if s["state"] == "not_checked"])
         self.assertGreater(len(github.gh_calls()), 3, "the builder stopped before its reads")
         self.assertTrue(github.gh_calls("pr", "list"))
-        self.assertIn(("python3", "scripts/sync-roadmap-issues.py"),
+        self.assertIn(("python3", "scripts/sync_roadmap_issues.py"),
                       [argv[:2] for argv in self.scripts.calls])
         self.assertEqual(github.writes, [])
         self.assertTrue(self.git_calls)

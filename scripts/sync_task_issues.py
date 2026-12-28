@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Synchronize a Spec Kit feature's Phase issues with its tasks.md.
 
-Usage: scripts/sync-task-issues.py [--roadmap-only] [--feature specs/008-example-feature]
+Usage: scripts/sync_task_issues.py [--roadmap-only] [--feature specs/008-example-feature]
        [--apply | --check]
        [--skip-project] [--project-owner OWNER] [--project-number N]
 
@@ -11,7 +11,7 @@ are GitHub issues: T### tasks stay in tasks.md (their IDs are stable) and are ne
 issues; other issues under the epic are neither read nor changed.
 
 tasks.md is authoritative for Phase issue titles and bodies. The provisional Phase 1 issue that
-sync-roadmap-issues.py created is reused (found by its `phase-1` marker) and updated from
+sync_roadmap_issues.py created is reused (found by its `phase-1` marker) and updated from
 tasks.md; the other Phases are created under the epic and added to the GitHub Project as
 Planned. Phase numbers are immutable identities: headings may be renamed, but a number is never
 renumbered or reused. A Phase issue closed as not planned is retired, so tasks.md defining that
@@ -25,7 +25,6 @@ progress, In review or Done, the sync stops and explains how to resolve it.
 """
 
 import argparse
-import importlib.util
 import json
 import os
 from pathlib import Path
@@ -308,13 +307,10 @@ def active_phase_work(api):
 
 
 def load_status_sync():
-    """Load sync-project-status.py, whose rules decide a Phase's status and PR trust."""
-    spec = importlib.util.spec_from_file_location(
-        "sync_project_status", Path(__file__).resolve().parent / "sync-project-status.py"
-    )
-    status = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(status)
-    return status
+    """Load sync_project_status.py, whose rules decide a Phase's status and PR trust."""
+    # Imported here: sync_project_status imports this module at its top.
+    import sync_project_status
+    return sync_project_status
 
 
 def phase_in_review(pull_requests, issue, repository):
@@ -916,7 +912,7 @@ def run_task_sync(argv=None):
         if args.roadmap_only and not (args.apply or args.check):
             warning = (
                 f"no managed roadmap Epic for {roadmap_id} yet; "
-                f"run sync-roadmap-issues.py --apply first. Skipping {feature_path}."
+                f"run sync_roadmap_issues.py --apply first. Skipping {feature_path}."
             )
             if os.environ.get("GITHUB_ACTIONS") == "true":
                 print(f"::warning::{warning}")
@@ -925,7 +921,7 @@ def run_task_sync(argv=None):
             return 0
         sys.exit(
             f"No managed roadmap Epic found for entry {roadmap_id}. "
-            f"Run `python3 scripts/sync-roadmap-issues.py --id {roadmap_id} --apply` first."
+            f"Run `python3 scripts/sync_roadmap_issues.py --id {roadmap_id} --apply` first."
         )
 
     retired = reused_retired_phases(phase_issues, feature)

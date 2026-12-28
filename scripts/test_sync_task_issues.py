@@ -1,5 +1,4 @@
 import contextlib
-import importlib.util
 import io
 import json
 import os
@@ -10,13 +9,10 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-SCRIPT_PATH = Path(__file__).with_name("sync-task-issues.py")
-SPEC = importlib.util.spec_from_file_location("sync_task_issues", SCRIPT_PATH)
-sync_task_issues = importlib.util.module_from_spec(SPEC)
-SPEC.loader.exec_module(sync_task_issues)
-
-import gh_git  # noqa: E402  (the module loaded above puts `scripts/` on `sys.path`)
+import gh_git  # noqa: E402
+import sync_task_issues  # noqa: E402
 
 
 PARSE_FIXTURE_TASKS = """# Tasks: Example Feature
@@ -573,7 +569,7 @@ class PhaseSyncTest(unittest.TestCase):
 
         self.assertNotEqual(0, result)
         self.assertIn(
-            "Run `python3 scripts/sync-roadmap-issues.py --id 900 --apply` first", result
+            "Run `python3 scripts/sync_roadmap_issues.py --id 900 --apply` first", result
         )
         self.assertEqual([], fake.mutations())
 
@@ -586,7 +582,7 @@ class PhaseSyncTest(unittest.TestCase):
         # The prefix depends on GITHUB_ACTIONS; the two tests below pin each form.
         self.assertIn(
             "no managed roadmap Epic for 900 yet; "
-            f"run sync-roadmap-issues.py --apply first. Skipping {FEATURE_900}.",
+            f"run sync_roadmap_issues.py --apply first. Skipping {FEATURE_900}.",
             output,
         )
         self.assertEqual([], fake.mutations())
@@ -600,7 +596,7 @@ class PhaseSyncTest(unittest.TestCase):
         self.assertEqual(1, output.count("no managed roadmap Epic for 900"))
         self.assertIn(
             "::warning::no managed roadmap Epic for 900 yet; "
-            f"run sync-roadmap-issues.py --apply first. Skipping {FEATURE_900}.",
+            f"run sync_roadmap_issues.py --apply first. Skipping {FEATURE_900}.",
             output,
         )
 
@@ -1602,7 +1598,7 @@ class PhaseSyncTest(unittest.TestCase):
     def test_epic_is_required(self):
         fake = FakeGitHub()
         result, _ = self.run_sync(fake, "--apply")
-        self.assertIn("scripts/sync-roadmap-issues.py --id 900 --apply", result)
+        self.assertIn("scripts/sync_roadmap_issues.py --id 900 --apply", result)
         self.assertEqual([], fake.mutations())
 
     def test_feature_path_marker_alone_is_not_an_epic(self):

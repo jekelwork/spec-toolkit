@@ -22,7 +22,7 @@ changes a rule fills the `Rule change` line of its template (see
 | Start new work with `python3 scripts/start_work.py <issue>`. | .agents/skills/start-work/SKILL.md | partly | scripts/start_work.py; CI: Validate branch and link issue | The command refuses a dirty tree, pulls `main`, derives the branch name, checks the issue kind, the Blast radius block, the plan and review comment of escalated work, the roadmap checks and an existing branch, then creates and links the branch, runs the recheck and assigns the user; that an agent uses it and not a hand-made branch shows only in the branch name check |
 | Never go beyond the requested task or phase. | .agents/skills/start-work/SKILL.md | judgment |  | Scope is what the person asked for |
 | Pass `--acknowledge` only after the person agreed. | .agents/skills/start-work/SKILL.md | partly | scripts/start_work.py | The command accepts only the exact current blocker IDs; that the person agreed to start anyway is judgment |
-| Do not move a typed issue onto the board. | .agents/skills/start-work/SKILL.md | partly | scripts/sync-project-status.py | The sync moves the status label of Phase and Epic issues (and, with a board, their cards) on the first push and does not read typed issues; a hand-made board move is not visible |
+| Do not move a typed issue onto the board. | .agents/skills/start-work/SKILL.md | partly | scripts/sync_project_status.py | The sync moves the status label of Phase and Epic issues (and, with a board, their cards) on the first push and does not read typed issues; a hand-made board move is not visible |
 | Continuing on the issue-backed branch is not new work. | .agents/skills/start-work/SKILL.md | judgment |  | Whether work is new is a call |
 | Work on the branch linked to the issue. | .agents/skills/start-work/SKILL.md | partly | scripts/start_work.py; lefthook: pre-push/branch-name.sh; CI: Validate branch and link issue | The command makes the branch for the issue you give it, and the hook and the job check the branch name and that it matches an open issue; choosing the right issue is judgment |
 | Do not invent a task ID. | .agents/skills/start-work/SKILL.md | partly | CI: Validate branch and link issue | The branch must match an open issue or a spec directory; whether an ID was made up is judgment |
@@ -91,7 +91,7 @@ Rules that no longer have a bullet in `AGENTS.md`, and where each went.
 - **Replaced by `scripts/start_work.py`:** pulling `main` before a new branch, creating the linked
   branch with `gh issue develop`, assigning the user and the Phase branch name format (the skill's
   first bullet names the command). Moving a Phase or planning issue to In Progress stays with
-  `scripts/sync-project-status.py`, and a typed issue stays off the board.
+  `scripts/sync_project_status.py`, and a typed issue stays off the board.
 - **Moved to the `open-pull-request` skill:** updating from `origin/main`, the final review and its
   re-review, delegated review fixes, the push check, the template, the Door and Rule change lines,
   moving decided items, `Closes` and `Part of`, approvals, and the impact analysis (search for
@@ -114,7 +114,7 @@ Rules that no longer have a bullet in `AGENTS.md`, and where each went.
   directory; `scripts/check_roadmap_spec_ids.py`), the roadmap format and plan statuses
   (`scripts/check_roadmap.py`, `docs/roadmap-format.md`), `agent_setup.py check` before committing
   (lefthook `pre-commit/agent-setup` and the "Repository tools" job), the approval count (the ruleset
-  rule `pull_request`), the Phase issue board status (`scripts/sync-project-status.py`), running the
+  rule `pull_request`), the Phase issue board status (`scripts/sync_project_status.py`), running the
   formatter (lefthook `pre-commit/prettier` and "YAML and JSON format"), and secrets in commits
   (lefthook `pre-commit/secrets` and the "Secret scan" job).
 - **Already in the docs or skills, text removed:** the main session owns the three roadmap hooks, runs

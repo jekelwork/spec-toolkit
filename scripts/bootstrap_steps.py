@@ -4,15 +4,12 @@ Every `gh` and `git` call goes through `gh_git`, so a test fakes `gh` with `gh_g
 never reaches GitHub. Nothing here ever runs `git fetch` (research D2).
 """
 
-import importlib.util
 import json
 import re
 import shlex
 import subprocess
-import sys
 from collections import namedtuple
 from dataclasses import asdict, dataclass, field, replace
-from pathlib import Path
 from types import SimpleNamespace
 from urllib.parse import quote
 
@@ -23,7 +20,8 @@ import display_text
 import gh_git
 import project_context
 import roadmap_issues
-import sync_task_issues_loader
+import sync_roadmap_issues
+import sync_task_issues
 
 STATES = ("done", "todo", "manual", "optional", "waiting", "not_checked")
 NON_BLOCKING_ONLY = ("manual", "optional")
@@ -367,7 +365,7 @@ class OriginReads:
 
 
 # the pattern the sync's `origin_repo` applies to `remote.origin.url`: one definition for both
-ORIGIN_URL = sync_task_issues_loader.sync.ORIGIN_URL
+ORIGIN_URL = sync_task_issues.ORIGIN_URL
 MISMATCH_SYNC = "the dry run reads {origin} but the apply would run on {target}"
 
 
@@ -1280,7 +1278,7 @@ def detect_merge(ctx, prs):
 
 
 SYNC_DOC = "docs/bootstrap.md#how-the-syncs-behave"
-SYNC_SCRIPT = "scripts/sync-roadmap-issues.py"
+SYNC_SCRIPT = "scripts/sync_roadmap_issues.py"
 # What the dispatched workflow reads from GitHub: the roadmap, the specs, the sync's code, the
 # workflow itself and the local actions its credential steps use, the board settings
 # (`project-context.toml`) and the constitution (the bootstrap state,
@@ -1288,18 +1286,6 @@ SYNC_SCRIPT = "scripts/sync-roadmap-issues.py"
 SYNC_INPUT_PATHS = ("ROADMAP.md", "specs/", "scripts/", ".github/workflows/",
                     ".github/actions/", CONTEXT_FILE, ".specify/memory/constitution.md")
 BLOCKED_OUTPUT = "Roadmap sync left blocked entries unchanged"
-
-
-def _load_roadmap_sync():
-    """The sync script (its file name has a hyphen), loaded once as `sync_roadmap_issues`."""
-    module = sys.modules.get("sync_roadmap_issues")
-    if module is None:
-        spec = importlib.util.spec_from_file_location(
-            "sync_roadmap_issues", Path(__file__).with_name("sync-roadmap-issues.py"))
-        module = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(module)
-        sys.modules["sync_roadmap_issues"] = module
-    return module
 
 
 NO_PENDING = {"pending_changes": None}  # the dry run did not run: nothing is known to be pending
@@ -1340,12 +1326,11 @@ def _missing_issues(repo, text):
     planned = [entry for entry in entries.values() if entry["status"] == "planned"]
     if not planned:
         return {}, 0
-    issues = sync_task_issues_loader.sync.load_issues(f"repos/{repo}")
-    roadmap_sync = _load_roadmap_sync()
+    issues = sync_task_issues.load_issues(f"repos/{repo}")
     missing = {}
     for entry in planned:
         epic, planning = roadmap_issues.index_roadmap_issues(issues, entry["id"])
-        phase1 = roadmap_sync.find_phase1(issues, roadmap_issues.feature_path(entry))
+        phase1 = sync_roadmap_issues.find_phase1(issues, roadmap_issues.feature_path(entry))
         lacking = [name for name, found in (
             ("Epic", epic), ("planning issue", planning.get("spec-plan")),
             ("Phase 1", phase1)) if not found]

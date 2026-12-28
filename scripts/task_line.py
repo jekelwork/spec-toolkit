@@ -3,7 +3,7 @@
 A task line starts at column 0 with a `-` or `*` bullet, a checkbox (`[ ]` open, `[x]` or `[X]`
 done) and a task ID: `T` and 3 or more digits, as Spec Kit writes them (`T001`). Whitespace or the
 end of the line follows the ID; the rest of the line is the task text. Indented lines and lines
-without an ID are not task lines. `sync-task-issues.py`, `work_status.py` and
+without an ID are not task lines. `sync_task_issues.py`, `work_status.py` and
 `check_tasks_order.py` all read task lines with `read_task_line`, so they agree on what a task is.
 """
 

@@ -247,10 +247,10 @@ joiner and non-joiner and the soft hyphen (an existing multi-line or tab-contain
 rejected).
 The project-status workflow validates this file before creating its App token.
 `--board-owner-or-skip` (with `--repository-owner`, reading `HAS_BOARD_APP` and `HAS_BOARD_PAT`) is what the board workflows' shared "Read configured Project owner" step (in the local composite action `.github/actions/board-token`) calls: it prints `github_project.owner` on stdout, or an empty owner and a skip notice on stderr when no board credential is configured, the repository is not initialized yet, or the file has no `[github_project]` section. Once initialized, a missing or invalid file, or an owner that differs from the repository owner, is an error.
-`sync-project-status.py` uses `github_project.owner` and `github_project.number`
+`sync_project_status.py` uses `github_project.owner` and `github_project.number`
 for any board options not explicitly supplied on the command line. A project without a
-`[github_project]` section has no board: the syncs (`sync-roadmap-issues.py`,
-`sync-task-issues.py`, `sync-project-status.py`) print `Board is off; board statuses skipped.` and
+`[github_project]` section has no board: the syncs (`sync_roadmap_issues.py`,
+`sync_task_issues.py`, `sync_project_status.py`) print `Board is off; board statuses skipped.` and
 write only the status labels, without `--skip-project`. `bootstrap.py github` with no board prints
 `Board: off`, makes no board call and checks or creates the labels, the ruleset and fork approval.
 `check --json` reports `board: false` and shows the two board steps as `done` "No board" steps.
@@ -848,7 +848,7 @@ The one definition of a task line in `tasks.md` (standard library only): a `-` o
 column 0, a checkbox (`[ ]`, `[x]` or `[X]`) and an ID of `T` and 3 or more digits, as Spec Kit
 writes them, followed by whitespace or the end of the line. `read_task_line` returns the ID,
 whether the task is done and its text, or `None`. `check_tasks_order.py`, `work_status.py` and
-`sync-task-issues.py` all use it, so they agree on what a task is. `is_malformed_task_line` finds a
+`sync_task_issues.py` all use it, so they agree on what a task is. `is_malformed_task_line` finds a
 line that starts like a task but is not one (`T01`, `T001:`); `check_tasks_order.py` fails on it.
 
 ```bash
@@ -911,7 +911,7 @@ A new project is created from the
 state (see [`project_context.py`](#not-yet-initialized-state)): it has no `ROADMAP.md`, `specs/`,
 `project-context.toml` or constitution, so every new repository starts there too. Its `AGENTS.md`
 and the docs under `docs/` still link to those files, which the new project creates during bootstrap.
-Until then `check_roadmap.py`, `roadmap_status.py` and `sync-roadmap-issues.py` print
+Until then `check_roadmap.py`, `roadmap_status.py` and `sync_roadmap_issues.py` print
 `Not initialized yet: no ROADMAP.md. See docs/bootstrap.md.` and exit 0, and the Toolkit workflow
 skips the roadmap check with a `::notice::`.
 
@@ -1057,7 +1057,7 @@ GitHub reads. Without `--id`, exit 0 means the listing succeeded, not that every
 ready. In an uninitialized repository the listing prints the not-initialized line and
 exits 0 (`--json` prints `[]` and the line on stderr). `--id` stays exit 2 there, and an
 initialized repository without `ROADMAP.md` is exit 2 too: an ID cannot exist, so no gate or
-guard may read "ready". `sync-roadmap-issues.py` follows the same rule (exit 0 with the line
+guard may read "ready". `sync_roadmap_issues.py` follows the same rule (exit 0 with the line
 when uninitialized, a clear error otherwise). Only a unique roadmap Epic closed as completed satisfies an
 ordinary prerequisite; marker identity requires the exact maintainer-controlled `Epic`
 label. Unlabelled marker copies warn and are ignored;
@@ -1163,15 +1163,15 @@ Run the regression tests (also run by the Repository tools CI job):
 node --test scripts/check-secrets.test.mjs
 ```
 
-## sync-roadmap-issues.py
+## sync_roadmap_issues.py
 
 Synchronizes `ROADMAP.md` entries with GitHub issues. It runs in dry-run mode by default and changes nothing unless `--apply` is passed:
 
 ```bash
-python3 scripts/sync-roadmap-issues.py
-python3 scripts/sync-roadmap-issues.py --id 008
-python3 scripts/sync-roadmap-issues.py --apply --skip-project
-python3 scripts/sync-roadmap-issues.py --apply-if-synced   # what a push to main runs
+python3 scripts/sync_roadmap_issues.py
+python3 scripts/sync_roadmap_issues.py --id 008
+python3 scripts/sync_roadmap_issues.py --apply --skip-project
+python3 scripts/sync_roadmap_issues.py --apply-if-synced   # what a push to main runs
 ```
 
 - `--id NNN` limits issue changes to one canonical roadmap ID; otherwise entries are processed in file order. Roadmap and planning issues are found by their markers, not their titles.
@@ -1183,33 +1183,33 @@ python3 scripts/sync-roadmap-issues.py --apply-if-synced   # what a push to main
 - Only trusted issues are matched by marker, for lookups, removals and dependencies alike: the author is a bot (any login ending in `[bot]`, so every App installed on the repository), or the `author_association` is `OWNER`, `MEMBER` or `COLLABORATOR`, or the issue carries an `Epic`, `Story` or `Planning` label (setting a label needs triage rights, so legitimate issues of a departed author or a private member reported as `CONTRIBUTOR` still match and no duplicate Epic is created). Other marker copies are ignored with a warning and are never closed, labelled or commented on.
 - `--report-sync-state` prints `Roadmap Epic exists: yes|no` and changes nothing; the pull request preview uses it to say whether a merge will apply.
 - `--apply-if-synced` applies only when a trusted roadmap Epic marker already exists; otherwise it prints that the first roadmap sync is a manual, reviewed step and stays a dry run. The workflow passes it on pushes to the default branch unless the repository variable `ROADMAP_SYNC_AUTO_APPLY` is `false` in any case; any value other than `true` or `false` fails the push run.
-- Each created issue is fetched by number right after creation (the listing can lag) and merged into the reloaded list, so the run does not depend on the listing. As a fallback the script waits for the listing with a capped backoff of about a minute (2, 4, 8, then 12 seconds); `sync-task-issues.py` waits the same way. If they still are not visible it exits saying they exist and a rerun finishes the links.
+- Each created issue is fetched by number right after creation (the listing can lag) and merged into the reloaded list, so the run does not depend on the listing. As a fallback the script waits for the listing with a capped backoff of about a minute (2, 4, 8, then 12 seconds); `sync_task_issues.py` waits the same way. If they still are not visible it exits saying they exist and a rerun finishes the links.
 - `--skip-project` skips Project updates. Otherwise the script uses `github_project.owner` and `github_project.number` from [`project-context.toml`](../project-context.toml), adds roadmapped Epics, planning issues and the provisional Phase 1, sets the Epic's one-based `Roadmap order` field, and sets Phase 1 to `Planned` when its status is unset or `Backlog`. `--project-owner` and `--project-number` override the corresponding settings. A missing field is reported without failing the sync. Adding an issue to the board is idempotent: when GitHub answers that the content already exists in the project (its built-in "Auto-add sub-issues to project" workflow adds sub-issues once their Epic is on the board), the existing item is used. The sync looks it up again a few times; if it is still not visible it stops with `... is already in project ..., but it is not visible yet; rerun the sync`, so rerun it. Any other refusal fails with GitHub's message.
 - GitHub rate-limit responses are retried by [`gh_git.py`](#gh_gitpy) with a 60-second pause, at most 5 times; other errors fail immediately. Issue creations are spaced briefly to avoid secondary limits.
 
-Status labels: an applying run first creates the missing `status: ...` labels (a dry run previews them). A new Epic and the provisional Phase 1 are created with `status: planned` (an Epic of a `needs-info` entry with `status: backlog`; Planning issues get none). The Epics and Phases the run closes, reopens or retires, and the Epics whose `needs-info` label it changes, get their status label reconciled in the same run, after those changes and before the board part, so a failing board call leaves the labels written. `sync-task-issues.py` does the same for new Phases and for the Phases and Epic it closes, reopens or retires, also with `--skip-project`; its `--check` counts the label changes as pending.
+Status labels: an applying run first creates the missing `status: ...` labels (a dry run previews them). A new Epic and the provisional Phase 1 are created with `status: planned` (an Epic of a `needs-info` entry with `status: backlog`; Planning issues get none). The Epics and Phases the run closes, reopens or retires, and the Epics whose `needs-info` label it changes, get their status label reconciled in the same run, after those changes and before the board part, so a failing board call leaves the labels written. `sync_task_issues.py` does the same for new Phases and for the Phases and Epic it closes, reopens or retires, also with `--skip-project`; its `--check` counts the label changes as pending.
 
 The workflow uses `GITHUB_TOKEN` for repository issue operations. Board updates use a board credential: the `PROJECT_STATUS_APP_ID` and `PROJECT_BOARD_APP_PRIVATE_KEY` secrets (a scoped App token that reads repository issues and writes to organization Projects) or `PROJECT_BOARD_TOKEN` (see [Board credentials](../docs/bootstrap.md#board-credentials)). If neither is configured, CI passes `--skip-project`. A push to the default branch applies once a roadmap Epic exists (see `--apply-if-synced`), unless `ROADMAP_SYNC_AUTO_APPLY` is `false` (applying runs use the `issue-sync-roadmap` concurrency group, apart from the Phase sync's `issue-sync`); scheduled runs are read-only previews, and manual runs apply only with **Apply changes**. Closures apply like every other change. The **Preview Roadmap Sync** workflow dry-runs pull requests that change the watched files with the base branch's scripts on the merge commit's `ROADMAP.md` and `specs/` (read-only token, no secrets, `--skip-project`; symbolic links are rejected, and the summary notes any changed file outside those paths; review `.github/` and `scripts/` changes of same-repository pull requests, which run their own copy of the workflow), writes a summary built by `roadmap_sync_summary.py` to the job summary, and creates or updates one pull request comment, which the comment job marks with a hidden `<!-- roadmap-sync-preview -->` and fills with sanitized text, for same-repository pull requests. Before approving the first `--apply`, compare every proposed create, update, close, reopen and relationship change with `ROADMAP.md` and the existing GitHub issues. Confirm that only the intended managed Epics, planning issues and provisional Phase 1 issues are changed. Then approve a manual apply run, verify the resulting issue hierarchy and rerun the dry run. Before the first apply, create the labels with `python3 scripts/bootstrap.py github --apply` after obtaining settings approval.
 If an applying roadmap sync is cancelled, rerun **Sync Roadmap to GitHub Issues** manually on `main` with `apply` enabled.
 
-## sync-task-issues.py
+## sync_task_issues.py
 
 Synchronizes the Phases of a Spec Kit feature's `tasks.md` with GitHub: each Phase is one `Story` issue under the roadmap Epic. **No issues are created for `T###` tasks.** Task IDs stay stable in `tasks.md`, and inline "(depends on T###)" text only orders implementation. The workflow passes `--roadmap-only`, so it skips feature directories without a matching entry in `ROADMAP.md`. When applying or checking it requires the roadmap-managed Epic; previews warn and skip a missing one. A daily run previews those features and applies only when the repository variable `PHASE_SYNC_AUTO_APPLY` is explicitly set to `true`.
 
 ```bash
 gh auth login                                                        # once
-python3 scripts/sync-task-issues.py --roadmap-only                   # dry run for roadmap-managed features
-python3 scripts/sync-task-issues.py --roadmap-only --apply           # apply to roadmap-managed features
-python3 scripts/sync-task-issues.py --roadmap-only --feature specs/008-… --apply
-python3 scripts/sync-task-issues.py --roadmap-only --feature specs/008-… --check
-python3 scripts/sync-task-issues.py --roadmap-only --apply --skip-project
+python3 scripts/sync_task_issues.py --roadmap-only                   # dry run for roadmap-managed features
+python3 scripts/sync_task_issues.py --roadmap-only --apply           # apply to roadmap-managed features
+python3 scripts/sync_task_issues.py --roadmap-only --feature specs/008-… --apply
+python3 scripts/sync_task_issues.py --roadmap-only --feature specs/008-… --check
+python3 scripts/sync_task_issues.py --roadmap-only --apply --skip-project
 ```
 
-- Roadmap Epics: the roadmap ID is the feature directory's prefix (`specs/008-…` → `008`). A directory without one is skipped with `--roadmap-only` and otherwise stops the run, in both cases before any GitHub read. The Epic created by `sync-roadmap-issues.py` is the feature's parent issue. This script finds it by its `speckit-roadmap: <ID>` marker alone and does not consult labels, so every issue carrying the marker counts and a copy stops the run as a duplicate (the read-only gate and `roadmap_status.py` instead ignore copies without the `Epic` label). The Epic's body is regenerated from `ROADMAP.md` with artifact links. Its spec-plan planning issue is never edited, re-parented or closed here. This script never creates an Epic. When the Epic does not exist yet, a `--roadmap-only` preview warns and skips the feature (an Actions warning annotation in CI); `--apply`, `--check` and runs without `--roadmap-only` stop and ask you to run `python3 scripts/sync-roadmap-issues.py --id <ID> --apply` first. Duplicate Epics stop the run with their numbers.
+- Roadmap Epics: the roadmap ID is the feature directory's prefix (`specs/008-…` → `008`). A directory without one is skipped with `--roadmap-only` and otherwise stops the run, in both cases before any GitHub read. The Epic created by `sync_roadmap_issues.py` is the feature's parent issue. This script finds it by its `speckit-roadmap: <ID>` marker alone and does not consult labels, so every issue carrying the marker counts and a copy stops the run as a duplicate (the read-only gate and `roadmap_status.py` instead ignore copies without the `Epic` label). The Epic's body is regenerated from `ROADMAP.md` with artifact links. Its spec-plan planning issue is never edited, re-parented or closed here. This script never creates an Epic. When the Epic does not exist yet, a `--roadmap-only` preview warns and skips the feature (an Actions warning annotation in CI); `--apply`, `--check` and runs without `--roadmap-only` stop and ask you to run `python3 scripts/sync_roadmap_issues.py --id <ID> --apply` first. Duplicate Epics stop the run with their numbers.
 - The Phase issue title and generated body follow `tasks.md` (heading `Phase N: Name` and the task checklist). The title is `<ID> · Phase N: Name`, where `<ID>` is the three-digit prefix of the feature directory (`specs/<ID>-<slug>`; the title stays `Phase N: Name` for a directory without one), and the separator is space, middle dot, space. The provisional Phase 1 is titled `<ID> · Phase 1: Kickoff — <Epic name>`. An open Phase issue with the old title is retitled by the next sync (the dry run shows `: title → <new title>` on its update line); closed Phase issues keep their titles. When `tasks.md` first appears, the provisional Phase 1 created by roadmap sync (marker `phase-1`) is updated in place and the other Phases are created as Epic children. All open Phase issues are added to the Project as `Planned` when their status is unset or `Backlog`; later statuses are preserved.
 - Phase numbers are immutable identities, matched by the `speckit-phase: <feature>#phase-N` marker. A Phase closed as not planned is retired and its number cannot be reused: `tasks.md` defining it again stops the run. Roadmap-deferred/needs-info phases carry a pause marker and may be reopened only when the roadmap entry returns to `planned`. If such a Phase is removed from `tasks.md` while paused, it becomes retired.
 - A Phase deleted from `tasks.md` while still `Planned` is closed as not planned with a comment and does not block the Epic. A deleted Phase that is In progress (phase branch exists), In review (open PR) or Done (closed as completed) stops the run with an actionable message and no changes: restore the Phase in `tasks.md` or resolve the branch/PR/issue by hand.
-- A retired Phase (closed as not planned, not paused) is removed from the Project through GraphQL with the board credential, on the run that retires it or any later run that still finds it on the board; a dry run prints `remove #N from project ...`, `--skip-project` leaves the board alone, and `sync-project-status.py` removes such a Phase instead of setting a Status. The issue stays closed as not planned; reopening it by hand adds it back as `Planned`.
+- A retired Phase (closed as not planned, not paused) is removed from the Project through GraphQL with the board credential, on the run that retires it or any later run that still finds it on the board; a dry run prints `remove #N from project ...`, `--skip-project` leaves the board alone, and `sync_project_status.py` removes such a Phase instead of setting a Status. The issue stays closed as not planned; reopening it by hand adds it back as `Planned`.
 - Checkboxes govern completion: a Phase closes as completed when all its tasks are checked (a Phase with no tasks is never complete), and unchecked or new tasks reopen a completed Phase. The Epic closes only when the spec-plan issue is closed as completed and every currently defined Phase is complete; it reopens automatically if incomplete Phase work returns. Progress is recorded on GitHub, not in roadmap statuses. When a run closes or reopens a Phase (or closes the Epic), it also sets the status label of that issue and its Epic with the status sync's rules (closed: `status: done`; reopened: in progress, in review or planned by its branch and PR), because changes made with `GITHUB_TOKEN` do not trigger the status workflow; unless the Project is skipped, it sets the board Status the same way. A dry run prints the changes.
 - `--check` makes no changes, like a dry run, and exits 1 when any create, update, close, reopen or removal is pending, 0 when the issues are in sync. Use it to verify the post-merge sync, not as a prerequisite to starting implementation.
 - Only creates issues in the repository named by `git remote origin`. Create the role labels first with `python3 scripts/bootstrap.py github --apply`; the syncs create the status labels themselves.
@@ -1217,10 +1217,10 @@ python3 scripts/sync-task-issues.py --roadmap-only --apply --skip-project
   daily preview identifies missed Phase updates. To apply a recovery immediately, run
   **Sync Phase Issues** on `main` with **Apply changes** selected and no feature
   input; review the preview first if applying changes has not been approved.
-- Other scripts reach this one through `sync_task_issues_loader.sync`, because its file name has hyphens and cannot be imported. `sync_task_issues_loader.py` loads it once per process; `roadmap_status.py`, `sync-roadmap-issues.py`, `sync-project-status.py` and `bootstrap_steps.py` use it.
+- Other scripts use this one with `import sync_task_issues`, so a process loads it once: `roadmap_status.py`, `sync_roadmap_issues.py`, `sync_project_status.py` and `bootstrap_steps.py`. A directly started `sync_task_issues.py` is a separate copy. Its `load_status_sync` imports `sync_project_status` inside the function, because that script imports this one at its top.
 - Maintaining `tasks.md` directly in reviewed implementation PRs is allowed. Rerun `speckit-analyze` after structural edits (Phases, tasks, dependencies), not after checkbox-only or wording changes.
 
-## sync-project-status.py
+## sync_project_status.py
 
 Reconciles the status labels of Phase (`Story`) issues and roadmap Epics, and their statuses in the
 configured Project when there is a board. Planning issues and all other issues are left untouched. `--issue N` for a Phase or a spec-plan
@@ -1228,14 +1228,14 @@ issue also reconciles its Epic.
 
 ```bash
 # Uses the board in project-context.toml; without --apply these commands only preview changes.
-python3 scripts/sync-project-status.py --issue 123
-python3 scripts/sync-project-status.py --all
-python3 scripts/sync-project-status.py --all --apply
+python3 scripts/sync_project_status.py --issue 123
+python3 scripts/sync_project_status.py --all
+python3 scripts/sync_project_status.py --all --apply
 # Explicit overrides take precedence over the corresponding TOML settings.
-python3 scripts/sync-project-status.py --all --project-owner example-org --project-number 42
+python3 scripts/sync_project_status.py --all --project-owner example-org --project-number 42
 # Only the status labels (never reads the board configuration or calls the board), or only the board.
-python3 scripts/sync-project-status.py --all --apply --labels-only
-python3 scripts/sync-project-status.py --all --apply --board-only
+python3 scripts/sync_project_status.py --all --apply --labels-only
+python3 scripts/sync_project_status.py --all --apply --board-only
 ```
 
 - **Status labels:** every Epic and Phase gets exactly one of `status: backlog`, `status: planned`,
@@ -1330,8 +1330,8 @@ From roadmap entry to synchronized Phase issues, with 008 as the example:
 2. **Spec and plan.** Create the branch from the `SPEC: 008 Create and approve spec and plan` issue (`gh issue develop <issue-number> --base main --name <issue-number>-spec-008-create-and-approve-spec-and-plan --checkout`) and follow its checklist: every `before_`/`after_` hook from `.specify/extensions.yml` (before specifying, `roadmap-entry.check` validates `SPECIFY_FEATURE_DIRECTORY=specs/008-<slug>` and warns if prerequisites remain), `speckit-specify`, `speckit-clarify`, user approval of the spec, `speckit-plan`, review and a non-author approval. Keep the roadmap plan-only. Merging the pull request closes the issue and the workflow refreshes artifact links; the sync run on that merge also clears the Phase 1 blocker (with automatic apply turned off, a manual apply does).
 3. **Tasks.** Pull `main`, create the Phase 1 implementation branch from the provisional Phase 1 issue, and run `plan-merged.check`, `speckit-tasks` with its hooks and `speckit-analyze` with CRITICAL findings resolved, then commit `tasks.md` and push the branch once `python3 -I scripts/autonomy.py check` allows it or the user approves. There is no separate tasks PR; `tasks.md` is reviewed with the implementation PR and can be maintained directly in later reviewed implementation PRs.
 4. **Automatic sync.** The merge of a PR that adds `tasks.md` runs the Sync Phase Issues workflow, which updates Phase 1 from `tasks.md` and creates the other Phase issues under the existing Epic.
-5. **Confirm the post-merge sync.** Check that the workflow run succeeded and that `python3 scripts/sync-task-issues.py --feature specs/008-<slug> --check` exits 0. This verifies Phase issues after the implementation PR merges; it is not a gate before implementation.
-6. **Recover a failed sync.** Re-run the workflow from the Actions tab (**Run workflow** on `main`, `feature` = `specs/008-<slug>`), or run `python3 scripts/sync-task-issues.py --feature specs/008-<slug> --apply` locally; then repeat the `--check`.
+5. **Confirm the post-merge sync.** Check that the workflow run succeeded and that `python3 scripts/sync_task_issues.py --feature specs/008-<slug> --check` exits 0. This verifies Phase issues after the implementation PR merges; it is not a gate before implementation.
+6. **Recover a failed sync.** Re-run the workflow from the Actions tab (**Run workflow** on `main`, `feature` = `specs/008-<slug>`), or run `python3 scripts/sync_task_issues.py --feature specs/008-<slug> --apply` locally; then repeat the `--check`.
 
 ## test_sync_task_issues.py and test_sync_roadmap_issues.py
 
