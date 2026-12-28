@@ -75,6 +75,11 @@ for name, module in (("bootstrap_steps", bootstrap_steps.sync_task_issues),
 assert status is sync_project_status, "load_status_sync loaded its own status sync"
 assert sync_task_issues.load_status_sync() is status, "load_status_sync loads on every call"
 assert bootstrap_steps.sync_roadmap_issues is sync_roadmap_issues, "own roadmap sync"
+calls = []
+status.reconcile = lambda *args, **kwargs: calls.append(args)
+sync_roadmap_issues.STATUS_LABEL_CHANGES[1] = ("closed", "completed")
+sync_roadmap_issues.reconcile_status_labels("acme/widgets", False)
+assert calls, "reconcile_status_labels has its own status sync"
 files = [getattr(module, "__file__", None) or "" for module in list(sys.modules.values())]
 for script in ("sync_project_status.py", "sync_roadmap_issues.py", "sync_task_issues.py"):
     assert sum(file.endswith(script) for file in files) == 1, script + " is loaded twice"
