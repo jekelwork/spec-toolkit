@@ -54,6 +54,7 @@ BranchMetadata = Union[IssueBranchMetadata, SpecBranchMetadata]
 
 
 def parse_branch(branch: str) -> BranchMetadata:
+    """Read the issue, phase or Spec Kit metadata from a branch name."""
     match = ISSUE_BRANCH_PATTERN.fullmatch(branch)
     if match:
         return IssueBranchMetadata(
@@ -167,6 +168,7 @@ def check_pushed_branches(lines: Iterable[str]) -> list[str]:
 
 
 def validate_issue(metadata: BranchMetadata, title: str, state: str) -> None:
+    """Require the branch's linked issue to be open with a matching title."""
     if isinstance(metadata, SpecBranchMetadata):
         raise ConventionError(
             "Spec Kit branches do not have a linked issue to validate."
@@ -203,6 +205,7 @@ def phase_title_matches_number(title: str, phase_number: int) -> bool:
 def has_closing_reference(
     body: str, issue_number: int, repository: Optional[str] = None
 ) -> bool:
+    """Whether a body has a closing keyword (Closes, Fixes, Resolves) for the issue."""
     keyword = r"(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)"
     repository_prefix = (
         rf"(?:{re.escape(repository)})?" if repository is not None else ""

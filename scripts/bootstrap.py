@@ -27,7 +27,7 @@ import project_context
 from toml_text import toml_string
 
 
-ROOT = project_context.ROOT
+ROOT = project_context.REPOSITORY_ROOT
 CONFIG_NAME = project_context.DEFAULT_CONFIG.name
 SECTION_ORDER = ("project", "github_project", "review", "toolkit")
 SCP_REMOTE = re.compile(
@@ -116,7 +116,7 @@ def create_board(owner, title):
 def validate(context):
     """Run the shared validation on the context as it would be written (in memory, no files)."""
     def shown(section, key):
-        return display_text.quoted(context[section][key])  # raw: escaped where it is printed
+        return display_text.quoted_value(context[section][key])  # raw: escaped where it is printed
 
     text = emit_toml(context)
     try:
@@ -274,7 +274,7 @@ def init(args, root, is_tty, prompt):
         if value is not None:
             return value
         if interactive:
-            suffix = f" [{display_text.printable(str(default))}]" if default is not None else ""
+            suffix = f" [{display_text.printable_text(str(default))}]" if default is not None else ""
             answer = ask(f"{label}{suffix}: ", flag).strip()
             if answer:
                 return answer
@@ -335,7 +335,7 @@ def init(args, root, is_tty, prompt):
     if adding_board:
         print(f"Added the board to {CONFIG_NAME}.")
         return
-    print(f"Wrote {display_text.printable(str(target))}")  # the path comes from the checkout
+    print(f"Wrote {display_text.printable_text(str(target))}")  # the path comes from the checkout
     if args.owner is not None and not wants_board:
         print(bootstrap_start.OWNER_IGNORED_NOTICE)
     if "--required-approvals" in defaulted and approvals == 0:
@@ -368,7 +368,7 @@ class _Parser(argparse.ArgumentParser):
 
     def error(self, message):
         self.print_usage(sys.stderr)
-        self.exit(2, f"{self.prog}: error: {display_text.printable(message)}\n")
+        self.exit(2, f"{self.prog}: error: {display_text.printable_text(message)}\n")
 
 
 REPORT_EXIT_HELP = ("exit 0 and print `exit <n>` as the last line, where <n> is the code the "
@@ -496,7 +496,7 @@ def _execute(args, root, is_tty, prompt):
             return bootstrap_github.run_github(
                 args, Path(root), lambda: remote_defaults(Path(root)))
         if args.command == "start":
-            return bootstrap_start.main(
+            return bootstrap_start.run_bootstrap_start(
                 args.start_arguments, root=Path(root), is_tty=is_tty,
                 prompt=prompt, remote_default=lambda: remote_defaults(Path(root)),
                 push_remote_default=lambda: push_remote_defaults(Path(root)),

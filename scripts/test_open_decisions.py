@@ -161,6 +161,15 @@ class OpenDecisionsTest(unittest.TestCase):
         self.assertEqual(2, code)
         self.assertIn("Error", err)
 
+    def test_only_the_marked_comments_of_the_login_are_picked(self):
+        comments = [{"login": "tester", "body": f"{MARKER}\n- A"},
+                    {"login": "other", "body": f"{MARKER}\n- B"},
+                    {"login": "tester", "body": "- C"}]
+        self.assertEqual(comments[:1], open_decisions.marked_comments(comments, "tester"))
+
+    def test_the_checked_repository_api_path_matches_origin(self):
+        self.assertEqual("repos/o/r", open_decisions.checked_repository_api(self.root))
+
 
 if __name__ == "__main__":
     unittest.main()

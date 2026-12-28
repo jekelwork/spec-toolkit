@@ -81,7 +81,7 @@ def evaluate_status(entries, number, epics):
             "condition": f"ordinary completion: epic must be closed as completed ({state})",
         }
 
-    return dependencies.evaluate(entries, number, assess=assess)
+    return dependencies.evaluate_dependencies(entries, number, assess=assess)
 
 
 STATUS_LABELS_IGNORING_CASE = frozenset(
@@ -122,9 +122,10 @@ def status_rows(entries, epics, owner, repo):
     return rows
 
 
-def main(argv=None):
+def run_roadmap_status(argv=None):
+    """The roadmap status command: progress of every entry, or one entry's prerequisites."""
     argv = sys.argv[1:] if argv is None else argv
-    parser = dependencies.Parser(description=__doc__)
+    parser = dependencies.RoadmapArgumentParser(description=__doc__)
     parser.add_argument("--id", help="evaluate prerequisites for one canonical three-digit ID")
     parser.add_argument("--json", action="store_true", help="output dependency object or progress rows")
     parser.add_argument("--roadmap", type=Path, default=None,
@@ -147,7 +148,7 @@ def main(argv=None):
             else:
                 print(project_context.NOT_INITIALIZED_MESSAGE)
             return 0
-        if args.id is not None and not dependencies.ID.fullmatch(args.id):
+        if args.id is not None and not dependencies.ROADMAP_ID_PATTERN.fullmatch(args.id):
             raise dependencies.InvalidData("Roadmap status: expected a canonical three-digit roadmap ID")
         if not args.roadmap.exists():
             hint = (
@@ -198,7 +199,7 @@ def main(argv=None):
                 {"id": args.id, "title": None, "status": None, "notes": None}
                 if args and args.id else None
             ),
-            "dependencies": [], "baseline": dependencies.BASELINE, "diagnostics": [str(error)],
+            "dependencies": [], "baseline": dependencies.BASELINE_NOTICE, "diagnostics": [str(error)],
         }
         if "--json" in argv:
             print(json.dumps(data, ensure_ascii=False))
@@ -208,4 +209,4 @@ def main(argv=None):
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(run_roadmap_status())

@@ -45,7 +45,7 @@ class OriginRepoTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             gh_git.run_git("init", "-q", cwd=directory)
             gh_git.run_git("remote", "add", "origin", url, cwd=directory)
-            with patch.object(sync_task_issues, "ROOT", Path(directory)):
+            with patch.object(sync_task_issues, "REPOSITORY_ROOT", Path(directory)):
                 return sync_task_issues.origin_repo()
 
     def test_the_remote_forms_name_owner_and_repository(self):
@@ -378,8 +378,8 @@ class SyncTaskIssuesTest(unittest.TestCase):
                 "o", "r", args, changes, False, write_labels=False, update_board=True
             )
 
-        self.assertEqual([1, 20], [c.kwargs["issue_number"] for c in status.reconcile.call_args_list])
-        for call in status.reconcile.call_args_list:
+        self.assertEqual([1, 20], [c.kwargs["issue_number"] for c in status.reconcile_statuses.call_args_list])
+        for call in status.reconcile_statuses.call_args_list:
             self.assertEqual(changes, call.kwargs["state_overrides"])
 
     def test_dry_run_does_not_close(self):
@@ -688,7 +688,7 @@ class PhaseSyncTest(unittest.TestCase):
         context = self.root / "project-context.toml"
         if context_text is not None:
             context.write_text(context_text, encoding="utf-8")
-        with patch.object(sync_task_issues, "ROOT", self.root), patch.object(
+        with patch.object(sync_task_issues, "REPOSITORY_ROOT", self.root), patch.object(
             sync_task_issues.project_context, "DEFAULT_CONFIG", context
         ), gh_git.using(gh=fake), patch.object(
             sync_task_issues.time, "sleep"

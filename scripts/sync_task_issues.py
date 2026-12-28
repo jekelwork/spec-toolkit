@@ -43,7 +43,7 @@ import roadmap_issues  # noqa: E402
 import github_issue_comments  # noqa: E402
 from task_line import read_task_line  # noqa: E402
 
-ROOT = Path(__file__).resolve().parent.parent
+REPOSITORY_ROOT = Path(__file__).resolve().parent.parent
 # Changes a dry run or --check would have made; --check fails when this is not empty.
 PENDING = []
 # GitHub's issue listing can lag behind creation by a minute when several issues are created in
@@ -54,6 +54,7 @@ VISIBILITY_MAX_DELAY = 12
 
 
 def dry_run(message):
+    """Record and print a change that a dry run would make."""
     PENDING.append(message)
     print(f"[dry-run] {message}")
 
@@ -71,7 +72,8 @@ ORIGIN_URL = re.compile(r"(?:https://github\.com/|git@github\.com:)([^/]+)/(.+?)
 
 
 def origin_repo():
-    url = gh_git.run_git("config", "--get", "remote.origin.url", cwd=ROOT).stdout.strip()
+    """The owner and name of the GitHub repository in the origin remote URL."""
+    url = gh_git.run_git("config", "--get", "remote.origin.url", cwd=REPOSITORY_ROOT).stdout.strip()
     match = ORIGIN_URL.match(url)
     if not match:
         sys.exit(f"Remote is not a GitHub URL: {project_context.mask_url_credentials(url)!r}")
@@ -81,10 +83,10 @@ def origin_repo():
 def resolve_feature_path(value):
     if value:
         candidate = Path(value)
-        candidate = candidate if candidate.is_absolute() else ROOT / candidate
+        candidate = candidate if candidate.is_absolute() else REPOSITORY_ROOT / candidate
         feature_dir = candidate.parent if candidate.name == "tasks.md" else candidate
     else:
-        task_files = sorted((ROOT / "specs").glob("*/tasks.md"))
+        task_files = sorted((REPOSITORY_ROOT / "specs").glob("*/tasks.md"))
         if len(task_files) != 1:
             sys.exit(
                 "Pass --feature when the repository does not contain exactly one specs/*/tasks.md"
@@ -93,7 +95,7 @@ def resolve_feature_path(value):
 
     feature_dir = feature_dir.resolve()
     try:
-        feature_path = feature_dir.relative_to(ROOT)
+        feature_path = feature_dir.relative_to(REPOSITORY_ROOT)
     except ValueError:
         sys.exit(f"Feature directory must be inside the repository: {feature_dir}")
     if not (feature_dir / "tasks.md").is_file():
@@ -178,6 +180,7 @@ ISSUE_FIELDS = (
 
 
 def load_issues(api):
+    """Read all issues of the repository from GitHub, without pull requests."""
     output = gh_git.run_gh(
         "api",
         "--paginate",
@@ -257,6 +260,7 @@ def find_phase_issues(issues, feature_path=None, roadmap_id=None):
 
 
 def is_retired(issue):
+    """Whether a Phase issue was closed as not planned and is retired, not just paused."""
     body = issue.get("body") or ""
     return (
         issue.get("state") == "closed"
@@ -463,6 +467,7 @@ def current_parent_number(api, issue):
 
 
 def current_blocker_numbers(api, issue):
+    """The issue numbers that block this issue on GitHub."""
     result = gh_git.run_gh(
         "api",
         "--paginate",
@@ -475,6 +480,7 @@ def current_blocker_numbers(api, issue):
 
 
 def sync_parent(api, parent, child, parent_label, child_label, apply, parent_cache):
+    """Make a child issue a sub-issue of its parent, moving it when it has another one."""
     existing_parent = None
     if child:
         if child["number"] not in parent_cache:
@@ -763,7 +769,7 @@ def sync_project(owner, repo, args, phase_issues, feature, apply, removed=()):
     Retired Phases leave the Project (the issue stays closed as not planned): a Phase retired
     in an earlier run is removed on any later run, and `removed` Phases are previewed in a dry run.
     """
-    project = project_board.Project(args.project_owner, args.project_number)
+    project = project_board.ProjectBoard(args.project_owner, args.project_number)
     changed = 0
     for phase in feature["phases"]:
         issue = phase_issues.get(phase["key"])
@@ -800,7 +806,7 @@ def sync_phase_statuses(owner, repo, args, state_changes, apply, *, write_labels
     """
     status = load_status_sync()
     for number in sorted(state_changes):
-        status.reconcile(
+        status.reconcile_statuses(
             owner,
             repo,
             issue_number=number,
@@ -814,6 +820,7 @@ def sync_phase_statuses(owner, repo, args, state_changes, apply, *, write_labels
 
 
 def project_arguments(args):
+    """Fill the Project board owner and number arguments from project-context.toml."""
     if args.skip_project:
         return
     if args.project_owner is None or args.project_number is None:
@@ -870,7 +877,7 @@ def run_task_sync(argv=None):
     project_arguments(args)
 
     feature_path = resolve_feature_path(args.feature)
-    feature_dir = ROOT / feature_path
+    feature_dir = REPOSITORY_ROOT / feature_path
     feature = parse_feature(feature_dir / "tasks.md")
     roadmap_id = roadmap_issues.roadmap_id_for_path(feature_path)
     roadmap_entry = None
@@ -878,7 +885,7 @@ def run_task_sync(argv=None):
         if not roadmap_id:
             print(f"Skipping Phase sync for {feature_path}: no roadmap ID in its directory name.")
             return 0
-        roadmap_entry = roadmap_issues.find_roadmap_entry(ROOT, roadmap_id)
+        roadmap_entry = roadmap_issues.find_roadmap_entry(REPOSITORY_ROOT, roadmap_id)
         if roadmap_entry is None:
             print(f"Skipping Phase sync for {feature_path}: no matching ROADMAP.md entry.")
             return 0
@@ -901,7 +908,7 @@ def run_task_sync(argv=None):
     phase_issues = find_phase_issues(issues, feature_path)
     roadmap_epic, planning_issues = roadmap_issues.index_roadmap_issues(issues, roadmap_id)
     if roadmap_entry is None:
-        roadmap_entry = roadmap_issues.load_roadmap_entry(ROOT, roadmap_id)
+        roadmap_entry = roadmap_issues.load_roadmap_entry(REPOSITORY_ROOT, roadmap_id)
     if roadmap_entry["status"] in {"undecided", "deferred", "needs-info", "abandoned"}:
         print(
             f"Skipping Phase sync for roadmap entry {roadmap_id} "
@@ -967,14 +974,14 @@ def run_task_sync(argv=None):
 
     planning_numbers = {key: issue["number"] for key, issue in planning_issues.items() if issue}
     # The same feature path the roadmap sync renders, so the two never rewrite each other's body.
-    epic_path = roadmap_issues.feature_path_for(ROOT, roadmap_entry)
+    epic_path = roadmap_issues.feature_path_for(REPOSITORY_ROOT, roadmap_entry)
     epic_content = (
         roadmap_epic["title"],
         roadmap_issues.roadmap_epic_body(
             roadmap_entry,
             planning_numbers,
             epic_path,
-            roadmap_issues.existing_artifacts(ROOT, epic_path),
+            roadmap_issues.existing_artifacts(REPOSITORY_ROOT, epic_path),
         ),
     )
     issues_updated = update_existing_issues(

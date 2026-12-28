@@ -167,7 +167,7 @@ class ModesTest(GitHubTestCase):
         run = FakeGitHub()
         self.github(run, "--apply")
         kinds = [call[:3] for call in run.writes if call[:2] == ["gh", "label"]]
-        self.assertEqual(len(kinds), len(bootstrap_github.LABELS))
+        self.assertEqual(len(kinds), len(bootstrap_github.REPOSITORY_LABELS))
         self.assertEqual(sum(call[:3] == ["gh", "api", "graphql"] for call in run.writes), 3)
         posts = [call for call in run.writes if "-X" in call]
         self.assertEqual(len(posts), 1)
@@ -189,7 +189,7 @@ class ModesTest(GitHubTestCase):
         self.assertEqual(code, 2)
         self.assertIn("Applied completely: Labels", err)
         self.assertIn("failed: Board", err)
-        self.assertEqual(len(run.repo_labels), len(bootstrap_github.LABELS))
+        self.assertEqual(len(run.repo_labels), len(bootstrap_github.REPOSITORY_LABELS))
         self.assertEqual(run.rulesets, [])
 
     def test_missing_context_file_points_to_init(self):
@@ -371,7 +371,7 @@ class PlanSettingsTest(GitHubTestCase):
 class LabelsTest(GitHubTestCase):
     def test_only_differing_labels_are_updated(self):
         run = FakeGitHub()
-        for name, color, description in bootstrap_github.LABELS:
+        for name, color, description in bootstrap_github.REPOSITORY_LABELS:
             run.set_label(name, color.lower(), description)  # color case does not matter
         run.set_label("Epic", "000000", "Epic")
         del run.repo_labels["abandoned"]
@@ -381,7 +381,7 @@ class LabelsTest(GitHubTestCase):
         self.assertEqual(out.count("Labels:"), 2)
 
     def test_override_labels_are_marked_human_only(self):
-        by_name = {name: description for name, _, description in bootstrap_github.LABELS}
+        by_name = {name: description for name, _, description in bootstrap_github.REPOSITORY_LABELS}
         for name in ("combined-spec-pr-approved", "prerequisites-acknowledged"):
             self.assertIn("human", by_name[name].lower())
 
@@ -1800,7 +1800,7 @@ class ViewsRunTest(ViewsTestCase):
         self.assertEqual(2, code)
         self.assertIn("Applied completely: Labels, Board, Ruleset, Actions; failed: Views: ", err)
         self.assertIn("(run `gh auth refresh -s project`)", err)
-        self.assertEqual(len(bootstrap_github.LABELS), len(run.repo_labels))
+        self.assertEqual(len(bootstrap_github.REPOSITORY_LABELS), len(run.repo_labels))
         self.assertTrue(run.rulesets)
         self.assertEqual("all_external_contributors", run.fork_approval)
         self.assertEqual(["View 1"], self.names(run))
@@ -2143,7 +2143,7 @@ class ConstantsTest(unittest.TestCase):
             "sync_task_issues.py") | self.labels_used_by("sync_project_status.py")
         # The extraction must find the labels it is meant to guard.
         self.assertTrue({"Epic", "Story", "Planning", "needs-info", "abandoned"} <= used, used)
-        self.assertEqual(used - {name for name, _, _ in bootstrap_github.LABELS}, set())
+        self.assertEqual(used - {name for name, _, _ in bootstrap_github.REPOSITORY_LABELS}, set())
 
     def test_status_labels_are_the_five_of_the_design(self):
         expected = {
@@ -2154,7 +2154,7 @@ class ConstantsTest(unittest.TestCase):
             "status: done": "2DA44E",
         }
         description = "Status of an Epic or Phase, set by the sync"
-        listed = {name: (color, text) for name, color, text in bootstrap_github.LABELS}
+        listed = {name: (color, text) for name, color, text in bootstrap_github.REPOSITORY_LABELS}
         for name, color in expected.items():
             with self.subTest(name=name):
                 self.assertEqual((color, description), listed.get(name))

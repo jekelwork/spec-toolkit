@@ -1334,7 +1334,7 @@ class ArgumentsTest(NoCommandStartTestCase):
     def test_main_exits_two_for_a_usage_error_and_130_when_interrupted(self):
         stderr = io.StringIO()
         with contextlib.redirect_stderr(stderr):
-            self.assertEqual(2, bootstrap_start.main(["--issue", "x"], root=Path(".")))
+            self.assertEqual(2, bootstrap_start.run_bootstrap_start(["--issue", "x"], root=Path(".")))
         self.assertIn("--issue", stderr.getvalue())
 
         def interrupted():
@@ -1348,7 +1348,7 @@ class ArgumentsTest(NoCommandStartTestCase):
         stderr = io.StringIO()
         with mock.patch.object(bootstrap_start, "run_cli", side_effect=RuntimeError("boom")), \
                 contextlib.redirect_stderr(stderr):
-            code = bootstrap_start.main([], root=Path("."), is_tty=False)
+            code = bootstrap_start.run_bootstrap_start([], root=Path("."), is_tty=False)
 
         self.assertEqual(2, code)
         self.assertIn("boom", stderr.getvalue())
@@ -1361,7 +1361,7 @@ class ArgumentsTest(NoCommandStartTestCase):
                                        side_effect=RuntimeError("boom")), \
                         contextlib.redirect_stdout(stdout), \
                         contextlib.redirect_stderr(io.StringIO()):
-                    code = bootstrap_start.main(argv, root=Path("."), is_tty=False)
+                    code = bootstrap_start.run_bootstrap_start(argv, root=Path("."), is_tty=False)
 
                 self.assertEqual(2, code)
                 self.assertEqual("Go back to your coding agent and tell it what happened.\n"
@@ -3214,11 +3214,11 @@ class GitHubSettingsActionTest(RepositoryStartTestCase):
         self.assertEqual(["", "BOOTSTRAP IS COMPLETE"], lines[3:])
         self.assertEqual([bootstrap_github.RULESET_NAME],
                          [ruleset["name"] for ruleset in self.github.rulesets])
-        self.assertIsNotNone(self.github.find_label(bootstrap_github.LABELS[0][0]))
+        self.assertIsNotNone(self.github.find_label(bootstrap_github.REPOSITORY_LABELS[0][0]))
 
     def test_a_plan_that_changed_since_the_preview_exits_four_and_applies_nothing(self):
         digest, _ = self.preview()
-        name, color, description = bootstrap_github.LABELS[0]
+        name, color, description = bootstrap_github.REPOSITORY_LABELS[0]
         self.github.set_label(name, color, description)  # one label line disappears from the plan
 
         code, env = self.confirm(digest)
@@ -6884,7 +6884,7 @@ class ReportExitTest(RepositoryStartTestCase):
                 with mock.patch.object(bootstrap_steps, "build_report",
                                        side_effect=RuntimeError("kaput")), \
                         contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
-                    code = bootstrap_start.main(argv, root=directory, is_tty=False)
+                    code = bootstrap_start.run_bootstrap_start(argv, root=directory, is_tty=False)
                 self.assertEqual(0, code)
                 self.assertIn("bootstrap start failed: kaput", err.getvalue())
                 expected = [GUIDED_FAILED, "exit 2"] if guided else ["exit 2"]
@@ -6899,7 +6899,7 @@ class ReportExitTest(RepositoryStartTestCase):
         with tempfile.TemporaryDirectory() as directory, \
                 mock.patch.object(bootstrap_start, "run_cli", interrupted), \
                 contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
-            code = bootstrap_start.main(["--report-exit"], root=directory, is_tty=False)
+            code = bootstrap_start.run_bootstrap_start(["--report-exit"], root=directory, is_tty=False)
 
         self.assertEqual(0, code)
         self.assertEqual(["exit 130"], out.getvalue().splitlines())
@@ -7797,7 +7797,7 @@ UNSAFE_SHOWN = ("a\\u202eb", "a\\u200eb", "a\\u200bb", "a\\ufeffb", "a\\x1b[2Kb"
 
 
 class SharedEscapingTest(RepositoryStartTestCase):
-    """Every printed text `start` does not control goes through `display_text.printable`, once."""
+    """Every printed text `start` does not control goes through `display_text.printable_text`, once."""
 
     def assertSafe(self, text, shown):
         self.assertFalse(raw_unsafe(text), repr(text))
@@ -7848,7 +7848,7 @@ class SharedEscapingTest(RepositoryStartTestCase):
     def test_the_printable_alias_is_the_shared_one(self):
         import display_text
 
-        self.assertIs(display_text.printable, bootstrap_start._printable)
+        self.assertIs(display_text.printable_text, bootstrap_start._printable)
 
     def test_a_line_feed_in_a_usage_error_gives_one_line_escaped_once(self):
         for argv, expected in (
@@ -7922,7 +7922,7 @@ class SharedEscapingTest(RepositoryStartTestCase):
         env = self.env()
         with mock.patch.object(bootstrap_start, "run_cli", side_effect=RuntimeError(f"x{BIDI}")):
             with mock.patch.object(bootstrap_start, "Env", return_value=env):
-                bootstrap_start.main([], root=".")
+                bootstrap_start.run_bootstrap_start([], root=".")
         self.assertSafe(problems(env), "bootstrap start failed: x\\u202e")
 
     def test_a_stop_reason_is_escaped_once_and_an_unsafe_command_is_left_out(self):

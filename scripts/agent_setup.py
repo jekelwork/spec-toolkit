@@ -73,7 +73,7 @@ AGENT_CONFIG = DEFINITIONS_DIR / "agents.toml"
 COPILOT_AGENTS_DIR = Path(".github/agents")
 CLAUDE_AGENTS_DIR = Path(".claude/agents")
 CODEX_AGENTS_DIR = Path(".codex/agents")
-TOOLS = ("claude", "copilot", "codex")
+AGENT_TOOLS = ("claude", "copilot", "codex")
 SETTINGS = ("model", "effort")
 # Keys that agents.toml owns, so a source must not set them.
 CONFIG_KEYS = ("model", "effort", "reasoning-effort")
@@ -302,10 +302,10 @@ def read_agent_config(root, names):
             problems.append(f"{where}: profile '{profile}' must be a table of tools")
             continue
         for tool, settings in sorted(tools.items()):
-            if tool not in TOOLS:
+            if tool not in AGENT_TOOLS:
                 problems.append(
                     f"{where}: profile '{profile}' has unknown tool '{tool}' "
-                    f"(expected {', '.join(TOOLS)})"
+                    f"(expected {', '.join(AGENT_TOOLS)})"
                 )
                 continue
             if not isinstance(settings, dict):
@@ -330,7 +330,7 @@ def read_agent_config(root, names):
     if problems:
         return {}, problems
     return {
-        name: {tool: profiles[profile].get(tool, {}) for tool in TOOLS}
+        name: {tool: profiles[profile].get(tool, {}) for tool in AGENT_TOOLS}
         for name, profile in agents.items()
     }, []
 
@@ -609,6 +609,7 @@ def split_problems(root):
 
 
 def find_problems(root):
+    """Every agent setup problem of a repository, as one list of messages."""
     return [problem for group in split_problems(root) for problem in group]
 
 
@@ -650,13 +651,13 @@ def selected_tools(root, flags):
         names, origin = list(flags), "--tool"
     else:
         names, origin = configured_names(root), CONFIG_ORIGIN
-    unknown = [name for name in names if name not in TOOLS]
+    unknown = [name for name in names if name not in AGENT_TOOLS]
     if unknown:
         return None, (
             f"{origin}: unknown tool {', '.join(repr(name) for name in unknown)} "
-            f"(expected {', '.join(TOOLS)})"
+            f"(expected {', '.join(AGENT_TOOLS)})"
         )
-    return (set(names) if names else set(TOOLS)), None
+    return (set(names) if names else set(AGENT_TOOLS)), None
 
 
 def tool_of(path):
@@ -746,11 +747,11 @@ def parse_choice(answer):
     for token in answer.replace(",", " ").split():
         if token.isascii() and token.isdigit() and 1 <= int(token) <= len(MENU):
             chosen.add(MENU[int(token) - 1][0])
-        elif token.lower() in TOOLS:
+        elif token.lower() in AGENT_TOOLS:
             chosen.add(token.lower())
         else:
             return None
-    return [tool for tool in TOOLS if tool in chosen] or None
+    return [tool for tool in AGENT_TOOLS if tool in chosen] or None
 
 
 def ask_tools(ask, current=()):
@@ -759,8 +760,8 @@ def ask_tools(ask, current=()):
     `current` is the saved choice: Enter keeps it, and all tools when it is empty. The caller
     checks for a terminal; this only calls `ask`.
     """
-    current = [name for name in TOOLS if name in current]
-    default = current or list(TOOLS)
+    current = [name for name in AGENT_TOOLS if name in current]
+    default = current or list(AGENT_TOOLS)
     print("Which coding agents do you use? (comma-separated numbers)")
     for number, (_, label) in enumerate(MENU, start=1):
         print(f"  {number}) {label}")
@@ -797,10 +798,10 @@ def run_setup(root, ask=input, isatty=sys.stdin.isatty):
         print(
             "::error::setup is interactive and needs a terminal. Run "
             "`git config agent-setup.tools <tools>` (comma-separated: "
-            f"{', '.join(TOOLS)}) and then `python3 scripts/agent_setup.py sync` instead."
+            f"{', '.join(AGENT_TOOLS)}) and then `python3 scripts/agent_setup.py sync` instead."
         )
         return 1
-    current = [name for name in TOOLS if name in configured_names(root)]
+    current = [name for name in AGENT_TOOLS if name in configured_names(root)]
     chosen = ask_tools(ask, current)
     if chosen is None:
         return 1
@@ -823,7 +824,7 @@ def main():
     sync.add_argument(
         "--tool",
         action="append",
-        help=f"generate only this tool's files; repeatable ({', '.join(TOOLS)})",
+        help=f"generate only this tool's files; repeatable ({', '.join(AGENT_TOOLS)})",
     )
     sync.set_defaults(run=lambda root, args: run_sync(root, args.tool))
     subparsers.add_parser("setup").set_defaults(run=lambda root, args: run_setup(root))

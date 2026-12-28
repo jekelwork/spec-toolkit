@@ -20,17 +20,17 @@ class PrintableTests(unittest.TestCase):
         }
         for raw, shown in cases.items():
             with self.subTest(raw=raw):
-                self.assertEqual(display_text.printable(raw), shown)
+                self.assertEqual(display_text.printable_text(raw), shown)
 
     def test_backslash_is_escaped_so_an_escape_cannot_be_faked(self):
-        self.assertEqual(display_text.printable("\\u202e"), "\\\\u202e")
-        self.assertNotEqual(display_text.printable("\\x1b"), display_text.printable("\x1b"))
+        self.assertEqual(display_text.printable_text("\\u202e"), "\\\\u202e")
+        self.assertNotEqual(display_text.printable_text("\\x1b"), display_text.printable_text("\x1b"))
 
     def test_plain_text_and_emoji_stay(self):
-        self.assertEqual(display_text.printable("Ångström 😀 ok"), "Ångström 😀 ok")
+        self.assertEqual(display_text.printable_text("Ångström 😀 ok"), "Ångström 😀 ok")
 
     def test_a_zero_width_joiner_is_escaped_in_output_though_accepted_as_input(self):
-        self.assertEqual(display_text.printable("a\u200db"), "a\\u200db")
+        self.assertEqual(display_text.printable_text("a\u200db"), "a\\u200db")
 
     def test_output_unsafe_predicate(self):
         for code in (0, 0x1B, 0x7F, 0x85, 0x2028, 0x202E, 0x200B, 0xFEFF, 0x200E):
@@ -56,7 +56,7 @@ class PrintableTests(unittest.TestCase):
                          "a\\u202e\nb\\\\\\r\nc")
 
     def test_a_lone_surrogate_is_escaped_so_it_can_be_printed(self):
-        self.assertEqual(display_text.printable("a" + chr(0xDC80)), "a\\udc80")
+        self.assertEqual(display_text.printable_text("a" + chr(0xDC80)), "a\\udc80")
 
     def test_error_text_escapes_the_message_line_by_line(self):
         raw = f"x{chr(0x202E)}\ny"
@@ -64,21 +64,25 @@ class PrintableTests(unittest.TestCase):
         self.assertEqual(display_text.error_text(ValueError(raw), single_line=True),
                          "x\\u202e\\ny")
 
+    def test_cut_text_ends_a_cut_value_with_dots(self):
+        self.assertEqual(display_text.cut_text("abcdef", 5), "ab...")
+        self.assertEqual(display_text.cut_text("abc", 5), "abc")
+
     def test_quoted_keeps_the_raw_value_and_cuts_it_to_80_characters(self):
-        self.assertEqual(display_text.quoted("a\\b"), "'a\\b'")
-        self.assertEqual(display_text.quoted(3), "3")
-        long = display_text.quoted("x" * 200)
+        self.assertEqual(display_text.quoted_value("a\\b"), "'a\\b'")
+        self.assertEqual(display_text.quoted_value(3), "3")
+        long = display_text.quoted_value("x" * 200)
         self.assertEqual(len(long), 80)
         self.assertTrue(long.endswith("..."))
 
     def test_inline_turns_crlf_and_lf_into_one_marker_each_and_leaves_a_lone_cr(self):
         mark = chr(0x23CE)
-        self.assertEqual(display_text.inline("a\r\nb"), f"a{mark}b")
-        self.assertEqual(display_text.inline("a\nb\n"), f"a{mark}b{mark}")
-        self.assertEqual(display_text.inline("a\rb"), "a\rb")
-        self.assertEqual(display_text.printable(display_text.inline("a\rb")), "a\\rb")
-        self.assertEqual(display_text.inline(42), "42")
-        self.assertEqual(display_text.inline(ValueError("x\ny")), f"x{mark}y")
+        self.assertEqual(display_text.inline_text("a\r\nb"), f"a{mark}b")
+        self.assertEqual(display_text.inline_text("a\nb\n"), f"a{mark}b{mark}")
+        self.assertEqual(display_text.inline_text("a\rb"), "a\rb")
+        self.assertEqual(display_text.printable_text(display_text.inline_text("a\rb")), "a\\rb")
+        self.assertEqual(display_text.inline_text(42), "42")
+        self.assertEqual(display_text.inline_text(ValueError("x\ny")), f"x{mark}y")
 
     def test_quoted_line_quotes_the_inlined_value(self):
         self.assertEqual(display_text.quoted_line("a\nb"), f"'a{chr(0x23CE)}b'")

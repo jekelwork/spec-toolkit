@@ -4,6 +4,6 @@ import display_text
 
 
 def raw_unsafe(text):
-    """True when `text` still holds a character `display_text.printable` would escape. A line feed
+    """True when `text` still holds a character `display_text.printable_text` would escape. A line feed
     is allowed: output has several lines."""
     return display_text.has_unsafe(text.replace("\n", ""))

@@ -631,7 +631,7 @@ class RoadmapIssueSyncTest(unittest.TestCase):
         )
         with (
             patch.object(sync_task_issues.project_context, "DEFAULT_CONFIG", context),
-            patch.object(sync_task_issues, "ROOT", self.root),
+            patch.object(sync_task_issues, "REPOSITORY_ROOT", self.root),
             patch.object(sync_task_issues, "origin_repo", return_value=(OWNER, REPO)),
             gh_git.using(gh=self.fake),
             patch.object(sync_roadmap_issues.time, "sleep", self.sleeps.append),
@@ -1006,7 +1006,7 @@ class RoadmapIssueSyncTest(unittest.TestCase):
         self.assertNotIn(roadmap_issues.planning_marker("902", "spec-plan"), epic["body"])
         self.assertFalse(any(roadmap_issues.planning_marker("902", key) in issue["body"]
                              for issue in self.fake.issues.values()
-                             for key, _ in roadmap_issues.PLANNING))
+                             for key, _ in roadmap_issues.PLANNING_ISSUES))
 
     def test_needs_info_to_planned_adds_planning_and_removes_label(self):
         self.run_sync("--id", "902", "--apply")
@@ -1062,7 +1062,7 @@ class RoadmapIssueSyncTest(unittest.TestCase):
         self.assertIn("will not be reopened automatically", output)
         self.assertFalse(any(roadmap_issues.planning_marker("900", key) in issue["body"]
                              for issue in self.fake.issues.values()
-                             for key, _ in roadmap_issues.PLANNING))
+                             for key, _ in roadmap_issues.PLANNING_ISSUES))
 
     def test_issue_with_only_a_feature_path_marker_is_not_an_epic(self):
         self.fake.add_issue(
@@ -1257,7 +1257,7 @@ class RoadmapIssueSyncTest(unittest.TestCase):
     def run_task_sync(self, feature):
         output = io.StringIO()
         with (
-            patch.object(sync_task_issues, "ROOT", self.root.resolve()),
+            patch.object(sync_task_issues, "REPOSITORY_ROOT", self.root.resolve()),
             patch.object(sync_task_issues, "origin_repo", return_value=(OWNER, REPO)),
             gh_git.using(gh=self.fake),
             patch.object(sync_task_issues.time, "sleep"),
@@ -1428,7 +1428,7 @@ class RoadmapIssueSyncTest(unittest.TestCase):
         second_epic = self.find(roadmap_issues.roadmap_marker("901"))
         first_planning = [
             self.find(roadmap_issues.planning_marker("900", key))
-            for key, _ in roadmap_issues.PLANNING
+            for key, _ in roadmap_issues.PLANNING_ISSUES
         ]
         phase1 = self.phase1()
         self.assertEqual("Planned", self.fake.project_items[phase1["number"]]["status"])
@@ -1450,7 +1450,7 @@ class RoadmapIssueSyncTest(unittest.TestCase):
         phase1 = self.phase1()
         planning = [
             self.find(roadmap_issues.planning_marker("900", key))
-            for key, _ in roadmap_issues.PLANNING
+            for key, _ in roadmap_issues.PLANNING_ISSUES
         ]
         auto_added = [phase1, *planning]
         self.assertTrue(
@@ -1481,7 +1481,7 @@ class RoadmapIssueSyncTest(unittest.TestCase):
         epic = self.find(roadmap_issues.roadmap_marker("900"))
         planning = [
             self.find(roadmap_issues.planning_marker("900", key))
-            for key, _ in roadmap_issues.PLANNING
+            for key, _ in roadmap_issues.PLANNING_ISSUES
         ]
         phase1 = self.phase1()
         issues = [epic, *planning, phase1]
@@ -2254,7 +2254,7 @@ class UninitializedRepositoryTest(unittest.TestCase):
                 (root / name).mkdir(parents=True)
             output = io.StringIO()
             with (
-                patch.object(sync_task_issues, "ROOT", root),
+                patch.object(sync_task_issues, "REPOSITORY_ROOT", root),
                 patch.object(sync_task_issues, "origin_repo", side_effect=AssertionError("no GitHub access")),
                 contextlib.redirect_stdout(output),
                 contextlib.redirect_stderr(io.StringIO()) as errors,
@@ -2279,7 +2279,7 @@ class UninitializedRepositoryTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             output = io.StringIO()
             with (
-                patch.object(sync_task_issues, "ROOT", Path(directory) / "typo"),
+                patch.object(sync_task_issues, "REPOSITORY_ROOT", Path(directory) / "typo"),
                 contextlib.redirect_stdout(output),
                 self.assertRaises(SystemExit) as raised,
             ):

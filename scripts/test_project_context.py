@@ -1243,5 +1243,12 @@ class AutonomySectionTest(unittest.TestCase):
         self.assertIn("autonomy.max_mode must be one of", result.stderr)
 
 
+class RepositoryRootTest(unittest.TestCase):
+    def test_the_repository_root_holds_this_script(self):
+        import project_context
+
+        self.assertEqual(project_context.REPOSITORY_ROOT, SCRIPT.parent.parent)
+
+
 if __name__ == "__main__":
     unittest.main()

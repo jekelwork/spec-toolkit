@@ -205,7 +205,7 @@ def base_has_section(text):
     lines = text.split("\n")
     fenced = blast_radius.fenced_lines(lines)
     return any(
-        not fenced[i] and blast_radius.HEADING.fullmatch(line.rstrip("\r"))
+        not fenced[i] and blast_radius.BLAST_RADIUS_HEADING.fullmatch(line.rstrip("\r"))
         for i, line in enumerate(lines)
     )
 

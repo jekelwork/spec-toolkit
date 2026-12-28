@@ -100,7 +100,7 @@ def reconcile_status_labels(repository, apply):
     import sync_project_status as status
     owner, repo = repository.split("/", 1)
     for number in sorted(STATUS_LABEL_CHANGES):
-        status.reconcile(
+        status.reconcile_statuses(
             owner, repo, issue_number=number, apply=apply, write_labels=True,
             update_board=False, state_overrides=STATUS_LABEL_CHANGES,
         )
@@ -407,7 +407,7 @@ def sync_roadmap_entry(root, api, repository, entry, issues, apply):
         )
         sync.update_issue_content(api, epic, "epic", roadmap_issues.epic_title(entry), body, apply)
     update_labels(repository, epic, add=("Epic",), remove=("needs-info",), apply=apply)
-    for key, _ in roadmap_issues.PLANNING:
+    for key, _ in roadmap_issues.PLANNING_ISSUES:
         if planning[key]:
             reopened = reopen_if_deferred(repository, planning[key], apply)
             issue = planning[key]
@@ -636,7 +636,7 @@ def sync_project(
     root, owner, repo, entries, all_entries, issue_map, phase_map, project_owner, project_number,
     apply,
 ):
-    project = project_board.Project(project_owner, project_number)
+    project = project_board.ProjectBoard(project_owner, project_number)
     order_field = project.number_field()
     if order_field is None:
         print(
@@ -1014,7 +1014,7 @@ def main(argv=None):
     )
     args = parser.parse_args(argv)
     try:
-        state = project_context.bootstrap_state(sync.ROOT)
+        state = project_context.bootstrap_state(sync.REPOSITORY_ROOT)
     except ValueError as error:
         sys.exit(f"Cannot determine the bootstrap state: {error}")
     if state == "uninitialized":
@@ -1024,7 +1024,7 @@ def main(argv=None):
         return 0
     sync.project_arguments(args)
     try:
-        return apply_sync(args, sync.ROOT)
+        return apply_sync(args, sync.REPOSITORY_ROOT)
     except gh_git.CommandError as error:
         sys.exit(sync.command_error_text(error))
 

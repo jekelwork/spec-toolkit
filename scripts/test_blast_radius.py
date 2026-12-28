@@ -16,7 +16,7 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import blast_radius  # noqa: E402
-from blast_radius import Citation  # noqa: E402
+from blast_radius import FileCitation  # noqa: E402
 import fake_github  # noqa: E402,F401
 import fake_markdown  # noqa: E402
 from fake_github import API, FakeGitHub  # noqa: E402
@@ -152,22 +152,22 @@ class CitationTest(unittest.TestCase):
         self.assertNotIn("scripts/other.py", self.tracked)
 
     def test_path_forms_in_backticks_links_and_plain_text(self):
-        self.assertEqual(self.cite("Change `scripts/tool.py`."), [Citation("scripts/tool.py", None, None)])
+        self.assertEqual(self.cite("Change `scripts/tool.py`."), [FileCitation("scripts/tool.py", None, None)])
         self.assertEqual(self.cite("See [the tool](scripts/tool.py:10)"),
-                         [Citation("scripts/tool.py", 10, 10)])
+                         [FileCitation("scripts/tool.py", 10, 10)])
         self.assertEqual(self.cite("edit scripts/tool.py:10-20, then"),
-                         [Citation("scripts/tool.py", 10, 20)])
+                         [FileCitation("scripts/tool.py", 10, 20)])
 
     def test_a_single_line_has_equal_start_and_end(self):
         [citation] = self.cite("scripts/tool.py:7")
         self.assertEqual((citation.start, citation.end), (7, 7))
 
     def test_a_range_wider_than_forty_lines_is_a_whole_file_citation(self):
-        self.assertEqual(self.cite("scripts/tool.py:1-40"), [Citation("scripts/tool.py", 1, 40)])
-        self.assertEqual(self.cite("scripts/tool.py:1-41"), [Citation("scripts/tool.py", None, None)])
+        self.assertEqual(self.cite("scripts/tool.py:1-40"), [FileCitation("scripts/tool.py", 1, 40)])
+        self.assertEqual(self.cite("scripts/tool.py:1-41"), [FileCitation("scripts/tool.py", None, None)])
 
     def test_bare_basename_counts_only_when_one_tracked_file_has_it(self):
-        self.assertEqual(self.cite("fix tool.py"), [Citation("scripts/tool.py", None, None)])
+        self.assertEqual(self.cite("fix tool.py"), [FileCitation("scripts/tool.py", None, None)])
         self.assertEqual(self.cite("update README.md"), [])
 
     def test_a_bare_name_resolves_to_a_file_two_folders_deep(self):
@@ -175,9 +175,9 @@ class CitationTest(unittest.TestCase):
         self.addCleanup(directory.cleanup)
         tracked = blast_radius.tracked_files(root)
         self.assertEqual(blast_radius.extract_citations("fix c.py", tracked),
-                         [Citation("a/b/c.py", None, None)])
+                         [FileCitation("a/b/c.py", None, None)])
         self.assertEqual(blast_radius.extract_citations("fix c.py:3-5", tracked),
-                         [Citation("a/b/c.py", 3, 5)])
+                         [FileCitation("a/b/c.py", 3, 5)])
 
     def test_a_non_ascii_tracked_path_is_listed_unquoted(self):
         # No global or system Git configuration: the test does not depend on the developer's setup.
@@ -215,27 +215,27 @@ class CitationTest(unittest.TestCase):
         tracked = blast_radius.tracked_files(root)
         self.assertEqual(blast_radius.extract_citations("update README.md", tracked), [])
         self.assertEqual(blast_radius.extract_citations("update docs/README.md", tracked),
-                         [Citation("docs/README.md")])
+                         [FileCitation("docs/README.md")])
         self.assertEqual(blast_radius.extract_citations("`README.md`", ["README.md"]),
-                         [Citation("README.md")])
+                         [FileCitation("README.md")])
 
     def test_a_leading_dot_slash_is_removed(self):
-        self.assertEqual(self.cite("./scripts/tool.py:3"), [Citation("scripts/tool.py", 3, 3)])
+        self.assertEqual(self.cite("./scripts/tool.py:3"), [FileCitation("scripts/tool.py", 3, 3)])
 
     def test_dot_slash_names_a_file_from_the_repository_root(self):
         root, directory = make_repo({"README.md": "", "docs/README.md": "", "docs/guide.md": ""})
         self.addCleanup(directory.cleanup)
         tracked = blast_radius.tracked_files(root)
         self.assertEqual(blast_radius.extract_citations("see ./README.md", tracked),
-                         [Citation("README.md")])
+                         [FileCitation("README.md")])
         self.assertEqual(blast_radius.extract_citations("see ./guide.md", tracked), [])
         self.assertEqual(blast_radius.extract_citations("see guide.md", tracked),
-                         [Citation("docs/guide.md")])  # a bare name is unique, so it counts
+                         [FileCitation("docs/guide.md")])  # a bare name is unique, so it counts
 
     def test_huge_line_numbers_do_not_crash(self):
-        self.assertEqual(self.cite("scripts/tool.py:" + "9" * 5000), [Citation("scripts/tool.py")])
+        self.assertEqual(self.cite("scripts/tool.py:" + "9" * 5000), [FileCitation("scripts/tool.py")])
         self.assertEqual(self.cite("scripts/tool.py:1-" + "9" * 5000),
-                         [Citation("scripts/tool.py")])
+                         [FileCitation("scripts/tool.py")])
 
     def test_untracked_path_typo_and_url_are_ignored(self):
         self.assertEqual(self.cite("scripts/other.py scripts/tol.py"), [])
@@ -314,7 +314,7 @@ def item(item_id, *citations, kind="typed-issue"):
 
 
 def lines(path, start, end=None):
-    return Citation(path, start, start if end is None else end)
+    return FileCitation(path, start, start if end is None else end)
 
 
 WHOLE = "scripts/a.py"
@@ -343,15 +343,15 @@ class ClassificationTest(unittest.TestCase):
         self.assertEqual(self.only([lines(WHOLE, 10)], [lines(WHOLE, 72)]).cls, "same-file")
 
     def test_a_whole_file_citation_gives_same_file(self):
-        self.assertEqual(self.only([Citation(WHOLE)], [lines(WHOLE, 5)]).cls, "same-file")
-        self.assertEqual(self.only([Citation(WHOLE)], [Citation(WHOLE)]).cls, "same-file")
+        self.assertEqual(self.only([FileCitation(WHOLE)], [lines(WHOLE, 5)]).cls, "same-file")
+        self.assertEqual(self.only([FileCitation(WHOLE)], [FileCitation(WHOLE)]).cls, "same-file")
 
     def test_different_files_do_not_overlap(self):
-        self.assertEqual(self.overlap([Citation("a.py")], [Citation("b.py")]), [])
+        self.assertEqual(self.overlap([FileCitation("a.py")], [FileCitation("b.py")]), [])
 
     def test_a_pair_is_reported_once_with_its_tightest_class_and_evidence(self):
-        a = [Citation("x.py"), lines("y.py", 10, 20), lines("z.py", 1, 2)]
-        b = [Citation("x.py"), lines("y.py", 15, 25), lines("z.py", 90, 95)]
+        a = [FileCitation("x.py"), lines("y.py", 10, 20), lines("z.py", 1, 2)]
+        b = [FileCitation("x.py"), lines("y.py", 15, 25), lines("z.py", 90, 95)]
         [overlap] = self.overlap(a, b)
         self.assertEqual(overlap.items, ("#1", "#2"))
         self.assertEqual(overlap.cls, "same-lines")
@@ -365,8 +365,8 @@ class ClassificationTest(unittest.TestCase):
         self.assertEqual(overlap.evidence, (lines("y.py", 10, 20), lines("y.py", 11, 13)))
 
     def test_many_citations_on_mostly_different_paths_are_compared_quickly(self):
-        first = [Citation(f"first/{n}.py", 1, 2) for n in range(50_000)] + [lines("y.py", 1, 5)]
-        second = [Citation(f"second/{n}.py", 1, 2) for n in range(5_000)] + [lines("y.py", 3, 8)]
+        first = [FileCitation(f"first/{n}.py", 1, 2) for n in range(50_000)] + [lines("y.py", 1, 5)]
+        second = [FileCitation(f"second/{n}.py", 1, 2) for n in range(5_000)] + [lines("y.py", 3, 8)]
         started = time.monotonic()
         overlap = blast_radius.tightest_overlap(item("#1", *first), item("#2", *second))
         self.assertLess(time.monotonic() - started, 1.0)
@@ -385,7 +385,7 @@ class ClassificationTest(unittest.TestCase):
             blast_radius.overlap_line(overlap),
             "#63 and #71 change the same lines in `./a.py` (380-388 and 385-390): "
             "don't work on both at once")
-        [overlap] = blast_radius.find_overlaps([item("#9", Citation("a.py")), item("#10", Citation("a.py"))])
+        [overlap] = blast_radius.find_overlaps([item("#9", FileCitation("a.py")), item("#10", FileCitation("a.py"))])
         self.assertEqual(
             blast_radius.overlap_line(overlap),
             "#9 and #10 change the same file `./a.py`: fine in parallel, expect merge conflicts")
@@ -402,7 +402,7 @@ class ClassificationTest(unittest.TestCase):
         [overlap] = blast_radius.find_overlaps([item("#1", lines("a.py", 5)), item("#2", lines("a.py", 5))])
         self.assertEqual(blast_radius.overlap_line(overlap, me="#1"),
                          "#2 changes the same lines in `./a.py` (5): don't work on both at once")
-        [overlap] = blast_radius.find_overlaps([item("#1", Citation("a.py")), item("#2", Citation("a.py"))])
+        [overlap] = blast_radius.find_overlaps([item("#1", FileCitation("a.py")), item("#2", FileCitation("a.py"))])
         self.assertEqual(blast_radius.overlap_line(overlap, me="#2"),
                          "#1 changes the same file `./a.py`: fine in parallel, expect merge conflicts")
 
@@ -414,12 +414,12 @@ class ClassificationTest(unittest.TestCase):
         self.assertEqual(overlap.evidence, (lines(WHOLE, 500), lines(WHOLE, 505)))
 
     def test_an_item_is_never_paired_with_itself(self):
-        one = item("#1", Citation("a.py"))
+        one = item("#1", FileCitation("a.py"))
         self.assertEqual(blast_radius.find_overlaps([one, one]), [])
         self.assertEqual(blast_radius.find_overlaps([one]), [])
 
     def test_every_pair_of_three_items_is_considered(self):
-        items = [item(f"#{n}", Citation("a.py")) for n in (1, 2, 3)]
+        items = [item(f"#{n}", FileCitation("a.py")) for n in (1, 2, 3)]
         pairs = [overlap.items for overlap in blast_radius.find_overlaps(items)]
         self.assertEqual(pairs, [("#1", "#2"), ("#1", "#3"), ("#2", "#3")])
 
@@ -454,7 +454,7 @@ class ReadItemsTest(unittest.TestCase):
         items, counts = self.read()
         self.assertEqual(sorted(items), ["#1", "#2", "#3", "#4", "#5", "#6"])
         self.assertEqual(items["#4"].kind, "typed-issue")
-        self.assertEqual(items["#4"].citations, [Citation("scripts/a.py", 4, 4)])
+        self.assertEqual(items["#4"].citations, [FileCitation("scripts/a.py", 4, 4)])
         self.assertEqual((counts.typed_issues, counts.features), (6, 0))
 
     def test_pull_requests_and_closed_issues_are_dropped(self):
@@ -492,7 +492,7 @@ class ReadItemsTest(unittest.TestCase):
         self.fake.files[("11-phase-2-retry", f"{FEATURE}/tasks.md")] = "`scripts/a.py:5-9` again\n"
         items, _ = self.read()
         self.assertEqual(items[FEATURE].citations, [
-            Citation("scripts/a.py", 5, 9), Citation("scripts/b.py"), Citation("docs/d.md"),
+            FileCitation("scripts/a.py", 5, 9), FileCitation("scripts/b.py"), FileCitation("docs/d.md"),
         ])
 
     def test_a_branch_name_with_a_slash_is_read(self):
@@ -500,7 +500,7 @@ class ReadItemsTest(unittest.TestCase):
         self.fake.linked_branches[10] = ["feature/10-phase-1"]
         self.fake.files[("feature/10-phase-1", f"{FEATURE}/tasks.md")] = "`scripts/c.py`\n"
         items, _ = self.read()
-        self.assertIn(Citation("scripts/c.py"), items[FEATURE].citations)
+        self.assertIn(FileCitation("scripts/c.py"), items[FEATURE].citations)
 
     def test_a_feature_with_no_files_anywhere_has_no_citations(self):
         self.fake.add_issue(10, phase_body(feature="specs/901-other"), title="Phase 1: o")
@@ -598,7 +598,7 @@ class ReadItemsTest(unittest.TestCase):
         self.fake.files[("10-phase-1", f"{FEATURE}/tasks.md")] = "`scripts/a.py`\n"
         items, _ = self.read()
         # The second citation comes from the plan on origin/main.
-        self.assertEqual(items[FEATURE].citations, [Citation("scripts/a.py"), Citation("docs/d.md")])
+        self.assertEqual(items[FEATURE].citations, [FileCitation("scripts/a.py"), FileCitation("docs/d.md")])
 
     def test_git_ls_files_runs_once_per_read(self):
         self.fake.add_issue(1, "`scripts/a.py`", title="FIX: x")
@@ -1076,7 +1076,7 @@ def config(routes=ROUTES, failures=(LEAK, LOSS)):
 def build(files, items=(), skipped=0, cfg=None, **options):
     cfg = config() if cfg is None else cfg
     options.setdefault("route", "code")
-    return blast_radius.build_report("#5", [Citation(f) for f in files], list(items), skipped, cfg,
+    return blast_radius.build_report("#5", [FileCitation(f) for f in files], list(items), skipped, cfg,
                                      **options)
 
 
@@ -1150,10 +1150,10 @@ class BuildReportTest(unittest.TestCase):
         self.assertEqual(build(["docs/d.md"]).in_reach, [])
 
     def test_overlaps_are_those_that_involve_the_item_and_the_draft_replaces_the_open_one(self):
-        other = blast_radius.WorkItem("#7", "typed-issue", [Citation("scripts/a.py", 10, 20)], "")
-        stale = blast_radius.WorkItem("#5", "typed-issue", [Citation("docs/d.md")], "")
-        third = blast_radius.WorkItem("#8", "typed-issue", [Citation("scripts/a.py", 12, 14)], "")
-        draft_files = [Citation("scripts/a.py", 15, 25)]
+        other = blast_radius.WorkItem("#7", "typed-issue", [FileCitation("scripts/a.py", 10, 20)], "")
+        stale = blast_radius.WorkItem("#5", "typed-issue", [FileCitation("docs/d.md")], "")
+        third = blast_radius.WorkItem("#8", "typed-issue", [FileCitation("scripts/a.py", 12, 14)], "")
+        draft_files = [FileCitation("scripts/a.py", 15, 25)]
         report = blast_radius.build_report("#5", draft_files, [other, stale, third], 0,
                                            config(), route="code")
         self.assertEqual([o.items for o in report.overlaps],
@@ -1162,7 +1162,7 @@ class BuildReportTest(unittest.TestCase):
         self.assertEqual(report.files, draft_files)
 
     def test_the_item_with_the_same_id_is_not_compared_with_itself(self):
-        stale = blast_radius.WorkItem("#5", "typed-issue", [Citation("scripts/a.py")], "")
+        stale = blast_radius.WorkItem("#5", "typed-issue", [FileCitation("scripts/a.py")], "")
         report = build(["scripts/a.py"], items=[stale])
         self.assertEqual(report.overlaps, [])
 
@@ -1371,11 +1371,11 @@ def block(files=("scripts/a.py",), items=(), skipped=0, cfg=None, **options):
 
 class RenderBlockTest(unittest.TestCase):
     def test_a_block_with_nothing_in_reach(self):
-        other = blast_radius.WorkItem("#7", "typed-issue", [Citation("scripts/a.py", 420, 431)], "")
-        draft_cite = [Citation("scripts/a.py", 380, 388), Citation("scripts/test_a.py")]
-        issues = [blast_radius.WorkItem(f"#{n}", "typed-issue", [] if n < 13 else [Citation("x")], "")
+        other = blast_radius.WorkItem("#7", "typed-issue", [FileCitation("scripts/a.py", 420, 431)], "")
+        draft_cite = [FileCitation("scripts/a.py", 380, 388), FileCitation("scripts/test_a.py")]
+        issues = [blast_radius.WorkItem(f"#{n}", "typed-issue", [] if n < 13 else [FileCitation("x")], "")
                   for n in range(10, 18)]
-        features = [blast_radius.WorkItem(f"specs/00{n}-x", "feature", [Citation("x")], "")
+        features = [blast_radius.WorkItem(f"specs/00{n}-x", "feature", [FileCitation("x")], "")
                     for n in (1, 2)]
         report = blast_radius.build_report("#5", draft_cite, [other, *issues, *features],
                                            0, config(), route="code")
@@ -1439,8 +1439,8 @@ class RenderBlockTest(unittest.TestCase):
         self.assertEqual(lines[-1], "<!-- blast-radius: route=none profile=default compared=0 -->")
 
     def test_overlaps_are_joined_with_a_semicolon_or_none(self):
-        a = blast_radius.WorkItem("#7", "typed-issue", [Citation("scripts/a.py", 1, 5)], "")
-        b = blast_radius.WorkItem("#8", "typed-issue", [Citation("scripts/a.py")], "")
+        a = blast_radius.WorkItem("#7", "typed-issue", [FileCitation("scripts/a.py", 1, 5)], "")
+        b = blast_radius.WorkItem("#8", "typed-issue", [FileCitation("scripts/a.py")], "")
         lines = block(items=[a, b])
         overlaps = next(line for line in lines if line.startswith("- Overlaps:"))
         self.assertEqual(overlaps, "- Overlaps: #7 changes the same file `scripts/a.py`: "
@@ -1450,17 +1450,17 @@ class RenderBlockTest(unittest.TestCase):
         self.assertIn("- Overlaps: none", block())
 
     def test_a_root_file_is_cited_with_a_leading_dot_slash(self):
-        for citation, text in ((Citation("README.md"), "- Files: `./README.md`"),
-                               (Citation("README.md", 3, 9), "- Files: `./README.md:3-9`"),
-                               (Citation("README.md", 4, 4), "- Files: `./README.md:4`"),
-                               (Citation("scripts/a.py", 4, 4), "- Files: `scripts/a.py:4`")):
+        for citation, text in ((FileCitation("README.md"), "- Files: `./README.md`"),
+                               (FileCitation("README.md", 3, 9), "- Files: `./README.md:3-9`"),
+                               (FileCitation("README.md", 4, 4), "- Files: `./README.md:4`"),
+                               (FileCitation("scripts/a.py", 4, 4), "- Files: `scripts/a.py:4`")):
             with self.subTest(text=text):
                 report = blast_radius.build_report("#5", [citation], [], 0, config(), route="code")
                 self.assertIn(text, blast_radius.render_block(report))
 
     def test_a_rendered_root_file_reads_back_as_the_root_file(self):
         tracked = ["README.md", "scripts/README.md"]
-        for citation in (Citation("README.md"), Citation("README.md", 3, 9)):
+        for citation in (FileCitation("README.md"), FileCitation("README.md", 3, 9)):
             with self.subTest(citation=citation):
                 report = blast_radius.build_report("#5", [citation], [], 0, config(), route="code")
                 files = next(line for line in blast_radius.render_block(report).splitlines()
@@ -1468,12 +1468,12 @@ class RenderBlockTest(unittest.TestCase):
                 self.assertEqual(blast_radius.extract_citations(files, tracked), [citation])
 
     def test_an_overlap_line_names_a_root_file_with_a_leading_dot_slash(self):
-        a = blast_radius.WorkItem("#7", "typed-issue", [Citation("README.md")], "")
-        b = blast_radius.WorkItem("#8", "typed-issue", [Citation("README.md")], "")
+        a = blast_radius.WorkItem("#7", "typed-issue", [FileCitation("README.md")], "")
+        b = blast_radius.WorkItem("#8", "typed-issue", [FileCitation("README.md")], "")
         self.assertIn("#8 changes the same file `./README.md`", "\n".join(block(items=[a, b], files=["README.md"])))
 
     def test_a_single_line_file_is_cited_as_one_number(self):
-        report = blast_radius.build_report("#5", [Citation("a.py", 7, 7)], [], 0, config(),
+        report = blast_radius.build_report("#5", [FileCitation("a.py", 7, 7)], [], 0, config(),
                                            route="code")
         self.assertIn("- Files: `./a.py:7`", blast_radius.render_block(report))
 
@@ -1860,7 +1860,7 @@ class OpenCommentRuleTest(unittest.TestCase):
         self.assertTrue(self.is_open("> <!-- a\n```\n-->\n```"))  # the fenced `-->` is code
         self.assertTrue(self.is_open("> <!-- a\n```\n<!-- -->\n```\n"))
         self.assertTrue(self.is_open("> <!-- a\n`<!-- b -->`"))
-        marker = blast_radius.scan("> <!-- a\n```\ncode".split("\n"))
+        marker = blast_radius.scan_markdown_lines("> <!-- a\n```\ncode".split("\n"))
         self.assertEqual(marker[2], "```")  # the fence is open at the end, inside the comment
 
     def test_a_comment_inside_it_that_is_not_a_line_comment_is_ignored(self):
@@ -1907,7 +1907,7 @@ class OpenCommentRuleTest(unittest.TestCase):
                      "> <!--\n```\n<!-- -->\n```\n\n## Blast radius"):
             with self.subTest(body=body):
                 lines = body.split("\n")
-                self.assertTrue(blast_radius.scan(lines)[1][lines.index("## Blast radius")])
+                self.assertTrue(blast_radius.scan_markdown_lines(lines)[1][lines.index("## Blast radius")])
 
     def test_a_closer_line_makes_the_heading_visible_with_the_fence_closed_first_render_cases(self):
         self.assertEqual(self.replaced("> <!-- a\n```\ncode"),
@@ -1917,7 +1917,7 @@ class OpenCommentRuleTest(unittest.TestCase):
                 result = self.replaced(opener)
                 self.assertEqual(result, f"{opener}\n\n<!-- -->\n\n{BLOCK}")
                 lines = result.split("\n")
-                self.assertFalse(blast_radius.scan(lines)[1][lines.index("## Blast radius")])
+                self.assertFalse(blast_radius.scan_markdown_lines(lines)[1][lines.index("## Blast radius")])
 
     def test_a_comment_opener_inside_an_open_line_comment_does_not_stop_its_closer(self):
         body = "<!-- a <!-- b\n-->\n\n" + OLD_BLOCK + "\n"
@@ -1959,8 +1959,8 @@ class OpenCommentRuleTest(unittest.TestCase):
                 self.assertTrue(once.endswith(BLOCK))
                 self.assertIn("\n\n<!-- -->\n\n", once)
                 lines = once.split("\n")
-                self.assertFalse(blast_radius.scan(lines)[1][lines.index("## Blast radius")])
-                self.assertFalse(blast_radius.scan(lines)[3])
+                self.assertFalse(blast_radius.scan_markdown_lines(lines)[1][lines.index("## Blast radius")])
+                self.assertFalse(blast_radius.scan_markdown_lines(lines)[3])
 
     def test_writing_twice_settles_on_one_block(self):
         for body in ("", "text", "<!-- a", "> <!-- a", "<div>\n<!-- a\n", "x <!-- a", "- <!-- a\n```\nx",
@@ -2007,7 +2007,7 @@ class OpenCommentRuleTest(unittest.TestCase):
         self.assertTrue(self.is_open(f"{self.HTML_FENCED}\n-->\nb\n-->"))  # no line comment
         self.assertTrue(self.is_open("<div>\n~~~\n<!-- x\n~~~"))
         self.assertTrue(self.is_open("<div>\r```\r<!-- x\r```"))  # a lone "\r" breaks lines
-        self.assertIsNone(blast_radius.scan("<div>\n```\ncode".split("\n"))[2])
+        self.assertIsNone(blast_radius.scan_markdown_lines("<div>\n```\ncode".split("\n"))[2])
 
     def test_a_block_under_such_a_comment_is_left_in_place_and_a_second_write_settles(self):
         self.assert_hidden_then_settles(self.HTML_FENCED)
@@ -2065,7 +2065,7 @@ class OpenCommentRuleTest(unittest.TestCase):
 
 
 class RenderedReadingTest(unittest.TestCase):
-    """How `scan` reads HTML-block starts and code spans (#339). Each expectation was checked
+    """How `scan_markdown_lines` reads HTML-block starts and code spans (#339). Each expectation was checked
     against GitHub's renderer (`gh api -X POST /markdown -f mode=gfm`). Where the reading is not
     certain, a `<!--` opens a comment. Only an exact match with GitHub is safe: a line read as an
     HTML block that is none for GitHub, or a fence line GitHub does not open, puts the fence
@@ -2075,10 +2075,10 @@ class RenderedReadingTest(unittest.TestCase):
         return blast_radius.comment_is_open(text.split("\n"))
 
     def hidden(self, text):
-        return blast_radius.scan(text.split("\n"))[1]
+        return blast_radius.scan_markdown_lines(text.split("\n"))[1]
 
     def fenced(self, text):
-        return blast_radius.scan(text.split("\n"))[0]
+        return blast_radius.scan_markdown_lines(text.split("\n"))[0]
 
     # -- which lines start an HTML block ---------------------------------------------------------
 
@@ -3569,6 +3569,17 @@ class RecheckTest(unittest.TestCase):
         self.recheck("--feature", FEATURE)
         self.recheck("--issue", "1")
         self.assertEqual(self.fake.mutations(), [])
+
+
+class ImportedNamesTest(unittest.TestCase):
+    def test_the_heading_and_provenance_patterns_match_a_written_block(self):
+        self.assertTrue(blast_radius.BLAST_RADIUS_HEADING.fullmatch("## Blast radius"))
+        self.assertTrue(blast_radius.PROVENANCE_COMMENT.fullmatch(
+            "<!-- blast-radius: route=typed-issue profile=default compared=3 -->"))
+
+    def test_the_argument_parser_raises_instead_of_exiting(self):
+        with self.assertRaises(blast_radius.UsageError):
+            blast_radius.BlastRadiusArgumentParser().parse_args(["--unknown"])
 
 
 if __name__ == "__main__":

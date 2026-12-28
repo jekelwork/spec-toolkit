@@ -111,7 +111,7 @@ class ExportCase(unittest.TestCase):
 
 class GlobTest(unittest.TestCase):
     def m(self, pattern, path):
-        return export_toolkit.matches(pattern, path)
+        return export_toolkit.glob_matches_path(pattern, path)
 
     def test_double_star_directory(self):
         self.assertTrue(self.m("specs/**", "specs/a"))
@@ -887,7 +887,7 @@ class InsideRepoTest(ExportCase):
 
 class GlobNitTest(unittest.TestCase):
     def m(self, pattern, path):
-        return export_toolkit.matches(pattern, path)
+        return export_toolkit.glob_matches_path(pattern, path)
 
     def test_star_matches_newline_in_names(self):
         self.assertTrue(self.m("tools/*", "tools/a\nb"))
@@ -1049,7 +1049,7 @@ class PatternRobustnessTest(ExportCase):
     def match_in_subprocess(self, pattern, path, timeout=5):
         code = (
             "import sys; sys.path.insert(0, sys.argv[1]); import export_toolkit as e; "
-            "sys.exit(0 if e.matches(sys.argv[2], sys.argv[3]) is False else 3)"
+            "sys.exit(0 if e.glob_matches_path(sys.argv[2], sys.argv[3]) is False else 3)"
         )
         try:
             result = subprocess.run(
@@ -1076,9 +1076,9 @@ class PatternRobustnessTest(ExportCase):
             export_toolkit.compile_pattern("a/**/**/**/b"),
             export_toolkit.compile_pattern("a/**/b"),
         )
-        self.assertTrue(export_toolkit.matches("a/**/**/b", "a/b"))
-        self.assertTrue(export_toolkit.matches("a/**/**", "a/x/y"))
-        self.assertFalse(export_toolkit.matches("a/**/**", "a"))
+        self.assertTrue(export_toolkit.glob_matches_path("a/**/**/b", "a/b"))
+        self.assertTrue(export_toolkit.glob_matches_path("a/**/**", "a/x/y"))
+        self.assertFalse(export_toolkit.glob_matches_path("a/**/**", "a"))
 
     def test_empty_pattern_segments_refused(self):
         self.standard()
@@ -1090,14 +1090,14 @@ class PatternRobustnessTest(ExportCase):
             self.assertNotIn("Traceback", r.stderr)
 
     def test_dotfiles_are_not_special_for_wildcards(self):
-        self.assertTrue(export_toolkit.matches("*", ".hidden"))
-        self.assertTrue(export_toolkit.matches("tools/**", "tools/.x/.y"))
+        self.assertTrue(export_toolkit.glob_matches_path("*", ".hidden"))
+        self.assertTrue(export_toolkit.glob_matches_path("tools/**", "tools/.x/.y"))
 
     def test_double_star_inside_a_segment_acts_like_single_star(self):
-        self.assertTrue(export_toolkit.matches("x**y", "xzzy"))
-        self.assertFalse(export_toolkit.matches("x**y", "x/y"))
-        self.assertTrue(export_toolkit.matches("a/**/b", "a/b"))
-        self.assertTrue(export_toolkit.matches("a/**/b", "a/x/y/b"))
+        self.assertTrue(export_toolkit.glob_matches_path("x**y", "xzzy"))
+        self.assertFalse(export_toolkit.glob_matches_path("x**y", "x/y"))
+        self.assertTrue(export_toolkit.glob_matches_path("a/**/b", "a/b"))
+        self.assertTrue(export_toolkit.glob_matches_path("a/**/b", "a/x/y/b"))
 
     def test_invalid_patterns_give_a_clean_manifest_error(self):
         self.standard()
@@ -1394,7 +1394,7 @@ class SharedGlobModuleTest(unittest.TestCase):
     def test_export_toolkit_keeps_the_names_of_the_moved_functions(self):
         import path_globs
 
-        for name in ("compile_pattern", "segment_matches", "matches"):
+        for name in ("compile_pattern", "segment_matches", "glob_matches_path"):
             self.assertIs(getattr(export_toolkit, name), getattr(path_globs, name))
 
     def test_a_bad_manifest_pattern_is_still_an_export_error(self):

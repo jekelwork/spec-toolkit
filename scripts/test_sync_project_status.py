@@ -244,10 +244,10 @@ class ReconcileTest(unittest.TestCase):
                 side_effect=lambda owner, repo, number, project_owner, project_number:
                     items[number],
             ) as project_item,
-            patch.object(sync_project_status.project_board.Project, "set_status") as set_status,
+            patch.object(sync_project_status.project_board.ProjectBoard, "set_status") as set_status,
             contextlib.redirect_stdout(output),
         ):
-            sync_project_status.reconcile(
+            sync_project_status.reconcile_statuses(
                 "example-org", "repo", apply=apply, project_owner="example-org", project_number=42,
                 write_labels=False, update_board=True,
             )
@@ -287,11 +287,11 @@ class ReconcileTest(unittest.TestCase):
                 sync_project_status.project_board, "project_item",
                 return_value=("item-373", "In review"),
             ),
-            patch.object(sync_project_status.project_board.Project, "set_status") as set_status,
-            patch.object(sync_project_status.project_board.Project, "remove_item") as remove_item,
+            patch.object(sync_project_status.project_board.ProjectBoard, "set_status") as set_status,
+            patch.object(sync_project_status.project_board.ProjectBoard, "remove_item") as remove_item,
             contextlib.redirect_stdout(io.StringIO()),
         ):
-            sync_project_status.reconcile(
+            sync_project_status.reconcile_statuses(
                 "example-org", "repo", apply=True, project_owner="example-org", project_number=42,
                 write_labels=False, update_board=True,
             )
@@ -324,11 +324,11 @@ class ReconcileTest(unittest.TestCase):
                 sync_project_status.project_board, "project_item",
                 return_value=("item-373", "Done"),
             ),
-            patch.object(sync_project_status.project_board.Project, "set_status") as set_status,
-            patch.object(sync_project_status.project_board.Project, "remove_item") as remove_item,
+            patch.object(sync_project_status.project_board.ProjectBoard, "set_status") as set_status,
+            patch.object(sync_project_status.project_board.ProjectBoard, "remove_item") as remove_item,
             contextlib.redirect_stdout(output),
         ):
-            sync_project_status.reconcile(
+            sync_project_status.reconcile_statuses(
                 "example-org", "repo", apply=apply, project_owner="example-org", project_number=42,
                 write_labels=False, update_board=True,
             )
@@ -674,11 +674,11 @@ class EpicReconcileTest(unittest.TestCase):
                 side_effect=lambda owner, repo, number, project_owner, project_number:
                     (f"item-{number}", statuses.get(number, "Backlog")),
             ),
-            patch.object(sync_project_status.project_board.Project, "set_status") as set_status,
+            patch.object(sync_project_status.project_board.ProjectBoard, "set_status") as set_status,
             contextlib.redirect_stdout(output),
             contextlib.redirect_stderr(io.StringIO()),
         ):
-            sync_project_status.reconcile(
+            sync_project_status.reconcile_statuses(
                 "example-org", "repo", issue_number=issue_number, apply=apply,
                 project_owner="example-org", project_number=42,
                 write_labels=False, update_board=True,
@@ -771,10 +771,10 @@ class EpicReconcileTest(unittest.TestCase):
                 side_effect=lambda owner, repo, number, project_owner, project_number:
                     (f"item-{number}", "Backlog"),
             ),
-            patch.object(sync_project_status.project_board.Project, "set_status") as set_status,
+            patch.object(sync_project_status.project_board.ProjectBoard, "set_status") as set_status,
             contextlib.redirect_stdout(output),
         ):
-            sync_project_status.reconcile(
+            sync_project_status.reconcile_statuses(
                 "example-org", "repo", issue_number=issue_number, apply=False,
                 project_owner="example-org", project_number=42, state_overrides=overrides,
                 write_labels=False, update_board=True,
@@ -932,7 +932,7 @@ class StatusLabelWriterTest(unittest.TestCase):
 
 
 class StatusSyncModesTest(unittest.TestCase):
-    """`reconcile` writes status labels, the board Status, or both, labels first."""
+    """`reconcile_statuses` writes status labels, the board Status, or both, labels first."""
 
     EPIC = {
         "number": 10, "title": "Feature: 001 Example", "state": "open",
@@ -984,7 +984,7 @@ class StatusSyncModesTest(unittest.TestCase):
             patch.object(
                 sync_project_status.project_board, "project_item", side_effect=project_item
             ) as project_item_call,
-            patch.object(sync_project_status.project_board, "Project") as project_class,
+            patch.object(sync_project_status.project_board, "ProjectBoard") as project_class,
             patch.object(sync_project_status.project_board, "ensure_removed") as ensure_removed,
             contextlib.redirect_stdout(io.StringIO()) as stdout,
             contextlib.redirect_stderr(stderr),
@@ -992,7 +992,7 @@ class StatusSyncModesTest(unittest.TestCase):
             project_class.return_value.set_status.side_effect = (
                 lambda item_id, status: events.append(("board", item_id, status))
             )
-            result = sync_project_status.reconcile(
+            result = sync_project_status.reconcile_statuses(
                 "example-org", "example", apply=apply,
                 project_owner="example-org", project_number=42,
                 write_labels=write_labels, update_board=update_board,
@@ -1111,7 +1111,7 @@ class StatusSyncModesTest(unittest.TestCase):
         for owner, number in ((None, 42), ("example-org", None)):
             with self.subTest(owner=owner, number=number):
                 with self.assertRaisesRegex(SystemExit, "Board owner and number are required"):
-                    sync_project_status.reconcile(
+                    sync_project_status.reconcile_statuses(
                         "example-org", "example", project_owner=owner, project_number=number,
                         write_labels=False, update_board=True,
                     )
@@ -1143,7 +1143,7 @@ class StatusSyncFlagsTest(unittest.TestCase):
         with (
             patch.object(sys, "argv", ["sync_project_status.py", *argv]),
             patch.object(sync_project_status.sync, "origin_repo", return_value=("o", "r")),
-            patch.object(sync_project_status, "reconcile", side_effect=fake_reconcile),
+            patch.object(sync_project_status, "reconcile_statuses", side_effect=fake_reconcile),
             patch.object(
                 sync_project_status, "ensure_status_labels",
                 side_effect=lambda repository, apply: calls.setdefault("ensured", (repository, apply)),
@@ -1230,7 +1230,7 @@ class StatusSyncFlagsTest(unittest.TestCase):
         with (
             patch.object(sys, "argv", ["sync_project_status.py", "--all", "--apply"]),
             patch.object(sync_project_status.sync, "origin_repo", return_value=("o", "r")),
-            patch.object(sync_project_status, "reconcile", return_value=False),
+            patch.object(sync_project_status, "reconcile_statuses", return_value=False),
             patch.object(sync_project_status, "ensure_status_labels"),
             patch.object(
                 sync_project_status.project_context, "load_context",
@@ -1416,7 +1416,7 @@ class EnsureStatusLabelsTest(unittest.TestCase):
     def expected_labels(names):
         return {
             name: {"name": name, "color": color, "description": description}
-            for name, color, description in sync_project_status.bootstrap_github.LABELS
+            for name, color, description in sync_project_status.bootstrap_github.REPOSITORY_LABELS
             if name in names
         }
 

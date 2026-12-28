@@ -21,7 +21,7 @@ import project_context
 
 # (name, color, description): the labels the sync scripts apply; test_bootstrap_github fails when a
 # sync script applies a label that is not listed here.
-LABELS = (
+REPOSITORY_LABELS = (
     ("Epic", "6A0DAD", "Roadmap entry - parent for Phase issues"),
     ("Story", "0075CA", "Phase issue under a roadmap Epic"),
     ("Planning", "D93F0B", "Spec-and-plan planning issue for a roadmap Epic"),
@@ -37,8 +37,8 @@ LABELS = (
     ("status: in review", "C5DEF5", "Status of an Epic or Phase, set by the sync"),
     ("status: done", "2DA44E", "Status of an Epic or Phase, set by the sync"),
 )
-# The status label names in `LABELS`, the one place the syncs and roadmap_status.py take them from.
-STATUS_LABELS = tuple(name for name, _, _ in LABELS if name.startswith("status: "))
+# The status label names in `REPOSITORY_LABELS`, the one place the syncs and roadmap_status.py take them from.
+STATUS_LABELS = tuple(name for name, _, _ in REPOSITORY_LABELS if name.startswith("status: "))
 
 STATUS_OPTIONS = (
     ("Backlog", "GRAY"), ("Planned", "BLUE"), ("In progress", "YELLOW"),
@@ -264,7 +264,7 @@ def plan_labels(repo):
         for label in gh_git.run_gh("label", "list", "--repo", repo, "--limit", "500",
                                    "--json", "name,color,description", json=True)
     }
-    for name, color, description in LABELS:
+    for name, color, description in REPOSITORY_LABELS:
         current = existing.get(name.casefold())
         if current is None:
             text, args = f"create {name}", ["label", "create", name]
@@ -947,7 +947,7 @@ def run_github(args, root, remote_default, out=print, hint=True, plan_out=None):
     the plan itself (`bootstrap.py start`). `plan_out(plan)` is called with the plan as soon as it
     is read, so that caller can use the same read for what it shows and counts.
 
-    Every line goes through `out` escaped (`display_text.printable`): the lines hold board option
+    Every line goes through `out` escaped (`display_text.printable_text`): the lines hold board option
     names, the board URL, ruleset values and `gh` error text, which GitHub controls. `out`
     receives them escaped once, so a caller must not escape them again.
 
@@ -956,7 +956,7 @@ def run_github(args, root, remote_default, out=print, hint=True, plan_out=None):
     write = out
 
     def emit(text=""):
-        write(display_text.printable(str(text)))
+        write(display_text.printable_text(str(text)))
 
     path = root / project_context.DEFAULT_CONFIG.name
     if not path.exists():

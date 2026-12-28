@@ -94,6 +94,8 @@ def make_step(step_id, state, title, performable=False, action=None, details=Non
 
 @dataclass
 class RepositoryContext:
+    """What was read about the default branch for the bootstrap steps."""
+
     default_branch: str | None
     bootstrap_merged: bool | None
     default_tip: str | None
@@ -190,10 +192,10 @@ def action(text, command=None, doc=None, key_command=None):
 
 
 def _escaped(value):
-    """`value` with every string in it escaped (`display_text.printable`), through lists, tuples
+    """`value` with every string in it escaped (`display_text.printable_text`), through lists, tuples
     and dicts; other values are kept."""
     if isinstance(value, str):
-        return display_text.printable(value)
+        return display_text.printable_text(value)
     if isinstance(value, dict):
         return {key: _escaped(item) for key, item in value.items()}
     if isinstance(value, (list, tuple)):
@@ -211,13 +213,13 @@ def escape_report(report):
     shown differently). The report `start` reads is not escaped: it escapes where it prints."""
     escaped = dict(report)
     if isinstance(escaped.get("default_branch"), str):
-        escaped["default_branch"] = display_text.printable(escaped["default_branch"])
+        escaped["default_branch"] = display_text.printable_text(escaped["default_branch"])
     steps = []
     for step in report.get("steps", ()):
-        step = dict(step, title=display_text.printable(step["title"]),
+        step = dict(step, title=display_text.printable_text(step["title"]),
                     details=_escaped(step.get("details") or {}))
         if step.get("action"):
-            step["action"] = dict(step["action"], text=display_text.printable(step["action"]["text"]))
+            step["action"] = dict(step["action"], text=display_text.printable_text(step["action"]["text"]))
         if step.get("skill_call"):
             step["skill_call"] = _escaped(step["skill_call"])
         steps.append(step)
@@ -241,8 +243,8 @@ def saved_agent_tools(root):
     saved = agent_setup.configured_names(root)
     if not saved:
         return None
-    known = [name for name in agent_setup.TOOLS if name in saved]
-    unknown = [name for name in dict.fromkeys(saved) if name not in agent_setup.TOOLS]
+    known = [name for name in agent_setup.AGENT_TOOLS if name in saved]
+    unknown = [name for name in dict.fromkeys(saved) if name not in agent_setup.AGENT_TOOLS]
     return known + unknown
 
 
@@ -594,7 +596,7 @@ def detect_project_brief(root, ctx):
                          "Project brief exists or is not needed (bootstrap is merged)")
     if (root / BRIEF_FILE).is_file():
         return make_step("project_brief", "done", "Project brief exists")
-    if (root / bootstrap_check.CONSTITUTION).is_file():
+    if (root / bootstrap_check.CONSTITUTION_PATH).is_file():
         return make_step("project_brief", "done",
                          "Project brief not needed: the constitution exists")
     return make_step(
@@ -607,11 +609,11 @@ def detect_constitution(root, ctx):
     """The constitution file; done once bootstrap is merged (D2)."""
     count = _approvals(root, ctx)
     details = {"required_approvals": count}
-    if ctx.bootstrap_merged or (root / bootstrap_check.CONSTITUTION).is_file():
+    if ctx.bootstrap_merged or (root / bootstrap_check.CONSTITUTION_PATH).is_file():
         return make_step("constitution", "done", "Constitution exists", details=details)
     given = f", giving it the approval count ({count})" if count is not None else ""
     return make_step(
-        "constitution", "todo", f"Constitution is missing ({bootstrap_check.CONSTITUTION})",
+        "constitution", "todo", f"Constitution is missing ({bootstrap_check.CONSTITUTION_PATH})",
         action=action(f"Run the speckit-constitution skill{given}.", doc=CONSTITUTION_DOC),
         details=details)
 
@@ -1557,7 +1559,7 @@ def _agent_may_run(command, default_branch):
 def _listed(command):
     """`command` as the report lists it: an engine command ends with `--report-exit`; None for one
     that holds an escaped or output-unsafe character."""
-    if display_text.printable(command) != command:
+    if display_text.printable_text(command) != command:
         return None
     if command.startswith(ENGINE_COMMAND_PREFIX) and not command.endswith(f" {REPORT_EXIT}"):
         return f"{command} {REPORT_EXIT}"
@@ -1586,7 +1588,7 @@ def commands_report(steps, next_step, default_branch):
         "read_only": list(READ_ONLY_COMMANDS),
         "agent_after_yes": agent,
         "agents_prefix": AGENTS_PREFIX,
-        "agents_values": list(agent_setup.TOOLS),
+        "agents_values": list(agent_setup.AGENT_TOOLS),
         "preview_flags": [flag] if flag else [],
         "user_only": user,
     }

@@ -26,7 +26,7 @@ MARKER = "<!-- open-decisions -->"
 MAX_FILE_BYTES = 64 * 1024
 
 
-def repository(root):
+def checked_repository_api(root):
     """The API path of the repository `gh` uses, after checking `origin` names the same one."""
     try:
         api = blast_radius.repository_api()
@@ -53,6 +53,7 @@ def current_login():
 
 
 def read_comments(api, number):
+    """Read all comments of an issue from GitHub."""
     result = gh_git.run_gh(
         "api", "--paginate", f"{api}/issues/{number}/comments?per_page=100", "--jq",
         ".[] | {id, body, author_association, login: .user.login}", check=False)
@@ -65,7 +66,7 @@ def read_comments(api, number):
                             "understood") from None
 
 
-def marked(comments, login):
+def marked_comments(comments, login):
     """The comments of `login` that start with the marker."""
     return [c for c in comments
             if c.get("login") == login and (c.get("body") or "").startswith(MARKER)]
@@ -81,7 +82,7 @@ def items_of(comment):
 
 def one_comment(comments, number, login):
     """The one marked comment of an issue, None when there is none; two are a refusal."""
-    found = marked(comments, login)
+    found = marked_comments(comments, login)
     if len(found) > 1:
         ids = " and ".join(f"comment {c['id']} (by {c.get('login') or 'unknown'})" for c in found)
         raise CommandRefused(f"#{number} has two Open decisions comments: {ids}. Delete one, then "
@@ -132,11 +133,11 @@ def show_items(api, number):
     if not lines:
         print("none")
     for line in lines:
-        print(display_text.printable(f"> {line}"))
+        print(display_text.printable_text(f"> {line}"))
 
 
 def build_parser():
-    parser = blast_radius.Parser(description=__doc__.split("\n\n")[0])
+    parser = blast_radius.BlastRadiusArgumentParser(description=__doc__.split("\n\n")[0])
     commands = parser.add_subparsers(dest="command", required=True)
     set_parser = commands.add_parser("set", help="create, edit or (empty file) delete the comment")
     set_parser.add_argument("issue", type=display_text.int_argument, metavar="ISSUE")
@@ -151,7 +152,7 @@ def main(argv=None, root=None):
         args = build_parser().parse_args(argv)
         where = Path(root or gh_git.run_git("rev-parse", "--show-toplevel",
                                             cwd=Path.cwd()).stdout.strip())
-        api = repository(where)
+        api = checked_repository_api(where)
         if args.command == "set":
             set_items(api, args.issue, args.file)
         else:

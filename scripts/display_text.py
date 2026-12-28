@@ -4,7 +4,7 @@ Standard library only, and no import from another repository script, so every sc
 Display deception (a bidi override that makes a preview read differently from what runs, a
 terminal escape that rewrites the screen) is the risk; the bootstrap prints text it does not
 fully control (GitHub, git and the project's own settings), so it escapes that text with
-`printable` and refuses the same characters in values it writes with `is_input_forbidden`.
+`printable_text` and refuses the same characters in values it writes with `is_input_forbidden`.
 """
 
 import argparse
@@ -34,11 +34,11 @@ def is_input_forbidden(char):
 
 
 def has_unsafe(text):
-    """True when `text` holds a character `printable` would escape (a backslash does not count)."""
+    """True when `text` holds a character `printable_text` would escape (a backslash does not count)."""
     return any(is_output_unsafe(char) for char in text)
 
 
-def printable(text):
+def printable_text(text):
     """`text` with every output-unsafe character shown as a Python escape (`\\x1b`, `\\u202e`)
     and every backslash doubled, so an escape in the output is always one this function made."""
     return "".join(
@@ -50,28 +50,28 @@ def printable(text):
 
 
 def printable_lines(text):
-    """`printable` for a message of several lines: the line feeds stay, every other unsafe
+    """`printable_text` for a message of several lines: the line feeds stay, every other unsafe
     character (a carriage return included) is escaped."""
-    return "\n".join(printable(line) for line in text.split("\n"))
+    return "\n".join(printable_text(line) for line in text.split("\n"))
 
 
-def cut(text, limit=80):
+def cut_text(text, limit=80):
     """`text` cut to `limit` characters, for a value shown in a message."""
     return text if len(text) <= limit else text[:limit - 3] + "..."
 
 
-def quoted(value, limit=80):
+def quoted_value(value, limit=80):
     """`value` as it is in a message, in single quotes when it is a string, cut to `limit`
     characters. Not escaped: the message is escaped where it is printed."""
-    return cut(f"'{value}'" if isinstance(value, str) else str(value), limit)
+    return cut_text(f"'{value}'" if isinstance(value, str) else str(value), limit)
 
 
-# Stands for a line feed inside a value quoted in a message (`inline`): the value must not start
+# Stands for a line feed inside a value quoted in a message (`inline_text`): the value must not start
 # a new output line, and an escape such as `\n` would be doubled by the escaping at the print.
 LINE_BREAK_MARK = chr(0x23CE)
 
 
-def inline(value):
+def inline_text(value):
     """`value` as text with every line feed replaced by `LINE_BREAK_MARK`, for a GitHub-sourced
     value inside a message that keeps its own line breaks. The mark is an ordinary symbol, so a
     value may contain it literally. Not escaped: that happens at the print."""
@@ -79,8 +79,8 @@ def inline(value):
 
 
 def quoted_line(value):
-    """`value` in single quotes, on one line (`inline`)."""
-    return f"'{inline(value)}'"
+    """`value` in single quotes, on one line (`inline_text`)."""
+    return f"'{inline_text(value)}'"
 
 
 def int_argument(value):
@@ -96,4 +96,4 @@ def error_text(error, single_line=False):
     """The message of `error`, safe to print: escaped line by line (all on one line with
     `single_line`, for a message that quotes a value and must not break the output). Messages are
     built from raw values, so this is the one escaping, applied where the message is printed."""
-    return printable(str(error)) if single_line else printable_lines(str(error))
+    return printable_text(str(error)) if single_line else printable_lines(str(error))

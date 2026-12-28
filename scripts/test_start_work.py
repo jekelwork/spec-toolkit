@@ -734,7 +734,7 @@ class StartWorkTest(unittest.TestCase):
 
     def test_a_recheck_that_cannot_run_is_reported_and_ignored(self):
         number = self.typed()
-        with patch.object(blast_radius, "recheck", return_value=2):
+        with patch.object(blast_radius, "recheck_overlaps", return_value=2):
             out, err = self.assertStarted(number)
         self.assertIn("The collision recheck did not run; the branch was created anyway.", out + err)
         self.assertEqual(["@me"], self.fake.issues[5]["assignees"])
@@ -864,7 +864,7 @@ class StartWorkTest(unittest.TestCase):
     def test_an_unreadable_roadmap_status_exits_2_before_any_change(self):
         number = self.phase()
         before = self.state()
-        with patch.object(roadmap_status, "main",
+        with patch.object(roadmap_status, "run_roadmap_status",
                           side_effect=lambda argv: print('{"result": "ready"}') or 0):
             code, _, err = self.run_command(number, "--acknowledge", "901")
         self.assertEqual(2, code)
@@ -874,7 +874,7 @@ class StartWorkTest(unittest.TestCase):
     def test_a_recheck_that_did_not_run_is_listed_when_a_later_step_fails(self):
         number = self.typed()
         self.fake.fail_on = lambda args: args[:2] == ("issue", "edit")
-        with patch.object(blast_radius, "recheck", return_value=2):
+        with patch.object(blast_radius, "recheck_overlaps", return_value=2):
             code, _, err = self.run_command(number)
         self.assertEqual(2, code)
         self.assertIn("collision recheck could not run", err.split("Already done")[1].split("Still to do")[0])

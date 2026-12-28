@@ -533,5 +533,10 @@ class HostileTextTest(CheckTestCase):
         self.assertNotIn("\\\\\\\\", self.out)
 
 
+class ConstitutionPathTest(unittest.TestCase):
+    def test_it_names_the_spec_kit_constitution_file(self):
+        self.assertEqual(bootstrap_check.CONSTITUTION_PATH, ".specify/memory/constitution.md")
+
+
 if __name__ == "__main__":
     unittest.main()

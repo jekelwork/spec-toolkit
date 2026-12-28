@@ -2,7 +2,7 @@
 
 It turns a body into the small part of HTML the visibility checks read: `<h2>` for a `## `
 heading, `<li>` for a `- ` line, `<pre>` for fenced lines and `<p>` for any other line, and it
-leaves out HTML comments. It reads comments and fences with `blast_radius.scan`, so it is only as
+leaves out HTML comments. It reads comments and fences with `blast_radius.scan_markdown_lines`, so it is only as
 exact as that model; `test_blast_radius.LiveRenderTest` (set `BLAST_RADIUS_LIVE_RENDER=1`) shows
 what GitHub's own renderer returns for the same kind of body.
 """
@@ -24,7 +24,7 @@ def render_nothing(text):
 def render_markdown_offline(text):
     """The HTML the visibility checks read for `text`, as described in the module docstring."""
     lines = text.split("\n")
-    fenced, hidden, _, _ = blast_radius.scan(lines)
+    fenced, hidden, _, _ = blast_radius.scan_markdown_lines(lines)
     out = []
     for line, in_fence, in_comment in zip(lines, fenced, hidden):
         if in_comment:

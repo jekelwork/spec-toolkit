@@ -1616,7 +1616,7 @@ class StartSubcommandTest(BootstrapTestCase):
                     "not a url"):
             self.repository.git("remote", "set-url", "--add", "--push", "origin", url)
         prompt = lambda text: "y"  # noqa: E731
-        with mock.patch.object(bootstrap_start, "main", return_value=0) as engine:
+        with mock.patch.object(bootstrap_start, "run_bootstrap_start", return_value=0) as engine:
             code = bootstrap.main(["start", *argv], root=self.root, is_tty=False, prompt=prompt)
 
         self.assertEqual(0, code)
@@ -1672,7 +1672,7 @@ class StartSubcommandTest(BootstrapTestCase):
         for error in (fake_github.scripted_command_error("boom"), OSError("disk"), ValueError("bad")):
             with self.subTest(error=error):
                 err = io.StringIO()
-                with mock.patch.object(bootstrap_start, "main", side_effect=error), \
+                with mock.patch.object(bootstrap_start, "run_bootstrap_start", side_effect=error), \
                         contextlib.redirect_stderr(err):
                     code = bootstrap.main(["start"], root=self.root, is_tty=False)
 

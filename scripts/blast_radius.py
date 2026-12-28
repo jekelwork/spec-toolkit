@@ -73,7 +73,8 @@ def as_read_error(what):
 # -- citations ----------------------------------------------------------------------------------
 
 
-class Citation(NamedTuple):
+class FileCitation(NamedTuple):
+    """A file path cited in a text, with an optional line range."""
     path: str
     start: int | None = None  # both None: the whole file
     end: int | None = None
@@ -124,11 +125,11 @@ def extract_citations(text, tracked):
         path = resolve_path(token.rstrip("."), known, basenames)
         if path is None:
             continue
-        citation = Citation(path)
+        citation = FileCitation(path)
         if first is not None:
             start, end = sorted((int(first), int(last or first)))
             if end - start + 1 <= WHOLE_FILE_RANGE:
-                citation = Citation(path, start, end)
+                citation = FileCitation(path, start, end)
         found[citation] = None
     return list(found)
 
@@ -148,7 +149,7 @@ def blast_radius_files_line(text):
     else:
         fenced = fenced_lines(lines)
         starts = [i for i, line in enumerate(lines)
-                  if not fenced[i] and HEADING.fullmatch(line.rstrip("\r"))]
+                  if not fenced[i] and BLAST_RADIUS_HEADING.fullmatch(line.rstrip("\r"))]
         if not starts:
             return None
         start, stop = starts[-1], len(lines)
@@ -178,6 +179,7 @@ CLASSES = (SAME_LINES, SAME_AREA, SAME_FILE)  # tightest first
 
 
 class WorkItem(NamedTuple):
+    """An open issue, feature or draft, with the files it cites."""
     id: str  # "#12", a feature directory, or the `--as` value of a draft
     kind: str  # "typed-issue", "feature" or "draft"
     citations: list
@@ -507,6 +509,7 @@ def overlap_line(overlap, me=None):
 
 
 def sorted_overlaps(overlaps):
+    """Sort overlaps for output: tightest class first, then by item id."""
     overlaps = [in_id_order(o) for o in overlaps]
     return sorted(overlaps, key=lambda o: (CLASSES.index(o.cls), *map(item_sort_key, o.items)))
 
@@ -534,6 +537,7 @@ class Failure(NamedTuple):
 
 
 class BlastConfig(NamedTuple):
+    """The `[blast_radius]` settings: routes, route paths and failures."""
     routes: dict  # route name -> profile name; empty: no route table set
     failures: list  # of Failure; empty: no list set
     # route name -> path patterns; empty list for a route without paths. The default is read-only,
@@ -603,7 +607,7 @@ def failures_in_reach(config, files, names):
                              f"--in-reach {name}: project-context.toml sets no irreversible failures")
     return [failure for failure in config.failures
             if failure.name in names
-            or any(path_globs.matches(pattern, citation.path)
+            or any(path_globs.glob_matches_path(pattern, citation.path)
                    for pattern in failure.paths for citation in files)]
 
 
@@ -703,8 +707,8 @@ def render_section(report):
 
 # -- finding and replacing the block in a body ---------------------------------------------------
 
-HEADING = re.compile(r" {0,3}## Blast radius[ \t]*")
-PROVENANCE = re.compile(
+BLAST_RADIUS_HEADING = re.compile(r" {0,3}## Blast radius[ \t]*")
+PROVENANCE_COMMENT = re.compile(
     r" {0,3}<!-- blast-radius: route=\S+ profile=\S+ compared=\d+ -->[ \t]*"
 )
 FENCE_OPEN = re.compile(r" {0,3}(`{3,}|~{3,})(.*)")
@@ -717,7 +721,7 @@ def fenced_lines(lines):
     backtick) and closes with a line of the same character, at least as long, and nothing else.
     An unclosed fence runs to the end, as in CommonMark. Fences are also found after a lone "\\r",
     which CommonMark treats as a line break; a line is fenced when any part of it is. One exception
-    to CommonMark's fences (research R8, see `scan`): from an HTML-block line up to the next blank
+    to CommonMark's fences (research R8, see `scan_markdown_lines`): from an HTML-block line up to the next blank
     line, fence-looking lines are not fences, because GitHub reads them as part of the HTML block.
     """
     return fence_state(lines)[0]
@@ -725,7 +729,7 @@ def fenced_lines(lines):
 
 def fence_state(lines):
     """`fenced_lines` and the fence marker still open after the last line (None when closed)."""
-    flags, _, marker, _ = scan(lines)
+    flags, _, marker, _ = scan_markdown_lines(lines)
     return flags, marker
 
 
@@ -842,7 +846,7 @@ def paragraph_lines_after(texts, index):
         yield text
 
 
-def scan(lines):
+def scan_markdown_lines(lines):
     """`(fenced, hidden, marker, comment)` for the lines: whether each line is part of a fenced code
     block, whether an HTML comment was open when each line began, the fence marker still open after
     the last line (None when closed), and whether a comment is still open there. The rule is
@@ -908,11 +912,11 @@ def block_bounds(lines):
     code fences before it. None when there is no such pair. The region may not be well formed."""
     fenced = fenced_lines(lines)
     outside = [i for i, line in enumerate(lines) if not fenced[i]]
-    ends = [i for i in outside if PROVENANCE.fullmatch(lines[i].rstrip("\r"))]
+    ends = [i for i in outside if PROVENANCE_COMMENT.fullmatch(lines[i].rstrip("\r"))]
     if not ends:
         return None
     end = ends[-1]
-    starts = [i for i in outside if i < end and HEADING.fullmatch(lines[i].rstrip("\r"))]
+    starts = [i for i in outside if i < end and BLAST_RADIUS_HEADING.fullmatch(lines[i].rstrip("\r"))]
     return (starts[-1], end) if starts else None
 
 
@@ -982,8 +986,8 @@ def rendered_visible(lines, first, last):
 
 
 def comment_hides_heading(lines, bounds):
-    """Whether the local reading (`scan`) has an HTML comment open at the heading of `bounds`."""
-    return scan(lines)[1][bounds[0]]
+    """Whether the local reading (`scan_markdown_lines`) has an HTML comment open at the heading of `bounds`."""
+    return scan_markdown_lines(lines)[1][bounds[0]]
 
 
 def rendered_hides_block(lines, bounds):
@@ -1010,8 +1014,8 @@ def classify_block(lines, openings=ISSUE_BLOCK_OPENINGS, whole=(), hides_block=c
 
 
 def comment_is_open(lines):
-    """Whether the lines end inside an HTML comment (`scan`)."""
-    return scan(lines)[3]
+    """Whether the lines end inside an HTML comment (`scan_markdown_lines`)."""
+    return scan_markdown_lines(lines)[3]
 
 
 def replace_block(body, block, openings=ISSUE_BLOCK_OPENINGS, whole=(), before=None,
@@ -1037,7 +1041,7 @@ def replace_block(body, block, openings=ISSUE_BLOCK_OPENINGS, whole=(), before=N
     if not body:
         return block
     if before:
-        fenced, hidden, _, _ = scan(lines)
+        fenced, hidden, _, _ = scan_markdown_lines(lines)
         for i in range(bounds[1] + 1 if bounds else 0, len(lines)):
             if not fenced[i] and not hidden[i] and before.fullmatch(lines[i].rstrip("\r")):
                 head = "\n".join(lines[:i]) + "\n" if i else ""
@@ -1067,7 +1071,9 @@ class UsageError(Exception):
     """A usage or configuration problem: exit 1."""
 
 
-class Parser(argparse.ArgumentParser):
+class BlastRadiusArgumentParser(argparse.ArgumentParser):
+    """Argument parser that raises UsageError instead of exiting."""
+
     def error(self, message):
         raise UsageError(message)
 
@@ -1080,10 +1086,11 @@ def normalize_id(value):
         return f"#{number.group(1)}"
     if value.startswith("specs/") and len(value.rstrip("/")) > len("specs/"):
         return value.rstrip("/")
-    raise UsageError(f"{display_text.quoted(value)} is not an issue number or a feature directory such as specs/001-name")
+    raise UsageError(f"{display_text.quoted_value(value)} is not an issue number or a feature directory such as specs/001-name")
 
 
 def repository_api():
+    """The REST API path `repos/<owner>/<name>` of the repository `gh` uses."""
     with as_read_error("the repository name"):
         name = gh_git.run_gh("repo", "view", "--json", "nameWithOwner", "--jq", ".nameWithOwner").stdout
     return f"repos/{name.strip()}"
@@ -1171,16 +1178,16 @@ def feature_draft(feature_id, folder, root, tracked):
     return WorkItem(feature_id, "draft", list(citations), "working tree")
 
 
-def recheck(args, root, api):
+def recheck_overlaps(args, root, api):
     """Print the overlaps of one item as warnings. Never blocks: a failure to read is exit 2."""
     if args.feature:
         item_id = normalize_id(args.feature)
         if item_id.startswith("#"):
-            raise UsageError(f"{display_text.quoted(args.feature)} is not a feature directory such as specs/001-name")
+            raise UsageError(f"{display_text.quoted_value(args.feature)} is not a feature directory such as specs/001-name")
     else:
         item_id = normalize_id(args.issue)
         if not item_id.startswith("#"):
-            raise UsageError(f"{display_text.quoted(args.issue)} is not an issue number")
+            raise UsageError(f"{display_text.quoted_value(args.issue)} is not an issue number")
     # No load_blast_config: a never-blocking warning must not exit 1 on a broken [blast_radius]
     # section, and recheck uses nothing from it.
     folder = feature_folder(item_id, root) if args.feature else None  # before any gh call
@@ -1227,7 +1234,7 @@ def parse_files(entries, tracked):
         exact = "/" not in path and path in known
         found = extract_citations("./" + entry if exact else entry, tracked) if token else []
         if len(found) != 1:
-            raise UsageError(f"--files {display_text.quoted(entry)}: not exactly one tracked file "
+            raise UsageError(f"--files {display_text.quoted_value(entry)}: not exactly one tracked file "
                              "(write PATH, PATH:N or PATH:N-M)")
         if found[0].start is None and token.group(1) is not None:
             print(f"Note: {entry} is wider than {WHOLE_FILE_RANGE} lines, so it is cited as the "
@@ -1299,7 +1306,7 @@ def left_in_place_note(noun, where, reason, outcome, rendered=False):
 def issue_block(args, root, api):
     item_id = normalize_id(args.number)
     if not item_id.startswith("#"):
-        raise UsageError(f"{display_text.quoted(args.number)} is not an issue number")
+        raise UsageError(f"{display_text.quoted_value(args.number)} is not an issue number")
     config = load_blast_config(root)
     tracked = tracked_files(root)
     files = parse_files(args.files, tracked)
@@ -1418,8 +1425,8 @@ def add_report_options(sub, owner, writes):
 
 
 def build_parser():
-    parser = Parser(description="Blast radius report.")
-    commands = parser.add_subparsers(dest="command", parser_class=Parser)
+    parser = BlastRadiusArgumentParser(description="Blast radius report.")
+    commands = parser.add_subparsers(dest="command", parser_class=BlastRadiusArgumentParser)
     sub = commands.add_parser("collisions", help="show open work that touches the same files")
     sub.add_argument("--draft", metavar="FILE", help="a text that names the files you plan to change")
     sub.add_argument("--as", dest="as_id", metavar="ID",
@@ -1453,7 +1460,7 @@ def main(argv=None, root=ROOT, api=None):
         elif args.command == "plan-section":
             plan_section(args, root, api)
         elif args.command == "recheck":
-            return recheck(args, root, api)
+            return recheck_overlaps(args, root, api)
         else:
             if bool(args.draft) != bool(args.as_id):
                 raise UsageError("--draft and --as must be used together")

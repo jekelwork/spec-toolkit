@@ -3098,7 +3098,7 @@ class FirstSyncOriginTest(FirstSyncCase):
         with tempfile.TemporaryDirectory() as directory:
             gh_git.run_git("init", "-q", cwd=directory)
             gh_git.run_git("remote", "add", "origin", url, cwd=directory)
-            with mock.patch.object(sync_task_issues, "ROOT", Path(directory)):
+            with mock.patch.object(sync_task_issues, "REPOSITORY_ROOT", Path(directory)):
                 with self.assertRaises(SystemExit) as raised:
                     sync_task_issues.origin_repo()
 
@@ -3477,7 +3477,7 @@ class DocumentedStatusTest(unittest.TestCase):
         self.assertEqual(list(bootstrap_steps.READ_ONLY_COMMANDS),
                          example["commands"]["read_only"])
         self.assertEqual(bootstrap_steps.AGENTS_PREFIX, example["commands"]["agents_prefix"])
-        self.assertEqual(list(agent_setup.TOOLS), example["commands"]["agents_values"])
+        self.assertEqual(list(agent_setup.AGENT_TOOLS), example["commands"]["agents_values"])
         calls = [step["skill_call"] for step in example["steps"] if step["skill_call"]]
         self.assertTrue(calls, "the example shows one skill call")
         for call in calls:
@@ -4344,7 +4344,7 @@ class ReportCommandsTest(ReportCase):
                          commands["user_only"])
         self.assertEqual([], [item for item in listed if "--confirm" in item])
         self.assertEqual([], [item for item in listed
-                              if bootstrap_steps.display_text.printable(item) != item])
+                              if bootstrap_steps.display_text.printable_text(item) != item])
 
     def test_the_commands_survive_escape_report_unchanged(self):
         commands = self.commands_for(("prerequisites", "git remote -v"))

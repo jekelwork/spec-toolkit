@@ -28,8 +28,8 @@ def mask_url_credentials(url):
     return f"{scheme}://***@{host}{slash}{path}" if at else url
 
 
-ROOT = Path(__file__).resolve().parent.parent
-DEFAULT_CONFIG = ROOT / "project-context.toml"
+REPOSITORY_ROOT = Path(__file__).resolve().parent.parent
+DEFAULT_CONFIG = REPOSITORY_ROOT / "project-context.toml"
 BOOTSTRAP_GUIDE = "docs/bootstrap.md"
 NOT_INITIALIZED_MESSAGE = f"Not initialized yet: no ROADMAP.md. See {BOOTSTRAP_GUIDE}."
 ROADMAP_MISSING_HINT = (
@@ -102,7 +102,7 @@ BOOTSTRAP_MARKERS = (
 )
 
 
-def bootstrap_state(root=ROOT):
+def bootstrap_state(root=REPOSITORY_ROOT):
     """Return "uninitialized" or "initialized"; the one definition CI and the scripts share.
 
     A repository is uninitialized only while none of these exist: project-context.toml,
@@ -182,6 +182,7 @@ def board_owner_or_skip(config, root, repository_owner, environ):
 
 
 def load_context(path):
+    """Read and validate a project-context.toml file."""
     return parse_context(path.read_bytes().decode("utf-8"))
 
 
@@ -244,7 +245,7 @@ def validate_autonomy(section):
         raise ValueError("autonomy must be a table")
     for key, value in section.items():
         if key not in AUTONOMY_VALUES:
-            raise ValueError(f"autonomy.{display_text.cut(key)} is not a known setting")
+            raise ValueError(f"autonomy.{display_text.cut_text(key)} is not a known setting")
         if not isinstance(value, str) or value not in AUTONOMY_VALUES[key]:
             accepted = ", ".join(AUTONOMY_VALUES[key])
             raise ValueError(f"autonomy.{key} must be one of: {accepted}")
@@ -257,14 +258,14 @@ def validate_blast_radius(section):
         raise ValueError("blast_radius must be a table")
     for key in section:
         if key not in BLAST_RADIUS_KEYS:
-            raise ValueError(f"blast_radius.{display_text.cut(key)} is not a known setting")
+            raise ValueError(f"blast_radius.{display_text.cut_text(key)} is not a known setting")
     routes = section.get("routes", {})
     if not isinstance(routes, dict):
         raise ValueError("blast_radius.routes must be a table")
     for route, value in routes.items():
         if not NAME_PATTERN.fullmatch(route):
             raise ValueError(
-                f"blast_radius.routes: route name {display_text.quoted(route)} must be lowercase "
+                f"blast_radius.routes: route name {display_text.quoted_value(route)} must be lowercase "
                 "words joined by hyphens"
             )
         if isinstance(value, dict):
@@ -286,7 +287,7 @@ def validate_blast_radius(section):
             raise ValueError(f"{where} must be a table")
         for key in failure:
             if key not in FAILURE_KEYS:
-                raise ValueError(f"{where}.{display_text.cut(key)} is not a known field")
+                raise ValueError(f"{where}.{display_text.cut_text(key)} is not a known field")
         for key in FAILURE_KEYS:
             if key not in failure:
                 raise ValueError(f"{where}.{key} is missing")
@@ -318,7 +319,7 @@ def validate_route_table(route, table):
     where = f"blast_radius.routes.{route}"
     for key in table:
         if key not in ROUTE_KEYS:
-            raise ValueError(f"{where}.{display_text.cut(key)} is not a known field")
+            raise ValueError(f"{where}.{display_text.cut_text(key)} is not a known field")
     if not is_profile_name(table.get("profile")):
         raise ValueError(f"{where}.profile must be a non-empty profile name")
     if "paths" in table:
@@ -343,7 +344,7 @@ def validate_path_patterns(where, paths, expected):
         try:
             path_globs.compile_pattern(path)
         except path_globs.GlobError as error:
-            raise ValueError(f"{where}.paths: invalid pattern {display_text.quoted(path)}: {error}") from None
+            raise ValueError(f"{where}.paths: invalid pattern {display_text.quoted_value(path)}: {error}") from None
 
 
 def is_relative_pattern(path):
@@ -364,7 +365,7 @@ class AgentsFileError(ValueError):
     """agents.toml is missing or unreadable; this is not a mistake in project-context.toml."""
 
 
-def profile_names(root=ROOT):
+def profile_names(root=REPOSITORY_ROOT):
     """The profile names defined as [profiles.<name>] in agent-definitions/agents.toml."""
     path = Path(root) / AGENTS_FILE
     try:
@@ -393,7 +394,7 @@ def pattern_lists(section):
         yield f"blast_radius.irreversible_failures[{index}].paths", failure["paths"]
 
 
-def unmatched_path_warnings(context, root=ROOT):
+def unmatched_path_warnings(context, root=REPOSITORY_ROOT):
     """`Warning:` lines for the route and `irreversible_failures` path patterns that match no
     tracked file. Nothing when there is no such pattern, or when the tracked files cannot be
     listed (not a Git checkout, `git` missing): the warning is advice and never fails validation."""
@@ -414,11 +415,11 @@ def unmatched_path_warnings(context, root=ROOT):
         f'Warning: {where}: "{pattern}" matches no tracked file.'
         for where, patterns in lists
         for pattern in patterns
-        if not any(path_globs.matches(pattern, path) for path in tracked)
+        if not any(path_globs.glob_matches_path(pattern, path) for path in tracked)
     ]
 
 
-def check_route_profiles(context, root=ROOT):
+def check_route_profiles(context, root=REPOSITORY_ROOT):
     """Raise ValueError when a route names a profile agents.toml does not define. Reads
     agents.toml only when the context has routes."""
     routes = context.get("blast_radius", {}).get("routes", {})
@@ -469,7 +470,7 @@ def main():
     parser.add_argument(
         "--root",
         type=Path,
-        default=ROOT,
+        default=REPOSITORY_ROOT,
         help="repository root (for --bootstrap-state and the agents.toml route check)",
     )
     modes.add_argument(

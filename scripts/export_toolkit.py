@@ -23,7 +23,7 @@ from pathlib import Path, PurePosixPath
 import agent_hook_files
 import gh_git
 # The glob functions live in path_globs (shared with blast_radius.py); the names stay reachable here.
-from path_globs import GlobError, compile_pattern, matches, segment_matches  # noqa: F401
+from path_globs import GlobError, compile_pattern, glob_matches_path, segment_matches  # noqa: F401
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_MANIFEST = "scripts/toolkit-export.toml"
@@ -38,7 +38,7 @@ MAX_PATTERNS = 1000
 
 
 def any_match(patterns, path):
-    return any(matches(p, path) for p in patterns)
+    return any(glob_matches_path(p, path) for p in patterns)
 
 
 def classify(paths, include, exclude):

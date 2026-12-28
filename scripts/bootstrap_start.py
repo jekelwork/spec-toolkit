@@ -61,7 +61,7 @@ UNSAFE_COMMAND = bootstrap_steps.UNSAFE_COMMAND_NOTE
 
 # The one escaping of text `start` does not control (GitHub, git, the project's own settings):
 # shown once, where it is printed, never again, because it also doubles every backslash.
-_printable = display_text.printable
+_printable = display_text.printable_text
 
 
 # A message of several lines: its line feeds stay, every other unsafe character is escaped.
@@ -197,7 +197,7 @@ class Env:
     default_branch: str = None  # from the latest report, set by the driver
     bootstrap_merged: bool = None  # likewise: whether bootstrap is merged on the default branch
     project_scope: str = None  # likewise: `prerequisites` `details.project_scope`, if reported
-    init: Callable = None  # bootstrap.init(args, root, is_tty, prompt), injected by `main`
+    init: Callable = None  # bootstrap.init(args, root, is_tty, prompt), injected by `run_bootstrap_start`
     validate_context: Callable = None  # bootstrap.validate(context); raises ValueError
     toml_string: Callable = None  # bootstrap.toml_string(text): how a string is written
     args: object = None  # the parsed options, set by `run_cli`
@@ -671,12 +671,12 @@ AGENT_SYNC_COMMAND = ["python3", "scripts/agent_setup.py", "sync"]
 
 
 def _parse_agents(value):
-    """The tools named by `--agents`, in `agent_setup.TOOLS` order; None when the value is empty,
+    """The tools named by `--agents`, in `agent_setup.AGENT_TOOLS` order; None when the value is empty,
     has an empty item or names an unknown tool."""
     names = value.split(",")
-    if any(name not in agent_setup.TOOLS for name in names):
+    if any(name not in agent_setup.AGENT_TOOLS for name in names):
         return None
-    return [tool for tool in agent_setup.TOOLS if tool in names]
+    return [tool for tool in agent_setup.AGENT_TOOLS if tool in names]
 
 
 def _wants_agent_question(env, args, report):
@@ -905,7 +905,7 @@ def _run_start(env, args):
         tools = _parse_agents(agents)
         if tools is None:  # before any state read
             env.err(_printable(f"--agents takes comma-separated names from "
-                               f"{', '.join(agent_setup.TOOLS)} (got '{agents}')"))
+                               f"{', '.join(agent_setup.AGENT_TOOLS)} (got '{agents}')"))
             return EXIT_ERROR
         code = _apply_agents(env, tools)
         if code is not None:
@@ -1562,7 +1562,7 @@ def _status_entries(status):
     return entries
 
 
-CONSTITUTION_FILE = bootstrap_check.CONSTITUTION
+CONSTITUTION_FILE = bootstrap_check.CONSTITUTION_PATH
 SYNC_IMPACT_REPORT = "Sync Impact Report"
 SYNC_IMPACT_REPORT_LINE = (f"Will remove the {SYNC_IMPACT_REPORT} comment at the top of "
                            f"{CONSTITUTION_FILE} before committing.")
@@ -2112,14 +2112,14 @@ class FirstSyncAction(StepAction):
             login = gh_git.run_gh("api", "user", "--jq", ".login").stdout.strip()
             known = self._run_ids(env, repo, login)
         except (gh_git.CommandError, ValueError, KeyError, TypeError) as error:
-            raise StepFailed(f"{FIRST_SYNC} failed: {display_text.inline(error)}",
+            raise StepFailed(f"{FIRST_SYNC} failed: {display_text.inline_text(error)}",
                              EXIT_ERROR) from error
         env.progress("Starting the sync workflow on GitHub…")
         try:
             gh_git.run_gh("workflow", "run", SYNC_WORKFLOW, "--repo", repo, "-f", "apply=true",
                           cwd=env.root)
         except gh_git.CommandError as error:
-            raise StepFailed(f"{FIRST_SYNC} failed: {display_text.inline(error)}",
+            raise StepFailed(f"{FIRST_SYNC} failed: {display_text.inline_text(error)}",
                              EXIT_ERROR) from error
         env.progress(f"Waiting for GitHub to start the run (up to {RUN_WAIT} s)…")
         try:  # from here on the apply is running on GitHub
@@ -2131,7 +2131,7 @@ class FirstSyncAction(StepAction):
         except (gh_git.CommandError, ValueError, KeyError, TypeError) as error:
             raise StepFailed(
                 f"{FIRST_SYNC} failed: the apply was dispatched; do not rerun start until it "
-                f"finishes ({display_text.inline(error)}); find the run with `{_runs_hint(repo)}`",
+                f"finishes ({display_text.inline_text(error)}); find the run with `{_runs_hint(repo)}`",
                 EXIT_ERROR) from error
         try:
             self._follow(env, repo, run_id)
@@ -2143,7 +2143,7 @@ class FirstSyncAction(StepAction):
                 AttributeError) as error:
             raise StepFailed(
                 f"{FIRST_SYNC} failed: run {run_id} did not succeed or could not be watched "
-                f"({display_text.inline(error)}); follow it with `{_follow_hint(repo, run_id)}`",
+                f"({display_text.inline_text(error)}); follow it with `{_follow_hint(repo, run_id)}`",
                 EXIT_ERROR) from error
         return f"The sync run {run_id} succeeded"
 
@@ -2197,7 +2197,7 @@ def build_parser(prog="bootstrap.py start"):
                              "to the body of the bootstrap pull request")
     parser.add_argument("--agents", metavar="TOOL,...",
                         help="save the coding agents you use (comma-separated: "
-                             f"{', '.join(agent_setup.TOOLS)}) and generate their files")
+                             f"{', '.join(agent_setup.AGENT_TOOLS)}) and generate their files")
     parser.add_argument("--name", help="project name (default: repository name)")
     parser.add_argument("--description", nargs="?", action=_RemovedDescription,
                         help=argparse.SUPPRESS)  # removed: it only stops
@@ -2247,7 +2247,7 @@ def _report_exit(env, code):
     return EXIT_OK
 
 
-def main(argv=None, *, root, remote_default=None, is_tty=None, prompt=input,
+def run_bootstrap_start(argv=None, *, root, remote_default=None, is_tty=None, prompt=input,
          init=None, validate=None, toml_string=None, push_remote_default=None):
     """Entry point for `bootstrap.py start`, which supplies the repository default, and `init`,
     `validate` and `toml_string` for the `project_context` step. This module never imports
