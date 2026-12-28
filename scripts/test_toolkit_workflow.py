@@ -542,7 +542,7 @@ class ProjectStatusTriggerTest(unittest.TestCase):
             scripts = Path(directory) / "scripts"
             scripts.mkdir()
             shutil.copy(Path(__file__).with_name("pr_conventions.py"), scripts)
-            (scripts / "sync-project-status.py").write_text(
+            (scripts / "sync_project_status.py").write_text(
                 "import sys\nprint('status', *sys.argv[1:])\n", encoding="utf-8"
             )
             return subprocess.run(
@@ -1082,7 +1082,7 @@ class RoadmapPreviewWorkflowTest(unittest.TestCase):
         self.assertIn("$GITHUB_STEP_SUMMARY", job)
 
     def test_the_dry_run_step_gives_gh_the_job_token(self):
-        # sync-roadmap-issues.py calls `gh api`; without GH_TOKEN, gh stops in GitHub Actions (#120).
+        # sync_roadmap_issues.py calls `gh api`; without GH_TOKEN, gh stops in GitHub Actions (#120).
         self.assertEqual(
             "${{ github.token }}",
             env_expression(PREVIEW, "Preview the roadmap sync", "GH_TOKEN"),
@@ -1107,7 +1107,7 @@ class RoadmapPreviewWorkflowTest(unittest.TestCase):
         self.assertIn('--auto-apply "$AUTO_APPLY"', job)
         self.assertIn("CODE_CHANGED: ${{ steps.take.outputs.code_changed }}", job)
         # The data is taken before the dry run, which runs the base branch's script.
-        self.assertLess(job.index("git checkout"), job.index("sync-roadmap-issues.py"))
+        self.assertLess(job.index("git checkout"), job.index("sync_roadmap_issues.py"))
 
     def test_the_diff_is_captured_before_it_is_searched(self):
         # Nothing pipes git diff into grep -q: a closed pipe could turn the result into "false".
@@ -1373,7 +1373,7 @@ class RoadmapPreviewWorkflowTest(unittest.TestCase):
             stub.write_text(
                 "#!/bin/sh\n"
                 'case "$1" in\n'
-                f'  scripts/sync-roadmap-issues.py) printf "[dry-run] create x\\n   ~~~~\\n~~~~~~\\n" ;;\n'
+                f'  scripts/sync_roadmap_issues.py) printf "[dry-run] create x\\n   ~~~~\\n~~~~~~\\n" ;;\n'
                 f'  *) exec "{sys.executable}" "$@" ;;\n'
                 "esac\n",
                 encoding="utf-8",

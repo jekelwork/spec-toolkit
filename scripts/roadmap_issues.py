@@ -1,7 +1,7 @@
 """Shared pieces for roadmap-tracked GitHub issues.
 
-Used by sync-roadmap-issues.py (synchronizes roadmap entries, the spec-plan planning issue
-and the provisional Phase 1 issue) and sync-task-issues.py (reconciles Phase issues from
+Used by sync_roadmap_issues.py (synchronizes roadmap entries, the spec-plan planning issue
+and the provisional Phase 1 issue) and sync_task_issues.py (reconciles Phase issues from
 tasks.md under the epic). T### tasks never become GitHub issues.
 Everything here is pure: no GitHub calls.
 """

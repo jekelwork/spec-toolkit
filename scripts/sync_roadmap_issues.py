@@ -4,7 +4,7 @@
 Without --apply, the command is read-only and prints the changes it would make.
 Roadmap epics, the spec-plan planning issue and the provisional Phase 1 issue are always found
 by their markers, never by title. Once tasks.md exists, the Phase issues belong to
-sync-task-issues.py, which replaces the provisional Phase 1 title and body from tasks.md.
+sync_task_issues.py, which replaces the provisional Phase 1 title and body from tasks.md.
 """
 
 import argparse
@@ -19,9 +19,7 @@ import project_board  # noqa: E402
 import project_context  # noqa: E402
 import roadmap_issues  # noqa: E402
 import github_issue_comments  # noqa: E402
-import sync_task_issues_loader  # noqa: E402
-
-sync = sync_task_issues_loader.sync
+import sync_task_issues as sync  # noqa: E402
 
 PLANNING_LABELS = ("Planning",)
 # The labels a new Epic and a new provisional Phase 1 start with (a Planning issue gets no status
@@ -67,7 +65,7 @@ def find_phase1(issues, feature_path):
 
 
 def is_provisional(root, feature_path):
-    """Phase 1 is provisional until tasks.md exists; afterwards sync-task-issues.py owns it."""
+    """Phase 1 is provisional until tasks.md exists; afterwards sync_task_issues.py owns it."""
     return not (Path(root) / feature_path / "tasks.md").is_file()
 
 
@@ -98,7 +96,8 @@ def record_status_label_change(issue, state, state_reason):
 
 def reconcile_status_labels(repository, apply):
     """Write the status labels of the Epics and Phases this run changed; the board is not touched."""
-    status = sync.load_status_sync()
+    # A direct import: check_discoverable_code.py cannot follow `load_status_sync`'s result.
+    import sync_project_status as status
     owner, repo = repository.split("/", 1)
     for number in sorted(STATUS_LABEL_CHANGES):
         status.reconcile(

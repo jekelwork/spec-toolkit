@@ -11,9 +11,8 @@ import check_roadmap_dependencies as dependencies
 import gh_git
 import project_context
 import roadmap_issues
-import sync_task_issues_loader
+import sync_task_issues as sync
 
-sync = sync_task_issues_loader.sync
 ROOT = Path(__file__).resolve().parent.parent
 
 

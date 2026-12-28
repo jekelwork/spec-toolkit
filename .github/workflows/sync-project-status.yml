@@ -69,21 +69,21 @@ jobs:
           DISPATCH_ISSUE: ${{ inputs.issue }}
         run: |
           if [[ "$EVENT_NAME" == "schedule" ]]; then
-            python3 scripts/sync-project-status.py --all --apply --labels-only
+            python3 scripts/sync_project_status.py --all --apply --labels-only
             exit
           fi
 
           if [[ "$EVENT_NAME" == "workflow_dispatch" ]]; then
             if [[ -n "$DISPATCH_ISSUE" ]]; then
-              python3 scripts/sync-project-status.py --issue "$DISPATCH_ISSUE" --apply --labels-only
+              python3 scripts/sync_project_status.py --issue "$DISPATCH_ISSUE" --apply --labels-only
             else
-              python3 scripts/sync-project-status.py --all --apply --labels-only
+              python3 scripts/sync_project_status.py --all --apply --labels-only
             fi
             exit
           fi
 
           if [[ "$EVENT_NAME" == "issues" ]]; then
-            python3 scripts/sync-project-status.py --issue "$ISSUE_NUMBER" --apply --labels-only
+            python3 scripts/sync_project_status.py --issue "$ISSUE_NUMBER" --apply --labels-only
             exit
           fi
 
@@ -104,7 +104,7 @@ jobs:
           fi
 
           issue_number=$(jq -r '.issue_number' <<< "$metadata")
-          python3 scripts/sync-project-status.py --issue "$issue_number" --apply --labels-only
+          python3 scripts/sync_project_status.py --issue "$issue_number" --apply --labels-only
 
   board:
     # The condition of the `labels` job above must stay the same as this one.
@@ -157,21 +157,21 @@ jobs:
           DISPATCH_ISSUE: ${{ inputs.issue }}
         run: |
           if [[ "$EVENT_NAME" == "schedule" ]]; then
-            python3 scripts/sync-project-status.py --all --apply --board-only
+            python3 scripts/sync_project_status.py --all --apply --board-only
             exit
           fi
 
           if [[ "$EVENT_NAME" == "workflow_dispatch" ]]; then
             if [[ -n "$DISPATCH_ISSUE" ]]; then
-              python3 scripts/sync-project-status.py --issue "$DISPATCH_ISSUE" --apply --board-only
+              python3 scripts/sync_project_status.py --issue "$DISPATCH_ISSUE" --apply --board-only
             else
-              python3 scripts/sync-project-status.py --all --apply --board-only
+              python3 scripts/sync_project_status.py --all --apply --board-only
             fi
             exit
           fi
 
           if [[ "$EVENT_NAME" == "issues" ]]; then
-            python3 scripts/sync-project-status.py --issue "$ISSUE_NUMBER" --apply --board-only
+            python3 scripts/sync_project_status.py --issue "$ISSUE_NUMBER" --apply --board-only
             exit
           fi
 
@@ -192,4 +192,4 @@ jobs:
           fi
 
           issue_number=$(jq -r '.issue_number' <<< "$metadata")
-          python3 scripts/sync-project-status.py --issue "$issue_number" --apply --board-only
+          python3 scripts/sync_project_status.py --issue "$issue_number" --apply --board-only

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Turn the dry-run output of sync-roadmap-issues.py into a short plain-text summary.
+"""Turn the dry-run output of sync_roadmap_issues.py into a short plain-text summary.
 
 Used by the pull request preview workflow. The workflow runs this script from the base branch, never
 from the pull request, but the dry-run lines still contain text taken from the pull request's

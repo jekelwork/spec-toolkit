@@ -543,8 +543,8 @@ settings, Personal access tokens), then delete the PROJECT_BOARD_TOKEN secret.
 Without any secret, run the board scripts with your own `gh` login:
 
 ```bash
-python3 scripts/sync-project-status.py --all --apply
-python3 scripts/sync-roadmap-issues.py --apply
+python3 scripts/sync_project_status.py --all --apply
+python3 scripts/sync_roadmap_issues.py --apply
 ```
 
 ## Credentials and leaks
@@ -762,7 +762,7 @@ skips only its board job.
   that first adds this workflow the preview fails, because the base branch has no such scripts yet.
 - **Idempotent and recoverable.** The syncs find their issues by markers and change only what
   differs, so rerunning a failed run is safe and rerunning a finished one does nothing. After a
-  partial failure, fix the cause and run the same sync again. `sync-task-issues.py --check` exits 1
+  partial failure, fix the cause and run the same sync again. `sync_task_issues.py --check` exits 1
   while changes are pending.
 - **No issue templates that apply labels.** Do not add issue templates that apply the `Epic`, `Story`
   or `Planning` label automatically: the roadmap and Phase sync trust an issue that carries one of
@@ -1132,7 +1132,7 @@ any issue, push, pull request or dispatch) when `origin` and the repository `gh`
 The guided and the manual path preview the first sync differently.
 
 - **Guided (`start`):** the preview is a count summary of a local dry run of
-  `python3 scripts/sync-roadmap-issues.py`, printed before the prompt or before exit 3: how many
+  `python3 scripts/sync_roadmap_issues.py`, printed before the prompt or before exit 3: how many
   issues it will create (by kind, such as `Feature`, `SPEC` and `Phase 1`), sub-issue links, board
   items and other changes. Lines that explain a block (for example a skipped item) are kept in
   full. `start` with `--full-dry-run` adds the full dry run under the summary, and the flag is
