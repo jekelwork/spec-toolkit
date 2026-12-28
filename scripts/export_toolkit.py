@@ -13,7 +13,6 @@ import io
 import json
 import os
 import shutil
-import subprocess
 import sys
 import tarfile
 import tempfile
@@ -22,6 +21,7 @@ import unicodedata
 from pathlib import Path, PurePosixPath
 
 import agent_hook_files
+import gh_git
 # The glob functions live in path_globs (shared with blast_radius.py); the names stay reachable here.
 from path_globs import GlobError, compile_pattern, matches, segment_matches  # noqa: F401
 
@@ -51,28 +51,6 @@ def classify(paths, include, exclude):
         else:
             unclassified.append(path)
     return included, excluded, unclassified
-
-
-def git_env():
-    return {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
-
-
-def git(repo, *args, check=True):
-    """Run git in repo and return the CompletedProcess with bytes output."""
-    result = subprocess.run(
-        ["git", "-C", str(repo), *args],
-        capture_output=True,
-        check=False,
-        env=git_env(),
-    )
-    if check and result.returncode != 0:
-        message = result.stderr.decode(errors="replace").strip()
-        raise ExportError(f"git {' '.join(args)} failed: {message}")
-    return result
-
-
-def git_text(repo, *args):
-    return git(repo, *args).stdout.decode(errors="replace")
 
 
 def has_control(text):
@@ -125,7 +103,8 @@ def load_manifest(repo, tree, override):
         except (OSError, UnicodeDecodeError) as error:
             raise ExportError(f"cannot read manifest {override}: {error}") from error
         return parse_manifest(text, str(override))
-    result = git(repo, "cat-file", "blob", f"{tree}:{DEFAULT_MANIFEST}", check=False)
+    result = gh_git.run_git("cat-file", "blob", f"{tree}:{DEFAULT_MANIFEST}",
+                            cwd=repo, isolated=True, binary=True, check=False)
     if result.returncode != 0:
         raise ExportError(f"manifest {DEFAULT_MANIFEST} not found at the exported ref")
     try:
@@ -136,12 +115,13 @@ def load_manifest(repo, tree, override):
 
 
 def resolve_tree(repo, ref):
-    result = git(
-        repo, "rev-parse", "--verify", "--end-of-options", f"{ref}^{{tree}}", check=False
+    result = gh_git.run_git(
+        "rev-parse", "--verify", "--end-of-options", f"{ref}^{{tree}}",
+        cwd=repo, isolated=True, check=False,
     )
     if result.returncode != 0:
         raise ExportError(f"cannot resolve ref {ref!r} to a tree")
-    return result.stdout.decode().strip()
+    return result.stdout.strip()
 
 
 IGNORABLE_RANGES = (
@@ -179,7 +159,8 @@ def unsafe_path(path):
 
 def read_tree(repo, tree):
     """Return {path: (mode, sha)} for every file in the tree."""
-    out = git(repo, "ls-tree", "-r", "-z", "--full-tree", tree).stdout
+    out = gh_git.run_git("ls-tree", "-r", "-z", "--full-tree", tree,
+                         cwd=repo, isolated=True, binary=True).stdout
     entries = {}
     submodules, unsafe, non_utf8 = [], [], []
     for record in out.split(b"\0"):
@@ -214,7 +195,7 @@ def read_tree(repo, tree):
 
 
 def blob(repo, sha):
-    return git(repo, "cat-file", "blob", sha).stdout
+    return gh_git.run_git("cat-file", "blob", sha, cwd=repo, isolated=True, binary=True).stdout
 
 
 def file_data(repo, source):
@@ -341,7 +322,9 @@ def plan(repo, tree, include, exclude, declared):
 
 
 def toplevel(repo):
-    return Path(git_text(repo, "rev-parse", "--show-toplevel").strip()).resolve()
+    shown = gh_git.run_git("rev-parse", "--show-toplevel",
+                           cwd=repo, isolated=True, errors="replace")
+    return Path(shown.stdout.strip()).resolve()
 
 
 def refuse_inside_repo(destination, top):
@@ -363,14 +346,16 @@ def refuse_inside_repo(destination, top):
 def uncommitted_exported(repo, include, exclude):
     # core.fsmonitor names a command git would run during status; the repository's own
     # config must not be able to execute anything.
-    out = git(
-        repo,
+    out = gh_git.run_git(
         "-c",
         "core.fsmonitor=false",
         "status",
         "--porcelain=v1",
         "-z",
         "--untracked-files=all",
+        cwd=repo,
+        isolated=True,
+        binary=True,
     ).stdout
     tokens = out.split(b"\0")
     changed = set()
@@ -612,7 +597,7 @@ def main(argv=None):
     args = parser.parse_args(argv)
     try:
         run(args)
-    except (ExportError, OSError, ValueError) as error:
+    except (ExportError, gh_git.CommandError, OSError, ValueError) as error:
         print(f"error: {error}", file=sys.stderr)
         return 1
     return 0

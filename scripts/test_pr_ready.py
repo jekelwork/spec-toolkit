@@ -16,6 +16,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+import gh_git  # noqa: E402
 import pr_ready  # noqa: E402
 
 
@@ -246,6 +247,39 @@ class PrReadyTest(unittest.TestCase):
         code, out, err = self.run_command()
         self.assertEqual(code, 2)
         self.assertIn("git fetch", err)
+
+    def test_every_git_call_goes_through_the_module_in_the_repository_root(self):
+        real_run_git = gh_git.run_git
+        folders = []
+
+        def recording_run_git(*args, **options):
+            folders.append(options["cwd"])
+            return real_run_git(*args, **options)
+
+        with patch.object(gh_git, "run_git", recording_run_git):
+            code, out, _ = self.run_command()
+
+        self.assertEqual(code, 0, out)
+        self.assertEqual(folders, [self.root] * 6)
+
+    def test_a_failed_git_command_prints_every_line_of_gits_error_text(self):
+        def failing_run_git(*args, **options):
+            raise gh_git.CommandError(
+                "git fetch failed: fatal: first line", "git fetch", 128,
+                stderr="fatal: first line\nhint: run the remedy\n")
+
+        with patch.object(gh_git, "run_git", failing_run_git):
+            code, _, err = self.run_command()
+
+        self.assertEqual(code, 2)
+        self.assertEqual(err, "Error: git fetch failed: fatal: first line\nhint: run the remedy\n")
+
+    def test_a_missing_git_program_exits_2(self):
+        with patch.dict(os.environ, {"PATH": ""}):
+            code, _, err = self.run_command()
+
+        self.assertEqual(code, 2)
+        self.assertIn("cannot run git", err)
 
     def test_outside_a_repository_exits_2(self):
         code, _, err = self.run_command(root=self.base / "nowhere")

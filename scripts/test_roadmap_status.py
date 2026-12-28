@@ -11,6 +11,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import check_roadmap_dependencies as dependencies
 import gh_git
+import project_board
 import roadmap_issues
 import roadmap_status
 from fake_github import FakeGitHub, OWNER, REPO
@@ -133,7 +134,7 @@ class RoadmapStatusTest(unittest.TestCase):
                 patch.object(roadmap_status.sync.project_context, "DEFAULT_CONFIG", context),
                 patch.object(roadmap_status.sync, "origin_repo", return_value=("example", "repository")) as origin,
                 patch.object(roadmap_status.sync, "load_issues", return_value=list(issues), side_effect=failure) as load_issues,
-                patch.object(roadmap_status.project_board, "project_item_details") as board_item,
+                patch.object(project_board, "project_item_details") as board_item,
                 contextlib.redirect_stdout(output), contextlib.redirect_stderr(errors),
             ):
                 self.origin_repo_mock, self.load_issues_mock = origin, load_issues

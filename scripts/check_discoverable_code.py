@@ -27,9 +27,10 @@ input raises `UsageError`.
 import ast
 from pathlib import Path
 import re
-import subprocess
 import sys
 from typing import NamedTuple
+
+import gh_git
 
 # The four invocations of the module docstring, printed by `--help` and after a usage error.
 USAGE_LINES = [line.strip() for line in (__doc__ or "").splitlines()
@@ -624,16 +625,10 @@ def init_baseline(root):
     return [f"Baseline written: {BASELINE_FILE} ({len(entries)} entries)"]
 
 
-def run_git(root, *arguments):
-    """Run `git` in `root` without a shell and return the finished process."""
-    return subprocess.run(["git", "-C", str(root), *arguments],
-                          capture_output=True, encoding="utf-8", check=False)
-
-
 def require_base_ref(root, base_ref):
     """Raise `UsageError` unless `base_ref` names a commit in the repository at `root`."""
-    probe = None if base_ref.startswith("-") else run_git(
-        root, "rev-parse", "--verify", "--quiet", f"{base_ref}^{{commit}}")
+    probe = None if base_ref.startswith("-") else gh_git.run_git(
+        "rev-parse", "--verify", "--quiet", f"{base_ref}^{{commit}}", cwd=root, check=False)
     if probe is None or probe.returncode != 0:
         raise UsageError(
             f"Cannot read base ref {base_ref}: it is not a commit here; "
@@ -642,7 +637,7 @@ def require_base_ref(root, base_ref):
 
 def read_base_baseline(root, base_ref):
     """Return the baseline entries committed on `base_ref`, or None when it has no baseline."""
-    shown = run_git(root, "show", f"{base_ref}:{BASELINE_FILE}")
+    shown = gh_git.run_git("show", f"{base_ref}:{BASELINE_FILE}", cwd=root, check=False)
     return parse_baseline_text(shown.stdout) if shown.returncode == 0 else None
 
 
@@ -652,7 +647,8 @@ def read_renames(root, base_ref):
     Compares the merge base of `base_ref` and HEAD with the working tree, so a staged rename
     that is not yet committed counts.
     """
-    diff = run_git(root, "diff", "--find-renames", "--name-status", "--merge-base", base_ref)
+    diff = gh_git.run_git("diff", "--find-renames", "--name-status", "--merge-base", base_ref,
+                          cwd=root, check=False)
     if diff.returncode != 0:
         raise UsageError(f"Cannot read renames against {base_ref}: {diff.stderr.strip()}")
     renames = {}

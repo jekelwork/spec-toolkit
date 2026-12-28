@@ -14,6 +14,8 @@ SPEC = importlib.util.spec_from_file_location("check_spec_pr_phases", SCRIPT_PAT
 check = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(check)
 
+import gh_git  # noqa: E402  (after the script, which puts its folder on the import path)
+
 FEATURE = "specs/005-boards"
 
 
@@ -130,18 +132,48 @@ class CheckSpecPrPhasesTest(unittest.TestCase):
 
         self.assertEqual(0, self.run_pr_files(stdin, missing=["plan.md"]))
 
-    @patch.object(check.subprocess, "run")
-    def test_plan_merged_reports_missing_files(self, run):
-        run.return_value.returncode = 1
+    @patch.object(gh_git, "run_git", return_value=gh_git.Result(1, "", ""))
+    def test_plan_merged_reports_missing_files(self, run_git):
         args = type("A", (), {"feature": FEATURE, "ref": "origin/main"})()
 
         with patch("sys.stderr", io.StringIO()):
             self.assertEqual(1, check.run_plan_merged(args))
 
-    @patch.object(check.subprocess, "run")
-    def test_plan_merged_message_names_the_principle_not_its_number(self, run):
+    @patch.object(gh_git, "run_git", return_value=gh_git.Result(1, "", ""))
+    def test_every_git_call_of_plan_merged_runs_in_the_current_directory(self, run_git):
+        args = type("A", (), {"feature": FEATURE, "ref": "origin/main"})()
+
+        with patch("sys.stderr", io.StringIO()):
+            check.run_plan_merged(args)
+
+        self.assertEqual(
+            [{"cwd": Path.cwd(), "check": False}] * 3,
+            [made.kwargs for made in run_git.call_args_list],
+        )
+
+    @patch.object(gh_git, "run_git",
+                  return_value=gh_git.Result(1, "", "fatal: no network\nhint: retry later\n"))
+    def test_a_failed_fetch_still_prints_gits_error_text(self, run_git):
+        args = type("A", (), {"feature": FEATURE, "ref": "origin/main"})()
+
+        with patch("sys.stderr", io.StringIO()) as stderr:
+            check.run_plan_merged(args)
+
+        self.assertTrue(stderr.getvalue().startswith("fatal: no network\nhint: retry later\n"))
+
+    @patch.object(gh_git, "run_git",
+                  return_value=gh_git.Result(0, "", "warning: redirecting to elsewhere\n"))
+    def test_a_successful_fetch_still_prints_gits_warning(self, run_git):
+        args = type("A", (), {"feature": FEATURE, "ref": "origin/main"})()
+
+        with patch("sys.stderr", io.StringIO()) as stderr, patch("sys.stdout", io.StringIO()):
+            check.run_plan_merged(args)
+
+        self.assertEqual("warning: redirecting to elsewhere\n", stderr.getvalue())
+
+    @patch.object(gh_git, "run_git", return_value=gh_git.Result(1, "", ""))
+    def test_plan_merged_message_names_the_principle_not_its_number(self, run_git):
         # An adopter's constitution numbers its principles freely; refer to them by name.
-        run.return_value.returncode = 1
         args = type("A", (), {"feature": FEATURE, "ref": "origin/main"})()
 
         with patch("sys.stderr", io.StringIO()) as stderr:
@@ -150,9 +182,8 @@ class CheckSpecPrPhasesTest(unittest.TestCase):
         self.assertNotRegex(stderr.getvalue(), r"constitution [IVX]+\b")
         self.assertIn("Git workflow principle", stderr.getvalue())
 
-    @patch.object(check.subprocess, "run")
-    def test_plan_merged_passes_when_files_exist(self, run):
-        run.return_value.returncode = 0
+    @patch.object(gh_git, "run_git", return_value=gh_git.Result(0, "", ""))
+    def test_plan_merged_passes_when_files_exist(self, run_git):
         args = type("A", (), {"feature": FEATURE, "ref": "origin/main"})()
 
         with patch("sys.stdout", io.StringIO()):
@@ -260,6 +291,15 @@ class RealGitTest(unittest.TestCase):
         self.assertEqual("x\n", check.read_on_ref("origin/main", f"{FEATURE}/plan.md"))
         self.assertIsNone(check.read_on_ref("origin/main", f"{FEATURE}/spec.md"))
         self.assertIsNone(check.read_on_ref("origin/no-such-ref", f"{FEATURE}/plan.md"))
+
+    def test_read_on_ref_replaces_bytes_that_are_not_utf8(self):
+        plan = self.work / FEATURE / "plan.md"
+        plan.parent.mkdir(parents=True)
+        plan.write_bytes(b"caf\xe9\r\n")
+        self.git(self.work, "add", "--", FEATURE)
+        self.git(self.work, "commit", "-q", "-m", "latin-1 plan")
+
+        self.assertEqual("caf\ufffd\r\n", check.read_on_ref("HEAD", f"{FEATURE}/plan.md"))
 
     def cli(self, *args, stdin="", labels=""):
         """Run the script as the skill and CI do, in the working clone."""

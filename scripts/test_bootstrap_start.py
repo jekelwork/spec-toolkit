@@ -29,10 +29,10 @@ from bootstrap_start_testing import (  # noqa: E402
 from display_text_testing import raw_unsafe  # noqa: E402
 import fake_github  # noqa: E402
 import gh_git  # noqa: E402
-import project_board  # noqa: E402
 import project_context  # noqa: E402
 import bootstrap_start  # noqa: E402
 import bootstrap_steps  # noqa: E402
+import sync_task_issues_loader  # noqa: E402
 import test_bootstrap_github  # noqa: E402
 import test_bootstrap_steps  # noqa: E402
 
@@ -6203,7 +6203,7 @@ class FirstSyncActionTest(FirstSyncStartTestCase):
                 self.assertEqual(3, code)
 
     def test_the_origin_pattern_is_the_syncs_own(self):
-        self.assertIs(project_board.sync.ORIGIN_URL, bootstrap_start.ORIGIN_URL)
+        self.assertIs(sync_task_issues_loader.sync.ORIGIN_URL, bootstrap_start.ORIGIN_URL)
         for url in ("https://github.com/acme/widgets/", "https://github.com/acme/widgets.git/"):
             self.assertEqual(("acme", "widgets"), bootstrap_start.ORIGIN_URL.match(url).groups())
 

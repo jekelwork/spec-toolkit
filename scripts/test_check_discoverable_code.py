@@ -19,6 +19,7 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import check_discoverable_code  # noqa: E402
+import gh_git  # noqa: E402
 
 CLEAN_SOURCE = '"""A module."""\n'
 
@@ -1322,6 +1323,17 @@ class BaseComparisonTest(GitBaseTestCase):
 
         self.assertEqual(code, 2)
         self.assertTrue(err.startswith("Cannot read base ref origin/nonexistent"), err)
+
+    def test_every_git_call_goes_through_the_module_in_the_root_without_raising(self):
+        self.start_from_base({"scripts/utils.py": CLEAN_SOURCE}, UTILS_ENTRY)
+
+        with patch.object(gh_git, "run_git", wraps=gh_git.run_git) as run_git:
+            code, out, err = run_main(self.root)
+
+        self.assertEqual(code, 0, out + err)
+        self.assertEqual(
+            [made.kwargs for made in run_git.call_args_list],
+            [{"cwd": self.root, "check": False}] * 3)
 
     def test_a_base_ref_that_looks_like_an_option_is_a_usage_error(self):
         self.start_from_base({"scripts/utils.py": CLEAN_SOURCE}, UTILS_ENTRY)
