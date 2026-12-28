@@ -158,7 +158,7 @@ then the names and messages (T039–T044).
 - [x] T041 [US3] Write failing tests in the affected `scripts/test_*.py` modules for every `message-opening` baseline entry 022 does not own: the message the user sees starts with literal text and keeps its meaning (FR-010, FR-014); an existing test that already pins the full message is updated to the new opening only, never removed (depends on T040).
 - [x] T042 [US3] Implement T041: give each of those `raise` and `sys.exit` messages in `scripts/` a literal opening that greps back to the raise, keeping its meaning and the command's exit code (depends on T041).
 - [x] T043 [US3] Run `python3 scripts/check_discoverable_code.py --prune-baseline` and commit only removed lines of `scripts/discoverable_code_baseline.txt`; confirm SC-004 with one `grep -rn "def <name>\|class <name>"` per renamed name outside `test_*.py`, and that the old names appear only in historical records (depends on T042).
-- [ ] T044 Run the full `scripts/` suite, `python3 scripts/repository_checks.py`, `python3 scripts/agent_setup.py check`, `python3 scripts/export_toolkit.py --check` and `python3 scripts/pr_ready.py`, then `code-reviewer` on the names-and-messages diff; fix Critical and Required findings and relay the others with file:line (depends on T043).
+- [x] T044 Run the full `scripts/` suite, `python3 scripts/repository_checks.py`, `python3 scripts/agent_setup.py check`, `python3 scripts/export_toolkit.py --check` and `python3 scripts/pr_ready.py`, then `code-reviewer` on the names-and-messages diff; fix Critical and Required findings and relay the others with file:line (depends on T043).
 
 ---
 
