@@ -36,6 +36,8 @@ read from there). Restore your mode afterwards with `git config --unset autonomy
 5. Record in the Phase 2 pull request the R1 points still open: Codex's tool names, exit codes
    and sub-agent field from a real run
    ([research.md R1](research.md#r1-what-the-three-agents-hooks-can-do)).
+6. After the FR-028 change: `git -C <another repository> log -1` does not ask in `yolo` and asks in
+   `auto`; `git -C <another repository> commit` asks in both.
 
 ## Phase 3: `yolo`
 
