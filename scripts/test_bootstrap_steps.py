@@ -23,10 +23,10 @@ import bootstrap_start  # noqa: E402
 import bootstrap_steps  # noqa: E402
 from display_text_testing import raw_unsafe  # noqa: E402
 import gh_git  # noqa: E402
-import project_board  # noqa: E402
 import pr_conventions  # noqa: E402
 import project_context  # noqa: E402
 import roadmap_issues  # noqa: E402
+import sync_task_issues_loader  # noqa: E402
 from test_bootstrap_check import CONTEXT as CHECK_CONTEXT, ROADMAP, CheckGitHub  # noqa: E402
 from bootstrap_start_testing import (  # noqa: E402
     MISSING_COMMIT_SHA, ScriptStandIn, StartGitHub, make_start_repository, traced_git_commands)
@@ -1185,7 +1185,7 @@ class MissingIssuesReadTest(unittest.TestCase):
 
     def test_neither_a_gh_swap_nor_a_sync_gh_helper_is_left(self):
         self.assertFalse(hasattr(bootstrap_steps, "_sync_gh_through"))
-        self.assertFalse(hasattr(project_board.sync, "gh"))
+        self.assertFalse(hasattr(sync_task_issues_loader.sync, "gh"))
 
 
 class DefaultBranchFileReadTest(unittest.TestCase):
@@ -3098,9 +3098,9 @@ class FirstSyncOriginTest(FirstSyncCase):
         with tempfile.TemporaryDirectory() as directory:
             gh_git.run_git("init", "-q", cwd=directory)
             gh_git.run_git("remote", "add", "origin", url, cwd=directory)
-            with mock.patch.object(project_board.sync, "ROOT", Path(directory)):
+            with mock.patch.object(sync_task_issues_loader.sync, "ROOT", Path(directory)):
                 with self.assertRaises(SystemExit) as raised:
-                    project_board.sync.origin_repo()
+                    sync_task_issues_loader.sync.origin_repo()
 
         self.assertNotIn("SECRET", str(raised.exception.code))
         self.assertIn("https://***@github.com/acme/widgets.git", str(raised.exception.code))

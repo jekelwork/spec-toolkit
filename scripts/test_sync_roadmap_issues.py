@@ -15,12 +15,13 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from fake_github import FakeGitHub, OWNER, REPO  # noqa: E402
 import gh_git  # noqa: E402
-# Importing project_board registers sync_task_issues in sys.modules, which the import below relies on.
-import project_board  # noqa: E402
 import check_roadmap  # noqa: E402
 import check_roadmap_dependencies  # noqa: E402
 import roadmap_issues  # noqa: E402
-import sync_task_issues  # noqa: E402
+import sync_task_issues_loader  # noqa: E402
+
+# The one module instance the script under test uses, so patches on it reach the script.
+sync_task_issues = sync_task_issues_loader.sync
 
 SCRIPT_PATH = Path(__file__).with_name("sync-roadmap-issues.py")
 SPEC = importlib.util.spec_from_file_location("sync_roadmap_issues", SCRIPT_PATH)

@@ -13,34 +13,13 @@ Standard library only, besides the toolkit's own scripts.
 
 import argparse
 from pathlib import Path
-import os
 import subprocess
 import sys
 
 import display_text
+import gh_git
 
 MAIN_REF = "origin/main"
-
-
-class GitError(Exception):
-    """Git cannot run here (exit 2)."""
-
-
-def git(root, *args):
-    try:
-        result = subprocess.run(["git", "-C", str(root), *args], capture_output=True,
-                                encoding="utf-8", stdin=subprocess.DEVNULL, check=False,
-                                env={**os.environ, "GIT_TERMINAL_PROMPT": "0"})
-    except OSError as error:
-        raise GitError(f"git cannot run: {error}") from None
-    return result
-
-
-def git_output(root, *args):
-    result = git(root, *args)
-    if result.returncode != 0:
-        raise GitError(f"git {args[0]} failed: {result.stderr.strip()}")
-    return result.stdout.strip()
 
 
 def run_repository_checks(root):
@@ -52,34 +31,43 @@ def run_repository_checks(root):
 
 
 def check_committed(root, branch):
-    changed = [line for line in git_output(root, "status", "--porcelain").splitlines() if line]
+    status = gh_git.run_git("status", "--porcelain", cwd=root).stdout
+    changed = [line for line in status.splitlines() if line]
     if changed:
         return (f"{len(changed)} uncommitted change(s) (`git status` lists them). Commit them "
                 "(a commit needs your approval) or remove them.")
 
 
 def check_up_to_date(root, branch):
-    result = git(root, "merge-base", "--is-ancestor", MAIN_REF, "HEAD")
-    if result.returncode == 1:
+    try:
+        gh_git.run_git("merge-base", "--is-ancestor", MAIN_REF, "HEAD", cwd=root)
+    except gh_git.CommandError as error:
+        if error.returncode != 1:  # 1 is Git's "no"; anything else means it could not answer
+            raise
         return (f"the branch lacks commits of {MAIN_REF}. Run `git merge {MAIN_REF}`; the merge "
                 "needs approval like a commit.")
-    if result.returncode != 0:
-        raise GitError(f"git merge-base failed: {result.stderr.strip()}")
+
+
+def is_ancestor(root, commit, descendant):
+    """Whether `commit` is an ancestor of `descendant`; a commit not fetched here counts as not."""
+    result = gh_git.run_git("merge-base", "--is-ancestor", commit, descendant,
+                            cwd=root, check=False)
+    return result.returncode == 0
 
 
 def check_pushed(root, branch):
     if not branch:
         return "HEAD is not on a branch. Check out the branch, then push it."
-    head = git_output(root, "rev-parse", "HEAD")
-    answer = git_output(root, "ls-remote", "origin", f"refs/heads/{branch}")
+    head = gh_git.run_git("rev-parse", "HEAD", cwd=root).stdout.strip()
+    answer = gh_git.run_git("ls-remote", "origin", f"refs/heads/{branch}", cwd=root).stdout.strip()
     remote = answer.split()[0] if answer else None
     if remote is None:
         return f"{branch} is not pushed to origin. Push it (needs approval)."
     if remote != head:
         both = f"origin has {remote}, HEAD is {head}"
-        if git(root, "merge-base", "--is-ancestor", remote, "HEAD").returncode == 0:
+        if is_ancestor(root, remote, "HEAD"):
             return f"{both}. The branch is ahead: push it (needs approval)."
-        if git(root, "merge-base", "--is-ancestor", "HEAD", remote).returncode == 0:
+        if is_ancestor(root, "HEAD", remote):
             return f"{both}. The branch is behind origin: run `git pull --ff-only`."
         return (f"{both}. The branch and origin have diverged: merge `origin/{branch}` "
                 "(needs approval like a commit), then push.")
@@ -107,8 +95,8 @@ CHECKS = (
 
 def ready(root):
     """Print one line per check; return the number of failures."""
-    git_output(root, "fetch", "origin")
-    branch = git_output(root, "branch", "--show-current")
+    gh_git.run_git("fetch", "origin", cwd=root)
+    branch = gh_git.run_git("branch", "--show-current", cwd=root).stdout.strip()
     if branch == "main":
         print("branch: FAIL: pr_ready checks a pull request branch; you are on main. Check out "
               "the issue's branch.")
@@ -126,10 +114,14 @@ def ready(root):
 def main(argv=None, root=None):
     argparse.ArgumentParser(description=__doc__.split("\n\n")[0]).parse_args(argv)
     try:
-        root = Path(root) if root else Path(git_output(Path.cwd(), "rev-parse", "--show-toplevel"))
-        return 1 if ready(root) else 0
-    except GitError as error:
-        print(display_text.printable_lines(f"Error: {error}"), file=sys.stderr)
+        if root is None:
+            shown = gh_git.run_git("rev-parse", "--show-toplevel", cwd=Path.cwd())
+            root = shown.stdout.strip()
+        return 1 if ready(Path(root)) else 0
+    except gh_git.CommandError as error:
+        # Git's later lines often hold the remedy, so print all of its error text.
+        detail = f"{error.command} failed: {error.stderr.strip()}" if error.stderr else str(error)
+        print(display_text.printable_lines(f"Error: {detail}"), file=sys.stderr)
         return 2
 
 

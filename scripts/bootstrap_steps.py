@@ -21,9 +21,9 @@ import bootstrap_check
 import bootstrap_github
 import display_text
 import gh_git
-import project_board
 import project_context
 import roadmap_issues
+import sync_task_issues_loader
 
 STATES = ("done", "todo", "manual", "optional", "waiting", "not_checked")
 NON_BLOCKING_ONLY = ("manual", "optional")
@@ -367,7 +367,7 @@ class OriginReads:
 
 
 # the pattern the sync's `origin_repo` applies to `remote.origin.url`: one definition for both
-ORIGIN_URL = project_board.sync.ORIGIN_URL
+ORIGIN_URL = sync_task_issues_loader.sync.ORIGIN_URL
 MISMATCH_SYNC = "the dry run reads {origin} but the apply would run on {target}"
 
 
@@ -1340,7 +1340,7 @@ def _missing_issues(repo, text):
     planned = [entry for entry in entries.values() if entry["status"] == "planned"]
     if not planned:
         return {}, 0
-    issues = project_board.sync.load_issues(f"repos/{repo}")
+    issues = sync_task_issues_loader.sync.load_issues(f"repos/{repo}")
     roadmap_sync = _load_roadmap_sync()
     missing = {}
     for entry in planned:

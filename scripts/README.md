@@ -389,11 +389,9 @@ refused.
 
 `scripts/test_gh_git_guard.py` fails when any other script starts `gh` or `git` (a list or call
 whose first element is `"gh"` or `"git"`, `shell=True`, `os.system`), names `BOARD_GH_TOKEN`,
-swaps the runner, or imports `unittest`. Its `NOT_YET_MOVED` list holds the scripts that still do
-and are skipped; the list only shrinks, and the guard fails when a listed script no longer needs it.
-Its `SELF_CONTAINED` list names, for good, the scripts the agent hooks run as a single file (today
-`autonomy.py`): the guard skips only their `git` hits, and fails when one imports anything outside
-the standard library or no longer starts `git`.
+swaps the runner, or imports `unittest`. Its `SELF_CONTAINED` list names, for good, the scripts the
+agent hooks run as a single file (today `autonomy.py`): the guard skips only their `git` hits, and
+fails when one imports anything outside the standard library or no longer starts `git`.
 
 ```bash
 python3 -m unittest scripts/test_gh_git.py scripts/test_gh_git_guard.py
@@ -1219,6 +1217,7 @@ python3 scripts/sync-task-issues.py --roadmap-only --apply --skip-project
   daily preview identifies missed Phase updates. To apply a recovery immediately, run
   **Sync Phase Issues** on `main` with **Apply changes** selected and no feature
   input; review the preview first if applying changes has not been approved.
+- Other scripts reach this one through `sync_task_issues_loader.sync`, because its file name has hyphens and cannot be imported. `sync_task_issues_loader.py` loads it once per process; `roadmap_status.py`, `sync-roadmap-issues.py`, `sync-project-status.py` and `bootstrap_steps.py` use it.
 - Maintaining `tasks.md` directly in reviewed implementation PRs is allowed. Rerun `speckit-analyze` after structural edits (Phases, tasks, dependencies), not after checkbox-only or wording changes.
 
 ## sync-project-status.py
