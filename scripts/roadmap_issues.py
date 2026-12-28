@@ -19,13 +19,14 @@ ARTIFACTS = (("Specification", "spec.md"), ("Plan", "plan.md"), ("Tasks", "tasks
 
 # Planning issues, in creation order. There is only one: the tasks are generated on the
 # Phase 1 implementation branch, so no separate tasks-planning issue exists.
-PLANNING = (("spec-plan", "Create and approve spec and plan"),)
+PLANNING_ISSUES = (("spec-plan", "Create and approve spec and plan"),)
 
 # Progress lives on GitHub, not in the roadmap's plan status.
 PLAN_STATUSES = ("undecided", "needs-info", "planned", "deferred", "abandoned")
 
 
 def validate_roadmap_id(value):
+    """Return a three-digit roadmap ID, or exit with an error."""
     if not ROADMAP_ID.match(value or ""):
         sys.exit(
             f"Roadmap ID must be the canonical three-digit entry ID from ROADMAP.md "
@@ -35,26 +36,31 @@ def validate_roadmap_id(value):
 
 
 def roadmap_marker(roadmap_id):
+    """The hidden issue body marker of a roadmap entry's Epic."""
     return f"<!-- speckit-roadmap: {roadmap_id} -->"
 
 
 def planning_marker(roadmap_id, key):
+    """The hidden issue body marker of a planning issue."""
     return f"<!-- speckit-planning: {roadmap_id}#{key} -->"
 
 
 def planning_title(roadmap_id, key):
-    return f"SPEC: {roadmap_id} {dict(PLANNING)[key]}"
+    """The title of a planning issue."""
+    return f"SPEC: {roadmap_id} {dict(PLANNING_ISSUES)[key]}"
 
 
-def slugify(title):
+def slugify_title(title):
+    """Turn a title into a lowercase slug of words joined by hyphens."""
     return re.sub(r"[^a-z0-9]+", "-", title.lower()).strip("-")
 
 
 def feature_path(entry, preferred_path=None):
+    """The specs directory path of a roadmap entry: its Spec dir, the preferred path or a slug."""
     return (
         entry.get("spec_dir")
         or preferred_path
-        or f"specs/{entry['id']}-{slugify(entry['title'])}"
+        or f"specs/{entry['id']}-{slugify_title(entry['title'])}"
     )
 
 
@@ -82,7 +88,7 @@ def feature_path_for(root, entry):
 
 
 def develop_command(roadmap_id, key):
-    branch = f"<issue-number>-spec-{roadmap_id}-{slugify(dict(PLANNING)[key])}"
+    branch = f"<issue-number>-spec-{roadmap_id}-{slugify_title(dict(PLANNING_ISSUES)[key])}"
     return f"`gh issue develop <issue-number> --base main --name {branch} --checkout`"
 
 
@@ -262,6 +268,7 @@ def spec_plan_edit_state(existing_body, entry, feature_path):
 
 
 def spec_plan_body(entry, feature_path):
+    """The issue body of the spec-and-plan planning issue."""
     roadmap_id = entry["id"]
     values = {"id": roadmap_id, "title": entry["title"], "path": feature_path}
     body = (
@@ -298,10 +305,12 @@ def spec_plan_body(entry, feature_path):
 
 
 def phase_marker(feature_path, phase_key):
+    """The hidden issue body marker of a Phase issue, by feature path."""
     return f"<!-- speckit-phase: {feature_path}#{phase_key} -->"
 
 
 def roadmap_phase_marker(roadmap_id, phase_key):
+    """The hidden issue body marker of a Phase issue, by roadmap ID."""
     return f"<!-- speckit-roadmap-phase: {roadmap_id}#{phase_key} -->"
 
 
@@ -320,10 +329,12 @@ def strip_phase_title_id(title):
 
 
 def provisional_phase_title(entry):
+    """The title of the provisional Phase 1 issue."""
     return phase_title(entry["id"], 1, f"Kickoff — {entry['title']}")
 
 
 def provisional_phase_body(entry, feature_path):
+    """The issue body of the provisional Phase 1 issue."""
     roadmap_id = entry["id"]
     return (
         f"{phase_marker(feature_path, 'phase-1')}\n"
@@ -342,6 +353,7 @@ def provisional_phase_body(entry, feature_path):
 
 
 def epic_title(entry):
+    """The title of a roadmap entry's Epic issue."""
     return f"Feature: {entry['id']} {entry['title']}"
 
 
@@ -367,6 +379,7 @@ def parse_roadmap(text):
 
 
 def find_roadmap_entry(root, roadmap_id):
+    """The ROADMAP.md entry with this ID, or None; exit when the file cannot be read."""
     path = Path(root) / "ROADMAP.md"
     try:
         entries = parse_roadmap(path.read_text(encoding="utf-8"))
@@ -376,6 +389,7 @@ def find_roadmap_entry(root, roadmap_id):
 
 
 def load_roadmap_entry(root, roadmap_id):
+    """The ROADMAP.md entry with this ID, or exit when there is none."""
     entry = find_roadmap_entry(root, roadmap_id)
     if entry is None:
         sys.exit(f"Roadmap entry {roadmap_id} not found in ROADMAP.md")
@@ -383,6 +397,7 @@ def load_roadmap_entry(root, roadmap_id):
 
 
 def existing_artifacts(root, feature_path):
+    """The names of the Spec Kit artifact files a feature directory has."""
     if not feature_path:
         return []
     return [name for _, name in ARTIFACTS if (Path(root) / feature_path / name).is_file()]
@@ -395,7 +410,7 @@ def roadmap_epic_body(entry, planning_numbers, feature_path=None, artifacts=()):
         f"- **{name}:** {entry['fields'][name]}" for name in EPIC_FIELDS if name in entry["fields"]
     ]
     planning = []
-    for key, purpose in PLANNING:
+    for key, purpose in PLANNING_ISSUES:
         number = planning_numbers.get(key)
         planning.append(f"- {purpose}: {f'#{number}' if number else '(not created yet)'}")
     links = [
@@ -422,6 +437,7 @@ def roadmap_epic_body(entry, planning_numbers, feature_path=None, artifacts=()):
 
 
 def duplicate_hint(marker):
+    """How to fix two issues that carry the same marker."""
     return (
         f"Remove the marker {marker} from the duplicate issue, then re-run; closing it is not "
         "enough, because closed issues still match."
@@ -485,6 +501,7 @@ def trusted_issues(issues):
 
 
 def only_match(matches, description, hint=None):
+    """The single matching issue or None; exit when more than one issue matches."""
     if len(matches) > 1:
         numbers = ", ".join(f"#{issue['number']}" for issue in matches)
         sys.exit(f"Multiple issues match {description}: {numbers}" + (f". {hint}" if hint else ""))
@@ -508,7 +525,7 @@ def index_roadmap_issues(issues, roadmap_id):
     epic = find(roadmap_marker(roadmap_id), f"roadmap epic {roadmap_id}")
     planning = {
         key: find(planning_marker(roadmap_id, key), f"planning issue {roadmap_id}#{key}")
-        for key, _ in PLANNING
+        for key, _ in PLANNING_ISSUES
     }
     return epic, planning
 
@@ -520,7 +537,7 @@ def epic_close_blockers(phases_complete, planning_issues):
     issue's own completed state count.
     """
     reasons = []
-    for key, purpose in PLANNING:
+    for key, purpose in PLANNING_ISSUES:
         issue = planning_issues.get(key)
         if not issue:
             reasons.append(f"planning issue {key} ({purpose}) is missing")

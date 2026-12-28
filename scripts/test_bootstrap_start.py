@@ -1334,7 +1334,7 @@ class ArgumentsTest(NoCommandStartTestCase):
     def test_main_exits_two_for_a_usage_error_and_130_when_interrupted(self):
         stderr = io.StringIO()
         with contextlib.redirect_stderr(stderr):
-            self.assertEqual(2, bootstrap_start.main(["--issue", "x"], root=Path(".")))
+            self.assertEqual(2, bootstrap_start.run_bootstrap_start(["--issue", "x"], root=Path(".")))
         self.assertIn("--issue", stderr.getvalue())
 
         def interrupted():
@@ -1348,7 +1348,7 @@ class ArgumentsTest(NoCommandStartTestCase):
         stderr = io.StringIO()
         with mock.patch.object(bootstrap_start, "run_cli", side_effect=RuntimeError("boom")), \
                 contextlib.redirect_stderr(stderr):
-            code = bootstrap_start.main([], root=Path("."), is_tty=False)
+            code = bootstrap_start.run_bootstrap_start([], root=Path("."), is_tty=False)
 
         self.assertEqual(2, code)
         self.assertIn("boom", stderr.getvalue())
@@ -1361,7 +1361,7 @@ class ArgumentsTest(NoCommandStartTestCase):
                                        side_effect=RuntimeError("boom")), \
                         contextlib.redirect_stdout(stdout), \
                         contextlib.redirect_stderr(io.StringIO()):
-                    code = bootstrap_start.main(argv, root=Path("."), is_tty=False)
+                    code = bootstrap_start.run_bootstrap_start(argv, root=Path("."), is_tty=False)
 
                 self.assertEqual(2, code)
                 self.assertEqual("Go back to your coding agent and tell it what happened.\n"
@@ -1654,7 +1654,7 @@ class BootstrapIssueActionTest(RepositoryStartTestCase):
         code, env, _ = self.preview_then_confirm([])
 
         self.assertEqual(2, code)
-        self.assertIn("bootstrap_issue failed: gh issue develop failed: boom", problems(env))
+        self.assertIn("Bootstrap step bootstrap_issue failed: gh issue develop failed: boom", problems(env))
         self.assertEqual(1, len(self.github.gh_calls("issue", "create")))
 
     def test_carried_over_files_that_change_after_the_preview_exit_four_with_no_writes(self):
@@ -1815,7 +1815,7 @@ class BootstrapIssueActionTest(RepositoryStartTestCase):
         code, env, _ = self.preview_then_confirm([candidate])
 
         self.assertEqual(2, code)
-        self.assertIn("bootstrap_issue failed: git switch failed: error: Your local changes to "
+        self.assertIn("Bootstrap step bootstrap_issue failed: git switch failed: error: Your local changes to "
                       "the following files would be overwritten by checkout", problems(env))
         self.assertEqual("", self.repository.git("stash", "list"))
         self.assertEqual("main", self.current_branch())
@@ -1827,7 +1827,7 @@ class BootstrapIssueActionTest(RepositoryStartTestCase):
         code, env, _ = self.preview_then_confirm([candidate])  # origin has no such branch
 
         self.assertEqual(2, code)
-        self.assertIn("bootstrap_issue failed: git fetch failed: fatal: couldn't find remote ref "
+        self.assertIn("Bootstrap step bootstrap_issue failed: git fetch failed: fatal: couldn't find remote ref "
                       "7-chore-bootstrap", problems(env))
         self.assertEqual("main", self.current_branch())
         self.assertEqual(["main"], self.local_branches())
@@ -1840,7 +1840,7 @@ class BootstrapIssueActionTest(RepositoryStartTestCase):
             code, env, _ = self.preview_then_confirm([candidate])
 
         self.assertEqual(2, code)
-        self.assertIn("bootstrap_issue failed: git fetch failed:", problems(env))
+        self.assertIn("Bootstrap step bootstrap_issue failed: git fetch failed:", problems(env))
         self.assertIn("terminal prompts disabled\nGit needs credentials for this remote: run "
                       "`gh auth setup-git`, then run start again.", problems(env))
 
@@ -1851,7 +1851,7 @@ class BootstrapIssueActionTest(RepositoryStartTestCase):
 
         self.assertEqual(2, code)
         self.assertIn("issue number", problems(env))
-        self.assertIn("bootstrap_issue failed:", problems(env))
+        self.assertIn("Bootstrap step bootstrap_issue failed:", problems(env))
         self.assertIn("probably created", problems(env))
         self.assertIn("finds it by its marker", problems(env))
         self.assertEqual([], self.github.gh_calls("issue", "develop"))
@@ -1935,8 +1935,8 @@ class ProjectContextActionTest(RepositoryStartTestCase):
         for flag in ("--project-number 3", "--required-approvals 1"):
             self.assertIn(flag, command)
 
-    STOP = ("--description is no longer used: the project questions (the project-brief skill) "
-            "replace it.")
+    STOP = ("Removed option: --description is no longer used: the project questions "
+            "(the project-brief skill) replace it.")
 
     def test_the_removed_description_flag_stops_with_exit_two_before_anything_runs(self):
         for argv in (["--no-input", "--description", "x"], ["--description"],
@@ -2152,9 +2152,9 @@ class ProjectContextActionTest(RepositoryStartTestCase):
     SCOPE_STOP_FLAG_HINT = ("Run the command below, then run start again; or run start without a "
                             "board flag for no board.")
     # after the `y` answer: the command and the way out without a board
-    SCOPE_STOP_ANSWER = ("The gh login lacks the project scope, needed for a Projects board: run "
-                         "gh auth refresh -s project, then run start again, or answer no for no "
-                         "board.")
+    SCOPE_STOP_ANSWER = ("Bootstrap step project_context stopped: The gh login lacks the project scope, needed "
+                         "for a Projects board: run gh auth refresh -s project, then run start again, "
+                         "or answer no for no board.")
 
     def test_a_missing_project_scope_stops_a_new_board_before_any_board_call(self):
         code, env = self.start(arguments(no_input=True, required_approvals=0, create_board=True),
@@ -2282,7 +2282,7 @@ class ProjectContextActionTest(RepositoryStartTestCase):
                                        prompt=prompt)
 
                 self.assertEqual(2, code)
-                self.assertIn("project_context failed: --owner: must be a GitHub owner login",
+                self.assertIn("Bootstrap step project_context failed: --owner: must be a GitHub owner login",
                               problems(env).splitlines())
                 self.assertNotIn("bad name", output(env) + problems(env))
                 self.assertEqual([], prompt.asked)
@@ -2304,7 +2304,7 @@ class ProjectContextActionTest(RepositoryStartTestCase):
             no_input=True, owner="acme", project_number=0, required_approvals=1))
 
         self.assertEqual(2, code)
-        self.assertIn("project_context failed: --project-number: must be a positive integer",
+        self.assertIn("Bootstrap step project_context failed: --project-number: must be a positive integer",
                       problems(env).splitlines())
         self.assertNotIn("confirm:", output(env))
         self.assertFalse(self.target.exists())
@@ -2331,7 +2331,7 @@ class ProjectContextActionTest(RepositoryStartTestCase):
         code, env = self.start(arguments(), is_tty=True, prompt=closed)
 
         self.assertEqual(2, code)
-        self.assertIn("project_context failed: input ended: pass --no-input for no board, "
+        self.assertIn("Bootstrap step project_context failed: input ended: pass --no-input for no board, "
                       "or a board flag", problems(env))
 
     def test_the_decisions_list_has_no_placeholder_for_the_removed_board_choice(self):
@@ -2422,7 +2422,8 @@ class ProjectContextActionTest(RepositoryStartTestCase):
         with self.assertRaises(bootstrap_start.StepFailed) as raised:
             bootstrap_start.ACTIONS[PROJECT_CONTEXT].perform(env, step(PROJECT_CONTEXT))
 
-        self.assertIn("already exists", str(raised.exception))
+        self.assertIn(f"Bootstrap step project_context failed: The file {self.target} already exists",
+                      str(raised.exception))
         self.assertEqual("[project]\n", self.target.read_text())
 
     def test_init_is_the_injected_one_and_is_called_without_force(self):
@@ -2469,7 +2470,7 @@ class ProjectContextActionTest(RepositoryStartTestCase):
                     bootstrap_start.ACTIONS[PROJECT_CONTEXT].perform(env, step(PROJECT_CONTEXT))
 
                 self.assertEqual(2, raised.exception.code)
-                self.assertIn("project_context failed:", str(raised.exception))
+                self.assertIn("Bootstrap step project_context failed:", str(raised.exception))
                 for flag in expected:
                     self.assertIn(flag, str(raised.exception))
         self.assertEqual([], calls)
@@ -2637,7 +2638,7 @@ class ProjectContextActionTest(RepositoryStartTestCase):
                 self.assertOnlyReadCalls()
 
     def test_reason_uses_the_requirement_the_error_carries(self):
-        error = project_context.InvalidValue("--name", "'a'", "must be one line")
+        error = project_context.InvalidValue("Invalid value for --name", "--name", "must be one line")
 
         self.assertEqual("must be one line",
                          bootstrap_start.ProjectContextAction._reason(error, "--name", "a"))
@@ -2652,7 +2653,7 @@ class ProjectContextActionTest(RepositoryStartTestCase):
                 self.assertEqual(expected, reason(ValueError(message), "--name", "a"))
 
     def test_reason_for_an_error_with_an_empty_requirement_falls_back(self):
-        error = project_context.InvalidValue("--name", "'a'", "")
+        error = project_context.InvalidValue("Invalid value for --name", "--name", "")
 
         self.assertEqual("is not valid",
                          bootstrap_start.ProjectContextAction._reason(error, "--name", "a"))
@@ -2701,7 +2702,7 @@ class ProjectContextActionTest(RepositoryStartTestCase):
 
                     shown = output(env) + problems(env)
                     self.assertEqual(2, code)
-                    self.assertIn(f"project_context failed: {flag}: ", problems(env))
+                    self.assertIn(f"Bootstrap step project_context failed: {flag}: ", problems(env))
                     self.assertNotIn(secret, shown)
                     self.assertNotIn(repr(value), shown)
                     self.assertNotIn(bidi, shown)
@@ -2845,7 +2846,7 @@ class ProjectContextActionTest(RepositoryStartTestCase):
         code, env = self.start(arguments(project_number=3), is_tty=True, prompt=closed)
 
         self.assertEqual(2, code)
-        self.assertIn("project_context failed: input ended: pass --required-approvals",
+        self.assertIn("Bootstrap step project_context failed: input ended: pass --required-approvals",
                       problems(env))
         self.assertFalse(self.target.exists())
 
@@ -3214,11 +3215,11 @@ class GitHubSettingsActionTest(RepositoryStartTestCase):
         self.assertEqual(["", "BOOTSTRAP IS COMPLETE"], lines[3:])
         self.assertEqual([bootstrap_github.RULESET_NAME],
                          [ruleset["name"] for ruleset in self.github.rulesets])
-        self.assertIsNotNone(self.github.find_label(bootstrap_github.LABELS[0][0]))
+        self.assertIsNotNone(self.github.find_label(bootstrap_github.REPOSITORY_LABELS[0][0]))
 
     def test_a_plan_that_changed_since_the_preview_exits_four_and_applies_nothing(self):
         digest, _ = self.preview()
-        name, color, description = bootstrap_github.LABELS[0]
+        name, color, description = bootstrap_github.REPOSITORY_LABELS[0]
         self.github.set_label(name, color, description)  # one label line disappears from the plan
 
         code, env = self.confirm(digest)
@@ -3393,7 +3394,7 @@ class GitHubSettingsActionTest(RepositoryStartTestCase):
                 code, env = self.confirm(digest)
 
                 self.assertEqual(2, code)
-                self.assertIn("github_settings failed", problems(env))
+                self.assertIn("Bootstrap step github_settings failed", problems(env))
                 self.assertIn("failed: Ruleset", problems(env))
                 self.assertIn(cause, problems(env))
                 self.assertEqual(1, self.ruleset_attempts())
@@ -3446,7 +3447,7 @@ class GitHubSettingsActionTest(RepositoryStartTestCase):
                 code, env = self.start(arguments(no_input=True))
 
                 self.assertEqual(2, code)
-                self.assertTrue(problems(env).startswith("github_settings failed: "),
+                self.assertTrue(problems(env).startswith("Bootstrap step github_settings failed: "),
                                 problems(env))
                 self.assertNotIn("bootstrap start failed", problems(env))
                 self.assertNotIn("confirm:", output(env))
@@ -3466,7 +3467,7 @@ class GitHubSettingsActionTest(RepositoryStartTestCase):
         code, env = self.confirm(digest)
 
         self.assertEqual(2, code)
-        self.assertIn("github_settings failed: gh label list failed: gh: network down",
+        self.assertIn("Bootstrap step github_settings failed: gh label list failed: gh: network down",
                       problems(env))
         self.assertEqual([], self.github.writes)
 
@@ -3534,7 +3535,7 @@ class GitHubSettingsActionTest(RepositoryStartTestCase):
         code, env = self.start(arguments(no_input=True), merged=True)
 
         self.assertEqual(2, code)
-        self.assertIn("github_settings failed: cannot read project-context.toml on main",
+        self.assertIn("Bootstrap step github_settings failed: cannot read project-context.toml on main",
                       problems(env))
         self.assertNotIn("confirm:", output(env))
         self.assertEqual([], self.github.writes)
@@ -4245,7 +4246,7 @@ class PullRequestActionTest(RepositoryStartTestCase):
             code, env = self.start(arguments(confirm=f"pull_request@{digest}", no_input=True))
 
         self.assertEqual(2, code)
-        self.assertIn("pull_request failed", output(env) + problems(env))
+        self.assertIn("Bootstrap step pull_request failed", output(env) + problems(env))
         self.assertEqual([], self.parts_since(marks))
         self.assertEqual(before, self.repository.snapshot())
         self.assertEqual(content, self.constitution_text())
@@ -4402,7 +4403,7 @@ class PullRequestActionTest(RepositoryStartTestCase):
         before = self.repository.snapshot()
         code, env = self.start(arguments(no_input=True))
         self.assertEqual(2, code)
-        self.assertIn(f"{PULL_REQUEST} failed: {text}", problems(env))
+        self.assertIn(f"Bootstrap step {PULL_REQUEST} failed: {text}", problems(env))
         self.assertNotIn("will contain", output(env))
         self.assertNothingWritten(before)
         return env
@@ -4551,7 +4552,7 @@ class PullRequestActionTest(RepositoryStartTestCase):
         with self.assertRaises(bootstrap_start.StepFailed) as raised:
             bootstrap_start.ACTIONS[PULL_REQUEST]._plan(env)
 
-        self.assertEqual("pull_request failed: no bootstrap branch is checked out",
+        self.assertEqual("Bootstrap step pull_request failed: no bootstrap branch is checked out",
                          str(raised.exception))
         self.assertEqual(1, raised.exception.code)
 
@@ -4603,7 +4604,7 @@ class PullRequestActionTest(RepositoryStartTestCase):
                     code, env = self.start(arguments(no_input=True))
 
                 self.assertEqual(2, code)
-                self.assertIn(f"{PULL_REQUEST} failed: cannot read", problems(env))
+                self.assertIn(f"Bootstrap step {PULL_REQUEST} failed: cannot read", problems(env))
                 self.assertEqual([], self.parts_since(before))
 
     def test_a_default_tip_missing_from_the_clone_asks_for_a_fetch(self):
@@ -4690,7 +4691,7 @@ class PullRequestActionTest(RepositoryStartTestCase):
         code, env, parts = self.confirmed()
 
         self.assertEqual(2, code)
-        self.assertIn("pull_request failed: git push failed: To ", problems(env))
+        self.assertIn("Bootstrap step pull_request failed: git push failed: To ", problems(env))
         self.assertIn("committed", problems(env))
         self.assertNotIn("gh auth setup-git", problems(env))
         self.assertEqual(["commit"], parts)
@@ -4702,7 +4703,7 @@ class PullRequestActionTest(RepositoryStartTestCase):
             code, env, parts = self.confirmed()
 
         self.assertEqual(2, code)
-        self.assertIn("pull_request failed: git push failed:", problems(env))
+        self.assertIn("Bootstrap step pull_request failed: git push failed:", problems(env))
         self.assertIn("(already committed; rerunning start does the rest)\nGit needs "
                       "credentials for this remote: run `gh auth setup-git`, then run start "
                       "again.", problems(env))
@@ -4852,7 +4853,8 @@ class ReviewNotesTest(RepositoryStartTestCase):
                 with self.subTest(case=name, flags=flags):
                     message = self.refused(f"## Review notes\n\n- a.md:1 see {secret} here\n",
                                            [secret, secret[:12]], flags)
-                    self.assertIn("credential", message)
+                    self.assertIn("the review notes file bootstrap-review-notes.md contains something "
+                                  "that looks like a credential", message)
 
     def test_notes_that_only_look_like_a_credential_are_accepted(self):
         (self.top / NOTES_FILE).write_text(
@@ -4867,7 +4869,8 @@ class ReviewNotesTest(RepositoryStartTestCase):
                      "close  #4", "Resolve: owner/repo#10", "fixed #5"):
             with self.subTest(line=line):
                 message = self.refused(f"## Review notes\n\n{line}\n")
-                self.assertIn("closing keyword", message)
+                self.assertIn("the review notes file bootstrap-review-notes.md has a line with a "
+                              "closing keyword", message)
                 self.assertNotIn(line, message)
 
     def test_notes_with_an_issue_reference_but_no_closing_keyword_are_accepted(self):
@@ -4924,7 +4927,7 @@ class ReviewNotesTest(RepositoryStartTestCase):
             code, env = self.start(review_notes=True)
 
         self.assertEqual(2, code)
-        self.assertIn("cannot be read", problems(env))
+        self.assertIn("the review notes file bootstrap-review-notes.md cannot be read", problems(env))
         self.assertNotIn("None", problems(env))
 
     def test_an_unreadable_notes_file_is_not_called_utf8_text(self):
@@ -4934,7 +4937,8 @@ class ReviewNotesTest(RepositoryStartTestCase):
             code, env = self.start(review_notes=True)
 
         self.assertEqual(2, code)
-        self.assertIn("cannot be read (Permission denied)", problems(env))
+        self.assertIn("the review notes file bootstrap-review-notes.md cannot be read (Permission denied)",
+                      problems(env))
         self.assertNotIn("UTF-8", problems(env))
 
     def test_a_notes_file_that_is_not_utf8_says_so(self):
@@ -4943,7 +4947,8 @@ class ReviewNotesTest(RepositoryStartTestCase):
         code, env = self.start(review_notes=True)
 
         self.assertEqual(2, code)
-        self.assertIn("cannot be read as UTF-8 text", problems(env))
+        self.assertIn("the review notes file bootstrap-review-notes.md cannot be read as UTF-8 text",
+                      problems(env))
 
     def test_a_tab_or_carriage_return_in_the_notes_is_named(self):
         for text, reason in (("a\tb\n", "a tab"),
@@ -5069,10 +5074,11 @@ class ReviewNotesTest(RepositoryStartTestCase):
 
         self.assertEqual(last_status_call, state["count"])
         self.assertEqual(4, code, problems(env))
+        self.assertIn("Stopped: the preview changed since you confirmed it", problems(env))
         self.assertNothingWritten(before)
 
     def test_a_failure_unrelated_to_the_notes_keeps_its_exit_code_with_the_flag(self):
-        failure = bootstrap_start.StepFailed("pull_request failed: a stop", 1)
+        failure = bootstrap_start.StepFailed("Bootstrap step pull_request failed: a stop", 1)
         action = bootstrap_start.ACTIONS[PULL_REQUEST]
 
         with mock.patch.object(action, "_plan", side_effect=failure):
@@ -5142,6 +5148,8 @@ class ReviewNotesTest(RepositoryStartTestCase):
 
                     self.assertEqual(2, code, output(env))
                     self.assertIn(reason, problems(env))
+                    if name != "not ignored":
+                        self.assertIn("the review notes file bootstrap-review-notes.md ", problems(env))
                     self.assertNotIn(secret, problems(env) + output(env))
                     self.assertNothingWritten(before)
 
@@ -5450,7 +5458,7 @@ class FirstSyncActionTest(FirstSyncStartTestCase):
                 code, env = self.start(arguments(no_input=True))
 
                 self.assertEqual(2, code)
-                self.assertIn("first_sync failed: cannot read the tip of main", problems(env))
+                self.assertIn("Bootstrap step first_sync failed: cannot read the tip of main", problems(env))
                 self.assertEqual([], self.dry_runs())
 
     def test_a_failing_status_read_exits_two(self):
@@ -5459,7 +5467,7 @@ class FirstSyncActionTest(FirstSyncStartTestCase):
         code, env = self.start(arguments(no_input=True))
 
         self.assertEqual(2, code)
-        self.assertIn("first_sync failed: cannot read the working tree state", problems(env))
+        self.assertIn("Bootstrap step first_sync failed: cannot read the working tree state", problems(env))
 
     def test_the_full_dry_run_is_printed_in_full_without_a_board_credential(self):
         self.scripts.stdout = "[dry-run] create Epic 001\n[dry-run] create Phase 1 of 001\n"
@@ -5518,8 +5526,9 @@ class FirstSyncActionTest(FirstSyncStartTestCase):
         code, env = self.start(arguments(no_input=True))
 
         self.assertEqual(1, code)
-        self.assertIn("the preview failed (exit code 3)", problems(env))
-        self.assertIn("gh: boom", problems(env))
+        self.assertIn("Bootstrap step first_sync: the preview failed (exit code 3); no apply is offered",
+                      problems(env))
+        self.assertIn("no apply is offered\ngh: boom", problems(env))
         self.assertNotIn("fix the roadmap entries", problems(env))
         self.assertNotIn("confirm:", output(env))
 
@@ -5692,7 +5701,7 @@ class FirstSyncActionTest(FirstSyncStartTestCase):
                 code, env, _ = self.confirmed()
 
                 self.assertEqual(2, code)
-                self.assertIn("first_sync failed: run 4242 did not succeed or could not be "
+                self.assertIn("Bootstrap step first_sync failed: run 4242 did not succeed or could not be "
                               "watched", problems(env))
                 self.assertIn("gh run watch 4242 --repo acme/widgets --exit-status",
                               problems(env))
@@ -5711,7 +5720,7 @@ class FirstSyncActionTest(FirstSyncStartTestCase):
                 code, env, _ = self.confirmed()
 
                 self.assertEqual(2, code)
-                self.assertIn("first_sync failed: run 4242 did not succeed or could not be "
+                self.assertIn("Bootstrap step first_sync failed: run 4242 did not succeed or could not be "
                               "watched", problems(env))
                 self.assertIn("gh run watch 4242", problems(env))
 
@@ -5803,7 +5812,7 @@ class FirstSyncActionTest(FirstSyncStartTestCase):
         code, env, calls = self.confirmed()
 
         self.assertEqual(2, code)
-        self.assertIn("first_sync failed: the apply was dispatched; do not rerun start until it "
+        self.assertIn("Bootstrap step first_sync failed: the apply was dispatched; do not rerun start until it "
                       "finishes", problems(env))
         self.assertIn("did not appear within 60 seconds", problems(env))
         self.assertIn(self.hint(), problems(env))
@@ -5846,7 +5855,7 @@ class FirstSyncActionTest(FirstSyncStartTestCase):
         code, env, calls = self.confirmed()
 
         self.assertEqual(2, code)
-        self.assertIn("first_sync failed: gh run list failed: HTTP 502", problems(env))
+        self.assertIn("Bootstrap step first_sync failed: gh run list failed: HTTP 502", problems(env))
         self.assertNotIn("dispatched", problems(env))
         self.assertEqual([], [c for c in calls if c[:3] == ("gh", "workflow", "run")])
 
@@ -5857,7 +5866,7 @@ class FirstSyncActionTest(FirstSyncStartTestCase):
 
         self.assertEqual(2, code)
         self.assertEqual(1, len(problems(env).strip().splitlines()), problems(env))
-        self.assertTrue(problems(env).startswith("first_sync failed: gh run list failed: HTTP 502"))
+        self.assertTrue(problems(env).startswith("Bootstrap step first_sync failed: gh run list failed: HTTP 502"))
 
     def test_a_line_feed_in_the_run_conclusion_stays_on_the_failure_line(self):
         self.refuse_gh_calls(("gh", "run", "view"), "boom\nApplied 3 change(s).")
@@ -5866,7 +5875,7 @@ class FirstSyncActionTest(FirstSyncStartTestCase):
 
         self.assertEqual(2, code)
         lines = problems(env).strip().splitlines()
-        self.assertEqual(1, len([line for line in lines if line.startswith("first_sync failed")]))
+        self.assertEqual(1, len([line for line in lines if line.startswith("Bootstrap step first_sync failed")]))
         self.assertFalse(any(line.startswith("Applied 3") for line in lines), problems(env))
 
     def test_a_failed_sync_run_exits_two_names_the_run_and_how_to_follow_it(self):
@@ -5875,7 +5884,7 @@ class FirstSyncActionTest(FirstSyncStartTestCase):
         code, env, _ = self.confirmed()
 
         self.assertEqual(2, code)
-        self.assertIn("first_sync failed: run 4242 did not succeed or could not be watched",
+        self.assertIn("Bootstrap step first_sync failed: run 4242 did not succeed or could not be watched",
                       problems(env))
         self.assertIn("gh run watch 4242 --repo acme/widgets --exit-status", problems(env))
         self.assertNotIn("\x1b", problems(env))
@@ -5912,7 +5921,7 @@ class FirstSyncActionTest(FirstSyncStartTestCase):
         code, env, calls = self.confirmed()
 
         self.assertEqual(2, code)
-        self.assertIn("first_sync failed: gh workflow run failed: HTTP 403", problems(env))
+        self.assertIn("Bootstrap step first_sync failed: gh workflow run failed: HTTP 403", problems(env))
         self.assertNotIn("dispatched; do not rerun", problems(env))
         listings = [c for c in calls if c[:3] == ("gh", "run", "list")]
         self.assertEqual(1, len(listings))  # only the one before the dispatch
@@ -6013,7 +6022,7 @@ class FirstSyncActionTest(FirstSyncStartTestCase):
                 code, env, calls = self.confirmed()
 
                 self.assertEqual(2, code)
-                self.assertIn("first_sync failed:", problems(env))
+                self.assertIn("Bootstrap step first_sync failed:", problems(env))
                 self.assertNotIn("dispatched", problems(env))
                 self.assertEqual([], [c for c in calls if c[:3] == ("gh", "workflow", "run")])
 
@@ -6190,7 +6199,7 @@ class FirstSyncActionTest(FirstSyncStartTestCase):
         code, env = self.start(arguments(no_input=True))
 
         self.assertEqual(2, code)
-        self.assertIn("first_sync failed: cannot read the origin remote", problems(env))
+        self.assertIn("Bootstrap step first_sync failed: cannot read the origin remote", problems(env))
 
     def test_a_trailing_slash_in_the_origin_is_the_same_repository(self):
         for url in ("https://github.com/acme/widgets/", "https://github.com/acme/widgets.git/",
@@ -6884,7 +6893,7 @@ class ReportExitTest(RepositoryStartTestCase):
                 with mock.patch.object(bootstrap_steps, "build_report",
                                        side_effect=RuntimeError("kaput")), \
                         contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
-                    code = bootstrap_start.main(argv, root=directory, is_tty=False)
+                    code = bootstrap_start.run_bootstrap_start(argv, root=directory, is_tty=False)
                 self.assertEqual(0, code)
                 self.assertIn("bootstrap start failed: kaput", err.getvalue())
                 expected = [GUIDED_FAILED, "exit 2"] if guided else ["exit 2"]
@@ -6899,7 +6908,7 @@ class ReportExitTest(RepositoryStartTestCase):
         with tempfile.TemporaryDirectory() as directory, \
                 mock.patch.object(bootstrap_start, "run_cli", interrupted), \
                 contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
-            code = bootstrap_start.main(["--report-exit"], root=directory, is_tty=False)
+            code = bootstrap_start.run_bootstrap_start(["--report-exit"], root=directory, is_tty=False)
 
         self.assertEqual(0, code)
         self.assertEqual(["exit 130"], out.getvalue().splitlines())
@@ -7771,7 +7780,7 @@ class StreamsTest(RepositoryStartTestCase):
         self.assertEqual([bootstrap_start.READING, "warning: one"], progress(env))
 
     def test_a_failed_step_still_goes_to_stderr(self):
-        stub = StubAction(fail=bootstrap_start.StepFailed("pull_request failed: boom"))
+        stub = StubAction(fail=bootstrap_start.StepFailed("Bootstrap step pull_request failed: boom"))
         digest = digest_of(self.env(actions={"pull_request": stub}), OFFER)
         env = self.env(reports=[report(OFFER)], actions={"pull_request": stub})
 
@@ -7779,7 +7788,7 @@ class StreamsTest(RepositoryStartTestCase):
             env, arguments(no_input=True, confirm=f"pull_request@{digest}"))
 
         self.assertEqual(2, code)
-        self.assertIn("pull_request failed: boom", problems(env))
+        self.assertIn("Bootstrap step pull_request failed: boom", problems(env))
         self.assertNotIn("boom", output(env) + "".join(progress(env)))
 
     def test_a_usage_error_goes_to_stderr_not_stdout(self):
@@ -7797,7 +7806,7 @@ UNSAFE_SHOWN = ("a\\u202eb", "a\\u200eb", "a\\u200bb", "a\\ufeffb", "a\\x1b[2Kb"
 
 
 class SharedEscapingTest(RepositoryStartTestCase):
-    """Every printed text `start` does not control goes through `display_text.printable`, once."""
+    """Every printed text `start` does not control goes through `display_text.printable_text`, once."""
 
     def assertSafe(self, text, shown):
         self.assertFalse(raw_unsafe(text), repr(text))
@@ -7848,14 +7857,16 @@ class SharedEscapingTest(RepositoryStartTestCase):
     def test_the_printable_alias_is_the_shared_one(self):
         import display_text
 
-        self.assertIs(display_text.printable, bootstrap_start._printable)
+        self.assertIs(display_text.printable_text, bootstrap_start._printable)
 
     def test_a_line_feed_in_a_usage_error_gives_one_line_escaped_once(self):
         for argv, expected in (
                 (["--issue", "a\nb\\"],
-                 "bootstrap start failed: argument --issue: invalid int value: 'a\\nb\\\\'\n"),
+                 "bootstrap start failed: Invalid arguments: argument --issue: invalid int value: "
+                 "'a\\nb\\\\'\n"),
                 (["--bogus\nApplied 3 change(s)."],
-                 "bootstrap start failed: unrecognized arguments: --bogus\\nApplied 3 change(s).\n")):
+                 "bootstrap start failed: Invalid arguments: unrecognized arguments: "
+                 "--bogus\\nApplied 3 change(s).\n")):
             with self.subTest(argv=argv):
                 env = self.env()
 
@@ -7890,7 +7901,7 @@ class SharedEscapingTest(RepositoryStartTestCase):
                 code = bootstrap_start._perform(env, step(), None)
 
                 self.assertEqual(2, code)
-                self.assertSafe(problems(env), f"pull_request failed: gh said {shown}")
+                self.assertSafe(problems(env), f"Bootstrap step pull_request failed: gh said {shown}")
 
     def test_a_step_failure_message_is_shown_escaped_once(self):
         for raw, shown in zip(UNSAFE, UNSAFE_SHOWN):
@@ -7917,12 +7928,12 @@ class SharedEscapingTest(RepositoryStartTestCase):
         code = bootstrap_start.run_cli(env, ["--issue", BIDI])
 
         self.assertEqual(2, code)
-        self.assertEqual("bootstrap start failed: argument --issue: invalid int value: "
-                         "'\\u202e'\n", problems(env))
+        self.assertEqual("bootstrap start failed: Invalid arguments: argument --issue: invalid int "
+                         "value: '\\u202e'\n", problems(env))
         env = self.env()
         with mock.patch.object(bootstrap_start, "run_cli", side_effect=RuntimeError(f"x{BIDI}")):
             with mock.patch.object(bootstrap_start, "Env", return_value=env):
-                bootstrap_start.main([], root=".")
+                bootstrap_start.run_bootstrap_start([], root=".")
         self.assertSafe(problems(env), "bootstrap start failed: x\\u202e")
 
     def test_a_stop_reason_is_escaped_once_and_an_unsafe_command_is_left_out(self):

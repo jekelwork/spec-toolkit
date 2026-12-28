@@ -43,7 +43,7 @@ class RoadmapDependencyWorkflowTest(unittest.TestCase):
         )
         self.assertIn("do not ask the user to set it", entry_skill)
         self.assertNotIn("from the user or issue instructions", entry_skill)
-        # The slug rule and its example must match roadmap_issues.slugify,
+        # The slug rule and its example must match roadmap_issues.slugify_title,
         # which the sync uses.
         self.assertIn(
             "every run of characters other than `a-z` and `0-9` replaced by one hyphen",
@@ -55,7 +55,7 @@ class RoadmapDependencyWorkflowTest(unittest.TestCase):
             import roadmap_issues
         finally:
             sys.path.pop(0)
-        self.assertEqual(roadmap_issues.slugify("Don't panic"), "don-t-panic")
+        self.assertEqual(roadmap_issues.slugify_title("Don't panic"), "don-t-panic")
 
         # This rule is not in AGENTS.md: the skill above is where it now lives,
         # and scripts/check_roadmap_spec_ids.py checks the directory names.

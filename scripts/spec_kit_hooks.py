@@ -135,6 +135,7 @@ def forbidden_problems(root, extensions_file):
 
 
 def find_problems(root):
+    """Problems in the Spec Kit hooks of .specify/extensions.yml, as a list of messages."""
     root = Path(root)
     file = root / EXTENSIONS_FILE
     if not file.is_file():

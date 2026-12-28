@@ -60,7 +60,7 @@ class ProjectItemTest(ProjectBoardTest):
     def test_every_call_of_adding_writing_and_removing_an_item_is_marked_board(self):
         fake = self.use(FakeGitHub())
         fake.add_issue(4, "body")
-        project = project_board.Project("example-org", 123)
+        project = project_board.ProjectBoard("example-org", 123)
 
         with contextlib.redirect_stdout(io.StringIO()):
             project_board.ensure_planned(OWNER, REPO, project, fake.issues[4], True, None)
@@ -139,7 +139,7 @@ class AddIssueToProjectTest(ProjectBoardTest):
         fake.add_issue(4, "body")
 
         item_id = project_board.add_issue_to_project(
-            OWNER, REPO, 4, project_board.Project("example-org", 123)
+            OWNER, REPO, 4, project_board.ProjectBoard("example-org", 123)
         )
 
         self.assertEqual("PVTI_4", item_id)
@@ -156,7 +156,7 @@ class AddIssueToProjectTest(ProjectBoardTest):
             patch.object(project_board, "project_item") as lookup,
         ):
             item_id = project_board.add_issue_to_project(
-                OWNER, REPO, 4, project_board.Project("example-org", 123)
+                OWNER, REPO, 4, project_board.ProjectBoard("example-org", 123)
             )
 
         self.assertEqual("PVTI_4", item_id)
@@ -168,7 +168,7 @@ class AddIssueToProjectTest(ProjectBoardTest):
         fake.add_issue(4, "body", status="Backlog")
 
         item_id = project_board.add_issue_to_project(
-            OWNER, REPO, 4, project_board.Project("example-org", 123)
+            OWNER, REPO, 4, project_board.ProjectBoard("example-org", 123)
         )
 
         self.assertEqual("PVTI_4", item_id)
@@ -185,7 +185,7 @@ class AddIssueToProjectTest(ProjectBoardTest):
                     project_board.ensure_planned(
                         OWNER,
                         REPO,
-                        project_board.Project("example-org", 123),
+                        project_board.ProjectBoard("example-org", 123),
                         {"number": 4, "state": "open"},
                         True,
                         lambda message: None,
@@ -212,7 +212,7 @@ class AddIssueToProjectTest(ProjectBoardTest):
         with patch.object(fake, "_dispatch", dispatch):
             with self.assertRaises(SystemExit) as stopped:
                 project_board.add_issue_to_project(
-                    OWNER, REPO, 4, project_board.Project("example-org", 123)
+                    OWNER, REPO, 4, project_board.ProjectBoard("example-org", 123)
                 )
 
         self.assertEqual(
@@ -239,7 +239,7 @@ class AddIssueToProjectTest(ProjectBoardTest):
 
         with lag, patch.object(project_board, "_sleep", sleeps.append):
             item_id = project_board.add_issue_to_project(
-                OWNER, REPO, 4, project_board.Project("example-org", 123)
+                OWNER, REPO, 4, project_board.ProjectBoard("example-org", 123)
             )
 
         self.assertEqual("PVTI_4", item_id)
@@ -254,7 +254,7 @@ class AddIssueToProjectTest(ProjectBoardTest):
         with lag, patch.object(project_board, "_sleep", lambda seconds: None):
             with self.assertRaises(SystemExit) as stopped:
                 project_board.add_issue_to_project(
-                    OWNER, REPO, 4, project_board.Project("example-org", 123)
+                    OWNER, REPO, 4, project_board.ProjectBoard("example-org", 123)
                 )
 
         self.assertEqual(
@@ -269,7 +269,7 @@ class AddIssueToProjectTest(ProjectBoardTest):
         fake.add_issue(4, "body")
 
         item_id = project_board.add_issue_to_project(
-            OWNER, REPO, 4, project_board.Project("some-user", 123)
+            OWNER, REPO, 4, project_board.ProjectBoard("some-user", 123)
         )
 
         self.assertEqual("PVTI_4", item_id)
@@ -282,7 +282,7 @@ class AddIssueToProjectTest(ProjectBoardTest):
         project_board.ensure_planned(
             OWNER,
             REPO,
-            project_board.Project("example-org", 123),
+            project_board.ProjectBoard("example-org", 123),
             {"number": 4, "state": "open"},
             True,
             lambda message: None,
@@ -341,7 +341,7 @@ class EnsureRemovedTest(ProjectBoardTest):
 
     def remove(self, apply):
         messages = []
-        project = project_board.Project("example-org", 123)
+        project = project_board.ProjectBoard("example-org", 123)
         changed = project_board.ensure_removed(OWNER, REPO, project, self.ISSUE, apply, messages.append)
         return changed, messages
 
@@ -380,7 +380,7 @@ class ProjectStatusTest(ProjectBoardTest):
     def test_resolves_user_and_organization_in_separate_queries(self):
         fake = self.use(FakeGitHub())
 
-        project_board.Project("example-org", 123).status_ids()
+        project_board.ProjectBoard("example-org", 123).status_ids()
 
         queries = [next(a for a in call if a.startswith("query=")) for call in fake.calls]
         self.assertEqual(2, len(queries))
@@ -390,7 +390,7 @@ class ProjectStatusTest(ProjectBoardTest):
         fake = self.use(FakeGitHub(project_owner="some-user", project_owner_kind="user"))
         fake.add_issue(4, "body", status="Backlog")
 
-        project_board.Project("some-user", 123).set_status("PVTI_4", "Done")
+        project_board.ProjectBoard("some-user", 123).set_status("PVTI_4", "Done")
 
         self.assertEqual(("PVTI_4", "Done"), self.item(fake, 4, owner="some-user"))
         self.assertEqual([], gh_project_calls(fake))
@@ -419,7 +419,7 @@ class ProjectStatusTest(ProjectBoardTest):
 
     def stopped_message(self):
         with self.assertRaises(SystemExit) as stopped:
-            project_board.Project("example-org", 123).status_ids()
+            project_board.ProjectBoard("example-org", 123).status_ids()
         return str(stopped.exception)
 
     def test_non_not_found_graphql_error_is_reported(self):
@@ -475,7 +475,7 @@ class ProjectStatusTest(ProjectBoardTest):
 
         with self.assertRaises(SystemExit) as stopped:
             project_board.add_issue_to_project(
-                OWNER, REPO, 4, project_board.Project("example-org", 123)
+                OWNER, REPO, 4, project_board.ProjectBoard("example-org", 123)
             )
 
         self.assertIn("Issue #4 not found", str(stopped.exception))
@@ -497,7 +497,7 @@ class ProjectStatusTest(ProjectBoardTest):
         with patch.object(fake, "_dispatch", dispatch):
             with self.assertRaises(SystemExit) as stopped:
                 project_board.add_issue_to_project(
-                    OWNER, REPO, 4, project_board.Project("example-org", 123)
+                    OWNER, REPO, 4, project_board.ProjectBoard("example-org", 123)
                 )
 
         message = str(stopped.exception)
@@ -525,7 +525,7 @@ class ProjectStatusTest(ProjectBoardTest):
         with patch.object(fake, "_dispatch", dispatch):
             with self.assertRaises(SystemExit) as stopped:
                 project_board.add_issue_to_project(
-                    OWNER, REPO, 4, project_board.Project("example-org", 123)
+                    OWNER, REPO, 4, project_board.ProjectBoard("example-org", 123)
                 )
 
         self.assertIn("Bad credentials", str(stopped.exception))
@@ -534,7 +534,7 @@ class ProjectStatusTest(ProjectBoardTest):
         fake = self.use(FakeGitHub())
         for number in (4, 5, 6):
             fake.add_issue(number, "body")
-        project = project_board.Project("example-org", 123)
+        project = project_board.ProjectBoard("example-org", 123)
 
         for number in (4, 5, 6):
             project_board.add_issue_to_project(OWNER, REPO, number, project)
@@ -546,7 +546,7 @@ class ProjectStatusTest(ProjectBoardTest):
         self.use(FakeGitHub())
 
         with self.assertRaises(SystemExit) as stopped:
-            project_board.Project("example-org", 999).status_ids()
+            project_board.ProjectBoard("example-org", 999).status_ids()
 
         self.assertIn(
             "No project 999 found for user or organization 'example-org'", str(stopped.exception)
@@ -556,14 +556,14 @@ class ProjectStatusTest(ProjectBoardTest):
         fake = self.use(FakeGitHub())
         fake.add_issue(4, "body", status="Backlog")
 
-        project_board.Project("example-org", 123).set_status("PVTI_4", "In progress")
+        project_board.ProjectBoard("example-org", 123).set_status("PVTI_4", "In progress")
 
         self.assertEqual(("PVTI_4", "In progress"), self.item(fake, 4))
 
     def test_reads_project_ids_once(self):
         fake = self.use(FakeGitHub())
         fake.add_issue(4, "body", status="Backlog")
-        project = project_board.Project("example-org", 123)
+        project = project_board.ProjectBoard("example-org", 123)
 
         project.set_status("PVTI_4", "In progress")
         project.set_status("PVTI_4", "Done")
@@ -577,7 +577,7 @@ class ProjectStatusTest(ProjectBoardTest):
         fake = self.use(FakeGitHub())
         fake.add_issue(4, "body", status="Backlog")
 
-        project_board.Project("example-org", 123).set_status("PVTI_4", "Done")
+        project_board.ProjectBoard("example-org", 123).set_status("PVTI_4", "Done")
 
         self.assertEqual([], gh_project_calls(fake))
         mutation = next(c for c in fake.calls if any("singleSelectOptionId" in a for a in c))
@@ -591,7 +591,7 @@ class ProjectStatusTest(ProjectBoardTest):
         fake.option_ids["Done"] = "98236657"
         fake.add_issue(4, "body", status="Backlog")
 
-        project_board.Project("example-org", 123).set_status("PVTI_4", "Done")
+        project_board.ProjectBoard("example-org", 123).set_status("PVTI_4", "Done")
 
         mutation = next(c for c in fake.calls if any("singleSelectOptionId" in a for a in c))
         index = mutation.index("optionId=98236657")
@@ -602,7 +602,7 @@ class ProjectStatusTest(ProjectBoardTest):
         fake = self.use(FakeGitHub())
         fake.add_issue(4, "body", status="Backlog")
 
-        project_board.Project("example-org", 123).set_number("PVTI_4", 7)
+        project_board.ProjectBoard("example-org", 123).set_number("PVTI_4", 7)
 
         self.assertEqual([], gh_project_calls(fake))
         self.assertEqual(7.0, fake.project_items[4]["order"])
@@ -610,7 +610,7 @@ class ProjectStatusTest(ProjectBoardTest):
     def test_failed_status_write_reports_its_cause(self):
         fake = self.use(FakeGitHub())
         fake.add_issue(4, "body", status="Backlog")
-        project = project_board.Project("example-org", 123)
+        project = project_board.ProjectBoard("example-org", 123)
         project.status_ids()
         original = fake._dispatch
 
@@ -630,7 +630,7 @@ class ProjectStatusTest(ProjectBoardTest):
         fake.add_issue(4, "body", status="Backlog")
 
         with self.assertRaises(SystemExit) as stopped:
-            project_board.Project("example-org", 123).set_status("PVTI_4", "Epic")
+            project_board.ProjectBoard("example-org", 123).set_status("PVTI_4", "Epic")
 
         self.assertIn("has no Status option 'Epic'", str(stopped.exception))
         self.assertEqual([], fake.mutations())
@@ -649,7 +649,7 @@ class ProjectStatusTest(ProjectBoardTest):
 
         with patch.object(fake, "_dispatch", without_status_field):
             with self.assertRaises(SystemExit) as stopped:
-                project_board.Project("example-org", 123).status_ids()
+                project_board.ProjectBoard("example-org", 123).status_ids()
 
         self.assertIn("has no Status field", str(stopped.exception))
 

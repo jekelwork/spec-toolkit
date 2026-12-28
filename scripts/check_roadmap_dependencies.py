@@ -17,7 +17,7 @@ STATUSES = {
 }
 SATISFIED = {'implemented', 'verified'}
 CONDITION = 'ordinary completion: status must be implemented or verified'
-BASELINE = (
+BASELINE_NOTICE = (
     'Baseline only: review roadmap notes, milestone evidence, and stale or '
     'conflicting data before starting work; milestones are not verified here.'
 )
@@ -25,7 +25,7 @@ HEADING = re.compile(
     r'^### ([0-9]{3}) [—–-] (.+?)\s+\[status: ([a-z-]+)\]\s*$'
 )
 FIELD = re.compile(r'^- \*\*([^*]+):\*\*(?:\s+(.*))?$')
-ID = re.compile(r'[0-9]{3}\Z')
+ROADMAP_ID_PATTERN = re.compile(r'[0-9]{3}\Z')
 DEPENDENCY_LIKE = re.compile(
     r'^[ \t]*(?:(?:[-+*]|\d+[.)])[ \t]*)?[*_`~]*[ \t]*'
     r'(?:depends?[ \t_-]+(?:on|upon)|dependenc(?:y|ies)|'
@@ -69,9 +69,11 @@ class InvalidData(ValueError):
     """Roadmap data or command arguments cannot be evaluated safely."""
 
 
-class Parser(argparse.ArgumentParser):
+class RoadmapArgumentParser(argparse.ArgumentParser):
+    """Argument parser that raises InvalidData instead of exiting."""
+
     def error(self, message):
-        raise InvalidData(f'{message}; use --help for usage')
+        raise InvalidData(f'Invalid arguments: {message}; use --help for usage')
 
 
 def standalone_backtick_span(line):
@@ -378,6 +380,7 @@ def parse_entry_fields(text):
 
 
 def parse_roadmap(text, entries, *, statuses=STATUSES):
+    """Parse ROADMAP.md into `entries` by ID, with dependencies; bad data raises InvalidData."""
     current = None
     unknown_field = None
     for item in iter_entry_lines(text):
@@ -506,39 +509,41 @@ def parse_roadmap(text, entries, *, statuses=STATUSES):
             name, value = field.groups()
             value = value or ''
             if name.lower().strip() == 'depends on' and name != 'Depends on':
-                raise InvalidData(f"{current['id']}: malformed Depends on field at line {line_number}")
+                raise InvalidData(f"Roadmap entry {current['id']}: malformed Depends on field at line {line_number}")
             if name == 'Depends on':
                 if current['depends'] is not None:
-                    raise InvalidData(f"{current['id']}: duplicate Depends on field")
+                    raise InvalidData(f"Roadmap entry {current['id']}: duplicate Depends on field")
                 current['depends'] = value
             elif name == 'Notes':
                 if current.get('_has_notes'):
-                    raise InvalidData(f"{current['id']}: duplicate Notes field")
+                    raise InvalidData(f"Roadmap entry {current['id']}: duplicate Notes field")
                 current['_has_notes'] = True
                 current['notes'] = value
         elif active_field == 'Notes':
             current['notes'] += '\n' + line
         elif active_field == 'Depends on' and line.strip():
-            raise InvalidData(f"{current['id']}: ambiguous Depends on continuation at line {line_number}")
+            raise InvalidData(
+                f"Roadmap entry {current['id']}: ambiguous Depends on continuation at line {line_number}")
 
     if not entries:
         raise InvalidData('no roadmap entries found; check the roadmap headings')
     for number, item in entries.items():
         value = item['depends']
         if value is None or not value.strip():
-            raise InvalidData(f'{number}: missing or empty Depends on field')
+            raise InvalidData(f'Roadmap entry {number}: missing or empty Depends on field')
         value = value.strip()
         if value == 'none':
             dependencies = []
         else:
             dependencies = [part.strip() for part in value.split(',')]
             if 'none' in dependencies:
-                raise InvalidData(f"{number}: 'none' cannot be mixed with dependencies")
+                raise InvalidData(f"Roadmap entry {number}: 'none' cannot be mixed with dependencies")
             for dependency in dependencies:
-                if not ID.fullmatch(dependency):
-                    raise InvalidData(f'{number}: invalid dependency {dependency!r}; use canonical three-digit IDs')
+                if not ROADMAP_ID_PATTERN.fullmatch(dependency):
+                    raise InvalidData(
+                        f'Roadmap entry {number}: invalid dependency {dependency!r}; use canonical three-digit IDs')
             if len(set(dependencies)) != len(dependencies):
-                raise InvalidData(f'{number}: duplicate dependency in Depends on')
+                raise InvalidData(f'Roadmap entry {number}: duplicate dependency in Depends on')
         item['depends'] = dependencies
         item['notes'] = item['notes'].rstrip('\n')
         item.pop('_has_notes', None)
@@ -546,7 +551,7 @@ def parse_roadmap(text, entries, *, statuses=STATUSES):
     for number, item in entries.items():
         for dependency in item['depends']:
             if dependency not in entries:
-                raise InvalidData(f'{number}: dependency {dependency} does not exist in roadmap')
+                raise InvalidData(f'Roadmap entry {number}: dependency {dependency} does not exist in roadmap')
 
     # Iterative depth-first traversal avoids Python recursion limits on long graphs.
     finished = set()
@@ -575,7 +580,8 @@ def parse_roadmap(text, entries, *, statuses=STATUSES):
     return entries
 
 
-def evaluate(entries, number, *, assess=None):
+def evaluate_dependencies(entries, number, *, assess=None):
+    """Whether a roadmap entry is ready or blocked by its prerequisites."""
     if number not in entries:
         raise InvalidData(f'roadmap entry {number} not found; select an existing canonical ID')
     item = entries[number]
@@ -598,12 +604,13 @@ def evaluate(entries, number, *, assess=None):
         'result': 'ready' if all(d['satisfied'] for d in dependencies) else 'blocked',
         'entry': {key: item[key] for key in ('id', 'title', 'status', 'notes')},
         'dependencies': dependencies,
-        'baseline': BASELINE,
+        'baseline': BASELINE_NOTICE,
         'diagnostics': [],
     }
 
 
 def print_human(data):
+    """Print a dependency result or its errors as readable text."""
     if data['result'] == 'error':
         print('Error: ' + '\nError: '.join(data['diagnostics']), file=sys.stderr)
         return
@@ -619,7 +626,7 @@ def print_human(data):
               f"[{dependency['status']}]; {dependency['condition']}")
         if dependency['notes']:
             print(f"  Prerequisite notes: {dependency['notes']}")
-    print(BASELINE)
+    print(BASELINE_NOTICE)
 
 
 def main(argv=None):
@@ -630,7 +637,7 @@ def main(argv=None):
     )
     argv = sys.argv[1:] if argv is None else argv
     json_mode = '--json' in argv
-    parser = Parser(description=__doc__)
+    parser = RoadmapArgumentParser(description=__doc__)
     parser.add_argument('id', help='canonical three-digit roadmap entry ID')
     parser.add_argument('--json', action='store_true', help='output machine-readable JSON')
     parser.add_argument('--roadmap', type=Path, default=ROOT / 'ROADMAP.md',
@@ -639,20 +646,20 @@ def main(argv=None):
     entries = {}
     try:
         args = parser.parse_args(argv)
-        if not ID.fullmatch(args.id):
-            raise InvalidData(f'{args.id!r}: expected a canonical three-digit roadmap ID')
+        if not ROADMAP_ID_PATTERN.fullmatch(args.id):
+            raise InvalidData(f'Expected a canonical three-digit roadmap ID, not {args.id!r}')
         try:
             text = args.roadmap.read_text(encoding='utf-8')
         except (OSError, UnicodeError) as error:
             raise InvalidData(f'cannot read roadmap {args.roadmap}: {error}; check the file and encoding') from error
-        data = evaluate(parse_roadmap(text, entries), args.id)
+        data = evaluate_dependencies(parse_roadmap(text, entries), args.id)
     except InvalidData as error:
         item = entries.get(args.id) if args else None
         requested = ({key: item[key] for key in ('id', 'title', 'status', 'notes')}
                      if item else {'id': args.id, 'title': None, 'status': None, 'notes': None}
                      if args else None)
         data = {'result': 'error', 'entry': requested, 'dependencies': [],
-                'baseline': BASELINE, 'diagnostics': [str(error)]}
+                'baseline': BASELINE_NOTICE, 'diagnostics': [str(error)]}
     if json_mode:
         print(json.dumps(data, ensure_ascii=False))
     else:

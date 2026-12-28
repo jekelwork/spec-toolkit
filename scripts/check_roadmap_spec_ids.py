@@ -5,7 +5,8 @@ import sys
 from pathlib import Path
 
 
-def check(root):
+def find_spec_id_errors(root):
+    """Errors where spec directory numbers do not match their roadmap entries."""
     errors = []
     roadmap = (root / 'ROADMAP.md').read_text()
     entry = None
@@ -45,7 +46,7 @@ def check(root):
 
 def main():
     root = Path(sys.argv[1]) if len(sys.argv) > 1 else Path(__file__).resolve().parent.parent
-    errors = check(root)
+    errors = find_spec_id_errors(root)
     if errors:
         print('\n'.join(errors), file=sys.stderr)
         return 1

@@ -45,7 +45,7 @@ class OriginRepoTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             gh_git.run_git("init", "-q", cwd=directory)
             gh_git.run_git("remote", "add", "origin", url, cwd=directory)
-            with patch.object(sync_task_issues, "ROOT", Path(directory)):
+            with patch.object(sync_task_issues, "REPOSITORY_ROOT", Path(directory)):
                 return sync_task_issues.origin_repo()
 
     def test_the_remote_forms_name_owner_and_repository(self):
@@ -378,8 +378,8 @@ class SyncTaskIssuesTest(unittest.TestCase):
                 "o", "r", args, changes, False, write_labels=False, update_board=True
             )
 
-        self.assertEqual([1, 20], [c.kwargs["issue_number"] for c in status.reconcile.call_args_list])
-        for call in status.reconcile.call_args_list:
+        self.assertEqual([1, 20], [c.kwargs["issue_number"] for c in status.reconcile_statuses.call_args_list])
+        for call in status.reconcile_statuses.call_args_list:
             self.assertEqual(changes, call.kwargs["state_overrides"])
 
     def test_dry_run_does_not_close(self):
@@ -448,6 +448,14 @@ class SyncTaskIssuesTest(unittest.TestCase):
         removed = sync_task_issues.find_removed_phases(phases, feature)
 
         self.assertEqual([("phase-2", 3)], [(key, issue["number"]) for key, issue in removed])
+
+    def test_the_stop_for_removed_phases_starts_with_fixed_words(self):
+        with self.assertRaises(SystemExit) as raised:
+            sync_task_issues.stop_for_removed_phases(
+                "specs/004-example-state", [("phase-2", {"number": 3}, "In progress")])
+
+        opening = "Sync stopped: specs/004-example-state/tasks.md no longer defines phase-2 (#3, In progress)"
+        self.assertEqual(opening, str(raised.exception.code)[:len(opening)])
 
     def test_retires_removed_phases_as_not_planned_once(self):
         fake = FakeGitHub()
@@ -688,7 +696,7 @@ class PhaseSyncTest(unittest.TestCase):
         context = self.root / "project-context.toml"
         if context_text is not None:
             context.write_text(context_text, encoding="utf-8")
-        with patch.object(sync_task_issues, "ROOT", self.root), patch.object(
+        with patch.object(sync_task_issues, "REPOSITORY_ROOT", self.root), patch.object(
             sync_task_issues.project_context, "DEFAULT_CONFIG", context
         ), gh_git.using(gh=fake), patch.object(
             sync_task_issues.time, "sleep"

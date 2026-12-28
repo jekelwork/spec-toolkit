@@ -138,7 +138,7 @@ def roadmap_role(issue):
     return None
 
 
-# Status label of each board Status value, taken from the names in bootstrap_github.LABELS.
+# Status label of each board Status value, taken from the names in bootstrap_github.REPOSITORY_LABELS.
 STATUS_LABEL_OF_BOARD_STATUS = {
     label.partition(": ")[2].capitalize(): label for label in bootstrap_github.STATUS_LABELS
 }
@@ -225,7 +225,7 @@ def ensure_status_labels(repository, apply):
     """Create the status labels the repository lacks, so a label write never meets a missing one.
 
     Names match ignoring ASCII case. Creates only the missing ones of the
-    five, with the colors and descriptions of `bootstrap_github.LABELS`. A create that answers
+    five, with the colors and descriptions of `bootstrap_github.REPOSITORY_LABELS`. A create that answers
     "already exists" (a parallel run made it) counts as done.
     """
     listing = gh_git.run_gh(
@@ -236,7 +236,7 @@ def ensure_status_labels(repository, apply):
         existing = {ascii_lowercase(label["name"]) for label in json.loads(listing.stdout)}
     except (json.JSONDecodeError, TypeError, KeyError) as error:
         sys.exit(f"Could not parse the GitHub label list: {error}")
-    for name, color, description in bootstrap_github.LABELS:
+    for name, color, description in bootstrap_github.REPOSITORY_LABELS:
         if name not in bootstrap_github.STATUS_LABELS or ascii_lowercase(name) in existing:
             continue
         if not apply:
@@ -353,7 +353,7 @@ def target_issues(owner, repo, issue_number=None):
     return {issue_number: get_issue(owner, repo, issue_number)}
 
 
-def reconcile(
+def reconcile_statuses(
     owner,
     repo,
     issue_number=None,
@@ -455,7 +455,7 @@ def reconcile(
     if not update_board:
         return True
 
-    project = project_board.Project(project_owner, project_number)
+    project = project_board.ProjectBoard(project_owner, project_number)
 
     def update_board_status(issue):
         role = roles[issue["number"]]
@@ -582,7 +582,7 @@ def run_sync(args):
     update_board = not args.labels_only
     if write_labels:
         ensure_status_labels(f"{owner}/{repo}", args.apply)
-    succeeded = reconcile(
+    succeeded = reconcile_statuses(
         owner,
         repo,
         issue_number=args.issue,

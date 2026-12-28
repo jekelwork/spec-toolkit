@@ -398,7 +398,7 @@ class InitAddsTheBoardTest(BootstrapTestCase):
         self.assertEqual(self.target.read_text(encoding="utf-8"), '[project]\nname = "x"\n')
 
     CANNOT_ADD_MESSAGE = (
-        "cannot add the board automatically: add a [github_project] section with owner and "
+        "Cannot add the board automatically: add a [github_project] section with owner and "
         "number by hand, or use --force (it rewrites the file and drops comments and "
         "[blast_radius])")
 
@@ -478,8 +478,8 @@ class InitNonInteractiveFailureTest(BootstrapTestCase):
 
 
 class InitWithoutDescriptionTest(BootstrapTestCase):
-    STOP = ("--description is no longer used: the project questions (the project-brief skill) "
-            "replace it.\n")
+    STOP = ("Removed option: --description is no longer used: the project questions "
+            "(the project-brief skill) replace it.\n")
 
     def stopped(self, *args):
         """Run `init`; the removed flag exits through SystemExit: (code, stdout, stderr)."""
@@ -562,18 +562,18 @@ class InitOverwriteTest(BootstrapTestCase):
 class InitValidationTest(BootstrapTestCase):
     def test_invalid_values_are_rejected_before_writing(self):
         for args, expected in (
-            (("--owner", "-bad"), "--owner: '-bad' must be a GitHub owner login"),
-            (("--owner", "has space"), "--owner: 'has space' must be a GitHub owner login"),
-            (("--name", "   "), "--name: '   ' must be a non-empty single-line string "
+            (("--owner", "-bad"), "Invalid value for --owner: '-bad' must be a GitHub owner login"),
+            (("--owner", "has space"), "Invalid value for --owner: 'has space' must be a GitHub owner login"),
+            (("--name", "   "), "Invalid value for --name: '   ' must be a non-empty single-line string "
                                 "without control characters"),
-            (("--name", ""), "--name: '' must be a non-empty single-line string "
+            (("--name", ""), "Invalid value for --name: '' must be a non-empty single-line string "
                              "without control characters"),
-            (("--name", "a\x85b"), "--name: 'a\\x85b' must be a non-empty "
+            (("--name", "a\x85b"), "Invalid value for --name: 'a\\x85b' must be a non-empty "
                                    "single-line string without control characters"),
-            (("--name", "a\u2028b"), "--name: 'a\\u2028b' must be a non-empty single-line "
+            (("--name", "a\u2028b"), "Invalid value for --name: 'a\\u2028b' must be a non-empty single-line "
                                      "string without control characters"),
-            (("--project-number", "0"), "--project-number: 0 must be a positive integer"),
-            (("--required-approvals", "-1"), "--required-approvals: -1 must be a non-negative integer"),
+            (("--project-number", "0"), "Invalid value for --project-number: 0 must be a positive integer"),
+            (("--required-approvals", "-1"), "Invalid value for --required-approvals: -1 must be a non-negative integer"),
         ):
             with self.subTest(args=args):
                 base = {"--name": "N", "--owner": "acme",
@@ -663,9 +663,9 @@ class ValidateInMemoryTest(unittest.TestCase):
         with self.assertRaises(ValueError) as raised:
             bootstrap.validate(context)
         # the message holds the raw value; it is escaped where it is printed
-        self.assertEqual("--name: 'w" + chr(0xDC80) + "' contains characters that cannot be "
+        self.assertEqual("Invalid value for --name: 'w" + chr(0xDC80) + "' contains characters that cannot be "
                          "written as UTF-8", str(raised.exception))
-        self.assertEqual("--name: 'w\\udc80' contains characters that cannot be written as UTF-8",
+        self.assertEqual("Invalid value for --name: 'w\\udc80' contains characters that cannot be written as UTF-8",
                          bootstrap.display_text.error_text(raised.exception))
 
     def test_the_unwritable_value_names_its_own_flag(self):
@@ -677,7 +677,7 @@ class ValidateInMemoryTest(unittest.TestCase):
                 with self.assertRaises(ValueError) as raised:
                     bootstrap.validate(context)
 
-                self.assertTrue(str(raised.exception).startswith(f"{flag}: "))
+                self.assertTrue(str(raised.exception).startswith(f"Invalid value for {flag}: "))
                 self.assertIn("cannot be written as UTF-8", str(raised.exception))
                 self.assertNotIn("codec", str(raised.exception))
 
@@ -725,7 +725,7 @@ class ValidateInMemoryTest(unittest.TestCase):
                 stack.enter_context(patch)
             with self.assertRaises(ValueError) as raised:
                 bootstrap.validate(context)
-        self.assertEqual("--required-approvals: -1 must be a non-negative integer",
+        self.assertEqual("Invalid value for --required-approvals: -1 must be a non-negative integer",
                          str(raised.exception))
 
 
@@ -798,7 +798,8 @@ class CreateBoardFailureTest(BootstrapTestCase):
         self.addCleanup(setattr, bootstrap, "write_atomically", original)
         code = self.init("--create-board")
         self.assertEqual(code, 1)
-        self.assertIn("board #42 was created; rerun with --project-number 42", self.err)
+        self.assertIn("bootstrap init failed: Could not save the new board to project-context.toml: "
+                      "disk full (board #42 was created; rerun with --project-number 42", self.err)
         self.assertIn("disk full", self.err)
 
     @unittest.skipIf(not hasattr(os, "geteuid") or os.geteuid() == 0, "needs a non-root POSIX user")
@@ -883,7 +884,7 @@ class WriteTest(BootstrapTestCase):
     def test_bad_values_in_errors_stay_on_one_line(self):
         code = self.init("--project-number", "1", "--owner=bad\nowner")
         self.assertEqual(code, 1)
-        self.assertIn("--owner: 'bad\\nowner' must be a GitHub owner login", self.err)
+        self.assertIn("Invalid value for --owner: 'bad\\nowner' must be a GitHub owner login", self.err)
         self.assertEqual(len(self.err.strip().splitlines()), 1)
 
     def test_overwrite_true_replaces(self):
@@ -1409,7 +1410,7 @@ class HumanCommandsUnchangedTest(test_bootstrap_check.CheckTestCase):
             code = bootstrap.main(["init", "--create-board"], root=self.root, is_tty=False)
         self.assertEqual(code, 1)
         self.assertEqual(out.getvalue(), "")
-        self.assertIn("bootstrap init failed: GitHub owner is required: pass --owner",
+        self.assertIn("bootstrap init failed: Missing value for GitHub owner: pass --owner",
                       err.getvalue())
 
     def test_github_preview_apply_and_check_keep_their_output_and_exit_codes(self):
@@ -1437,7 +1438,8 @@ class HumanCommandsUnchangedTest(test_bootstrap_check.CheckTestCase):
                 gh_git.using(gh=run):
             code = bootstrap.main(["github", "--check"], root=self.root, is_tty=False)
         self.assertEqual(code, 2)
-        self.assertIn("bootstrap github failed: Missing project context", err.getvalue())
+        self.assertIn("bootstrap github failed: Cannot plan the GitHub settings: Missing project context",
+                      err.getvalue())
 
 
 FIRST_SYNC = "first_sync"
@@ -1616,7 +1618,7 @@ class StartSubcommandTest(BootstrapTestCase):
                     "not a url"):
             self.repository.git("remote", "set-url", "--add", "--push", "origin", url)
         prompt = lambda text: "y"  # noqa: E731
-        with mock.patch.object(bootstrap_start, "main", return_value=0) as engine:
+        with mock.patch.object(bootstrap_start, "run_bootstrap_start", return_value=0) as engine:
             code = bootstrap.main(["start", *argv], root=self.root, is_tty=False, prompt=prompt)
 
         self.assertEqual(0, code)
@@ -1672,7 +1674,7 @@ class StartSubcommandTest(BootstrapTestCase):
         for error in (fake_github.scripted_command_error("boom"), OSError("disk"), ValueError("bad")):
             with self.subTest(error=error):
                 err = io.StringIO()
-                with mock.patch.object(bootstrap_start, "main", side_effect=error), \
+                with mock.patch.object(bootstrap_start, "run_bootstrap_start", side_effect=error), \
                         contextlib.redirect_stderr(err):
                     code = bootstrap.main(["start"], root=self.root, is_tty=False)
 
@@ -1745,7 +1747,7 @@ class EscapedMessagesTest(BootstrapTestCase):
                  "--owner", "a\\b" + BIDI], root=self.root, is_tty=False)
 
         self.assertEqual(1, code)
-        self.assertIn("--owner: 'a\\\\b" + "\\" + "u202e' must be", err.getvalue())
+        self.assertIn("Invalid value for --owner: 'a\\\\b" + "\\" + "u202e' must be", err.getvalue())
 
     def test_a_usage_error_of_the_top_level_parser_is_escaped_once(self):
         err = io.StringIO()

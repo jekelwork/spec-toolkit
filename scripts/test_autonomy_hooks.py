@@ -4057,7 +4057,7 @@ class ControlFileListTest(unittest.TestCase):
         ):
             with self.subTest(path=path):
                 listed = path in autonomy_controls.CONTROL_FILES or any(
-                    path_globs.matches(pattern, path)
+                    path_globs.glob_matches_path(pattern, path)
                     for pattern in autonomy_controls.CONTROL_GLOBS
                 )
 

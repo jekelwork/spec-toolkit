@@ -212,7 +212,7 @@ def shadows_module(path):
 
 
 def is_level_setting(changed, path):
-    if (path in LEVEL_FILES or any(path_globs.matches(glob, path) for glob in LEVEL_GLOBS)
+    if (path in LEVEL_FILES or any(path_globs.glob_matches_path(glob, path) for glob in LEVEL_GLOBS)
             or shadows_module(path)):
         return True
     # A new `scripts/<name>.py` named like a standard module shadows it for every script.
@@ -227,7 +227,7 @@ def route_of(config, changed):
     best = None  # (-level index, route index, level index, route, profile, path)
     for path in changed.paths:
         for index, (route, profile) in enumerate(config.routes.items()):
-            if any(path_globs.matches(pattern, path) for pattern in config.route_paths.get(route, ())):
+            if any(path_globs.glob_matches_path(pattern, path) for pattern in config.route_paths.get(route, ())):
                 level_index = LEVELS.index(PROFILE_LEVELS.get(profile, NORMAL))
                 found = (-level_index, index, level_index, route, profile, path)
                 if best is None or found[:2] < best[:2]:
@@ -249,7 +249,7 @@ def rate(files, complete, config, config_error=False, budget_low=False):
     paths = [path for changed in files for path in changed.paths]
     reach = None
     if not config_error and config.failures:
-        reach = blast_radius.failures_in_reach(config, [blast_radius.Citation(p) for p in paths], ())
+        reach = blast_radius.failures_in_reach(config, [blast_radius.FileCitation(p) for p in paths], ())
 
     def high(reason, checked=True):
         return Rating(HIGH, blast_radius.ESCALATED_PROFILE, reason, reach, checked)
@@ -269,7 +269,7 @@ def rate(files, complete, config, config_error=False, budget_low=False):
                     "always high, so that no pull request can lower its own level.")
     if reach:
         in_reach = [path for path in paths
-                    if any(path_globs.matches(pattern, path)
+                    if any(path_globs.glob_matches_path(pattern, path)
                            for failure in reach for pattern in failure.paths)]
         return high(f"It changes {names_text(in_reach)}. A mistake there can cause damage that a "
                     "revert can't undo.")
@@ -549,8 +549,8 @@ def citations_of(files):
     found = []
     for changed in files:
         path = changed.previous_path if changed.status == "renamed" else changed.path
-        found += ([blast_radius.Citation(path, start, end) for start, end in changed.ranges]
-                  or [blast_radius.Citation(path)])
+        found += ([blast_radius.FileCitation(path, start, end) for start, end in changed.ranges]
+                  or [blast_radius.FileCitation(path)])
     return found
 
 
@@ -844,7 +844,7 @@ CHANGED_MESSAGE = "The pull request changed while it was rated; the next run rat
 
 
 def build_parser():
-    parser = blast_radius.Parser(
+    parser = blast_radius.BlastRadiusArgumentParser(
         prog="pr_blast_radius.py",
         description="Rate a pull request from its diff and print or post the blast radius comment.")
     parser.add_argument("pr_number", metavar="PR_NUMBER", help="the pull request number")
@@ -860,7 +860,7 @@ def parse_arguments(argv):
     args = build_parser().parse_args(argv)
     if not POSITIVE_INTEGER.fullmatch(args.pr_number) or int(args.pr_number) == 0:
         raise blast_radius.UsageError(
-            f"{display_text.quoted(args.pr_number)} is not a positive pull request number")
+            f"Not a positive pull request number: {display_text.quoted_value(args.pr_number)}")
     args.number = int(args.pr_number)
     if (args.apply or args.not_rated) and os.environ.get("GITHUB_ACTIONS") != "true":
         raise blast_radius.UsageError(
@@ -940,7 +940,7 @@ def report(args, api, root, rules):
         raise
     for old in reports[1:]:
         delete_comment(api, old.id)
-    print(display_text.printable(
+    print(display_text.printable_text(
         f"level={rating.level} profile={rating.profile} head={first.head}"))
     return 0
 

@@ -32,7 +32,7 @@ def read_json(what, *args):
         with blast_radius.as_read_error(what):
             return json.loads(gh_git.run_gh(*args).stdout)
     except blast_radius.ReadError as error:
-        raise CommandFailed(str(error)) from None
+        raise CommandFailed(f"GitHub read failed: {error}") from None
     except ValueError:
         raise CommandFailed(f"Could not read {what}: GitHub's answer was not understood") from None
 
@@ -95,7 +95,7 @@ def read_pull_request(api, branch):
 
 def read_decisions(api, number):
     """`(items or None, problem or None)`: a second marked comment is reported, not hidden."""
-    found = open_decisions.marked(open_decisions.read_comments(api, number),
+    found = open_decisions.marked_comments(open_decisions.read_comments(api, number),
                                   open_decisions.current_login())
     if len(found) > 1:
         ids = ", ".join(str(c["id"]) for c in found)
@@ -127,7 +127,7 @@ def collect(root):
     if result.returncode != 0:
         raise CommandFailed(f"git status failed: {result.stderr.strip()}")
     status = result.stdout.splitlines()
-    api = open_decisions.repository(root)
+    api = open_decisions.checked_repository_api(root)
     try:
         meta = pr_conventions.parse_branch(branch)
     except pr_conventions.ConventionError:
@@ -171,7 +171,7 @@ def lines_of(data):
 
 
 def build_parser():
-    parser = blast_radius.Parser(description=__doc__.split("\n\n")[0])
+    parser = blast_radius.BlastRadiusArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--json", action="store_true", help="print the same data as JSON")
     return parser
 

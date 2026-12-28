@@ -86,7 +86,7 @@ class RoadmapStatusTest(unittest.TestCase):
                 self.assertEqual(result["dependencies"][0]["satisfied"], satisfied)
                 self.assertEqual(result["result"], "ready" if satisfied else "blocked")
                 self.assertEqual(result["dependencies"][0]["notes"], "Keep milestone qualifications.")
-                baseline = dependencies.evaluate(self.entries, "900")
+                baseline = dependencies.evaluate_dependencies(self.entries, "900")
                 self.assertEqual(set(result), set(baseline))
                 self.assertEqual(set(result["entry"]), set(baseline["entry"]))
                 self.assertEqual(set(result["dependencies"][0]), set(baseline["dependencies"][0]))
@@ -139,7 +139,7 @@ class RoadmapStatusTest(unittest.TestCase):
             ):
                 self.origin_repo_mock, self.load_issues_mock = origin, load_issues
                 self.board_item_mock = board_item
-                code = roadmap_status.main(["--roadmap", str(path), *argv])
+                code = roadmap_status.run_roadmap_status(["--roadmap", str(path), *argv])
             return code, output.getvalue(), errors.getvalue()
 
     def test_cli_dependency_exit_codes_and_api_errors(self):
@@ -315,7 +315,7 @@ class RoadmapStatusTest(unittest.TestCase):
                 gh_git.using(gh=fake),
                 contextlib.redirect_stdout(io.StringIO()),
             ):
-                code = roadmap_status.main(["--roadmap", str(path), "--json"])
+                code = roadmap_status.run_roadmap_status(["--roadmap", str(path), "--json"])
         self.assertEqual(code, 0)
         self.assertEqual(fake.issues, {})
         self.assertEqual(fake.mutations(), [])
@@ -370,7 +370,7 @@ class UninitializedRepositoryTest(unittest.TestCase):
                 patch.object(roadmap_status.sync, "origin_repo", side_effect=AssertionError("no GitHub access")),
                 contextlib.redirect_stdout(output), contextlib.redirect_stderr(errors),
             ):
-                code = roadmap_status.main(["--roadmap", str(root / "ROADMAP.md"), *argv])
+                code = roadmap_status.run_roadmap_status(["--roadmap", str(root / "ROADMAP.md"), *argv])
         return code, output.getvalue(), errors.getvalue()
 
     def test_the_progress_table_prints_one_clear_line_and_passes(self):
@@ -411,7 +411,7 @@ class UninitializedRepositoryTest(unittest.TestCase):
                 patch.object(roadmap_status.sync, "origin_repo", side_effect=AssertionError("no GitHub access")),
                 contextlib.redirect_stdout(output), contextlib.redirect_stderr(io.StringIO()),
             ):
-                code = roadmap_status.main(["--roadmap", str(other / "ROADMAP.md")])
+                code = roadmap_status.run_roadmap_status(["--roadmap", str(other / "ROADMAP.md")])
         self.assertEqual(code, 0)
         self.assertIn("Not initialized yet", output.getvalue())
 
@@ -419,9 +419,9 @@ class UninitializedRepositoryTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             output = io.StringIO()
             with contextlib.redirect_stdout(output), contextlib.redirect_stderr(io.StringIO()):
-                code = roadmap_status.main(["--roadmap", str(Path(directory) / "typo" / "ROADMAP.md"), "--json"])
+                code = roadmap_status.run_roadmap_status(["--roadmap", str(Path(directory) / "typo" / "ROADMAP.md"), "--json"])
         self.assertEqual(code, 2)
-        self.assertIn("not a repository root", output.getvalue())
+        self.assertIn('"Not a repository root: ', output.getvalue())
 
 
 if __name__ == "__main__":

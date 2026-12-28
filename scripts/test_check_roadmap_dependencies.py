@@ -732,7 +732,7 @@ class EvaluateAssessTest(unittest.TestCase):
         def assess(prerequisite):
             return {'satisfied': prerequisite == '003', 'condition': f'live check of {prerequisite}'}
 
-        data = dependencies.evaluate(self.parsed(), '001', assess=assess)
+        data = dependencies.evaluate_dependencies(self.parsed(), '001', assess=assess)
         self.assertEqual(data['result'], 'blocked')
         self.assertEqual([d['satisfied'] for d in data['dependencies']], [False, True])
         self.assertEqual([d['condition'] for d in data['dependencies']],
@@ -740,13 +740,13 @@ class EvaluateAssessTest(unittest.TestCase):
         self.assertEqual([d['status'] for d in data['dependencies']], ['implemented', 'planned'])
 
     def test_assess_callback_can_make_a_planned_prerequisite_satisfied(self):
-        data = dependencies.evaluate(
+        data = dependencies.evaluate_dependencies(
             self.parsed(), '001',
             assess=lambda prerequisite: {'satisfied': True, 'condition': 'live'})
         self.assertEqual(data['result'], 'ready')
 
     def test_without_assess_the_roadmap_status_text_decides(self):
-        data = dependencies.evaluate(self.parsed(), '001')
+        data = dependencies.evaluate_dependencies(self.parsed(), '001')
         self.assertEqual(data['result'], 'blocked')
         self.assertEqual([d['satisfied'] for d in data['dependencies']], [True, False])
 
@@ -786,6 +786,46 @@ class FieldRegexPerformanceTest(unittest.TestCase):
                         self.fail(f'match did not finish within {timeout} s (regex backtracking)')
                     self.assertEqual(process.returncode, 0, process.stderr)
                     self.assertEqual(process.stdout.strip(), expected)
+
+
+class ImportedNamesTest(unittest.TestCase):
+    def test_the_id_pattern_takes_three_digits_only(self):
+        self.assertTrue(dependencies.ROADMAP_ID_PATTERN.fullmatch('007'))
+        self.assertFalse(dependencies.ROADMAP_ID_PATTERN.fullmatch('7'))
+
+    def test_each_data_error_starts_with_fixed_words(self):
+        heading = '## Planned Specs\n\n'
+        for opening, text in (
+            ('Roadmap entry 001: missing or empty Depends on field',
+             heading + '### 001 — A [status: planned]\n'),
+            ('Roadmap entry 001: duplicate Depends on field', heading + entry('001') + '- **Depends on:** none\n'),
+            ('Roadmap entry 001: duplicate Notes field', heading + entry('001', notes='a') + '- **Notes:** b\n'),
+            ('Roadmap entry 001: ambiguous Depends on continuation at line ', heading + entry('001') + 'lazy\n'),
+            ("Roadmap entry 001: 'none' cannot be mixed", heading + entry('001', depends='none, 002')),
+            ("Roadmap entry 001: invalid dependency '2'", heading + entry('001', depends='2')),
+            ('Roadmap entry 001: duplicate dependency', heading + entry('001', depends='002, 002')),
+            ('Roadmap entry 001: dependency 002 does not exist', heading + entry('001', depends='002')),
+        ):
+            with self.subTest(opening=opening):
+                with self.assertRaises(dependencies.InvalidData) as raised:
+                    dependencies.parse_roadmap(text, {})
+                self.assertEqual(str(raised.exception)[:len(opening)], opening)
+
+    def test_a_bad_command_line_id_starts_with_fixed_words(self):
+        process = subprocess.run([sys.executable, str(SCRIPT), '1', '--json'], capture_output=True, text=True)
+        self.assertEqual(process.returncode, 2)
+        self.assertEqual(json.loads(process.stdout)['diagnostics'],
+                         ["Expected a canonical three-digit roadmap ID, not '1'"])
+
+    def test_the_argument_parser_raises_instead_of_exiting(self):
+        with self.assertRaisesRegex(dependencies.InvalidData, '^Invalid arguments: .*use --help'):
+            dependencies.RoadmapArgumentParser().parse_args(['--unknown'])
+
+    def test_the_notice_is_part_of_every_result(self):
+        entry = {'001': {'id': '001', 'title': 't', 'status': 'planned', 'notes': '',
+                         'depends': []}}
+        self.assertEqual(dependencies.evaluate_dependencies(entry, '001')['baseline'],
+                         dependencies.BASELINE_NOTICE)
 
 
 if __name__ == '__main__':

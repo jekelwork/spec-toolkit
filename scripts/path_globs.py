@@ -126,8 +126,8 @@ def segment_matches(tokens, text):
     return t == len(tokens)
 
 
-def matches(pattern, path):
-    """Segment-wise match; iterative DP over (pattern segment, path segment), polynomial."""
+def glob_matches_path(pattern, path):
+    """Whether a path matches a glob pattern; DP over (pattern segment, path segment), polynomial."""
     segments = compile_pattern(pattern)
     parts = path.split("/")
     n = len(parts)
