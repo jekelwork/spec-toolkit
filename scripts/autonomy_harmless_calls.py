@@ -27,12 +27,13 @@ CODE_OPTION_OF_INTERPRETER = {
 # Interpreter -> the options that take no word and load nothing. Any other word before the code,
 # or before the script on standard input, can be a script file or a module.
 PLAIN_FLAG_OF_INTERPRETER = {
-    "python": re.compile(r"-[bBdEhiIOqsSuvx]+"),
+    "python": re.compile(r"-[bBdEhiIOqsSuvx]+|-[WX].+"),
     "node": re.compile(r"--no-warnings|--input-type=[a-z-]+"),
     "bun": re.compile(r"--no-warnings"),
     "deno": re.compile(r"--quiet|-q"),
     "ruby": re.compile(r"-[dlnpsvwy]+"),
-    "perl": re.compile(r"-[0-9flnpsStTuUvwWX]+"),
+    # `-i` edits files in place, with the suffix of a backup after it.
+    "perl": re.compile(r"-[0-9flnpsStTuUvwWX]+|-[0-9flnpsStTuUvwWX]*i(?:[.~_][\w.~*-]*)?"),
     "php": re.compile(r"-n"),
 }
 AWK_NAMES = frozenset(("awk", "gawk", "mawk", "nawk"))
@@ -54,20 +55,48 @@ STATEMENT_END = re.compile(r"[\n;]")
 # A line that goes on, as an import list in brackets does.
 LINE_GOES_ON = re.compile(r"[({,\\][ \t\r]*\n\s*")
 # What follows `import` and its like: the modules and members it names.
-IMPORTED_NAMES = re.compile(
-    r"\b(?:import|from|require\w*|use)\b([ \t('\"{},*\w./@:-]*)", re.IGNORECASE
+NAMES_AFTER_AN_IMPORT = r"([ \t('\"{},*\w./@:-]*)"
+PYTHON_IMPORT = re.compile(
+    r"(?:^|[\n;:])[ \t]*(?:import|from)\b" + NAMES_AFTER_AN_IMPORT, re.IGNORECASE
 )
+JAVASCRIPT_IMPORT = re.compile(
+    r"\b(?:import\b|from(?=\s*['\"`])|require\s*\()" + NAMES_AFTER_AN_IMPORT, re.IGNORECASE
+)
+RUBY_IMPORT = re.compile(r"\brequire(?:_relative)?\b" + NAMES_AFTER_AN_IMPORT, re.IGNORECASE)
+PERL_PHP_IMPORT = re.compile(
+    r"(?:^|[\n;:{}])[ \t]*(?:use|require\w*)\b" + NAMES_AFTER_AN_IMPORT, re.IGNORECASE
+)
+# Interpreter -> how its code names what it loads. awk loads no module this way.
+IMPORT_OF_INTERPRETER = {
+    "python": PYTHON_IMPORT,
+    "node": JAVASCRIPT_IMPORT,
+    "deno": JAVASCRIPT_IMPORT,
+    "bun": JAVASCRIPT_IMPORT,
+    "ruby": RUBY_IMPORT,
+    "perl": PERL_PHP_IMPORT,
+    "php": PERL_PHP_IMPORT,
+}
 # A name that holds `git` or `gh`, or a module that runs commands.
 GIT_OR_RUNNER_MODULE = re.compile(r"git|gh|\b(?:sh|plumbum|invoke|rake)\b", re.IGNORECASE)
+# The parts of awk code that tell a pipe from a bar in a string, a regex or a condition. An open
+# quote takes the rest of its line, so that no text is read twice.
+AWK_TOKEN = re.compile(
+    # A regex literal, where a value can start.
+    r"(?:^|(?<=[(,~!{};&|\n]))[ \t]*/(?:\\.|[^/\\\n])*/"
+    r'|"(?:\\.|[^"\\\n])*"?'
+    r"|\|\||\|&|\|[ \t]*getline\b|\||\bprintf?\b|[;{}\n]"
+)
 GIT_OR_GH_WORD = re.compile(r"\b(?:git|gh)\b")
-# A pipe into a group or a subshell, whose commands all read it.
-PIPE_INTO_A_GROUP = re.compile(r"(?<!\|)\|&?\s*[({]")
+# A pipe into a group, a subshell or a compound command, whose commands all read it.
+PIPE_INTO_A_GROUP = re.compile(r"(?<!\|)\|&?\s*(?:[({]|(?:if|while|until|for|case|select)\b)")
 # With the shells and PowerShell, the programs that could run what a pipe gives them.
-OTHER_PROGRAMS_THAT_RUN_INPUT = frozenset(("source", ".", "xargs", "parallel", "ssh"))
+OTHER_PROGRAMS_THAT_RUN_INPUT = frozenset(("source", ".", "su", "xargs", "parallel", "ssh"))
 # The shell words that can stand before a command's program.
 SHELL_WORDS_BEFORE_A_PROGRAM = frozenset(
     ("!", "{", "if", "then", "else", "elif", "do", "while", "until", "coproc")
 )
+# The words of groups, loops, conditions and functions, which can span several statements.
+COMPOUND_COMMAND_WORDS = frozenset(("{", "do", "then", "case", "function"))
 
 # Git commands that only read, whatever their other words are.
 READING_GIT_COMMANDS = frozenset(
@@ -140,7 +169,7 @@ def control_parts_of(text, control_name):
     lowered = text.lower()
     parts = {part for part in (".github", "hooks", ".config") if part in lowered}
     if GIT_OR_GH_WORD.search(lowered):
-        parts.add("git")
+        parts.add("git or gh")
     if control_name.search(text):
         parts.add("control")
     return parts
@@ -148,7 +177,11 @@ def control_parts_of(text, control_name):
 
 def parts_name_a_control(parts):
     """True when the parts that control_parts_of found name a local control together."""
-    return "control" in parts or {".github", "hooks"} <= parts or {".config", "git"} <= parts
+    return (
+        "control" in parts
+        or {".github", "hooks"} <= parts
+        or {".config", "git or gh"} <= parts
+    )
 
 
 def code_it_runs(interpreter, arguments, input_texts):
@@ -169,6 +202,8 @@ def code_it_runs(interpreter, arguments, input_texts):
             # Only Perl and Ruby add up the code of several options.
             if interpreter not in ("perl", "ruby"):
                 break
+        elif interpreter == "python" and word in ("-W", "-X"):
+            next(words, "")
         elif interpreter in ("node", "bun") and word.startswith(("--eval=", "--print=")):
             codes.append(word.partition("=")[2])
             holders.append(word)
@@ -197,16 +232,31 @@ def awk_program_it_runs(arguments):
 def can_start_a_program(interpreter, code):
     """True when the `code` of an interpreter holds a mark of starting another program."""
     joined = LINE_GOES_ON.sub(" ", code)
-    if STARTS_A_PROGRAM.search(joined) or any(
-        GIT_OR_RUNNER_MODULE.search(names[1]) for names in IMPORTED_NAMES.finditer(joined)
-    ):
+    if STARTS_A_PROGRAM.search(joined):
         return True
     if interpreter in AWK_NAMES:
-        return "|" in code
+        return pipes_in_awk(joined)
+    imports = IMPORT_OF_INTERPRETER[interpreter].finditer(joined)
+    if any(GIT_OR_RUNNER_MODULE.search(imported[1]) for imported in imports):
+        return True
     if interpreter in ("node", "deno", "bun"):
         return "$`" in code
     if interpreter in ("perl", "ruby", "php"):
         return bool(RUNS_A_COMMAND_IN_PERL_RUBY_PHP.search(joined)) or opens_a_pipe(joined)
+    return False
+
+
+def pipes_in_awk(code):
+    """True when the awk `code` pipes: `|&`, `| getline` or a bar after `print` or `printf`."""
+    printing = False
+    for found in AWK_TOKEN.finditer(code):
+        token = found[0]
+        if token == "|&" or token.endswith("getline") or (token == "|" and printing):
+            return True
+        if token in ("print", "printf"):
+            printing = True
+        elif token in (";", "{", "}", "\n"):
+            printing = False
     return False
 
 
@@ -249,33 +299,46 @@ def code_that_only_mentions_git(interpreter, arguments, invocation, git_mention)
 
 
 def runs_what_it_reads(words, runners, wrappers):
-    """True when the command of `words` is one of `runners`, also behind `wrappers`."""
+    """True when a word of the command `words` is the name of one of `runners`. `.` is also a
+    folder, so it counts only as the program, also behind `wrappers`."""
+    before_the_program = True
     for word in words:
         variable, equals, _value = word.partition("=")
         if word in SHELL_WORDS_BEFORE_A_PROGRAM or (equals and variable.isidentifier()):
             continue
         name = os.path.basename(word)
-        if name in wrappers:
-            return any(os.path.basename(later) in runners for later in words)
-        return name in runners
+        if name in runners and (name != "." or before_the_program):
+            return True
+        before_the_program = before_the_program and name in wrappers
     return False
 
 
-def last_command_that_could_run_a_pipe(commands, text, shells, wrappers):
-    """Returns the index of the last of the `commands` of the script `text` that could run what
-    a pipe gives it, or -1. What an earlier command prints can reach it."""
+def outputs_that_could_run(commands, text, shells, wrappers):
+    """Returns, for each of the `commands` of the script `text`, whether what it prints can
+    reach a program that could run it: a later one in its pipeline, or any with a process
+    substitution in the script."""
     runners = shells | OTHER_PROGRAMS_THAT_RUN_INPUT
-    # A process substitution gets the output too, and its commands stand before the writer.
-    if ">(" in text:
-        return len(commands)
+    if any(command.has_process_substitution for command in commands) and any(
+        runs_what_it_reads(command.words, runners, wrappers) for command in commands
+    ):
+        return [True] * len(commands)
+    # A compound command can hold several statements, so then all of them count as one.
+    has_compound_command = any(
+        command.defines_function or not COMPOUND_COMMAND_WORDS.isdisjoint(command.words)
+        for command in commands
+    )
     into_a_group = PIPE_INTO_A_GROUP.search(text) is not None
+    could_run = [False] * len(commands)
+    statements_with_a_later_runner = set()
     for index in reversed(range(len(commands))):
         command = commands[index]
+        statement = 0 if has_compound_command else command.statement
+        could_run[index] = statement in statements_with_a_later_runner
         if (command.reads_pipe or into_a_group) and runs_what_it_reads(
             command.words, runners, wrappers
         ):
-            return index
-    return -1
+            statements_with_a_later_runner.add(statement)
+    return could_run
 
 
 def renders_markdown(method, endpoint):
@@ -372,13 +435,13 @@ def only_reads(subcommand, arguments, has_unknown_arguments):
 
 
 @contextlib.contextmanager
-def ask_when_nothing_is_classed(classifier, is_elsewhere):
-    """Asks about an alias elsewhere when what it stands for gets no class at all.
+def ask_unless_harmless(classifier, is_elsewhere):
+    """Asks about an alias elsewhere unless what it stands for is classed harmless there.
 
     `classifier` is the shell classifier whose `classes` the block adds to.
     """
     outer_classes, classifier.classes = classifier.classes, set()
     yield
-    if is_elsewhere and not classifier.classes:
+    if is_elsewhere and HARMLESS_CLASS not in classifier.classes:
         classifier.ask_as_unclassified()
     classifier.classes |= outer_classes

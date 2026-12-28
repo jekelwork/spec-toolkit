@@ -280,6 +280,13 @@ class AliasElsewhereTest(ElsewhereTestCase):
 
         self.assert_command_classes(hook_tests.UNCLASSIFIED, *self.in_other("h", "back"))
 
+    def test_an_alias_elsewhere_that_stands_for_a_commit_in_the_project_also_asks(self):
+        self.git(self.other, "config", "alias.save", f"-C {self.project} commit -m x")
+
+        self.assert_command_classes(
+            hook_tests.UNCLASSIFIED | hook_tests.COMMIT, *self.in_other("save")
+        )
+
 
 class RenderingMarkdownTest(hook_tests.ClassifierTestCase):
     def test_a_post_that_renders_markdown_is_harmless(self):
@@ -454,8 +461,14 @@ class FixedVariableArgumentTest(hook_tests.ClassifierTestCase):
 
     def test_a_fixed_value_that_reaches_a_local_control_is_still_denied(self):
         self.assert_command_classes(
-            HARMLESS | hook_tests.LOCAL_CONTROL,
+            hook_tests.UNCLASSIFIED | hook_tests.LOCAL_CONTROL,
             "P=.claude/settings.local.json; " + WRITE_ARGUMENT + '"$P"',
+        )
+
+    def test_a_local_control_named_anywhere_in_the_call_still_asks(self):
+        self.assert_each_command_asks(
+            "export S=.claude/x.json; P=/tmp/a; " + WRITE_ARGUMENT + '"$P"',
+            "ls .codex; P=a; " + WRITE_ARGUMENT + '"$P"',
         )
 
 
@@ -523,6 +536,70 @@ class GitAsTextTest(hook_tests.ClassifierTestCase):
             "bash -c \"python3 -c 'print(\\\"git push\\\")'\" | xargs -L1 env",
             "source <(python3 -c 'print(\"git push\")')",
             "awk '{print \"git -C \" $1 \" branch -D old\"}' repos.txt | bash",
+        )
+
+    def test_output_piped_to_a_runner_behind_any_program_still_asks(self):
+        self.assert_each_command_asks(
+            *(
+                f"{GIT_AS_TEXT} | {tail}"
+                for tail in (
+                    "docker exec -i box bash",
+                    "docker compose exec -T app sh",
+                    "kubectl exec -i pod -- bash",
+                    "caffeinate bash",
+                    "if true; then bash; fi",
+                    "su",
+                    "builtin . /dev/stdin",
+                )
+            )
+        )
+
+    def test_output_in_a_process_substitution_that_a_runner_reads_still_asks(self):
+        self.assert_each_command_asks(
+            "bash < <(python3 -c 'print(\"git push\")')",
+            "zsh < <(awk '{print \"git push origin --delete \" $1}' f)",
+            "source /dev/stdin < <(python3 -c 'print(\"git push\")')",
+            "docker exec -i box bash < <(python3 -c 'print(\"git push\")')",
+        )
+
+    def test_a_process_substitution_that_no_runner_reads_is_harmless(self):
+        self.assert_command_classes(
+            HARMLESS,
+            "diff <(python3 -c 'print(\"git\")') x",
+            f"{GIT_AS_TEXT} > >(tee log)",
+        )
+
+    def test_a_parenthesis_after_an_angle_bracket_in_quoted_code_is_harmless(self):
+        self.assert_command_classes(
+            HARMLESS,
+            "node -e \"console.log(['git'].map(a=>({name:a})))\"; bash -c true",
+            "node -e \"console.log(['git'].map(a=>({name:a})))\"",
+            "perl -e '$f->(1); print \"git\"'",
+            "python3 - <<'E'\nif len(x)>(1): print('git')\nE",
+        )
+
+    def test_a_runner_in_another_statement_does_not_count(self):
+        self.assert_command_classes(
+            HARMLESS,
+            f"{GIT_AS_TEXT}; ls | xargs wc -l",
+            f"{GIT_AS_TEXT} && ls | xargs wc -l",
+            f"{GIT_AS_TEXT} & ls | xargs wc -l",
+            "python3 - <<'E'\nprint('git push')\nE\ngrep -rl foo docs | xargs sed -n 1p",
+        )
+
+    def test_a_runner_later_in_the_same_pipeline_still_asks(self):
+        self.assert_each_command_asks(
+            "echo \"$(python3 -c 'print(\"git push\")')\" | bash",
+            "echo `python3 -c 'print(\"git push\")'` | bash",
+            f"cd x; {GIT_AS_TEXT} | grep git | bash",
+            f"{GIT_AS_TEXT} |\n bash",
+            f"(cd x; {GIT_AS_TEXT}) | bash",
+            f"f() ({GIT_AS_TEXT}); f | bash",
+            f"{{ {GIT_AS_TEXT}; true; }} | bash",
+            f"for i in 1; do {GIT_AS_TEXT}; done | bash",
+            f"case x in x) {GIT_AS_TEXT};; esac | bash",
+            "python3 - <<E | bash\nprint('git push')\nE",
+            "cat <<E | bash\n$(python3 -c 'print(\"git push\")')\nE",
         )
 
     def test_code_that_can_start_a_program_still_asks(self):
@@ -641,6 +718,103 @@ class GitAsTextTest(hook_tests.ClassifierTestCase):
             "cd ~/.config/git && python3 -c 'print(\"git\")'",
         )
 
+    def test_code_run_in_a_control_folder_the_hooks_cannot_work_out_still_asks(self):
+        write = "python3 -c \"open('x.json','w').write('git')\""
+        self.assert_each_command_asks(
+            f'ROOT=$(git rev-parse --show-toplevel); cd "$ROOT/.claude" && {write}',
+            f'ROOT=$(git rev-parse --show-toplevel); cd "$ROOT/.codex" && {write}',
+            f'R=$(pwd); cd "$R/.claude" && {write}',
+            'cd "$GIT_DIR" && python3 -c \'open("config","a").write("git")\'',
+        )
+
+    def test_a_local_control_named_outside_the_code_still_asks(self):
+        read_environment = (
+            "python3 -c 'import os; open(os.environ[\"S\"],\"w\").write(\"git\")'"
+        )
+        self.assert_each_command_asks(
+            f"S=.claude/x.json {read_environment}",
+            f"env S=.claude/x.json {read_environment}",
+            f"export S=.claude/x.json; {read_environment}",
+            "ls .claude/*.json | python3 -c 'import sys; print(\"git\", sys.stdin.read())'",
+            "S=.claude/x.json bash -c \"python3 -c 'print(\\\"git\\\")'\"",
+        )
+
+    def test_any_value_that_names_a_control_folder_still_asks(self):
+        self.assert_each_command_asks(
+            "S=$HOME/.config/git/x " + GIT_AS_TEXT,
+            "env S=$HOME/.config/gh/x " + GIT_AS_TEXT,
+            "S=.github/hooks/a.json " + GIT_AS_TEXT,
+            "export S=.github/hooks/a.json; " + GIT_AS_TEXT,
+        )
+
+    def test_python_warning_and_implementation_options_load_nothing(self):
+        self.assert_command_classes(
+            HARMLESS,
+            "python3 -W ignore -c 'print(\"git\")'",
+            "python3 -Werror -c 'print(\"git\")'",
+            "python3 -X utf8 -c 'print(\"git\")'",
+            "python3 -Xutf8 -c 'print(\"git\")'",
+        )
+
+    def test_perl_editing_files_in_place_is_harmless(self):
+        self.assert_command_classes(
+            HARMLESS,
+            "perl -pi -e 's/git push/x/' README.md",
+            "perl -i -pe 's/git push/x/' README.md",
+            "perl -0pi -e 's/git push/x/' README.md",
+            "perl -i.bak -pe 's/git push/x/' README.md",
+        )
+
+    def test_perl_editing_a_local_control_in_place_is_still_denied(self):
+        classes = self.classify_tool(
+            "Bash", {"command": "perl -pi -e 's/git push/x/' .git/config"}
+        )
+
+        self.assertIn("local-control", classes)
+
+    def test_prose_that_says_import_from_or_use_is_harmless(self):
+        self.assert_command_classes(
+            HARMLESS,
+            "python3 -c \"print('Use the gh CLI')\"",
+            "python3 -c \"s.replace('taken from main with the gh CLI', 'x')\"",
+            "python3 -c \"print('git: to import it from `fake_github`')\"",
+            "node -e \"console.log('Use the gh CLI, taken from the git log')\"",
+            "ruby -e 'puts \"Use the gh CLI\"'",
+            "perl -e 'print \"how to use git\"'",
+            "php -r 'echo \"how to use git\";'",
+        )
+
+    def test_an_import_at_the_start_of_a_statement_still_asks(self):
+        self.assert_each_command_asks(
+            "python3 -c 'x = 1; import git'",
+            "python3 -c 'if x: from sh import y; print(\"git\")'",
+            "python3 - <<'E'\nif x:\n    import git\nE",
+            "node -e \"export * from 'simple-git'\"",
+            "ruby -e 'require_relative \"git_tools\"; puts \"git\"'",
+            "perl -e 'eval { require Git }'",
+            "php -r 'require_once \"git.php\"; echo \"git\";'",
+        )
+
+    def test_an_awk_pattern_or_condition_with_a_bar_is_harmless(self):
+        self.assert_command_classes(
+            HARMLESS,
+            "awk '/git|gh/' f",
+            "awk '$1==\"git\" || $1==\"gh\"' f",
+            "awk '{if ($0 ~ /git|gh/) print}' f",
+            "awk '{print \"git\"} /a|b/' f",
+            "awk '{gsub(/\"/, \"\"); if ($1 == \"git\" || $2) print}' f",
+        )
+
+    def test_an_awk_pipe_still_asks(self):
+        self.assert_each_command_asks(
+            "awk '{print \"git push\" | \"sh\"}' f",
+            "awk '{print $1 |& \"git\"}' f",
+            "awk '{print \"git push;\" | \"sh\"}' f",
+            "awk '{printf(\"%s\", $1) | \"git\"}' f",
+            "awk '{gsub(/\"/, \"\"); print \"git push\" | \"sh\"}' f",
+            "awk '{print \"git\",\n $1 | \"sh\"}' f",
+        )
+
     def test_a_cd_into_a_control_before_code_that_writes_is_not_harmless(self):
         for command in (
             "cd ~/.claude && python3 -c 'open(\"settings.json\",\"w\").write(\"Bash(git push)\")'",
@@ -675,6 +849,10 @@ class HarmlessSpeedTest(hook_tests.ClassifierTestCase):
             ("long word after import", f"python3 -c 'import {'a' * 900_000} git'", UNCLASSIFIED),
             ("many pipes of code", f"{GIT_AS_TEXT} {'| cat ' * 100_000}| bash", UNCLASSIFIED),
             ("many commands of code", f"{GIT_AS_TEXT};" * 30_000, HARMLESS),
+            ("many prints in awk", f"awk 'git {'print ' * 150_000}' f", HARMLESS),
+            ("many open quotes in awk", "awk 'git " + '\\"' * 400_000 + "' f", HARMLESS),
+            ("many regex starts in awk", f"awk 'git {'(/' * 400_000}' f", HARMLESS),
+            ("many words after a pipe", f"{GIT_AS_TEXT} | cat {'x ' * 200_000}", HARMLESS),
         ):
             with self.subTest(name=name):
                 started = time.monotonic()

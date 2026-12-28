@@ -370,8 +370,10 @@ class ControlWrites:
         self.shifts = False
         # The folder of the script being read, None when it changes it.
         self.script_directory = None
-        # Variable -> the parts of a local control's name that the values given to it hold.
-        self.control_parts = {}
+        # The parts of a local control's name that any value given to a variable holds.
+        self.value_parts = set()
+        # Whether the whole text of the call names a local control.
+        self.call_names_control = False
         # Variable -> the scopes where an earlier statement of this script gave it a fixed value.
         self.fixed_names = {}
         # Variables an earlier statement gave a value that is not fixed.
@@ -451,15 +453,16 @@ class ControlWrites:
         return any(map(CONTROL_NAME.search, arguments))
 
     def runs_beside_a_control(self, directory, codes):
-        """True when code run in `directory`, or a value the command gives to a variable in the
-        code, names or leads to a local control."""
+        """True when code run in `directory` can reach a local control: the call names one
+        anywhere, the folder is or leads to one, or the code and the values the call gives to
+        variables hold the parts of one."""
+        if self.call_names_control:
+            return True
         if directory is not None and leads_to_a_control(self.controls, str(directory)):
             return True
-        parts = set()
+        parts = set(self.value_parts)
         for code in codes:
             parts |= control_parts_of(code, CONTROL_NAME)
-            for use in VARIABLE.finditer(code):
-                parts |= self.control_parts.get(use[1] or use[2], set())
         return parts_name_a_control(parts)
 
     def read_script(self, commands, directory=None):
@@ -547,10 +550,7 @@ class ControlWrites:
     def note_taint(self, name, value):
         """Notes `name` as able to hold any path when `value` comes from an unlisted source,
         and which parts of a control's name the value holds."""
-        parts = control_parts_of(value, CONTROL_NAME)
-        for use in VARIABLE.finditer(value):
-            parts |= self.control_parts.get(use[1] or use[2], set())
-        self.control_parts.setdefault(name, set()).update(parts)
+        self.value_parts |= control_parts_of(value, CONTROL_NAME)
         unlisted = has_substitution(value) and has_unlisted_substitution(
             value, self.controls, self.script_directory
         )

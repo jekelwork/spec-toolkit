@@ -164,7 +164,7 @@ about like any other call the hook cannot tell is safe.
    out, such as `log`, `status`, `diff`, `branch --list` or `config --get`.
 2. **A variable passed to inline code that could write**, when the command itself sets the variable
    to fixed text before the call, such as `P=out.txt; python3 -c '…' "$P"` or a `for` loop over
-   plain words.
+   up to eight plain words.
 3. **Inline code that only mentions `git` or `gh` as text**, such as
    `python3 -c 'print("git push")'`. This covers Python, Node, Deno, Bun, Ruby, Perl, PHP and awk.
 4. **`cd` or `pushd` to a folder whose path holds `git` or `gh`.**
@@ -176,8 +176,9 @@ These still ask in `yolo`:
 - inline code that could write to a place the hook cannot work out, such as a variable the command
   does not set;
 - inline code that can start a program, or whose output goes to a shell, `source`, `xargs`,
-  `parallel`, `ssh` or PowerShell;
-- code, a value put into it or a folder that names a local control.
+  `parallel`, `ssh`, `su` or PowerShell;
+- inline code in a call that names a local control anywhere, or that has one as a variable's value
+  or as its folder.
 
 A call that changes a local control is still denied, and every other ask and deny stays.
 

@@ -64,7 +64,7 @@ from autonomy_git_classes import (
 from autonomy_harmless_calls import (
     HARMLESS_CLASS,
     git_mention_is_harmless,
-    last_command_that_could_run_a_pipe,
+    outputs_that_could_run,
     renders_markdown,
 )
 
@@ -168,6 +168,7 @@ HTTP_WRITE_OPTION = re.compile(
 def classify_shell_text(text, directory, project_root):
     """Returns the set of classes of the shell command `text` run in `directory`."""
     classifier = _ShellClassifier(project_root)
+    classifier.writes.call_names_control = CONTROL_NAME.search(text) is not None
     classifier.classify_script(text, directory, 0)
     return frozenset(classifier.classes)
 
@@ -234,7 +235,7 @@ class _ShellClassifier:
         names_control = CONTROL_NAME.search(text) is not None
         # Scope -> its last command and what that one read from a pipe.
         previous_commands = {}
-        last_runner = last_command_that_could_run_a_pipe(
+        could_run = outputs_that_could_run(
             commands, text, SHELL_NAMES | POWERSHELL_NAMES, WRAPPER_OPTIONS
         )
         outer_record = self.writes.begin_script()
@@ -252,7 +253,7 @@ class _ShellClassifier:
             invocation.piped_from = previous[0]
             invocation.piped_texts = piped_texts_of(command, *previous)
             previous_commands[scope] = (command, invocation.piped_texts)
-            invocation.output_may_run = output_runs or index < last_runner
+            invocation.output_may_run = output_runs or could_run[index]
             self.writes.call_scope = scope
             self.classify_command(invocation)
             self.writes.note_fixed_values(command)

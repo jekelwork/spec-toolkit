@@ -22,7 +22,7 @@ from autonomy_harmless_calls import (
     CONFIG_OPTIONS_WITH_VALUE,
     CONFIG_READ_OPTIONS,
     HARMLESS_CLASS,
-    ask_when_nothing_is_classed,
+    ask_unless_harmless,
     only_reads,
 )
 
@@ -383,7 +383,7 @@ class GitClassifier:
             self.classify_subcommand(invocation, subcommand, rest, directory, git_dir)
         else:
             # An alias is judged by what it expands to, which classify reads again.
-            with ask_when_nothing_is_classed(self.classifier, elsewhere):
+            with ask_unless_harmless(self.classifier, elsewhere):
                 self.classify_alias(
                     invocation, subcommand, rest, directory, git_dir, work_tree, elsewhere
                 )
