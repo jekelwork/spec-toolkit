@@ -1088,7 +1088,7 @@ before any preview (exit 1 with `To give them, run:` in a plain run, exit 2 with
 `--name` must be a single line: control characters, line and paragraph separators and every other
 format character (Unicode category Cf, bidi controls included) are rejected; the zero-width joiner,
 the zero-width non-joiner and the soft hyphen stay valid. `--description` stops with exit 2 and
-`--description is no longer used: the project questions (the project-brief skill) replace it.` In a
+`Removed option: --description is no longer used: the project questions (the project-brief skill) replace it.` In a
 terminal `start` asks for the missing values before the preview (for the approval count it offers
 0, which you accept or change), so the preview shows everything that will be written. The same
 flags go to the preview run and to the confirming run; changing one in between gives exit 4.

@@ -543,7 +543,7 @@ def rating_of(*paths, **options):
 
 def same_file_overlap(path, other):
     """A same-file overlap of pull request 7 (the rated one) with `other`."""
-    citation = blast_radius.Citation(path)
+    citation = blast_radius.FileCitation(path)
     return blast_radius.Overlap(("PR #7", other), blast_radius.SAME_FILE, path,
                                 (citation, citation))
 
@@ -552,7 +552,7 @@ def line_overlap(cls, path, other, start, end):
     """An overlap of pull request 7 (lines 1-2) with `other` (lines `start` to `end`)."""
     return blast_radius.Overlap(
         ("PR #7", other), cls, path,
-        (blast_radius.Citation(path, 1, 2), blast_radius.Citation(path, start, end)))
+        (blast_radius.FileCitation(path, 1, 2), blast_radius.FileCitation(path, start, end)))
 
 
 class RenderingTest(unittest.TestCase):
@@ -973,6 +973,7 @@ class ArgumentsTest(RunTestCase):
             self.assertEqual(1, code, repr(value))
             self.assertTrue(err.startswith("Error:"), err)
         self.assertEqual([], self.fake.calls)
+        self.assertTrue(self.run_main("abc")[2].startswith("Error: Not a positive pull request number: 'abc'"))
 
     def test_apply_and_not_rated_cannot_be_combined(self):
         self.assertEqual(1, self.run_main("7", "--apply", "--not-rated")[0])

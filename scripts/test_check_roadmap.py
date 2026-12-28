@@ -196,6 +196,7 @@ class CheckRoadmapTest(unittest.TestCase):
                 result = check_roadmap.main(["--root", str(root)])
             self.assertEqual(result, 1)
             self.assertIn("directory prefix does not match roadmap entry 901", errors.getvalue())
+            self.assertIn("Spec ID check failed: specs/900-x/spec.md: directory prefix", errors.getvalue())
 
 
 class ValidatorMessageCharacterizationTest(unittest.TestCase):
@@ -211,28 +212,28 @@ class ValidatorMessageCharacterizationTest(unittest.TestCase):
     def test_ambiguous_depends_on_continuation(self):
         self.assert_message(
             self.SECTION + roadmap_entry() + "lazy text\n",
-            "900: ambiguous Depends on continuation at line 7",
+            "Roadmap entry 900: ambiguous Depends on continuation at line 7",
         )
 
     def test_missing_required_field(self):
         fields = {k: v for k, v in ENTRY_FIELDS.items() if k != "Outcome"}
         self.assert_message(
             self.SECTION + roadmap_entry(fields=fields),
-            "900: missing required field 'Outcome'",
+            "Roadmap entry 900: missing required field 'Outcome'",
         )
 
     def test_missing_depends_on_field(self):
         fields = {k: v for k, v in ENTRY_FIELDS.items() if k != "Depends on"}
         self.assert_message(
             self.SECTION + roadmap_entry(fields=fields),
-            "900: missing or empty Depends on field",
+            "Roadmap entry 900: missing or empty Depends on field",
         )
 
     def test_bad_spec_dir(self):
         fields = {**ENTRY_FIELDS, "Spec dir": "specs/999-x/"}
         self.assert_message(
             self.SECTION + roadmap_entry(fields=fields),
-            "900: Spec dir prefix must be specs/900-<slug>/",
+            "Roadmap entry 900: Spec dir prefix must be specs/900-<slug>/",
         )
 
     def test_duplicate_entry_id(self):
@@ -270,7 +271,7 @@ class ValidatorMessageCharacterizationTest(unittest.TestCase):
     def test_ambiguous_depends_on_continuation_after_a_blank_line(self):
         self.assert_message(
             self.SECTION + roadmap_entry() + "\nlazy text\n",
-            "900: ambiguous Depends on continuation at line 8",
+            "Roadmap entry 900: ambiguous Depends on continuation at line 8",
         )
 
     def test_field_after_a_fence_inside_notes_is_still_a_field(self):
@@ -345,7 +346,7 @@ class UninitializedRepositoryTest(unittest.TestCase):
         code, output, errors = self.run_main("specs/001-x")
         self.assertEqual(code, 1)
         self.assertEqual(output, "")
-        self.assertIn("ROADMAP.md is missing", errors)
+        self.assertTrue(errors.startswith("Roadmap validation failed: ROADMAP.md is missing; "), errors)
         self.assertIn("`roadmap-write` skill", errors)
         self.assertIn("docs/bootstrap.md", errors)
 
@@ -357,7 +358,7 @@ class UninitializedRepositoryTest(unittest.TestCase):
                 code = check_roadmap.main(["--root", str(typo)])
         self.assertEqual(code, 1)
         self.assertEqual(output.getvalue(), "")
-        self.assertIn("not a repository root", errors.getvalue())
+        self.assertIn("Roadmap validation failed: Not a repository root: ", errors.getvalue())
 
     def test_the_constitution_alone_makes_the_repository_initialized(self):
         with tempfile.TemporaryDirectory() as directory:

@@ -143,7 +143,7 @@ is validated by `project_context.py` before an atomic write. `start` asks `Use a
 `display_text.py` (standard library only) is the one definition of the characters that are unsafe
 on a single output line: control characters, invisible and bidirectional formatting characters,
 line and paragraph separators, lone surrogates. `bootstrap.py`, `start`, `github` and the
-`check --json` report escape them with `display_text.printable` (`\x1b`, `\u202e`; a backslash
+`check --json` report escape them with `display_text.printable_text` (`\x1b`, `\u202e`; a backslash
 becomes `\\`, so an escape cannot be faked), once, where text GitHub or git controls is printed.
 A command is never escaped: one that would contain such a character is left out. `init` refuses
 control characters, line and paragraph separators and every other format character (Unicode
@@ -169,7 +169,7 @@ install the fake from `fake_github.py` and never reach GitHub. What it manages:
 - **Labels:** `Epic`, `Story`, `Planning`, `needs-info`, `abandoned` and the human-only override
   labels `combined-spec-pr-approved` and `prerequisites-acknowledged`, and the five status labels
   `status: backlog`, `status: planned`, `status: in progress`, `status: in review` and
-  `status: done` (the list is `LABELS`; the status sync writes the status labels).
+  `status: done` (the list is `REPOSITORY_LABELS`; the status sync writes the status labels).
   Missing labels are created; a label whose color or description differs is updated.
 - **Board** (`github_project.owner` and `number`, organization or personal): the `Status` options
   `Backlog`, `Planned`, `In progress`, `In review` and `Done`, the number field `Roadmap order`, and

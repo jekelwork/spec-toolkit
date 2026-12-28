@@ -1,3 +1,4 @@
+import argparse
 import contextlib
 import io
 import json
@@ -111,7 +112,7 @@ class ExportCase(unittest.TestCase):
 
 class GlobTest(unittest.TestCase):
     def m(self, pattern, path):
-        return export_toolkit.matches(pattern, path)
+        return export_toolkit.glob_matches_path(pattern, path)
 
     def test_double_star_directory(self):
         self.assertTrue(self.m("specs/**", "specs/a"))
@@ -887,7 +888,7 @@ class InsideRepoTest(ExportCase):
 
 class GlobNitTest(unittest.TestCase):
     def m(self, pattern, path):
-        return export_toolkit.matches(pattern, path)
+        return export_toolkit.glob_matches_path(pattern, path)
 
     def test_star_matches_newline_in_names(self):
         self.assertTrue(self.m("tools/*", "tools/a\nb"))
@@ -1049,7 +1050,7 @@ class PatternRobustnessTest(ExportCase):
     def match_in_subprocess(self, pattern, path, timeout=5):
         code = (
             "import sys; sys.path.insert(0, sys.argv[1]); import export_toolkit as e; "
-            "sys.exit(0 if e.matches(sys.argv[2], sys.argv[3]) is False else 3)"
+            "sys.exit(0 if e.glob_matches_path(sys.argv[2], sys.argv[3]) is False else 3)"
         )
         try:
             result = subprocess.run(
@@ -1076,9 +1077,9 @@ class PatternRobustnessTest(ExportCase):
             export_toolkit.compile_pattern("a/**/**/**/b"),
             export_toolkit.compile_pattern("a/**/b"),
         )
-        self.assertTrue(export_toolkit.matches("a/**/**/b", "a/b"))
-        self.assertTrue(export_toolkit.matches("a/**/**", "a/x/y"))
-        self.assertFalse(export_toolkit.matches("a/**/**", "a"))
+        self.assertTrue(export_toolkit.glob_matches_path("a/**/**/b", "a/b"))
+        self.assertTrue(export_toolkit.glob_matches_path("a/**/**", "a/x/y"))
+        self.assertFalse(export_toolkit.glob_matches_path("a/**/**", "a"))
 
     def test_empty_pattern_segments_refused(self):
         self.standard()
@@ -1090,14 +1091,14 @@ class PatternRobustnessTest(ExportCase):
             self.assertNotIn("Traceback", r.stderr)
 
     def test_dotfiles_are_not_special_for_wildcards(self):
-        self.assertTrue(export_toolkit.matches("*", ".hidden"))
-        self.assertTrue(export_toolkit.matches("tools/**", "tools/.x/.y"))
+        self.assertTrue(export_toolkit.glob_matches_path("*", ".hidden"))
+        self.assertTrue(export_toolkit.glob_matches_path("tools/**", "tools/.x/.y"))
 
     def test_double_star_inside_a_segment_acts_like_single_star(self):
-        self.assertTrue(export_toolkit.matches("x**y", "xzzy"))
-        self.assertFalse(export_toolkit.matches("x**y", "x/y"))
-        self.assertTrue(export_toolkit.matches("a/**/b", "a/b"))
-        self.assertTrue(export_toolkit.matches("a/**/b", "a/x/y/b"))
+        self.assertTrue(export_toolkit.glob_matches_path("x**y", "xzzy"))
+        self.assertFalse(export_toolkit.glob_matches_path("x**y", "x/y"))
+        self.assertTrue(export_toolkit.glob_matches_path("a/**/b", "a/b"))
+        self.assertTrue(export_toolkit.glob_matches_path("a/**/b", "a/x/y/b"))
 
     def test_invalid_patterns_give_a_clean_manifest_error(self):
         self.standard()
@@ -1394,12 +1395,62 @@ class SharedGlobModuleTest(unittest.TestCase):
     def test_export_toolkit_keeps_the_names_of_the_moved_functions(self):
         import path_globs
 
-        for name in ("compile_pattern", "segment_matches", "matches"):
+        for name in ("compile_pattern", "segment_matches", "glob_matches_path"):
             self.assertIs(getattr(export_toolkit, name), getattr(path_globs, name))
 
     def test_a_bad_manifest_pattern_is_still_an_export_error(self):
         with self.assertRaisesRegex(export_toolkit.ExportError, "invalid pattern"):
             export_toolkit.parse_manifest('include = ["a[b"]\nexclude = []\n', "test")
+
+
+class MessageOpeningTest(ExportCase):
+    """Each refusal starts with fixed words, so a search finds the line that raises it."""
+
+    def refusal(self, call):
+        with self.assertRaises(export_toolkit.ExportError) as raised:
+            call()
+        return str(raised.exception)
+
+    def assert_opening(self, call, opening):
+        self.assertEqual(self.refusal(call)[:len(opening)], opening)
+
+    def check(self, **destinations):
+        args = argparse.Namespace(output=None, tarball=None)
+        vars(args).update(destinations)
+        export_toolkit.check_destinations(args, self.repo)
+
+    def test_a_refused_destination_says_what_it_is_first(self):
+        full = self.tmp / "full"
+        full.mkdir()
+        (full / "f").write_text("x", encoding="utf-8")
+        os.symlink(full, self.tmp / "ln")
+        os.symlink(self.tmp / "nowhere", self.tmp / "dangling")
+        taken = self.tmp / "taken.tar.gz"
+        taken.write_text("x", encoding="utf-8")
+        for opening, destinations in (
+            (f"Output folder {full} exists and is not an empty directory", {"output": str(full)}),
+            (f"Output folder {self.tmp / 'ln'} is a symbolic link", {"output": str(self.tmp / "ln")}),
+            (f"Output path {self.repo / 'o'} is inside the repository work tree",
+             {"output": str(self.repo / "o")}),
+            (f"Output path {self.tmp / 'dangling' / 'o'} passes through the dangling symlink",
+             {"output": str(self.tmp / "dangling" / "o")}),
+            (f"Tarball {self.tmp / 'x.zip'} must be a .tar.gz file", {"tarball": str(self.tmp / "x.zip")}),
+            (f"Tarball {taken} already exists", {"tarball": str(taken)}),
+        ):
+            with self.subTest(opening=opening):
+                self.assert_opening(lambda: self.check(**destinations), opening)
+
+    def test_a_refused_export_path_says_what_it_is_first(self):
+        (self.tmp / "file").write_text("x", encoding="utf-8")
+        self.assert_opening(lambda: export_toolkit.safe_parent(self.tmp, "file/a"),
+                            f"Parent path {self.tmp / 'file'} exists and is not a directory")
+        inside = self.tmp / "inside"
+        inside.mkdir()
+        self.assert_opening(lambda: export_toolkit.safe_parent(inside, "../a"),
+                            "Export path ../a would be written outside ")
+        self.assert_opening(
+            lambda: export_toolkit.validate_symlinks(self.repo, {}, ["S", "S/f"], {"S": "tools"}),
+            "Exported path S/f lies below the symlink S")
 
 
 def autonomy_hook(version):

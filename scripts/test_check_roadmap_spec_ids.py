@@ -4,6 +4,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
+import check_roadmap_spec_ids
+
 SCRIPT = Path(__file__).with_name('check_roadmap_spec_ids.py')
 
 
@@ -17,6 +19,12 @@ class RoadmapSpecIdsTest(unittest.TestCase):
                 folder.mkdir(parents=True)
                 (folder / 'spec.md').write_text(f'**Input**: Parent roadmap: `ROADMAP.md` entry {entry}.')
             return subprocess.run([sys.executable, str(SCRIPT), str(root)], capture_output=True, text=True)
+
+    def test_the_finder_returns_the_errors_as_a_list(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / 'ROADMAP.md').write_text('- **Spec dir:** specs/012-example/\n')
+            self.assertEqual(len(check_roadmap_spec_ids.find_spec_id_errors(root)), 2)
 
     def test_matching_entry_and_directory_pass(self):
         result = self.run_check('### 012 — Example [status: specced]\n- **Spec dir:** specs/012-example/\n', {'012-example': '012'})

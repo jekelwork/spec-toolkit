@@ -85,7 +85,7 @@ def exported_doc_files(root):
 
     def listed(path, patterns):
         relative = path.relative_to(root).as_posix()
-        return any(path_globs.matches(pattern, relative) for pattern in patterns)
+        return any(path_globs.glob_matches_path(pattern, relative) for pattern in patterns)
 
     return [path for path in docs
             if listed(path, data.get("include", [])) and not listed(path, data.get("exclude", []))]

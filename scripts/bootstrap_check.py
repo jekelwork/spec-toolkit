@@ -17,7 +17,7 @@ import gh_git
 import project_context
 
 OK, FAIL, SKIP = "✓", "✗", "–"
-CONSTITUTION = ".specify/memory/constitution.md"
+CONSTITUTION_PATH = ".specify/memory/constitution.md"
 PROJECT_BRIEF = "project-brief.md"
 CHANGE_LINE = re.compile(r"(?:Labels|Board|Ruleset|Actions|Views): ")
 # A weakening change refused without --allow-weaken: never applied, but drift.
@@ -36,6 +36,7 @@ class Step:
 
 
 def first_line(text):
+    """The first line of an error or text, or "unknown error" when it is blank."""
     return str(text).strip().splitlines()[0] if str(text).strip() else "unknown error"
 
 
@@ -61,24 +62,25 @@ def check_project_brief(root):
     """OK when the brief exists, or when the constitution does (a bootstrap past this step)."""
     if (root / PROJECT_BRIEF).is_file():
         return Step(OK, f"Project brief exists ({PROJECT_BRIEF})")
-    if (root / CONSTITUTION).is_file():
+    if (root / CONSTITUTION_PATH).is_file():
         return Step(OK, "Project brief not needed: the constitution exists")
     return Step(FAIL, f"Project brief is missing ({PROJECT_BRIEF})",
                 "run the `project-brief` skill to answer the project questions")
 
 
 def check_constitution(root, context):
-    if (root / CONSTITUTION).is_file():
-        return Step(OK, f"Constitution exists ({CONSTITUTION})")
+    if (root / CONSTITUTION_PATH).is_file():
+        return Step(OK, f"Constitution exists ({CONSTITUTION_PATH})")
     count = ""
     if context is not None:
         count = (f", giving it the approval count ({project_context.required_approvals(context)} "
                  "from [review] required_approvals)")
-    return Step(FAIL, f"Constitution is missing ({CONSTITUTION})",
+    return Step(FAIL, f"Constitution is missing ({CONSTITUTION_PATH})",
                 f"run the `speckit-constitution` skill{count}")
 
 
 def check_roadmap_step(root):
+    """The bootstrap step that checks ROADMAP.md exists and is valid."""
     action = "run the `roadmap-write` skill (see python3 scripts/check_roadmap.py)"
     if not (root / "ROADMAP.md").exists():
         return Step(FAIL, "ROADMAP.md is missing", action)
@@ -194,7 +196,7 @@ def run_check(args, root, remote_default, out=print):
     ]
     def show(step, text):
         """One line of the report: error text (from gh, git, the files) is escaped here, once."""
-        out(text if step is not None and step.escaped else display_text.printable(text))
+        out(text if step is not None and step.escaped else display_text.printable_text(text))
 
     show(None, f"Bootstrap status for {root}")
     for number, step in enumerate(steps, 1):

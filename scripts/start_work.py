@@ -167,7 +167,7 @@ def branch_name(issue, kind):
     else:
         prefix, name = TYPED_TITLE.fullmatch(issue.title.strip()).groups()
         stem = prefix.lower()
-    slug = roadmap_issues.slugify(name)
+    slug = roadmap_issues.slugify_title(name)
     if not slug:
         raise CommandRefused(f"The title of #{issue.number} has no letters or digits to make a "
                              "branch name from. Rename the issue, then run this again.")
@@ -181,15 +181,15 @@ def branch_name(issue, kind):
 
 def find_block(issue):
     """The lines of the one Blast radius block, which must be well formed and shown by GitHub.
-    The text reading (`blast_radius.scan`) only finds the heading and provenance line; whether
+    The text reading (`blast_radius.scan_markdown_lines`) only finds the heading and provenance line; whether
     the block is shown is GitHub's answer (`blast_radius.rendered_visible`), so this needs `gh`
     signed in and a network. When the renderer cannot be reached this raises `CommandFailed`
     (exit 2), never a guess."""
     lines = issue.body.split("\n")
-    fenced = blast_radius.scan(lines)[0]
+    fenced = blast_radius.scan_markdown_lines(lines)[0]
     plain = [i for i, line in enumerate(lines) if not fenced[i]]
-    starts = [i for i in plain if blast_radius.HEADING.fullmatch(lines[i].rstrip("\r"))]
-    ends = [i for i in plain if blast_radius.PROVENANCE.fullmatch(lines[i].rstrip("\r"))]
+    starts = [i for i in plain if blast_radius.BLAST_RADIUS_HEADING.fullmatch(lines[i].rstrip("\r"))]
+    ends = [i for i in plain if blast_radius.PROVENANCE_COMMENT.fullmatch(lines[i].rstrip("\r"))]
     fix = (f"Write it with: python3 scripts/blast_radius.py issue-block {issue.number} "
            "--files <path>... --apply")
     if not starts or not ends:
@@ -202,7 +202,7 @@ def find_block(issue):
         bounds, problem = blast_radius.classify_block(
             lines, hides_block=blast_radius.rendered_hides_block)
     except blast_radius.RenderError as error:
-        raise CommandFailed(str(error)) from None
+        raise CommandFailed(f"Cannot check the Blast radius block: {error}") from None
     if not bounds or problem:
         raise CommandRefused(f"The Blast radius block of #{issue.number} is not well formed, or "
                              f"GitHub does not show it. {fix}")
@@ -225,7 +225,7 @@ def has_plan(body):
     try:
         rendered = blast_radius.render_markdown("\n".join(marked))
     except blast_radius.RenderError as error:
-        raise CommandFailed(str(error)) from None
+        raise CommandFailed(f"Cannot check the ## Plan section: {error}") from None
     # defensive: the API already removes comments from the HTML
     html = re.sub(r"<!--.*?-->", "", rendered, flags=re.DOTALL)
     for marker in markers.values():
@@ -318,7 +318,7 @@ def roadmap_blockers(roadmap_id, roadmap_text):
         path.write_text(roadmap_text, encoding="utf-8")
         output = io.StringIO()
         with contextlib.redirect_stdout(output):
-            roadmap_status.main(["--id", roadmap_id, "--json", "--roadmap", str(path)])
+            roadmap_status.run_roadmap_status(["--id", roadmap_id, "--json", "--roadmap", str(path)])
     try:
         data = json.loads(output.getvalue())
     except ValueError:
@@ -401,7 +401,7 @@ def check_origin(root, repo):
     reads = bootstrap_steps.OriginReads(lambda: bootstrap.remote_defaults(root))
     stop = reads.stop(repo, bootstrap_steps.MISMATCH_ISSUE)
     if stop:
-        raise CommandRefused(f"{stop['title']}. {stop['text']} Try: {stop['command']}")
+        raise CommandRefused(f"Repository check failed: {stop['title']}. {stop['text']} Try: {stop['command']}")
 
 
 def check_branch_free(root, branch, worktree):
@@ -442,7 +442,7 @@ def install_dependencies(path):
 
 def step(result, what, progress):
     if result.returncode != 0:
-        raise CommandFailed(f"{what} failed: {result.stderr.strip()}", progress)
+        raise CommandFailed(f"Start step failed: {what}: {result.stderr.strip()}", progress)
 
 
 def linked_worktrees(root):
@@ -504,7 +504,7 @@ def remove_merged_worktrees(root, repo):
     try:
         candidates = linked_worktrees(root)
     except (gh_git.CommandError, OSError) as error:
-        print(display_text.printable(f"Warning: could not list the worktrees: {error}"))
+        print(display_text.printable_text(f"Warning: could not list the worktrees: {error}"))
         return 0
     removed = 0
     for path, branch in candidates:
@@ -513,7 +513,7 @@ def remove_merged_worktrees(root, repo):
             if number is None:
                 continue
             if reason:
-                print(display_text.printable(
+                print(display_text.printable_text(
                     f"Kept the worktree {path}: pull request #{number} merged, but {reason}."))
                 continue
             # Deleting with the checked tip keeps a branch that moved in the meantime.
@@ -523,11 +523,11 @@ def remove_merged_worktrees(root, repo):
                 if result.returncode != 0:
                     raise CommandFailed(f"git {command[0]} failed: {result.stderr.strip()}")
             removed += 1
-            print(display_text.printable(f"Removed the worktree {path} and its branch {branch}: "
+            print(display_text.printable_text(f"Removed the worktree {path} and its branch {branch}: "
                                          f"pull request #{number} merged."))
         except (CommandFailed, gh_git.CommandError, blast_radius.ReadError, OSError, ValueError,
                 KeyError, TypeError) as error:
-            print(display_text.printable(f"Warning: could not clean up {path} ({branch}): {error}"))
+            print(display_text.printable_text(f"Warning: could not clean up {path} ({branch}): {error}"))
     return removed
 
 
@@ -566,7 +566,7 @@ def recheck(issue, where, api):
     """The collision recheck of a typed issue: overlaps are warnings, never a stop. Returns
     whether it ran."""
     try:
-        code = blast_radius.recheck(argparse.Namespace(feature=None, issue=str(issue.number)),
+        code = blast_radius.recheck_overlaps(argparse.Namespace(feature=None, issue=str(issue.number)),
                                     where, api)
     except blast_radius.UsageError as error:
         print(display_text.error_text(f"Warning: {error}", single_line=True))
@@ -592,14 +592,14 @@ def start(args, root):
     try:
         api = blast_radius.repository_api()
     except blast_radius.ReadError as error:
-        raise CommandFailed(str(error)) from None
+        raise CommandFailed(f"GitHub read failed: {error}") from None
     repo = api.removeprefix("repos/")
     check_origin(root, repo)
     try:
         with blast_radius.as_read_error("the repository URL"):
             api_url = gh_git.run_gh("repo", "view", "--json", "url", "--jq", ".url").stdout.strip()
     except blast_radius.ReadError as error:
-        raise CommandFailed(str(error)) from None
+        raise CommandFailed(f"GitHub read failed: {error}") from None
     check_host(root, api_url)
     issue = read_issue(api, args.issue)
     if not issue.insider:
@@ -630,7 +630,7 @@ def start(args, root):
     checked = gh_git.run_git("rev-parse", blast_radius.MAIN_REF, cwd=root).stdout.strip()
 
     for note in notes:
-        print(display_text.printable(note))
+        print(display_text.printable_text(note))
     number = issue.number
     on_main = current == "main"
     install = worktree is not None and (root / "package.json").exists()
@@ -655,7 +655,7 @@ def start(args, root):
         try:
             install_dependencies(where)
         except (OSError, subprocess.SubprocessError) as error:
-            raise CommandFailed(str(error), progress) from None
+            raise CommandFailed(f"Could not install the dependencies: {error}", progress) from None
         progress.did("installed the dependencies")
     print(f"Started #{issue.number} on {branch}.")
     print(f"Work in: {where}")
@@ -669,7 +669,7 @@ def acknowledged_ids(text):
 
 
 def build_parser():
-    parser = blast_radius.Parser(description=__doc__.split("\n\n")[0])
+    parser = blast_radius.BlastRadiusArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("issue", type=display_text.int_argument, metavar="ISSUE",
                         help="the number of an open issue")
     parser.add_argument("--here", action="store_true",

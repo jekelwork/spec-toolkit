@@ -480,6 +480,18 @@ class HostileTextTest(CheckTestCase):
         self.assertFalse(raw_unsafe(self.out), repr(self.out))
         self.assertIn("denied \\u202e\\x1b\\x1b[2K \\\\", self.out)
 
+    def test_a_spec_id_error_is_named_in_the_title(self):
+        self.write()
+        spec_dir = self.root / "specs" / "900-x"
+        spec_dir.mkdir(parents=True)
+        (spec_dir / "spec.md").write_text("**Input**: `ROADMAP.md` entry 901\n", encoding="utf-8")
+
+        self.assertEqual(1, self.check(self.configured_github()))
+
+        self.assertIn("ROADMAP.md is invalid: Spec ID check failed: specs/900-x/spec.md: "
+                      "directory prefix does not match roadmap entry 901",
+                      self.out)
+
     def test_a_roadmap_error_is_escaped_in_the_title(self):
         self.write()
         error = bootstrap_check.check_roadmap_dependencies.InvalidData(f"bad {BIDI}{CSI}")
@@ -531,6 +543,11 @@ class HostileTextTest(CheckTestCase):
         self.assertFalse(raw_unsafe(self.out), repr(self.out))
         self.assertIn("no access \\u202e \\\\)", self.out)
         self.assertNotIn("\\\\\\\\", self.out)
+
+
+class ConstitutionPathTest(unittest.TestCase):
+    def test_it_names_the_spec_kit_constitution_file(self):
+        self.assertEqual(bootstrap_check.CONSTITUTION_PATH, ".specify/memory/constitution.md")
 
 
 if __name__ == "__main__":

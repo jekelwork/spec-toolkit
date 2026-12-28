@@ -21,8 +21,6 @@ import sys
 ROOT = Path(__file__).resolve().parent.parent
 PYTHON = sys.executable  # one interpreter for every step
 STATE_COMMAND = [PYTHON, "scripts/project_context.py", "--bootstrap-state"]
-NOT_INITIALIZED = "this repository is not initialized yet (no ROADMAP.md, project-context.toml, " \
-                  "constitution or specs). See docs/bootstrap.md."
 
 
 class Skip(Exception):
@@ -81,7 +79,8 @@ def template_stays_uninitialized(run, which, env):
 def when_initialized(argv, quiet=False):
     def step(run, which, env):
         if read_state(run) != "initialized":
-            raise Skip(NOT_INITIALIZED)
+            raise Skip("this repository is not initialized yet (no ROADMAP.md, project-context.toml, "
+                       "constitution or specs). See docs/bootstrap.md.")
         return run(argv, capture=quiet)[0] == 0
     return step
 

@@ -61,7 +61,7 @@ UNSAFE_COMMAND = bootstrap_steps.UNSAFE_COMMAND_NOTE
 
 # The one escaping of text `start` does not control (GitHub, git, the project's own settings):
 # shown once, where it is printed, never again, because it also doubles every backslash.
-_printable = display_text.printable
+_printable = display_text.printable_text
 
 
 # A message of several lines: its line feeds stay, every other unsafe character is escaped.
@@ -197,7 +197,7 @@ class Env:
     default_branch: str = None  # from the latest report, set by the driver
     bootstrap_merged: bool = None  # likewise: whether bootstrap is merged on the default branch
     project_scope: str = None  # likewise: `prerequisites` `details.project_scope`, if reported
-    init: Callable = None  # bootstrap.init(args, root, is_tty, prompt), injected by `main`
+    init: Callable = None  # bootstrap.init(args, root, is_tty, prompt), injected by `run_bootstrap_start`
     validate_context: Callable = None  # bootstrap.validate(context); raises ValueError
     toml_string: Callable = None  # bootstrap.toml_string(text): how a string is written
     args: object = None  # the parsed options, set by `run_cli`
@@ -471,7 +471,7 @@ def _perform(env, step, candidate):
         env.err(error.text())
         return error.code
     except gh_git.CommandError as error:
-        env.err(_shown(f"{step['id']} failed: {_failure_with_all_stderr(error)}"))
+        env.err(_shown(f"Bootstrap step {step['id']} failed: {_failure_with_all_stderr(error)}"))
         return EXIT_ERROR
     env.out(f"Done: {step['id']}: {(result or 'done').rstrip('.')}.")
     for line in env.action_for(step["id"]).after_done(env, step):
@@ -534,9 +534,9 @@ def _invalid_message(env, step, invalid):
     (contract check 5b). Falls back to `invalid` only when no flag was given (a defaulted value)."""
     flags = env.action_for(step["id"]).invalid_flags(env, step)
     if not flags:
-        return _printable(f"{step['id']} failed: {invalid}")
+        return _printable(f"Bootstrap step {step['id']} failed: {invalid}")
     reasons = "; ".join(f"{flag}: {message}" for flag, message in flags.items())
-    return _printable(f"{step['id']} failed: {reasons}")
+    return _printable(f"Bootstrap step {step['id']} failed: {reasons}")
 
 
 def _decisions_needed(env, step, missing):
@@ -671,12 +671,12 @@ AGENT_SYNC_COMMAND = ["python3", "scripts/agent_setup.py", "sync"]
 
 
 def _parse_agents(value):
-    """The tools named by `--agents`, in `agent_setup.TOOLS` order; None when the value is empty,
+    """The tools named by `--agents`, in `agent_setup.AGENT_TOOLS` order; None when the value is empty,
     has an empty item or names an unknown tool."""
     names = value.split(",")
-    if any(name not in agent_setup.TOOLS for name in names):
+    if any(name not in agent_setup.AGENT_TOOLS for name in names):
         return None
-    return [tool for tool in agent_setup.TOOLS if tool in names]
+    return [tool for tool in agent_setup.AGENT_TOOLS if tool in names]
 
 
 def _wants_agent_question(env, args, report):
@@ -905,7 +905,7 @@ def _run_start(env, args):
         tools = _parse_agents(agents)
         if tools is None:  # before any state read
             env.err(_printable(f"--agents takes comma-separated names from "
-                               f"{', '.join(agent_setup.TOOLS)} (got '{agents}')"))
+                               f"{', '.join(agent_setup.AGENT_TOOLS)} (got '{agents}')"))
             return EXIT_ERROR
         code = _apply_agents(env, tools)
         if code is not None:
@@ -1011,8 +1011,7 @@ class BootstrapIssueAction(StepAction):
             env.progress(f"Checking out {_printable(branch)}…")
             gh_git.run_git("switch", branch, cwd=env.root)
         except gh_git.CommandError as error:
-            # Spelled out: check_discoverable_code.py rejects a message opening with a constant.
-            raise StepFailed(f"bootstrap_issue failed: {_failure_with_all_stderr(error)}"
+            raise StepFailed(f"Bootstrap step {ISSUE_STEP} failed: {_failure_with_all_stderr(error)}"
                              f"{_git_credentials_hint_line(error)}", EXIT_ERROR) from error
         return f"Checked out {_printable(branch)}"
 
@@ -1023,7 +1022,7 @@ class BootstrapIssueAction(StepAction):
         found = ISSUE_NUMBER.search(created)
         if not found:
             raise StepFailed(
-                f"{ISSUE_STEP} failed: could not read the issue number from: "
+                f"Bootstrap step {ISSUE_STEP} failed: could not read the issue number from: "
                 f"{created.strip() or 'no output'}; the "
                 "issue was probably created, and rerunning start finds it by its marker")
         return int(found.group(1))
@@ -1187,7 +1186,7 @@ class ProjectContextAction(StepAction):
         try:
             return env.ask(text).strip()
         except EOFError:
-            raise StepFailed(f"{PROJECT_CONTEXT} failed: input ended: pass {flag}",
+            raise StepFailed(f"Bootstrap step {PROJECT_CONTEXT} failed: input ended: pass {flag}",
                              EXIT_ERROR) from None
 
     def _ask_valid(self, env, values, key, text, flag, convert=str):
@@ -1221,7 +1220,8 @@ class ProjectContextAction(StepAction):
         if not use_board and self._values(env)["owner"] is not None:
             env.out(OWNER_IGNORED_NOTICE)
         if use_board and env.project_scope == "missing":  # before the owner and number questions
-            raise StepFailed(PROJECT_SCOPE_MESSAGE, EXIT_STOPPED)
+            raise StepFailed(
+                f"Bootstrap step {PROJECT_CONTEXT} stopped: {PROJECT_SCOPE_MESSAGE}", EXIT_STOPPED)
         if use_board:
             if values["owner"] is None:
                 values["owner"] = self._ask_valid(
@@ -1270,7 +1270,8 @@ class ProjectContextAction(StepAction):
         values = self._resolved(env)
         missing = self.missing_flags(env, step)
         if missing:  # init must never fill in a decision value, whatever the caller checked
-            raise StepFailed(f"{PROJECT_CONTEXT} failed: needs {', '.join(missing)}", EXIT_ERROR)
+            raise StepFailed(
+                f"Bootstrap step {PROJECT_CONTEXT} failed: needs {', '.join(missing)}", EXIT_ERROR)
         init = env.need("init")
         arguments = argparse.Namespace(**values, force=False, yes=True)
         env.progress(f"Writing {bootstrap_steps.CONTEXT_FILE}…")
@@ -1279,7 +1280,7 @@ class ProjectContextAction(StepAction):
             with contextlib.redirect_stdout(written):
                 init(arguments, env.root, False, env.prompt)
         except (ValueError, OSError) as error:
-            raise StepFailed(f"{PROJECT_CONTEXT} failed: {error}", EXIT_ERROR) from error
+            raise StepFailed(f"Bootstrap step {PROJECT_CONTEXT} failed: {error}", EXIT_ERROR) from error
         # init's own next steps are start's job: echo only its "Wrote <path>" line
         wrote = next((line for line in written.getvalue().splitlines()
                       if line.startswith("Wrote ")), None)
@@ -1338,8 +1339,9 @@ class GitHubSettingsAction(StepAction):
             remote = bootstrap_steps.read_file(
                 env.repo(), default, bootstrap_steps.CONTEXT_FILE, raw=True)
         except gh_git.CommandError as error:
-            raise StepFailed(f"{GITHUB_SETTINGS} failed: cannot read {bootstrap_steps.CONTEXT_FILE}"
-                             f" on {default}: {error}", EXIT_ERROR) from error
+            raise StepFailed(f"Bootstrap step {GITHUB_SETTINGS} failed: cannot read "
+                             f"{bootstrap_steps.CONTEXT_FILE} on {default}: {error}",
+                             EXIT_ERROR) from error
         path = Path(env.root) / bootstrap_steps.CONTEXT_FILE
         local = path.read_bytes().decode("utf-8", "replace") if path.is_file() else None
         if local is not None and remote is not None and _same_context(local, remote):
@@ -1368,7 +1370,7 @@ class GitHubSettingsAction(StepAction):
         try:
             _, lines, plan = self._github(env, apply=False)
         except (ValueError, gh_git.CommandError) as error:
-            raise StepFailed(f"{GITHUB_SETTINGS} failed: {error}", EXIT_ERROR) from error
+            raise StepFailed(f"Bootstrap step {GITHUB_SETTINGS} failed: {error}", EXIT_ERROR) from error
         # the number of planned changes, which `perform` announces: from the plan that produced
         # these lines, because a warning or note line can look like a change line
         env.session[GITHUB_SETTINGS] = len(plan.lines)
@@ -1392,7 +1394,7 @@ class GitHubSettingsAction(StepAction):
         try:
             _, lines, plan = self._github(env, apply=True)
         except ValueError as error:  # the message names the failed area and, for a ruleset
-            raise StepFailed(f"{GITHUB_SETTINGS} failed: {error}", EXIT_ERROR) from error
+            raise StepFailed(f"Bootstrap step {GITHUB_SETTINGS} failed: {error}", EXIT_ERROR) from error
         applied = [line.rstrip(".") for line in lines if line.startswith("Applied ")]
         # the view notes come first, each once, then the manual line, as `github` prints them
         notes = self._note_lines(plan)
@@ -1488,14 +1490,15 @@ def _reason(error):
 
 def _refuse_publishing_risks(text):
     if CREDENTIAL_PATTERN.search(text):
-        raise ValueError(f"{NOTES_FILE} contains something that looks like a credential "
-                         "(a token, a private key header or an access key ID)")
+        raise ValueError(f"the review notes file {NOTES_FILE} contains something that looks like a "
+                         "credential (a token, a private key header or an access key ID)")
     for line in text.splitlines():
         if CLOSING_KEYWORD_PATTERN.search(line):
-            raise ValueError(f"{NOTES_FILE} has a line with a closing keyword and an issue "
-                             "reference, which would close an issue when the pull request merges")
+            raise ValueError(f"the review notes file {NOTES_FILE} has a line with a closing keyword and "
+                             "an issue reference, which would close an issue when the pull request merges")
         if MENTION_PATTERN.search(line):
-            raise ValueError(f"{NOTES_FILE} has an @ mention, which would notify someone")
+            raise ValueError(f"the review notes file {NOTES_FILE} has an @ mention, "
+                             "which would notify someone")
 
 
 def read_review_notes(env):
@@ -1509,37 +1512,41 @@ def read_review_notes(env):
     try:  # one open, no check-then-read: a link swapped in meanwhile is refused too
         descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)  # not on a pipe
     except FileNotFoundError as error:
-        raise ValueError(f"{NOTES_FILE} is missing at the repository root ({top})") from error
+        raise ValueError(
+            f"the review notes file {NOTES_FILE} is missing at the repository root ({top})") from error
     except OSError as error:
         if error.errno == errno.ELOOP:
             raise ValueError(
-                f"{NOTES_FILE} is a symbolic link; it must be a regular file") from error
-        raise ValueError(f"{NOTES_FILE} cannot be read ({_reason(error)})") from error
+                f"the review notes file {NOTES_FILE} is a symbolic link; it must be a regular file"
+            ) from error
+        raise ValueError(
+            f"the review notes file {NOTES_FILE} cannot be read ({_reason(error)})") from error
     try:
         if not stat.S_ISREG(os.fstat(descriptor).st_mode):
-            raise ValueError(f"{NOTES_FILE} is not a regular file")
+            raise ValueError(f"the review notes file {NOTES_FILE} is not a regular file")
         with os.fdopen(descriptor, "rb", closefd=False) as handle:
             raw = handle.read(NOTES_BYTE_LIMIT + 1)  # bounded: a huge file is never read whole
         if len(raw) > NOTES_BYTE_LIMIT:
-            raise ValueError(f"{NOTES_FILE} is longer than {NOTES_BYTE_LIMIT} bytes")
+            raise ValueError(f"the review notes file {NOTES_FILE} is longer than {NOTES_BYTE_LIMIT} bytes")
         text = raw.decode("utf-8")
     except UnicodeDecodeError as error:
-        raise ValueError(f"{NOTES_FILE} cannot be read as UTF-8 text") from error
+        raise ValueError(f"the review notes file {NOTES_FILE} cannot be read as UTF-8 text") from error
     except OSError as error:
-        raise ValueError(f"{NOTES_FILE} cannot be read ({_reason(error)})") from error
+        raise ValueError(
+            f"the review notes file {NOTES_FILE} cannot be read ({_reason(error)})") from error
     finally:
         os.close(descriptor)
     if not text.strip():
-        raise ValueError(f"{NOTES_FILE} is empty")
+        raise ValueError(f"the review notes file {NOTES_FILE} is empty")
     if len(text) > NOTES_LIMIT:
-        raise ValueError(f"{NOTES_FILE} is longer than {NOTES_LIMIT} characters")
+        raise ValueError(f"the review notes file {NOTES_FILE} is longer than {NOTES_LIMIT} characters")
     for char, name in (("\t", "a tab"), ("\r", "a carriage return (Windows line ending)")):
         if char in text:
-            raise ValueError(f"{NOTES_FILE} contains {name}, which cannot be shown safely; "
-                             "use spaces and line feeds only")
+            raise ValueError(f"the review notes file {NOTES_FILE} contains {name}, which cannot be shown "
+                             "safely; use spaces and line feeds only")
     if any(display_text.is_output_unsafe(char) for char in text if char != "\n"):
-        raise ValueError(f"{NOTES_FILE} contains a character that cannot be shown safely "
-                         "(a control or format character other than a line feed)")
+        raise ValueError(f"the review notes file {NOTES_FILE} contains a character that cannot be shown "
+                         "safely (a control or format character other than a line feed)")
     _refuse_publishing_risks(text)
     try:
         gh_git.run_git("check-ignore", "-q", NOTES_FILE, cwd=top)
@@ -1562,7 +1569,7 @@ def _status_entries(status):
     return entries
 
 
-CONSTITUTION_FILE = bootstrap_check.CONSTITUTION
+CONSTITUTION_FILE = bootstrap_check.CONSTITUTION_PATH
 SYNC_IMPACT_REPORT = "Sync Impact Report"
 SYNC_IMPACT_REPORT_LINE = (f"Will remove the {SYNC_IMPACT_REPORT} comment at the top of "
                            f"{CONSTITUTION_FILE} before committing.")
@@ -1611,8 +1618,9 @@ class PullRequestAction(StepAction):
                                     cwd=env.root).stdout
             return status, _read(env, "branch", "--show-current")
         except gh_git.CommandError as error:
-            raise StepFailed(f"{PULL_REQUEST} failed: cannot read the working tree state ({error})",
-                             EXIT_ERROR) from error
+            raise StepFailed(
+                f"Bootstrap step {PULL_REQUEST} failed: cannot read the working tree state ({error})",
+                EXIT_ERROR) from error
 
     def stop(self, env, step):
         """Not on a bootstrap branch, or a bootstrap file is gone: committing would lose it."""
@@ -1661,7 +1669,7 @@ class PullRequestAction(StepAction):
         paths = bootstrap_steps.changed_paths(status)
         found = bootstrap_steps.BRANCH_PATTERN.match(branch)
         if not found:  # `stop` catches this first; never build a "Closes #None"
-            raise StepFailed(f"{PULL_REQUEST} failed: no bootstrap branch is checked out",
+            raise StepFailed(f"Bootstrap step {PULL_REQUEST} failed: no bootstrap branch is checked out",
                              EXIT_STOPPED)
         files = bootstrap_steps.BOOTSTRAP_FILES
         own = sorted({path for path in paths if path in files})
@@ -1670,9 +1678,9 @@ class PullRequestAction(StepAction):
             head, default_tip, pr_head, branch_tip = read_refs(
                 env, env.default_branch, strict=True)
         except RefUnreadable as error:
-            raise StepFailed(f"{PULL_REQUEST} failed: {error}", EXIT_ERROR) from error
+            raise StepFailed(f"Bootstrap step {PULL_REQUEST} failed: {error}", EXIT_ERROR) from error
         if default_tip == NONE:
-            raise StepFailed(f"{PULL_REQUEST} failed: cannot read the tip of "
+            raise StepFailed(f"Bootstrap step {PULL_REQUEST} failed: cannot read the tip of "
                              f"{env.default_branch} (not found)", EXIT_ERROR)
         remote = pr_head if pr_head != NONE else branch_tip
         return {"own": own, "others": others, "branch": branch,
@@ -1689,7 +1697,7 @@ class PullRequestAction(StepAction):
             listing = gh_git.run_git("diff", "--name-only", "-z",
                                      f"{plan['default_tip']}...HEAD", cwd=env.root).stdout
         except gh_git.CommandError as error:
-            raise StepFailed(f"{PULL_REQUEST} failed: cannot list the files ({error}); "
+            raise StepFailed(f"Bootstrap step {PULL_REQUEST} failed: cannot list the files ({error}); "
                              "run `git fetch origin` and start again", EXIT_ERROR) from error
         return sorted({path for path in listing.split("\0") if path} | set(plan["own"]))
 
@@ -1708,7 +1716,7 @@ class PullRequestAction(StepAction):
         try:
             return read_review_notes(env)
         except ValueError as error:
-            raise StepFailed(f"{PULL_REQUEST} failed: {error}", EXIT_ERROR) from error
+            raise StepFailed(f"Bootstrap step {PULL_REQUEST} failed: {error}", EXIT_ERROR) from error
 
     def invalid_values(self, env, step):
         if not self._wants_notes(env):
@@ -1717,7 +1725,7 @@ class PullRequestAction(StepAction):
         try:
             self._notes(env, plan)
         except StepFailed as error:
-            return str(error).removeprefix(f"{PULL_REQUEST} failed: ")
+            return str(error).removeprefix(f"Bootstrap step {PULL_REQUEST} failed: ")
         return None
 
     def preview(self, env, step, candidate=None):
@@ -1755,11 +1763,11 @@ class PullRequestAction(StepAction):
     def perform(self, env, step, candidate=None):
         plan = self._plan(env)
         if not (plan["commit"] or plan["push"] or plan["open"]):
-            raise StepFailed(f"{PULL_REQUEST} failed: nothing to commit, push or open",
+            raise StepFailed(f"Bootstrap step {PULL_REQUEST} failed: nothing to commit, push or open",
                              EXIT_STOPPED)
         notes = self._notes(env, plan)  # read again, before anything is changed
         if notes is not None and notes.sha256 != env.session.get(NOTES_DIGEST_KEY):
-            raise StepFailed(CHANGED, EXIT_CHANGED)  # edited since the digest was checked
+            raise StepFailed(f"Stopped: {CHANGED}", EXIT_CHANGED)  # edited since the digest was checked
         body = f"Closes #{plan['issue']}" + (f"\n\n{notes.text}" if notes else "")
         done = []
         cleaned = _cleaned_constitution(env) if plan["clean_constitution"] else None
@@ -1767,9 +1775,9 @@ class PullRequestAction(StepAction):
             try:
                 (Path(env.root) / CONSTITUTION_FILE).write_bytes(cleaned.encode("utf-8"))
             except OSError as error:
-                raise StepFailed(f"{PULL_REQUEST} failed: cannot remove the {SYNC_IMPACT_REPORT} "
-                                 f"comment from {CONSTITUTION_FILE} ({error})",
-                                 EXIT_ERROR) from error
+                raise StepFailed(
+                    f"Bootstrap step {PULL_REQUEST} failed: cannot remove the {SYNC_IMPACT_REPORT} "
+                    f"comment from {CONSTITUTION_FILE} ({error})", EXIT_ERROR) from error
         try:
             if plan["commit"]:
                 files = len(plan["own"])
@@ -1791,8 +1799,7 @@ class PullRequestAction(StepAction):
         except gh_git.CommandError as error:
             earlier = (f" (already {' and '.join(done)}; rerunning start does the rest)"
                        if done else "")
-            # Spelled out: check_discoverable_code.py rejects a message opening with a constant.
-            raise StepFailed(f"pull_request failed: {_failure_with_all_stderr(error)}{earlier}"
+            raise StepFailed(f"Bootstrap step {PULL_REQUEST} failed: {_failure_with_all_stderr(error)}{earlier}"
                              f"{_git_credentials_hint_line(error)}", EXIT_ERROR) from error
         if plan["open"]:
             url = _printable(created.strip())
@@ -1850,7 +1857,7 @@ def origin_mismatch(env, step_id, mismatch):
     try:
         reason = bootstrap_steps.origin_url_stop(env.root, env.repo(), mismatch)
     except gh_git.CommandError as error:
-        raise StepFailed(f"{step_id} failed: cannot read the origin remote ({error})",
+        raise StepFailed(f"Bootstrap step {step_id} failed: cannot read the origin remote ({error})",
                          EXIT_ERROR) from error
     return reason  # the title is escaped where it is printed
 
@@ -1932,13 +1939,15 @@ class FirstSyncAction(StepAction):
             status = gh_git.run_git("status", "--porcelain", "-z", "--untracked-files=all", "--",
                                     *bootstrap_steps.SYNC_INPUT_PATHS, cwd=env.root).stdout
         except RefUnreadable as error:
-            raise StepFailed(f"{FIRST_SYNC} failed: {error}", EXIT_ERROR) from error
+            raise StepFailed(f"Bootstrap step {FIRST_SYNC} failed: {error}", EXIT_ERROR) from error
         except gh_git.CommandError as error:
-            raise StepFailed(f"{FIRST_SYNC} failed: cannot read the working tree state ({error})",
-                             EXIT_ERROR) from error
+            raise StepFailed(
+                f"Bootstrap step {FIRST_SYNC} failed: cannot read the working tree state ({error})",
+                EXIT_ERROR) from error
         if tip == NONE:
-            raise StepFailed(f"{FIRST_SYNC} failed: cannot read the tip of {default} (not found)",
-                             EXIT_ERROR)
+            raise StepFailed(
+                f"Bootstrap step {FIRST_SYNC} failed: cannot read the tip of {default} (not found)",
+                EXIT_ERROR)
         reason = self._other_repository(env)
         if reason:
             return reason
@@ -2020,8 +2029,9 @@ class FirstSyncAction(StepAction):
                       if any(bootstrap_steps.BLOCKED_OUTPUT in line for line in stdout)
                       else "the preview failed" + (
                           f" (exit code {code})" if code is not None else ""))
-            raise StepFailed("\n".join(
-                [*stderr, f"{FIRST_SYNC}: {advice}; no apply is offered"]), EXIT_STOPPED)
+            raise StepFailed(
+                f"Bootstrap step {FIRST_SYNC}: {advice}; no apply is offered"
+                + "".join(f"\n{line}" for line in stderr), EXIT_STOPPED)
         shown = env.session.setdefault(FIRST_SYNC, set())
         if tuple(stderr) not in shown:  # a terminal run previews twice; warn once
             shown.add(tuple(stderr))
@@ -2112,14 +2122,14 @@ class FirstSyncAction(StepAction):
             login = gh_git.run_gh("api", "user", "--jq", ".login").stdout.strip()
             known = self._run_ids(env, repo, login)
         except (gh_git.CommandError, ValueError, KeyError, TypeError) as error:
-            raise StepFailed(f"{FIRST_SYNC} failed: {display_text.inline(error)}",
+            raise StepFailed(f"Bootstrap step {FIRST_SYNC} failed: {display_text.inline_text(error)}",
                              EXIT_ERROR) from error
         env.progress("Starting the sync workflow on GitHub…")
         try:
             gh_git.run_gh("workflow", "run", SYNC_WORKFLOW, "--repo", repo, "-f", "apply=true",
                           cwd=env.root)
         except gh_git.CommandError as error:
-            raise StepFailed(f"{FIRST_SYNC} failed: {display_text.inline(error)}",
+            raise StepFailed(f"Bootstrap step {FIRST_SYNC} failed: {display_text.inline_text(error)}",
                              EXIT_ERROR) from error
         env.progress(f"Waiting for GitHub to start the run (up to {RUN_WAIT} s)…")
         try:  # from here on the apply is running on GitHub
@@ -2130,8 +2140,8 @@ class FirstSyncAction(StepAction):
             raise
         except (gh_git.CommandError, ValueError, KeyError, TypeError) as error:
             raise StepFailed(
-                f"{FIRST_SYNC} failed: the apply was dispatched; do not rerun start until it "
-                f"finishes ({display_text.inline(error)}); find the run with `{_runs_hint(repo)}`",
+                f"Bootstrap step {FIRST_SYNC} failed: the apply was dispatched; do not rerun start until it "
+                f"finishes ({display_text.inline_text(error)}); find the run with `{_runs_hint(repo)}`",
                 EXIT_ERROR) from error
         try:
             self._follow(env, repo, run_id)
@@ -2142,8 +2152,8 @@ class FirstSyncAction(StepAction):
         except (gh_git.CommandError, ValueError, KeyError, TypeError,
                 AttributeError) as error:
             raise StepFailed(
-                f"{FIRST_SYNC} failed: run {run_id} did not succeed or could not be watched "
-                f"({display_text.inline(error)}); follow it with `{_follow_hint(repo, run_id)}`",
+                f"Bootstrap step {FIRST_SYNC} failed: run {run_id} did not succeed or could not be watched "
+                f"({display_text.inline_text(error)}); follow it with `{_follow_hint(repo, run_id)}`",
                 EXIT_ERROR) from error
         return f"The sync run {run_id} succeeded"
 
@@ -2166,12 +2176,12 @@ class _RemovedDescription(argparse.Action):
     # Twin of `bootstrap._RemovedDescription`: this one raises RemovedFlag so `run_cli` can end a
     # guided run properly; that one calls `parser.exit`.
     def __call__(self, parser, namespace, values, option_string=None):
-        raise RemovedFlag(project_context.DESCRIPTION_REMOVED_MESSAGE)
+        raise RemovedFlag(f"Removed option: {project_context.DESCRIPTION_REMOVED_MESSAGE}")
 
 
 class _Parser(argparse.ArgumentParser):
     def error(self, message):
-        raise UsageError(message)
+        raise UsageError(f"Invalid arguments: {message}")
 
 
 def build_parser(prog="bootstrap.py start"):
@@ -2197,7 +2207,7 @@ def build_parser(prog="bootstrap.py start"):
                              "to the body of the bootstrap pull request")
     parser.add_argument("--agents", metavar="TOOL,...",
                         help="save the coding agents you use (comma-separated: "
-                             f"{', '.join(agent_setup.TOOLS)}) and generate their files")
+                             f"{', '.join(agent_setup.AGENT_TOOLS)}) and generate their files")
     parser.add_argument("--name", help="project name (default: repository name)")
     parser.add_argument("--description", nargs="?", action=_RemovedDescription,
                         help=argparse.SUPPRESS)  # removed: it only stops
@@ -2247,7 +2257,7 @@ def _report_exit(env, code):
     return EXIT_OK
 
 
-def main(argv=None, *, root, remote_default=None, is_tty=None, prompt=input,
+def run_bootstrap_start(argv=None, *, root, remote_default=None, is_tty=None, prompt=input,
          init=None, validate=None, toml_string=None, push_remote_default=None):
     """Entry point for `bootstrap.py start`, which supplies the repository default, and `init`,
     `validate` and `toml_string` for the `project_context` step. This module never imports

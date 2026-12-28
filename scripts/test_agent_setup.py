@@ -151,7 +151,8 @@ class AgentSetupTest(unittest.TestCase):
         with contextlib.redirect_stdout(output):
             self.assertEqual(1, setup.run_check(self.root))
 
-        self.assertIn("::error::agent-definitions/code-reviewer.md: frontmatter needs 'description'", output.getvalue())
+        self.assertIn("::error::Agent file agent-definitions/code-reviewer.md: frontmatter needs 'description'",
+                      output.getvalue())
 
     def test_repo_without_generated_agent_files_passes(self):
         for folder in (".github/agents", ".claude/agents", ".codex/agents"):
@@ -1152,18 +1153,18 @@ class AgentSetupTest(unittest.TestCase):
         write(self.root, "agent-definitions/bad.md", "---\nname: bad\n---\n")
 
         self.assertIn(
-            "agent-definitions/bad.md: frontmatter needs 'description'", self.problems()
+            "Agent file agent-definitions/bad.md: frontmatter needs 'description'", self.problems()
         )
 
     def test_flags_agent_without_frontmatter_instead_of_crashing(self):
         write(self.root, "agent-definitions/README.md", "# Agents\n")
 
-        self.assertIn("agent-definitions/README.md: missing frontmatter", self.problems())
+        self.assertIn("Agent file agent-definitions/README.md: missing frontmatter", self.problems())
 
     def test_flags_quoted_description(self):
         write(self.root, SOURCE, AGENT.replace('Reviews "diffs" before merge.', '"Reviews"'))
 
-        self.assert_single_problem("write 'description' as a plain one-line value")
+        self.assert_single_problem(f"Agent file {SOURCE}: write 'description' as a plain one-line value")
 
     def test_flags_description_wrapped_over_two_lines(self):
         write(self.root, SOURCE, AGENT.replace("before merge.", "before\n  merge."))
@@ -1191,14 +1192,14 @@ class AgentSetupTest(unittest.TestCase):
                 write(self.root, SOURCE, AGENT.replace("tools:", f"{key}: high\ntools:"))
 
                 self.assert_single_problem(
-                    f"{SOURCE}: remove '{key}'; set it in agent-definitions/agents.toml"
+                    f"Agent file {SOURCE}: remove '{key}'; set it in agent-definitions/agents.toml"
                 )
 
     def test_flags_name_that_differs_from_file_name(self):
         write(self.root, "agent-definitions/reviewer.md", AGENT)
 
         self.assertIn(
-            "agent-definitions/reviewer.md: 'name' must match the file name (reviewer)",
+            "Agent file agent-definitions/reviewer.md: 'name' must match the file name (reviewer)",
             self.problems(),
         )
 
@@ -1209,7 +1210,7 @@ class AgentSetupTest(unittest.TestCase):
         with contextlib.redirect_stdout(output):
             self.assertEqual(1, setup.run_sync(self.root))
 
-        self.assertIn("::error::agent-definitions/bad.md", output.getvalue())
+        self.assertIn("::error::Agent file agent-definitions/bad.md", output.getvalue())
         self.assertFalse((self.root / ".codex/agents/bad.toml").exists())
 
     def set_config(self, content):

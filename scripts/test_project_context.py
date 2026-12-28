@@ -407,7 +407,8 @@ class BootstrapStateTest(unittest.TestCase):
                     )
                     self.assertEqual(result.returncode, 1)
                     self.assertEqual(result.stdout, "")
-                    self.assertIn("not a repository root", result.stderr)
+                    self.assertIn("Cannot determine the bootstrap state: Not a repository root: ",
+                                  result.stderr)
                     self.assertIn(str(root), result.stderr)
 
     def test_messages_use_no_slash_style_skill_names(self):
@@ -599,7 +600,7 @@ class ParseContextTest(unittest.TestCase):
     def test_missing_review_uses_the_missing_review_message(self):
         with self.assertRaises(ValueError) as raised:
             self.module.parse_context(NO_REVIEW)
-        self.assertEqual(str(raised.exception), self.module.MISSING_REVIEW_MESSAGE)
+        self.assertEqual(str(raised.exception), f"Incomplete settings: {self.module.MISSING_REVIEW_MESSAGE}")
 
     def test_invalid_values_raise_value_error(self):
         for invalid, expected in (
@@ -644,7 +645,8 @@ class ParseContextTest(unittest.TestCase):
             path.write_text(NO_REVIEW, encoding="utf-8")
             with self.assertRaises(ValueError) as raised:
                 self.module.load_context(path)
-            self.assertEqual(str(raised.exception), self.module.MISSING_REVIEW_MESSAGE)
+            self.assertEqual(str(raised.exception),
+                             f"Incomplete settings: {self.module.MISSING_REVIEW_MESSAGE}")
 
     def test_load_context_rejects_a_bare_carriage_return_between_keys(self):
         import tomllib
@@ -681,7 +683,7 @@ class BlastRadiusSectionTest(unittest.TestCase):
     def test_every_existing_required_section_message_is_unchanged(self):
         with self.assertRaises(ValueError) as raised:
             self.module.parse_context(NO_REVIEW + "\n[blast_radius.routes]\ndocs = 'default'\n")
-        self.assertEqual(str(raised.exception), self.module.MISSING_REVIEW_MESSAGE)
+        self.assertEqual(str(raised.exception), f"Incomplete settings: {self.module.MISSING_REVIEW_MESSAGE}")
         with self.assertRaisesRegex(ValueError, "unknown sections: extra"):
             self.module.parse_context(VALID + "\n[blast_radius.routes]\n[extra]\nx = 1\n")
 
@@ -1227,7 +1229,7 @@ class AutonomySectionTest(unittest.TestCase):
     def test_a_missing_required_section_message_is_unchanged_with_autonomy_present(self):
         with self.assertRaises(ValueError) as raised:
             self.module.parse_context(NO_REVIEW + "\n[autonomy]\n")
-        self.assertEqual(str(raised.exception), self.module.MISSING_REVIEW_MESSAGE)
+        self.assertEqual(str(raised.exception), f"Incomplete settings: {self.module.MISSING_REVIEW_MESSAGE}")
         with self.assertRaisesRegex(ValueError, "unknown sections: extra"):
             self.module.parse_context(VALID + "\n[autonomy]\n[extra]\nx = 1\n")
 
@@ -1241,6 +1243,60 @@ class AutonomySectionTest(unittest.TestCase):
             )
         self.assertEqual(result.returncode, 1)
         self.assertIn("autonomy.max_mode must be one of", result.stderr)
+
+
+class MessageOpeningTest(unittest.TestCase):
+    def test_each_settings_error_starts_with_fixed_words(self):
+        import project_context
+
+        failure = "blast_radius.irreversible_failures[0]"
+        route = "\n[blast_radius.routes]\ncode = {{ profile = 'default', {} }}\n"
+        paths = FAILURE.replace('["migrations/**"]', "{}")
+        cases = (
+            (VALID + "\n[extra]\nx = 1\n", "Invalid sections: unknown sections: extra"),
+            ('review = 1\n[project]\nname = "x"\n', "Settings section review must be a table"),
+            (VALID + "\n[blast_radius]\nirreversible_failures = [1]\n", f"Setting {failure} must be a table"),
+            (VALID + FAILURE.replace('name = "data-loss"\n', ""), f"Setting {failure}.name is missing"),
+            (VALID + FAILURE + "extra = 1\n", f"Setting {failure}.extra is not a known field"),
+            (VALID + FAILURE.replace("data-loss", "Data_Loss"), f"Setting {failure}.name must be lowercase"),
+            (VALID + FAILURE + FAILURE,
+             'Setting blast_radius.irreversible_failures[1].name "data-loss" is already used'),
+            (VALID + FAILURE.replace('"a migration deletes records"', '""'),
+             f"Setting {failure}.outcome must be a non-empty single line"),
+            (VALID + FAILURE.replace("deletes", "@deletes"), f"Setting {failure}.outcome: "),
+            (VALID + paths.format("[]"), f"Setting {failure}.paths must be a non-empty list"),
+            (VALID + paths.format('["../x"]'), f"Setting {failure}.paths must be relative"),
+            (VALID + paths.format('["./x"]'), f'Setting {failure}.paths: "./x" must not have'),
+            (VALID + paths.format('["a[b"]'), f"Setting {failure}.paths: invalid pattern 'a[b'"),
+            (VALID + route.format("glob = 1"), "Setting blast_radius.routes.code.glob is not a known field"),
+            (VALID + "\n[blast_radius.routes]\ncode = {}\n",
+             "Setting blast_radius.routes.code.profile must be a non-empty profile name"),
+        )
+        for text, opening in cases:
+            with self.subTest(opening=opening):
+                with self.assertRaises(ValueError) as raised:
+                    project_context.parse_context(text)
+                self.assertEqual(str(raised.exception)[:len(opening)], opening)
+
+    def test_a_problem_with_the_profiles_file_names_it_first(self):
+        import project_context
+
+        for content, opening in ((None, "Profiles file agent-definitions/agents.toml not found: "),
+                                 ("not = [valid", "Profiles file agent-definitions/agents.toml is not valid: ")):
+            with self.subTest(opening=opening), tempfile.TemporaryDirectory() as directory:
+                if content is not None:
+                    (Path(directory) / "agent-definitions").mkdir()
+                    (Path(directory) / "agent-definitions" / "agents.toml").write_text(content, encoding="utf-8")
+                with self.assertRaises(project_context.AgentsFileError) as raised:
+                    project_context.profile_names(directory)
+                self.assertEqual(str(raised.exception)[:len(opening)], opening)
+
+
+class RepositoryRootTest(unittest.TestCase):
+    def test_the_repository_root_holds_this_script(self):
+        import project_context
+
+        self.assertEqual(project_context.REPOSITORY_ROOT, SCRIPT.parent.parent)
 
 
 if __name__ == "__main__":

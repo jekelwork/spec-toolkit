@@ -259,7 +259,9 @@ mutation($projectId: ID!, $itemId: ID!, $fieldId: ID!, $value: Float!) {
 """
 
 
-class Project:
+class ProjectBoard:
+    """A GitHub Project board: read its fields and write item Status and order."""
+
     def __init__(self, owner, number):
         self.owner = owner
         self.number = number

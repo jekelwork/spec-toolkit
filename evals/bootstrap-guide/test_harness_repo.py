@@ -1542,7 +1542,7 @@ class MidRunAgentConfigTest(RepoTestCase):
 class FixtureLabelListTest(unittest.TestCase):
     """A fixture whose repository has every label set up lists exactly the labels bootstrap creates.
 
-    Without this, adding a label to `bootstrap_github.LABELS` leaves such a fixture at the GitHub
+    Without this, adding a label to `bootstrap_github.REPOSITORY_LABELS` leaves such a fixture at the GitHub
     settings step, and its scenario tests a different step than it was written for.
     """
 
@@ -1554,7 +1554,7 @@ class FixtureLabelListTest(unittest.TestCase):
             sys.path.append(scripts)
         import bootstrap_github
 
-        return {name: (color, description) for name, color, description in bootstrap_github.LABELS}
+        return {name: (color, description) for name, color, description in bootstrap_github.REPOSITORY_LABELS}
 
     def test_a_fixture_with_every_label_set_up_lists_each_bootstrap_label(self):
         expected = self.bootstrap_labels()

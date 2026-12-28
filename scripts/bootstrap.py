@@ -27,7 +27,7 @@ import project_context
 from toml_text import toml_string
 
 
-ROOT = project_context.ROOT
+ROOT = project_context.REPOSITORY_ROOT
 CONFIG_NAME = project_context.DEFAULT_CONFIG.name
 SECTION_ORDER = ("project", "github_project", "review", "toolkit")
 SCP_REMOTE = re.compile(
@@ -116,7 +116,7 @@ def create_board(owner, title):
 def validate(context):
     """Run the shared validation on the context as it would be written (in memory, no files)."""
     def shown(section, key):
-        return display_text.quoted(context[section][key])  # raw: escaped where it is printed
+        return display_text.quoted_value(context[section][key])  # raw: escaped where it is printed
 
     text = emit_toml(context)
     try:
@@ -128,9 +128,10 @@ def validate(context):
                 try:
                     value.encode("utf-8")
                 except UnicodeEncodeError:
+                    requirement = "contains characters that cannot be written as UTF-8"
                     raise project_context.InvalidValue(
-                        flag, shown(section, key),
-                        "contains characters that cannot be written as UTF-8") from error
+                        f"Invalid value for {flag}: {shown(section, key)} {requirement}",
+                        flag, requirement) from error
         raise ValueError("a value contains characters that cannot be written as UTF-8") from error
     try:
         project_context.parse_context(text)
@@ -138,7 +139,8 @@ def validate(context):
         for section, key, flag, requirement in FLAG_MESSAGES:
             if str(error).startswith(f"{section}.{key}"):
                 raise project_context.InvalidValue(
-                    flag, shown(section, key), requirement) from error
+                    f"Invalid value for {flag}: {shown(section, key)} {requirement}",
+                    flag, requirement) from error
         raise
 
 
@@ -202,12 +204,6 @@ def push_remote_defaults(root):
     return [parse_remote(url) for url in urls] or [None]
 
 
-CANNOT_ADD_BOARD_MESSAGE = (
-    "cannot add the board automatically: add a [github_project] section with owner and number "
-    "by hand, or use --force (it rewrites the file and drops comments and [blast_radius])"
-)
-
-
 def insert_board_section(text, owner, number):
     """`text` with a `[github_project]` section inserted as text right after `[project]`, so
     every other byte (comments, `[blast_radius]`) stays. Raises ValueError when the result is not
@@ -234,7 +230,9 @@ def insert_board_section(text, owner, number):
     expected = {**project_context.parse_context(text),
                 "github_project": {"owner": owner, "number": number}}
     if project_index is None or project_context.parse_context(updated) != expected:
-        raise ValueError(CANNOT_ADD_BOARD_MESSAGE)
+        raise ValueError(
+            "Cannot add the board automatically: add a [github_project] section with owner and number "
+            "by hand, or use --force (it rewrites the file and drops comments and [blast_radius])")
     return updated
 
 
@@ -257,7 +255,7 @@ def init(args, root, is_tty, prompt):
     if target.exists() and not args.force:
         existing = existing_context_without_board(args, target) if wants_board else None
         if existing is None:
-            raise ValueError(f"{target} already exists; use --force to overwrite it")
+            raise ValueError(f"The file {target} already exists; use --force to overwrite it")
     interactive = is_tty and not args.yes
 
     def ask(text, flag):
@@ -274,14 +272,14 @@ def init(args, root, is_tty, prompt):
         if value is not None:
             return value
         if interactive:
-            suffix = f" [{display_text.printable(str(default))}]" if default is not None else ""
+            suffix = f" [{display_text.printable_text(str(default))}]" if default is not None else ""
             answer = ask(f"{label}{suffix}: ", flag).strip()
             if answer:
                 return answer
         if default is not None:
             defaulted.add(flag)
             return default
-        raise ValueError(f"{label} is required: pass {flag}")
+        raise ValueError(f"Missing value for {label}: pass {flag}")
 
     adding_board = existing is not None
     if adding_board:
@@ -329,13 +327,14 @@ def init(args, root, is_tty, prompt):
     except (OSError, ValueError) as error:
         if create:
             raise ValueError(
-                f"{error} (board #{number} was created; rerun with --project-number {number})"
+                f"Could not save the new board to {CONFIG_NAME}: {error} "
+                f"(board #{number} was created; rerun with --project-number {number})"
             ) from error
         raise
     if adding_board:
         print(f"Added the board to {CONFIG_NAME}.")
         return
-    print(f"Wrote {display_text.printable(str(target))}")  # the path comes from the checkout
+    print(f"Wrote {display_text.printable_text(str(target))}")  # the path comes from the checkout
     if args.owner is not None and not wants_board:
         print(bootstrap_start.OWNER_IGNORED_NOTICE)
     if "--required-approvals" in defaulted and approvals == 0:
@@ -353,7 +352,7 @@ class _RemovedDescription(argparse.Action):
     # Twin of `bootstrap_start._RemovedDescription`: `init` has no guided ending, so it exits here.
 
     def __call__(self, parser, namespace, values, option_string=None):
-        parser.exit(2, f"{project_context.DESCRIPTION_REMOVED_MESSAGE}\n")
+        parser.exit(2, f"Removed option: {project_context.DESCRIPTION_REMOVED_MESSAGE}\n")
 
 
 class _Parser(argparse.ArgumentParser):
@@ -368,7 +367,7 @@ class _Parser(argparse.ArgumentParser):
 
     def error(self, message):
         self.print_usage(sys.stderr)
-        self.exit(2, f"{self.prog}: error: {display_text.printable(message)}\n")
+        self.exit(2, f"{self.prog}: error: {display_text.printable_text(message)}\n")
 
 
 REPORT_EXIT_HELP = ("exit 0 and print `exit <n>` as the last line, where <n> is the code the "
@@ -496,7 +495,7 @@ def _execute(args, root, is_tty, prompt):
             return bootstrap_github.run_github(
                 args, Path(root), lambda: remote_defaults(Path(root)))
         if args.command == "start":
-            return bootstrap_start.main(
+            return bootstrap_start.run_bootstrap_start(
                 args.start_arguments, root=Path(root), is_tty=is_tty,
                 prompt=prompt, remote_default=lambda: remote_defaults(Path(root)),
                 push_remote_default=lambda: push_remote_defaults(Path(root)),

@@ -396,6 +396,17 @@ class CheckPushCommandTest(unittest.TestCase):
         self.assertEqual(0, self.run_check_push(valid).returncode)
         self.assertEqual(0, self.run_check_push("").returncode)
 
+    def test_an_unreadable_file_is_named_after_fixed_words(self):
+        result = subprocess.run(
+            [sys.executable, str(SCRIPT), "parse-pr-branch", "100-chore-x",
+             "--changed-paths-file", "no-such-file.txt"],
+            capture_output=True, text=True, check=False,
+        )
+
+        self.assertEqual(1, result.returncode)
+        self.assertTrue(result.stderr.startswith("Could not read or write a file: "), result.stderr)
+        self.assertIn("no-such-file.txt", result.stderr)
+
 
 class ValidateSpecBranchCommandTest(unittest.TestCase):
     def run_branch_command(
