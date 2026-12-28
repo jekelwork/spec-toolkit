@@ -214,7 +214,7 @@ def ensure_planned(owner, repo, project, issue, apply, say):
     """Put an open issue on the project with Status Planned.
 
     Backlog and unset statuses are initial states; later statuses belong to
-    sync-project-status.py.
+    sync_project_status.py.
     Returns True when a change was made (or, in a dry run, would be made).
     """
     if not issue or issue.get("state") == "closed":

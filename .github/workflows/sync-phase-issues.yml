@@ -110,7 +110,7 @@ jobs:
           failed=0
           while IFS= read -r feature; do
             [[ -n "$feature" ]] || continue
-            if ! python3 scripts/sync-task-issues.py "${args[@]}" --feature "$feature"; then
+            if ! python3 scripts/sync_task_issues.py "${args[@]}" --feature "$feature"; then
               echo "Failed to sync $feature; continuing with remaining features." >&2
               failed=1
             fi

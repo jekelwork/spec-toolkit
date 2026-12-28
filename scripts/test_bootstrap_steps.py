@@ -26,7 +26,7 @@ import gh_git  # noqa: E402
 import pr_conventions  # noqa: E402
 import project_context  # noqa: E402
 import roadmap_issues  # noqa: E402
-import sync_task_issues_loader  # noqa: E402
+import sync_task_issues  # noqa: E402
 from test_bootstrap_check import CONTEXT as CHECK_CONTEXT, ROADMAP, CheckGitHub  # noqa: E402
 from bootstrap_start_testing import (  # noqa: E402
     MISSING_COMMIT_SHA, ScriptStandIn, StartGitHub, make_start_repository, traced_git_commands)
@@ -1185,7 +1185,7 @@ class MissingIssuesReadTest(unittest.TestCase):
 
     def test_neither_a_gh_swap_nor_a_sync_gh_helper_is_left(self):
         self.assertFalse(hasattr(bootstrap_steps, "_sync_gh_through"))
-        self.assertFalse(hasattr(sync_task_issues_loader.sync, "gh"))
+        self.assertFalse(hasattr(sync_task_issues, "gh"))
 
 
 class DefaultBranchFileReadTest(unittest.TestCase):
@@ -2629,7 +2629,7 @@ class MergeStepTest(unittest.TestCase):
 
 
 ROADMAP_HEAD = "# Roadmap\n\n## Planned Specs\n\n"
-# the exact call sync-task-issues.py's load_issues makes, reused by the first_sync step
+# the exact call sync_task_issues.py's load_issues makes, reused by the first_sync step
 LOAD_ISSUES = (
     "api", "--paginate", f"repos/{REPO}/issues?state=all&per_page=100", "--jq",
     ".[] | select(.pull_request == null) | "
@@ -2851,7 +2851,7 @@ class FirstSyncTest(FirstSyncCase):
         self.assertEqual(
             [("api", "-H"), ("api", "--paginate")],
             [call[:2] for call in self.github.gh_calls()])
-        self.assertEqual([("python3", "scripts/sync-roadmap-issues.py")], self.dry_run.calls)
+        self.assertEqual([("python3", "scripts/sync_roadmap_issues.py")], self.dry_run.calls)
         self.assertEqual(before, self.repository.snapshot())
 
 
@@ -2905,7 +2905,7 @@ class FirstSyncDryRunTest(FirstSyncCase):
         self.assertEqual([], self.dry_run.calls)
 
     def test_the_clean_check_covers_everything_the_dispatched_run_reads(self):
-        for path in ("ROADMAP.md", "specs/001-alpha/spec.md", "scripts/sync-roadmap-issues.py",
+        for path in ("ROADMAP.md", "specs/001-alpha/spec.md", "scripts/sync_roadmap_issues.py",
                      ".github/workflows/sync.yml", ".github/actions/setup/action.yml",
                      "project-context.toml", ".specify/memory/constitution.md"):
             with self.subTest(path=path):
@@ -3098,9 +3098,9 @@ class FirstSyncOriginTest(FirstSyncCase):
         with tempfile.TemporaryDirectory() as directory:
             gh_git.run_git("init", "-q", cwd=directory)
             gh_git.run_git("remote", "add", "origin", url, cwd=directory)
-            with mock.patch.object(sync_task_issues_loader.sync, "ROOT", Path(directory)):
+            with mock.patch.object(sync_task_issues, "ROOT", Path(directory)):
                 with self.assertRaises(SystemExit) as raised:
-                    sync_task_issues_loader.sync.origin_repo()
+                    sync_task_issues.origin_repo()
 
         self.assertNotIn("SECRET", str(raised.exception.code))
         self.assertIn("https://***@github.com/acme/widgets.git", str(raised.exception.code))

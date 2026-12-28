@@ -1,4 +1,3 @@
-import importlib.util
 import contextlib
 import io
 import subprocess
@@ -12,11 +11,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import fake_github  # noqa: E402
 from fake_github import FakeGitHub  # noqa: E402
 import gh_git  # noqa: E402
+import sync_project_status  # noqa: E402
 
-SCRIPT_PATH = Path(__file__).with_name("sync-project-status.py")
-SPEC = importlib.util.spec_from_file_location("sync_project_status", SCRIPT_PATH)
-sync_project_status = importlib.util.module_from_spec(SPEC)
-SPEC.loader.exec_module(sync_project_status)
+SCRIPT_PATH = Path(__file__).with_name("sync_project_status.py")
 
 
 class DesiredStatusTest(unittest.TestCase):
@@ -371,7 +368,7 @@ class ReconcileTest(unittest.TestCase):
 
 class ProjectConfigurationTest(unittest.TestCase):
     def parse(self, *arguments):
-        with patch.object(sys, "argv", ["sync-project-status.py", "--all", *arguments]):
+        with patch.object(sys, "argv", ["sync_project_status.py", "--all", *arguments]):
             return sync_project_status.parse_arguments()
 
     def test_explicit_project_configuration(self):
@@ -464,7 +461,7 @@ class WorkflowProjectConfigurationTest(unittest.TestCase):
         self.assertNotIn("PROJECT_BOARD_NUMBER", workflow)
         invocations = [
             line for line in workflow.splitlines()
-            if line.strip().startswith("python3 scripts/sync-project-status.py ")
+            if line.strip().startswith("python3 scripts/sync_project_status.py ")
         ]
         self.assertEqual(10, len(invocations))  # five per job: labels and board
         for invocation in invocations:
@@ -1144,7 +1141,7 @@ class StatusSyncFlagsTest(unittest.TestCase):
             return calls.get("result", True)
 
         with (
-            patch.object(sys, "argv", ["sync-project-status.py", *argv]),
+            patch.object(sys, "argv", ["sync_project_status.py", *argv]),
             patch.object(sync_project_status.sync, "origin_repo", return_value=("o", "r")),
             patch.object(sync_project_status, "reconcile", side_effect=fake_reconcile),
             patch.object(
@@ -1220,7 +1217,7 @@ class StatusSyncFlagsTest(unittest.TestCase):
     def test_the_two_flags_exclude_each_other(self):
         stderr = io.StringIO()
         with (
-            patch.object(sys, "argv", ["sync-project-status.py", "--all", "--labels-only", "--board-only"]),
+            patch.object(sys, "argv", ["sync_project_status.py", "--all", "--labels-only", "--board-only"]),
             contextlib.redirect_stderr(stderr),
             self.assertRaises(SystemExit) as stop,
         ):
@@ -1231,7 +1228,7 @@ class StatusSyncFlagsTest(unittest.TestCase):
 
     def test_it_exits_non_zero_when_the_board_part_failed(self):
         with (
-            patch.object(sys, "argv", ["sync-project-status.py", "--all", "--apply"]),
+            patch.object(sys, "argv", ["sync_project_status.py", "--all", "--apply"]),
             patch.object(sync_project_status.sync, "origin_repo", return_value=("o", "r")),
             patch.object(sync_project_status, "reconcile", return_value=False),
             patch.object(sync_project_status, "ensure_status_labels"),
@@ -1357,7 +1354,7 @@ class DirectGhCallsTest(unittest.TestCase):
     def run_main(self, fake, *argv):
         stderr = io.StringIO()
         with (
-            patch.object(sys, "argv", ["sync-project-status.py", *argv]),
+            patch.object(sys, "argv", ["sync_project_status.py", *argv]),
             patch.object(sync_project_status.sync, "origin_repo", return_value=("o", "r")),
             gh_git.using(gh=fake),
             contextlib.redirect_stdout(io.StringIO()),

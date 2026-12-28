@@ -58,15 +58,15 @@ imported-name	scripts/roadmap_issues.py	spec_plan_body
 imported-name	scripts/roadmap_issues.py	validate_roadmap_id
 imported-name	scripts/roadmap_status.py	main
 imported-name	scripts/spec_kit_hooks.py	find_problems
-imported-name	scripts/sync-project-status.py	reconcile
-imported-name	scripts/sync-task-issues.py	ROOT
-imported-name	scripts/sync-task-issues.py	current_blocker_numbers
-imported-name	scripts/sync-task-issues.py	dry_run
-imported-name	scripts/sync-task-issues.py	is_retired
-imported-name	scripts/sync-task-issues.py	load_issues
-imported-name	scripts/sync-task-issues.py	origin_repo
-imported-name	scripts/sync-task-issues.py	project_arguments
-imported-name	scripts/sync-task-issues.py	sync_parent
+imported-name	scripts/sync_project_status.py	reconcile
+imported-name	scripts/sync_task_issues.py	ROOT
+imported-name	scripts/sync_task_issues.py	current_blocker_numbers
+imported-name	scripts/sync_task_issues.py	dry_run
+imported-name	scripts/sync_task_issues.py	is_retired
+imported-name	scripts/sync_task_issues.py	load_issues
+imported-name	scripts/sync_task_issues.py	origin_repo
+imported-name	scripts/sync_task_issues.py	project_arguments
+imported-name	scripts/sync_task_issues.py	sync_parent
 message-opening	scripts/agent_setup.py	read_agent: f"{source}: 'name' must match the file name ({agent.stem})"
 message-opening	scripts/agent_setup.py	read_agent: f"{source}: frontmatter needs '{key}'"
 message-opening	scripts/agent_setup.py	read_agent: f"{source}: remove '{key}'; set it in {AGENT_CONFIG.as_posix()}"
@@ -191,8 +191,8 @@ message-opening	scripts/start_work.py	find_block: str(error)
 message-opening	scripts/start_work.py	has_plan: str(error)
 message-opening	scripts/start_work.py	start: str(error)
 message-opening	scripts/start_work.py	step: f'{what} failed: {result.stderr.strip()}'
-message-opening	scripts/sync-roadmap-issues.py	apply_sync: f'{project_context.ROADMAP_MISSING_HINT}: {roadmap_path}'
-message-opening	scripts/sync-task-issues.py	stop_for_removed_phases: f'{feature_path}/tasks.md no longer defines ' + ', '.join((f"{key} (#{issue['num
+message-opening	scripts/sync_roadmap_issues.py	apply_sync: f'{project_context.ROADMAP_MISSING_HINT}: {roadmap_path}'
+message-opening	scripts/sync_task_issues.py	stop_for_removed_phases: f'{feature_path}/tasks.md no longer defines ' + ', '.join((f"{key} (#{issue['num
 message-opening	scripts/work_status.py	read_json: str(error)
 module-size	scripts/agent_setup.py	-
 module-size	scripts/blast_radius.py	-
@@ -200,5 +200,5 @@ module-size	scripts/bootstrap_github.py	-
 module-size	scripts/bootstrap_start.py	-
 module-size	scripts/bootstrap_steps.py	-
 module-size	scripts/pr_blast_radius.py	-
-module-size	scripts/sync-roadmap-issues.py	-
-module-size	scripts/sync-task-issues.py	-
+module-size	scripts/sync_roadmap_issues.py	-
+module-size	scripts/sync_task_issues.py	-

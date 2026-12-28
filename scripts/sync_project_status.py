@@ -9,7 +9,7 @@ the dry run prints that as `[dry-run] remove #N from project ...`.
 An Epic follows the work of its spec-plan issue and its Phases (see `desired_epic_status`).
 `--issue N` for a Phase or spec-plan issue also reconciles its Epic.
 
-Usage: scripts/sync-project-status.py (--issue N | --all) [--labels-only | --board-only]
+Usage: scripts/sync_project_status.py (--issue N | --all) [--labels-only | --board-only]
        [--project-owner OWNER] [--project-number N] [--apply]
 
 Neither flag: labels first, then the board; a failing board call is reported, the labels stay
@@ -29,9 +29,8 @@ import gh_git
 import project_board
 import project_context
 import pr_conventions
-import sync_task_issues_loader
+import sync_task_issues as sync
 
-sync = sync_task_issues_loader.sync
 REPO_API = "repos/{owner}/{repo}"
 
 

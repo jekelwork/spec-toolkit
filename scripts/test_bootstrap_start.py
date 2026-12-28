@@ -32,7 +32,7 @@ import gh_git  # noqa: E402
 import project_context  # noqa: E402
 import bootstrap_start  # noqa: E402
 import bootstrap_steps  # noqa: E402
-import sync_task_issues_loader  # noqa: E402
+import sync_task_issues  # noqa: E402
 import test_bootstrap_github  # noqa: E402
 import test_bootstrap_steps  # noqa: E402
 
@@ -69,7 +69,7 @@ READ_ONLY_PREFIXES = (
     # the `github_settings` preview (T042): the existing `github` plan reads these
     ("gh", "label", "list"), ("gh", "secret", "list"), ("gh", "variable", "list"),
     # the `first_sync` preview (T046): the sync's dry run, which test_a_dry_run_needs_no_flag pins
-    ("python3", "scripts/sync-roadmap-issues.py"),
+    ("python3", "scripts/sync_roadmap_issues.py"),
 )
 API_WRITE_FLAGS = ("-X", "--method", "-f", "-F", "--field", "--raw-field", "--input")
 
@@ -1194,8 +1194,8 @@ class ConfirmTest(RepositoryStartTestCase):
         variants.append(("first_sync", "first_sync without board access"))
         for step_id, label in variants:
             with self.subTest(step=label):
-                lines = ["python3 scripts/sync-roadmap-issues.py --skip-project"] if (
-                    "without" in label) else ["python3 scripts/sync-roadmap-issues.py"]
+                lines = ["python3 scripts/sync_roadmap_issues.py --skip-project"] if (
+                    "without" in label) else ["python3 scripts/sync_roadmap_issues.py"]
                 target = step(step_id, details={"candidates": []} if step_id == ISSUE_STEP
                               else None)
                 stub = StubAction(lines=lines, files=["a.txt"])
@@ -5195,7 +5195,7 @@ class ReviewNotesTest(RepositoryStartTestCase):
 
 
 FIRST_SYNC = "first_sync"
-SYNC_ARGV = ("python3", "scripts/sync-roadmap-issues.py")
+SYNC_ARGV = ("python3", "scripts/sync_roadmap_issues.py")
 START_TIME = 1_800_000_000.0
 RUN_URL = "https://github.com/acme/widgets/actions/runs/4242"
 COMPLETED = {"status": "completed", "conclusion": "success", "url": RUN_URL}
@@ -5333,7 +5333,7 @@ class FirstSyncActionTest(FirstSyncStartTestCase):
         self.assertIsNot(bootstrap_start.ACTIONS[FIRST_SYNC], bootstrap_start._DEFAULT_ACTION)
 
     def test_a_dry_run_needs_no_flag(self):
-        source = (Path(bootstrap_start.__file__).with_name("sync-roadmap-issues.py")).read_text()
+        source = (Path(bootstrap_start.__file__).with_name("sync_roadmap_issues.py")).read_text()
 
         self.assertRegex(source, r'add_argument\("--apply", action="store_true"')
         self.assertTrue(is_read_only(SYNC_ARGV))
@@ -5365,7 +5365,7 @@ class FirstSyncActionTest(FirstSyncStartTestCase):
     def test_uncommitted_scripts_or_workflow_changes_stop_too(self):
         # everything the dispatched run reads must be what GitHub has: the sync's code, the
         # workflow, the board settings and the constitution (the bootstrap state)
-        for path, tracked in (("scripts/sync-roadmap-issues.py", True),
+        for path, tracked in (("scripts/sync_roadmap_issues.py", True),
                               (".github/workflows/x.yml", False),
                               (".github/actions/board-token/action.yml", False),
                               ("project-context.toml", True),
@@ -6203,7 +6203,7 @@ class FirstSyncActionTest(FirstSyncStartTestCase):
                 self.assertEqual(3, code)
 
     def test_the_origin_pattern_is_the_syncs_own(self):
-        self.assertIs(sync_task_issues_loader.sync.ORIGIN_URL, bootstrap_start.ORIGIN_URL)
+        self.assertIs(sync_task_issues.ORIGIN_URL, bootstrap_start.ORIGIN_URL)
         for url in ("https://github.com/acme/widgets/", "https://github.com/acme/widgets.git/"):
             self.assertEqual(("acme", "widgets"), bootstrap_start.ORIGIN_URL.match(url).groups())
 
@@ -7337,7 +7337,7 @@ class AgentsChoiceTest(RepositoryStartTestCase):
 
 
 def real_three_entry_dry_run():
-    """The stdout of the real `sync-roadmap-issues.py` dry run (board included) for a three-entry
+    """The stdout of the real `sync_roadmap_issues.py` dry run (board included) for a three-entry
     roadmap against `fake_github`, so the fixture can never drift from the script's wording."""
     import test_sync_roadmap_issues as sync_tests
 

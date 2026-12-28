@@ -2139,8 +2139,8 @@ class ConstantsTest(unittest.TestCase):
         }
 
     def test_labels_cover_the_labels_the_sync_scripts_apply(self):
-        used = self.labels_used_by("sync-roadmap-issues.py") | self.labels_used_by(
-            "sync-task-issues.py") | self.labels_used_by("sync-project-status.py")
+        used = self.labels_used_by("sync_roadmap_issues.py") | self.labels_used_by(
+            "sync_task_issues.py") | self.labels_used_by("sync_project_status.py")
         # The extraction must find the labels it is meant to guard.
         self.assertTrue({"Epic", "Story", "Planning", "needs-info", "abandoned"} <= used, used)
         self.assertEqual(used - {name for name, _, _ in bootstrap_github.LABELS}, set())
@@ -2161,7 +2161,7 @@ class ConstantsTest(unittest.TestCase):
         self.assertEqual(tuple(expected), bootstrap_github.STATUS_LABELS)
 
     def test_status_sync_names_only_the_five_status_labels(self):
-        literals = self.status_label_literals_in("sync-project-status.py")
+        literals = self.status_label_literals_in("sync_project_status.py")
         self.assertEqual(literals - set(bootstrap_github.STATUS_LABELS), set())
 
 
