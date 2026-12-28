@@ -647,6 +647,20 @@ class GitAsTextTest(hook_tests.ClassifierTestCase):
             "perl -e 'use Git::Repository; print \"git\"'",
         )
 
+    def test_code_that_breaks_the_line_after_an_opening_bracket_still_asks(self):
+        self.assert_each_command_asks(
+            "python3 - <<'E'\nimport os\nos.execvp(\n    \"git\", [\"git\", \"status\"])\nE",
+            "python3 - <<'E'\nfrom os import system\nsystem(\n    \"git status\")\nE",
+            "awk 'BEGIN{system(\n\"git status\")}'",
+            "node -e \"require(\n'simple-git')().status()\"",
+        )
+
+    def test_an_import_after_a_comment_line_that_ends_in_a_comma_still_asks(self):
+        self.assert_each_command_asks("python3 - <<'E'\n# first,\nimport git\nE")
+
+    def test_a_wrapped_print_of_git_text_is_harmless(self):
+        self.assert_command_classes(HARMLESS, "python3 -c 'print(\n\"git status\")'")
+
     def test_perl_ruby_awk_and_php_ways_to_run_a_command_still_ask(self):
         self.assert_each_command_asks(
             "perl -e 'system \"git push\"'",
@@ -815,6 +829,22 @@ class GitAsTextTest(hook_tests.ClassifierTestCase):
             "awk '{print \"git\",\n $1 | \"sh\"}' f",
         )
 
+    def test_a_call_that_asks_git_for_the_path_of_a_control_still_asks(self):
+        hook_path = '"$(git rev-parse --git-path hooks)/pre-push"'
+        write = (
+            "python3 - <<'E'\nimport os\n"
+            "open(os.environ['HOOK'], 'w').write('# git')\nE"
+        )
+        self.assert_each_command_asks(
+            f"HOOK={hook_path} {write}",
+            f"export HOOK={hook_path}; {write}",
+            f"HOOK={hook_path}; python3 -c \"open('$HOOK','w').write('# git')\"",
+            f"git rev-parse --git-path hooks | {GIT_AS_TEXT}",
+            f"H=$(git config core.hooksPath) {GIT_AS_TEXT}",
+            f"H=$(git config CORE.HOOKSPATH) {GIT_AS_TEXT}",
+            f'P=$(git rev-parse --git-path x); Q=a; {WRITE_ARGUMENT}"$Q"',
+        )
+
     def test_a_cd_into_a_control_before_code_that_writes_is_not_harmless(self):
         for command in (
             "cd ~/.claude && python3 -c 'open(\"settings.json\",\"w\").write(\"Bash(git push)\")'",
@@ -845,6 +875,16 @@ class HarmlessSpeedTest(hook_tests.ClassifierTestCase):
             ("many imports beside git", f"python3 -c 'git {'import.' * 100_000}'", HARMLESS),
             ("many opens in perl", f"perl -e 'git {'open ' * 150_000}'", HARMLESS),
             ("many brackets in code", f"python3 -c 'git {'( ' * 300_000}'", HARMLESS),
+            (
+                "many line breaks after brackets and commas",
+                f"python3 -c 'git {('({,' + chr(10) * 3) * 150_000}'",
+                HARMLESS,
+            ),
+            (
+                "a megabyte of broken brackets",
+                f"python3 -c 'git {('(' + chr(10)) * 450_000}'",
+                HARMLESS,
+            ),
             ("many blank lines in code", f"python3 -c 'git {chr(10) * 500_000}'", HARMLESS),
             ("long word after import", f"python3 -c 'import {'a' * 900_000} git'", UNCLASSIFIED),
             ("many pipes of code", f"{GIT_AS_TEXT} {'| cat ' * 100_000}| bash", UNCLASSIFIED),

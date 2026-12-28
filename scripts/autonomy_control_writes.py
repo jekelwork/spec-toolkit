@@ -24,6 +24,8 @@ CONTROL_NAME = re.compile(
     r"|reftable|lefthook-local|gh/config\.yml|hooks/autonomy\.json",
     re.IGNORECASE,
 )
+# The words that ask Git for the path of a control without naming it.
+GIT_CONTROL_PATH_REQUEST = re.compile(r"--git-path|core\.hooksPath", re.IGNORECASE)
 # The other file and folder names that lead to a control, as a whole part of a path: what stands
 # beside a part that cannot be known.
 CONTROL_SEGMENT = re.compile(
@@ -446,6 +448,13 @@ class ControlWrites:
             or reading.startswith("-")
             or (splits and BLANK_OR_GLOB.search(reading))
             for reading in readings
+        )
+
+    def read_call_text(self, text):
+        """Notes whether the text of the whole tool call names a local control or asks Git for
+        the path of one."""
+        self.call_names_control = bool(
+            CONTROL_NAME.search(text) or GIT_CONTROL_PATH_REQUEST.search(text)
         )
 
     def names_a_control_path(self, arguments):

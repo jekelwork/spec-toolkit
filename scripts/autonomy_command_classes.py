@@ -168,7 +168,7 @@ HTTP_WRITE_OPTION = re.compile(
 def classify_shell_text(text, directory, project_root):
     """Returns the set of classes of the shell command `text` run in `directory`."""
     classifier = _ShellClassifier(project_root)
-    classifier.writes.call_names_control = CONTROL_NAME.search(text) is not None
+    classifier.writes.read_call_text(text)
     classifier.classify_script(text, directory, 0)
     return frozenset(classifier.classes)
 

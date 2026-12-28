@@ -52,8 +52,8 @@ RUNS_A_COMMAND_IN_PERL_RUBY_PHP = re.compile(
 )
 OPEN_CALL = re.compile(r"\bopen\b", re.IGNORECASE)
 STATEMENT_END = re.compile(r"[\n;]")
-# A line that goes on, as an import list in brackets does.
-LINE_GOES_ON = re.compile(r"[({,\\][ \t\r]*\n\s*")
+# A line that goes on, as an import list in brackets does. The bracket or comma stays in the code.
+LINE_GOES_ON = re.compile(r"(?:(?<=[({,])|\\)[ \t\r]*\n\s*")
 # What follows `import` and its like: the modules and members it names.
 NAMES_AFTER_AN_IMPORT = r"([ \t('\"{},*\w./@:-]*)"
 PYTHON_IMPORT = re.compile(
@@ -231,18 +231,19 @@ def awk_program_it_runs(arguments):
 
 def can_start_a_program(interpreter, code):
     """True when the `code` of an interpreter holds a mark of starting another program."""
-    joined = LINE_GOES_ON.sub(" ", code)
-    if STARTS_A_PROGRAM.search(joined):
+    # As written and with its lines joined: joining can put an import behind a comment.
+    searched = f"{code}\n{LINE_GOES_ON.sub(' ', code)}"
+    if STARTS_A_PROGRAM.search(searched):
         return True
     if interpreter in AWK_NAMES:
-        return pipes_in_awk(joined)
-    imports = IMPORT_OF_INTERPRETER[interpreter].finditer(joined)
+        return pipes_in_awk(searched)
+    imports = IMPORT_OF_INTERPRETER[interpreter].finditer(searched)
     if any(GIT_OR_RUNNER_MODULE.search(imported[1]) for imported in imports):
         return True
     if interpreter in ("node", "deno", "bun"):
         return "$`" in code
     if interpreter in ("perl", "ruby", "php"):
-        return bool(RUNS_A_COMMAND_IN_PERL_RUBY_PHP.search(joined)) or opens_a_pipe(joined)
+        return bool(RUNS_A_COMMAND_IN_PERL_RUBY_PHP.search(searched)) or opens_a_pipe(searched)
     return False
 
 
