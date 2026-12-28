@@ -25,6 +25,7 @@ from autonomy_git_classes import (
     WEAKENING_CLASS,
     ControlChange,
 )
+from autonomy_harmless_calls import HARMLESS_CLASS
 
 HOOK_AGENTS = ("claude", "codex", "copilot")
 HOOK_DENY_PREFIX = "Autonomy hook could not decide: "
@@ -135,7 +136,9 @@ def choose_decision(classes, active, is_sub_agent, asks_are_dropped):
         return None
     if WEAKENING_CLASS in classes:
         return ASK, "the person's approval is needed for a command that skips or weakens a check"
-    if UNCLASSIFIED_CLASS in classes:
+    # A harmless call asks as an unclassified one does, except in yolo, where it adds nothing.
+    asks_about_harmless = HARMLESS_CLASS in classes and active.mode != autonomy.YOLO_MODE
+    if UNCLASSIFIED_CLASS in classes or asks_about_harmless:
         return ASK, "the person's approval is needed for a call the hook cannot tell is safe"
     # Until the merge check exists, `check` answers ask for every merge.
     asked = [

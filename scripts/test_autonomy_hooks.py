@@ -58,6 +58,7 @@ LOADED_MODULES = (
     "autonomy",
     "autonomy_shell_words",
     "autonomy_controls",
+    "autonomy_harmless_calls",
     "autonomy_git_classes",
     "autonomy_control_writes",
     "autonomy_program_writes",
@@ -1503,6 +1504,7 @@ PULL_REQUEST = frozenset({"pull-request"})
 MERGE = frozenset({"merge"})
 WEAKENING = frozenset({"weakening"})
 UNCLASSIFIED = frozenset({"unclassified"})
+HARMLESS = frozenset({"harmless"})
 NO_CLASS = frozenset()
 LOCAL_CONTROL = frozenset({"local-control"})
 
@@ -1675,11 +1677,13 @@ class ClassifierWrapperTest(ClassifierTestCase):
         self.assert_command_classes(COMMIT | UNCLASSIFIED, "xargs -I{} git commit -m {}")
         self.assert_command_classes(PUSH | UNCLASSIFIED, "find . -exec git push origin {} +")
 
+    def test_code_that_holds_git_or_gh_only_as_text_is_harmless(self):
+        self.assert_command_classes(HARMLESS, "python3 -I -c 'run([\"gh\", \"pr\", \"merge\"])'")
+
     def test_text_the_hook_cannot_follow_asks_when_it_mentions_git_or_gh(self):
         self.assert_command_classes(
             UNCLASSIFIED,
             "python3 -c 'import os; os.system(\"git push\")'",
-            "python3 -I -c 'run([\"gh\", \"pr\", \"merge\"])'",
             "node -e 'exec(`git push`)'",
             "perl -e 'system q(git push)'",
             "python3 <<'EOF'\nimport os; os.system('git push')\nEOF",
@@ -1881,12 +1885,12 @@ class ClassifierRepositoryTest(ClassifierTestCase):
         )
         self.assert_command_classes(PUSH | WEAKENING, f"git -C {sibling} push origin topic")
 
-    def test_a_git_command_on_another_repository_asks(self):
+    def test_a_reading_git_command_on_another_repository_is_harmless(self):
         other = self.root / "other"
         self.git(self.root, "init", "--quiet", str(other))
 
         self.assert_command_classes(
-            UNCLASSIFIED,
+            HARMLESS,
             f"git -C {other} status",
             f"git --git-dir={other}/.git log",
             f"git --work-tree={other} status",
@@ -2076,7 +2080,7 @@ class ClassifierToolTest(ClassifierTestCase):
             "exec_command", {"command": "git status", "workdir": "/"}, "codex"
         )
 
-        self.assertEqual(result, UNCLASSIFIED)
+        self.assertEqual(result, HARMLESS)
 
 
 class ClassifierBypassTest(ClassifierTestCase):
@@ -2253,7 +2257,8 @@ class ClassifierMoreChecksTest(ClassifierTestCase):
             (
                 "many folders",
                 "".join(f"git -C d{i} status;" for i in range(5_000)),
-                UNCLASSIFIED,
+                # The folders asked about are harmless; past the query limit a call asks.
+                UNCLASSIFIED | HARMLESS,
             ),
             ("many aliases", "".join(f"git a{i};" for i in range(5_000)), UNCLASSIFIED),
         ):
@@ -2735,9 +2740,9 @@ class ClassifierVariableArgumentTest(ClassifierTestCase):
             "watch \"$(git rev-parse HEAD; echo git push)\"",
             "watch \"$(echo \"$(echo git push)\")\"",
         )
-        # The variable is plain here too; git in a folder that cannot be known is what asks.
-        self.assert_each_command_asks(
-            "ROOT=\"$(cd \"$(dirname \"$0\")\" && git rev-parse --show-toplevel)\""
+        # The variable is plain here too; only git in a folder that cannot be known gets a class.
+        self.assert_command_classes(
+            HARMLESS, "ROOT=\"$(cd \"$(dirname \"$0\")\" && git rev-parse --show-toplevel)\""
         )
         self.assert_command_classes(
             NO_CLASS,
@@ -3446,7 +3451,7 @@ class LocalControlRoundTwoTestCase(LocalControlTestCase):
         for command in commands:
             with self.subTest(command=command):
                 classes = self.classify_tool("Bash", {"command": command})
-                self.assertFalse(classes & {"local-control", "unclassified"}, classes)
+                self.assertFalse(classes & {"local-control", "unclassified", "harmless"}, classes)
 
 
 class LocalControlTargetTest(LocalControlRoundTwoTestCase):
@@ -4484,7 +4489,7 @@ class ClassifierSpeedTest(ClassifierTestCase):
             ("many subshells", "( " * 100_000 + "git push", UNCLASSIFIED),
             ("unknown options", "sudo " + "--x " * 200_000 + "true", NO_CLASS),
             ("many pipes to a shell", "x|sh;" * 150_000, NO_CLASS),
-            ("many changes of folder", "cd a;" * 190_000 + "git status", UNCLASSIFIED),
+            ("many changes of folder", "cd a;" * 190_000 + "git status", HARMLESS),
             ("over the size limit", "echo " + "a" * 2_000_000, UNCLASSIFIED),
         ):
             with self.subTest(name=name):

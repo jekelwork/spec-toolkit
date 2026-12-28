@@ -5,7 +5,8 @@ that names a control, asks, and so does writing many files into a working copy's
 folder. autonomy_program_writes and autonomy_git_writes say what programs and git write.
 
 The hook loader runs it from the default branch's Git blob (autonomy.HOOK_MODULES), so it imports
-only the standard library, autonomy_shell_words, autonomy_controls and autonomy_git_classes.
+only the standard library, autonomy_shell_words, autonomy_controls, autonomy_harmless_calls and
+autonomy_git_classes.
 """
 
 import os
@@ -15,6 +16,7 @@ import autonomy_controls
 import autonomy_shell_words
 from autonomy_controls import MAX_PATH_LENGTH
 from autonomy_git_classes import UNCLASSIFIED_CLASS, local_control
+from autonomy_harmless_calls import control_parts_of, leads_to_a_control, parts_name_a_control
 
 # A word or script that names a control, for the targets that cannot be worked out.
 CONTROL_NAME = re.compile(
@@ -74,6 +76,10 @@ POSITIONAL_PARAMETERS = frozenset((*"0123456789", "@", "*"))
 # The words that can stand before the command of a line.
 WORDS_BEFORE_A_COMMAND = frozenset(("while", "until", "if", "then", "do", "!", "{", "elif", "else"))
 VARIABLE_READERS = frozenset(("read", "mapfile", "readarray"))
+# The commands whose assignments, with no option, set variables as a statement of its own does.
+ASSIGNING_COMMANDS = frozenset(("export", "declare", "local", "readonly"))
+# What the shell splits an unquoted value at, or matches to file names.
+BLANK_OR_GLOB = re.compile(r"[ \t\n*?\[]")
 # The one substitution whose result the hook knows: the root of the worktree it runs in.
 TOPLEVEL_SUBSTITUTION = re.compile(
     r"\$\(\s*git\s+rev-parse\s+--show-toplevel\s*\)|`\s*git\s+rev-parse\s+--show-toplevel\s*`"
@@ -364,6 +370,97 @@ class ControlWrites:
         self.shifts = False
         # The folder of the script being read, None when it changes it.
         self.script_directory = None
+        # Variable -> the parts of a local control's name that the values given to it hold.
+        self.control_parts = {}
+        # Variable -> the scopes where an earlier statement of this script gave it a fixed value.
+        self.fixed_names = {}
+        # Variables an earlier statement gave a value that is not fixed.
+        self.unfixed_names = set()
+        # The scope of the command being classified.
+        self.call_scope = ()
+
+    def begin_script(self):
+        """Starts a script's own record of fixed values; end_script takes what this returns."""
+        outer_record = self.fixed_names, self.unfixed_names, self.call_scope
+        self.fixed_names, self.unfixed_names = {}, set()
+        return outer_record
+
+    def end_script(self, outer_record):
+        """Goes back to the record of the script around the one that ends."""
+        self.fixed_names, self.unfixed_names, self.call_scope = outer_record
+
+    def note_fixed_values(self, command):
+        """Notes what a `for` loop, or a statement that only assigns, sets for later commands."""
+        # A command of a pipeline sets nothing for the commands after it.
+        if command.reads_pipe:
+            return
+        words = [word for word in command.words if word not in WORDS_BEFORE_A_COMMAND]
+        if words[:1] == ["for"] and words[2:3] == ["in"]:
+            literal = not any("$" in item or "`" in item for item in words[3:])
+            self.note_fixed_name(words[1], literal)
+            return
+        if words[:1] and words[0] in ASSIGNING_COMMANDS:
+            words = words[1:]
+        assignments = [ASSIGNMENT_WORD.fullmatch(word) for word in words]
+        if all(assignments):
+            for assignment in assignments:
+                name, _adds, value = assignment.groups()
+                # An empty value can be the start of an array.
+                self.note_fixed_name(name, bool(value) and self.uses_only_fixed_names(value))
+
+    def note_fixed_name(self, name, is_fixed):
+        if is_fixed:
+            self.fixed_names.setdefault(name, set()).add(self.call_scope)
+        else:
+            self.unfixed_names.add(name)
+
+    def has_fixed_values(self, name):
+        """True when an earlier statement that reaches this command set `name`, and nothing
+        gives it a value that the hooks cannot read."""
+        scopes = self.fixed_names.get(name, ())
+        return (
+            name not in self.unfixed_names
+            and name not in self.tainted_variables
+            and name not in self.unread_variables
+            and any(self.call_scope[:depth] in scopes for depth in range(len(self.call_scope) + 1))
+        )
+
+    def uses_only_fixed_names(self, text):
+        """True when each variable `text` uses plainly has fixed values. A changed form or a
+        substitution is seen in what `text` expands to."""
+        return all(self.has_fixed_values(use[1] or use[2]) for use in VARIABLE.finditer(text))
+
+    def passes_only_fixed_values(self, word):
+        """True when each variable in the argument `word` has fixed values, and no value can
+        make the word an option or several words."""
+        if not VARIABLE.search(word) or not self.uses_only_fixed_names(word):
+            return False
+        readings, unknown = self.expansions(word)
+        splits = getattr(word, "splits", True)
+        return not unknown and not any(
+            "$" in reading
+            or "`" in reading
+            or "=" in reading
+            or reading.startswith("-")
+            or (splits and BLANK_OR_GLOB.search(reading))
+            for reading in readings
+        )
+
+    def names_a_control_path(self, arguments):
+        """True when one of the `arguments` names a local control."""
+        return any(map(CONTROL_NAME.search, arguments))
+
+    def runs_beside_a_control(self, directory, codes):
+        """True when code run in `directory`, or a value the command gives to a variable in the
+        code, names or leads to a local control."""
+        if directory is not None and leads_to_a_control(self.controls, str(directory)):
+            return True
+        parts = set()
+        for code in codes:
+            parts |= control_parts_of(code, CONTROL_NAME)
+            for use in VARIABLE.finditer(code):
+                parts |= self.control_parts.get(use[1] or use[2], set())
+        return parts_name_a_control(parts)
 
     def read_script(self, commands, directory=None):
         """Notes what the `commands` of a script set, before any of them is checked: a loop can
@@ -448,7 +545,12 @@ class ControlWrites:
                     self.tainted_variables.add(name)
 
     def note_taint(self, name, value):
-        """Notes `name` as able to hold any path when `value` comes from an unlisted source."""
+        """Notes `name` as able to hold any path when `value` comes from an unlisted source,
+        and which parts of a control's name the value holds."""
+        parts = control_parts_of(value, CONTROL_NAME)
+        for use in VARIABLE.finditer(value):
+            parts |= self.control_parts.get(use[1] or use[2], set())
+        self.control_parts.setdefault(name, set()).update(parts)
         unlisted = has_substitution(value) and has_unlisted_substitution(
             value, self.controls, self.script_directory
         )

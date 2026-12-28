@@ -300,7 +300,7 @@ script is one file.
 ```bash
 python3 -I scripts/autonomy.py status [--json]
 python3 -I scripts/autonomy.py check <issue|branch|commit|push|pull-request|review-fix|merge> [--json]
-python3 -m unittest scripts.test_autonomy scripts.test_autonomy_hooks
+python3 -m unittest scripts.test_autonomy scripts.test_autonomy_hooks scripts.test_autonomy_harmless_calls
 ```
 
 `check` exits `0` allowed, `1` ask, `2` could not decide (callers treat it as ask); `status` exits
@@ -316,7 +316,9 @@ covers the whole call. A hook module can import only the standard library, `auto
 modules listed before it, and starts Git only through `autonomy.run_git`.
 
 `classify_tool_call()` in `autonomy_tool_classes.py` gives a tool call its classes (commit, push,
-pull request, merge, weakening, unclassified; 021 research R4). `autonomy_command_classes.py` does
+pull request, merge, weakening, unclassified, harmless; 021 research R4).
+`autonomy_harmless_calls.py` says which calls the hooks cannot call safe are harmless: such a call
+asks in `guarded` and `auto` and gets no decision in `yolo`. `autonomy_command_classes.py` does
 it for shell command text, which `autonomy_shell_words.py` splits into commands, and
 `autonomy_git_classes.py` for `git` commands, reading the person's aliases and push settings.
 `autonomy_invocations.py` holds one command as it is read and the programs that only wrap another.

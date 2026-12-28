@@ -1,7 +1,7 @@
 """Gives shell command text its classes for the autonomy hooks (research R4).
 
-The classes are commit, push, pull request, merge, weakening and unclassified; a text can have
-several, and one with none is left to the agent's own permission rules. Wrapper commands are
+The classes are commit, push, pull request, merge, weakening, unclassified and harmless; a text
+can have several, and one with none is left to the agent's own permission rules. Wrapper commands are
 unwrapped, and whatever cannot be followed safely is unclassified, which asks the person. As a
 backstop, a program other than git and gh that gets no class but is given a git or gh command in
 text asks too.
@@ -60,6 +60,12 @@ from autonomy_git_classes import (
     has_dynamic_part,
     local_control,
     is_expanded_word,
+)
+from autonomy_harmless_calls import (
+    HARMLESS_CLASS,
+    git_mention_is_harmless,
+    last_command_that_could_run_a_pipe,
+    renders_markdown,
 )
 
 # Longer text is not read at all, so the hook stays far inside its deadline.
@@ -198,8 +204,9 @@ class _ShellClassifier:
     def ask_as_unclassified(self):
         self.classes.add(UNCLASSIFIED_CLASS)
 
-    def classify_script(self, text, directory, nesting, outer_mentions_git=False):
-        """Classifies the commands of `text`; a script inside another keeps the outer mention."""
+    def classify_script(self, text, directory, nesting, outer_mentions_git=False, output_runs=False):
+        """Classifies the commands of `text`; a script inside another keeps the outer mention,
+        and `output_runs` says that what it prints can reach a program that could run it."""
         if len(text) > MAX_SHELL_TEXT_LENGTH:
             self.ask_as_unclassified()
             return
@@ -227,7 +234,11 @@ class _ShellClassifier:
         names_control = CONTROL_NAME.search(text) is not None
         # Scope -> its last command and what that one read from a pipe.
         previous_commands = {}
-        for command in commands:
+        last_runner = last_command_that_could_run_a_pipe(
+            commands, text, SHELL_NAMES | POWERSHELL_NAMES, WRAPPER_OPTIONS
+        )
+        outer_record = self.writes.begin_script()
+        for index, command in enumerate(commands):
             scope = command.scope
             known = len(scope)
             while scope[:known] not in directories:
@@ -241,13 +252,18 @@ class _ShellClassifier:
             invocation.piped_from = previous[0]
             invocation.piped_texts = piped_texts_of(command, *previous)
             previous_commands[scope] = (command, invocation.piped_texts)
+            invocation.output_may_run = output_runs or index < last_runner
+            self.writes.call_scope = scope
             self.classify_command(invocation)
+            self.writes.note_fixed_values(command)
             directories[scope] = invocation.directory_after
+        self.writes.end_script(outer_record)
 
     def classify_nested(self, invocation, text, directory):
         """Classifies a script that the command of `invocation` runs."""
         self.classify_script(
-            text, directory, invocation.nesting + 1, invocation.script_mentions_git
+            text, directory, invocation.nesting + 1, invocation.script_mentions_git,
+            invocation.output_may_run,
         )
 
     def classify_command(self, invocation):
@@ -377,16 +393,24 @@ class _ShellClassifier:
         else:
             outer_classes, self.classes = self.classes, set()
             self.classify_other_program(name, invocation, arguments, directory)
-            if self.variables.reaches_the_environment(name, arguments, invocation.assignments) or (
-                not self.classes
-                and not invocation.script_was_read
-                and (
-                    self.is_given_a_git_command(invocation, name, arguments)
-                    or self.may_run_a_variable(invocation, name, arguments)
-                )
-            ):
+            if self.variables.reaches_the_environment(name, arguments, invocation.assignments):
                 self.ask_as_unclassified()
+            # A command with only the harmless class is one without a class here.
+            elif not self.classes - {HARMLESS_CLASS} and not invocation.script_was_read:
+                if self.may_run_a_variable(invocation, name, arguments):
+                    self.ask_as_unclassified()
+                elif self.is_given_a_git_command(invocation, name, arguments):
+                    kind = self.class_of_git_mention(invocation, name, arguments, directory)
+                    self.classes.add(kind)
             self.classes |= outer_classes
+
+    def class_of_git_mention(self, invocation, name, arguments, directory):
+        """Returns the class of a command whose only reason to ask is that it mentions git or
+        gh: harmless or unclassified."""
+        harmless = git_mention_is_harmless(
+            self.writes, invocation, name, arguments, directory, GIT_WORD_IN_TEXT
+        )
+        return HARMLESS_CLASS if harmless else UNCLASSIFIED_CLASS
 
     def is_given_a_git_command(self, invocation, name, arguments):
         """True when text the program gets, as words or input, holds a git or gh command."""
@@ -709,6 +733,8 @@ class _ShellClassifier:
             self.classes.add(MERGE_CLASS)
         elif len(segments) == 4 and segments[0] == "repos" and segments[3] == "pulls":
             self.classes.add(PULL_REQUEST_CLASS)
+        elif renders_markdown(method or "POST", endpoint):
+            self.classes.add(HARMLESS_CLASS)
         else:
             self.ask_as_unclassified()
 
