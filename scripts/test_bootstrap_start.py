@@ -2152,7 +2152,7 @@ class ProjectContextActionTest(RepositoryStartTestCase):
     SCOPE_STOP_FLAG_HINT = ("Run the command below, then run start again; or run start without a "
                             "board flag for no board.")
     # after the `y` answer: the command and the way out without a board
-    SCOPE_STOP_ANSWER = ("Stopped before writing anything: The gh login lacks the project scope, needed "
+    SCOPE_STOP_ANSWER = ("Bootstrap step project_context stopped: The gh login lacks the project scope, needed "
                          "for a Projects board: run gh auth refresh -s project, then run start again, "
                          "or answer no for no board.")
 
@@ -2521,7 +2521,7 @@ class ProjectContextActionTest(RepositoryStartTestCase):
         self.assertEqual(2, code)
         self.assertIn("bootstrap start failed: Env.validate_context was not supplied",
                       problems(env))
-        self.assertNotIn("Bootstrap step project_context failed:", problems(env))
+        self.assertNotIn("project_context failed:", problems(env))
 
         env = self.env(init=None)
         env.args = arguments(no_input=True, **FLAGS)
@@ -5074,7 +5074,7 @@ class ReviewNotesTest(RepositoryStartTestCase):
 
         self.assertEqual(last_status_call, state["count"])
         self.assertEqual(4, code, problems(env))
-        self.assertIn("Bootstrap step pull_request failed: the preview changed", problems(env))
+        self.assertIn("Stopped: the preview changed since you confirmed it", problems(env))
         self.assertNothingWritten(before)
 
     def test_a_failure_unrelated_to_the_notes_keeps_its_exit_code_with_the_flag(self):
@@ -5528,7 +5528,7 @@ class FirstSyncActionTest(FirstSyncStartTestCase):
         self.assertEqual(1, code)
         self.assertIn("Bootstrap step first_sync: the preview failed (exit code 3); no apply is offered",
                       problems(env))
-        self.assertIn("gh: boom", problems(env))
+        self.assertIn("no apply is offered\ngh: boom", problems(env))
         self.assertNotIn("fix the roadmap entries", problems(env))
         self.assertNotIn("confirm:", output(env))
 

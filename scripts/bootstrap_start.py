@@ -1220,7 +1220,8 @@ class ProjectContextAction(StepAction):
         if not use_board and self._values(env)["owner"] is not None:
             env.out(OWNER_IGNORED_NOTICE)
         if use_board and env.project_scope == "missing":  # before the owner and number questions
-            raise StepFailed(f"Stopped before writing anything: {PROJECT_SCOPE_MESSAGE}", EXIT_STOPPED)
+            raise StepFailed(
+                f"Bootstrap step {PROJECT_CONTEXT} stopped: {PROJECT_SCOPE_MESSAGE}", EXIT_STOPPED)
         if use_board:
             if values["owner"] is None:
                 values["owner"] = self._ask_valid(
@@ -1619,7 +1620,7 @@ class PullRequestAction(StepAction):
         except gh_git.CommandError as error:
             raise StepFailed(
                 f"Bootstrap step {PULL_REQUEST} failed: cannot read the working tree state ({error})",
-                             EXIT_ERROR) from error
+                EXIT_ERROR) from error
 
     def stop(self, env, step):
         """Not on a bootstrap branch, or a bootstrap file is gone: committing would lose it."""
@@ -1766,8 +1767,7 @@ class PullRequestAction(StepAction):
                              EXIT_STOPPED)
         notes = self._notes(env, plan)  # read again, before anything is changed
         if notes is not None and notes.sha256 != env.session.get(NOTES_DIGEST_KEY):
-            raise StepFailed(  # edited since the digest was checked
-                f"Bootstrap step {PULL_REQUEST} failed: {CHANGED}", EXIT_CHANGED)
+            raise StepFailed(f"Stopped: {CHANGED}", EXIT_CHANGED)  # edited since the digest was checked
         body = f"Closes #{plan['issue']}" + (f"\n\n{notes.text}" if notes else "")
         done = []
         cleaned = _cleaned_constitution(env) if plan["clean_constitution"] else None

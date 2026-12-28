@@ -101,7 +101,7 @@ def validate_roadmap(root=ROOT):
     entries = validate_roadmap_text(text)
     spec_errors = check_roadmap_spec_ids.find_spec_id_errors(Path(root))
     if spec_errors:
-        raise dependencies.InvalidData("Spec ID check failed:\n" + "\n".join(spec_errors))
+        raise dependencies.InvalidData("Spec ID check failed: " + "\n".join(spec_errors))
     return entries
 
 

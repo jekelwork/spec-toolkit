@@ -196,7 +196,7 @@ class CheckRoadmapTest(unittest.TestCase):
                 result = check_roadmap.main(["--root", str(root)])
             self.assertEqual(result, 1)
             self.assertIn("directory prefix does not match roadmap entry 901", errors.getvalue())
-            self.assertIn("Spec ID check failed:\n", errors.getvalue())
+            self.assertIn("Spec ID check failed: specs/900-x/spec.md: directory prefix", errors.getvalue())
 
 
 class ValidatorMessageCharacterizationTest(unittest.TestCase):
