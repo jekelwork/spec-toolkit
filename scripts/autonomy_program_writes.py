@@ -1,7 +1,8 @@
 """Says what the programs of a shell command write, other than through redirections.
 
 The hook loader runs it from the default branch's Git blob (autonomy.HOOK_MODULES), so it imports
-only the standard library, autonomy_controls, autonomy_git_classes and autonomy_control_writes.
+only the standard library, autonomy_controls, autonomy_harmless_calls, autonomy_git_classes and
+autonomy_control_writes.
 """
 
 import os
@@ -20,6 +21,7 @@ from autonomy_control_writes import (
     values_of,
 )
 from autonomy_git_classes import LOCAL_CONTROL_CLASS, UNCLASSIFIED_CLASS, local_control
+from autonomy_harmless_calls import AWK_NAMES, HARMLESS_CLASS, STANDARD_INPUT_SCRIPTS
 
 # A control's path inside an interpreter's code, narrower than CONTROL_NAME: code often holds
 # `.git` for other reasons.
@@ -46,7 +48,6 @@ WRITING_WORDS = re.compile(
 )
 # Redirections that write no file.
 HARMLESS_REDIRECTION = re.compile(r"[0-9&]?>{1,2}\s*(?:&[0-9-]|/dev/null(?![\w/.-]))")
-AWK_NAMES = frozenset(("awk", "gawk", "mawk", "nawk"))
 INTERPRETER_NAMES = AWK_NAMES | frozenset(("python", "node", "ruby", "perl", "php", "deno", "bun"))
 XARGS_OPTIONS_WITH_VALUE = ("-a", "-d", "-E", "-I", "-J", "-L", "-n", "-P", "-R", "-S", "-s")
 # The word after one of these is code; a short bundle such as `-Ic` or `-we` ends in one.
@@ -88,8 +89,6 @@ HARMLESS_AWK_LIBRARIES = frozenset(
 )
 # The arguments of one code call that are each checked as writes, at most.
 MAX_CODE_ARGUMENTS = 1_000
-# The names of standard input that an interpreter takes as the script to read.
-STANDARD_INPUT_SCRIPTS = frozenset(("-", "/dev/stdin", "/dev/fd/0"))
 FIND_EXEC_ACTIONS = frozenset(("-exec", "-execdir", "-ok", "-okdir"))
 # With one of these, `find` can print more than its name tests match, or other text.
 FIND_WIDENING_WORDS = frozenset(
@@ -418,18 +417,23 @@ class ProgramWrites(ControlWrites):
 
     def code_arguments(self, directory, texts, words, redirects):
         """Returns the classes of the `words` passed to the code `texts`, each checked as a
-        write when the code could write: it can reach them in too many ways to follow."""
+        write when the code could write: it can reach them in too many ways to follow. A word
+        with a variable is harmless when all its values are fixed and no control is named."""
         if not words or not any(code_could_write(text, redirects) for text in texts):
             return set()
         words = expand_braces(words)
         found = {UNCLASSIFIED_CLASS} if len(words) > MAX_CODE_ARGUMENTS else set()
+        beside_a_control = None
         for word in words[:MAX_CODE_ARGUMENTS]:
             # `find` and `xargs -I` put unseen names at `{}`, which have their own rule.
             if "{}" in word:
                 continue
             found |= self.write(directory, word, False)
             if "$" in word or "`" in word:
-                found.add(UNCLASSIFIED_CLASS)
+                if beside_a_control is None:
+                    beside_a_control = self.runs_beside_a_control(directory, texts)
+                harmless = not beside_a_control and self.passes_only_fixed_values(word)
+                found.add(HARMLESS_CLASS if harmless else UNCLASSIFIED_CLASS)
         return found
 
     def find_changes_matches(self, arguments):

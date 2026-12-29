@@ -25,6 +25,8 @@ WORD_ENDS = WORD_BLANKS + "\n;&|()<>"
 WORDS_BEFORE_A_COMMAND = frozenset(("!", "{", "if", "then", "else", "elif", "do", "while", "until"))
 # Unquoted, these make the shell replace a word with other words.
 EXPANDING_CHARACTERS = "{*?["
+# The `()` after a name, which defines a function.
+EMPTY_PARENTHESES = re.compile(r"\([ \t]*\)")
 # Words made of them that the shell leaves as they are.
 LITERAL_BRACKET_WORDS = frozenset(("{", "}", "{}", "[", "[[", "]", "]]"))
 # The escapes of a `$'...'` string that stand for one character.
@@ -90,6 +92,12 @@ class ShellCommand:
     input_texts: list = field(default_factory=list)
     # (operator, target) of each redirection, such as (">>", "x.log") or (">&", "1").
     redirects: list = field(default_factory=list)
+    # Which statement of the script, counted outside subshells and substitutions, it is part of.
+    statement: int = 0
+    # True when a word or redirection of it is a `<(...)` or `>(...)` that the shell runs.
+    has_process_substitution: bool = False
+    # True for the name in `name()`, which defines a function.
+    defines_function: bool = False
 
 
 def split_shell_commands(text):
@@ -109,6 +117,8 @@ class _ShellSplitter:
         self.scope = scope
         self.nesting = nesting
         self.scope_count = 0
+        # The number of the statement being read; only the splitter of the whole text counts.
+        self.statement = 0
 
     def peek(self, offset=0):
         index = self.position + offset
@@ -152,6 +162,7 @@ class _ShellSplitter:
             end_word()
             awaits_heredoc = bool(pending_heredocs) and pending_heredocs[-1][3] is command
             if command.words or command.input_texts or command.redirects or awaits_heredoc:
+                command.statement = self.statement
                 self.commands.append(command)
             command = ShellCommand(self.scope, reads_pipe)
 
@@ -161,11 +172,15 @@ class _ShellSplitter:
                 end_word()
                 self.position += 1
             elif character == "\n":
-                end_command(command.reads_pipe and not command.words)
+                # A line that ends in a pipe goes on.
+                continues = command.reads_pipe and not command.words
+                end_command(continues)
                 self.position += 1
                 for delimiter, strip_tabs, quoted, owner in pending_heredocs:
                     self.read_heredoc_body(delimiter, strip_tabs, quoted, owner)
                 pending_heredocs.clear()
+                if not continues:
+                    self.end_statement()
             elif character == "#" and word_parts is None:
                 newline = self.text.find("\n", self.position)
                 self.position = len(self.text) if newline < 0 else newline
@@ -178,6 +193,8 @@ class _ShellSplitter:
                 if word_parts is not None and self.peek(1) != ")":
                     if not "".join(word_parts).endswith("="):
                         raise UnparsedShellText("Shell word is followed by a parenthesis")
+                if EMPTY_PARENTHESES.match(self.text, self.position):
+                    command.defines_function = True
                 end_command()
                 self.position += 1
                 # A scope holds all the ones around it, so the depth is limited.
@@ -210,6 +227,7 @@ class _ShellSplitter:
                 self.position += 2
                 self.read_substitution()
                 word_parts.append(_SubstitutionText(self.text[start : self.position]))
+                command.has_process_substitution = True
             elif character in "<>" or (character == "&" and self.peek(1) == ">"):
                 if word_parts is not None and "".join(word_parts).isdigit():
                     word_parts = None
@@ -228,6 +246,8 @@ class _ShellSplitter:
             elif character in ";&|":
                 is_pipe = character == "|" and self.peek(1) != "|"
                 end_command(is_pipe)
+                if not is_pipe:
+                    self.end_statement()
                 self.position += 2 if self.peek(1) in ("&", "|", ";") else 1
             else:
                 # zsh reads a leading `=name` as the path of that program.
@@ -238,6 +258,11 @@ class _ShellSplitter:
         if closer or subshell_scopes or pending_heredocs:
             raise UnparsedShellText("Shell text ends inside a substitution or a heredoc")
         end_command()
+
+    def end_statement(self):
+        """Counts the statement that ends; one inside a subshell or substitution does not."""
+        if not self.scope:
+            self.statement += 1
 
     def read_word_part(self, word_parts):
         """Appends the next unquoted character, escape, quoted string or expansion.
@@ -431,6 +456,7 @@ class _ShellSplitter:
             raise UnparsedShellText("Shell backtick is not closed")
         source = "".join(inner_parts)
         inner = _ShellSplitter(source, self.commands, self.new_scope(), self.nesting + 1)
+        inner.statement = self.statement
         inner.read_commands(closer=None)
         self.position = end + 1
         return source
@@ -463,6 +489,7 @@ class _ShellSplitter:
                 if not quoted:
                     # The shell expands the body, so its substitutions run.
                     expander = _ShellSplitter(body, self.commands, self.scope, self.nesting + 1)
+                    expander.statement = self.statement
                     expander.read_expandable_text(parts, closer=None)
                 owner.input_texts.append(ShellWord(body, False, parts))
                 return

@@ -5,8 +5,8 @@ class of what it does; what cannot be read is unclassified, which asks. It also 
 and holds what the other classifier modules share.
 
 The hook loader runs it from the default branch's Git blob (autonomy.HOOK_MODULES), so it imports
-only the standard library, autonomy, autonomy_shell_words and autonomy_controls, and starts Git
-only through autonomy.run_git.
+only the standard library, autonomy, autonomy_shell_words, autonomy_controls and
+autonomy_harmless_calls, and starts Git only through autonomy.run_git.
 """
 
 import os
@@ -18,6 +18,13 @@ from typing import NamedTuple
 import autonomy
 import autonomy_shell_words
 from autonomy_controls import MAX_PATH_LENGTH
+from autonomy_harmless_calls import (
+    CONFIG_OPTIONS_WITH_VALUE,
+    CONFIG_READ_OPTIONS,
+    HARMLESS_CLASS,
+    ask_unless_harmless,
+    only_reads,
+)
 
 COMMIT_CLASS = "commit"
 PUSH_CLASS = "push"
@@ -174,11 +181,6 @@ CONFIG_WRITE_OPTIONS = frozenset(
     ("--add", "--unset", "--unset-all", "--replace-all", "--rename-section", "--remove-section",
      "--edit", "-e")
 )
-CONFIG_READ_OPTIONS = frozenset(
-    ("--get", "--get-all", "--get-regexp", "--get-urlmatch", "--get-color", "--get-colorbool",
-     "--list", "-l")
-)
-CONFIG_OPTIONS_WITH_VALUE = frozenset(("--file", "-f", "--blob", "--type", "--default", "--comment"))
 
 def writes_remote_refs(destination):
     """True when the fetch destination is, or as a pattern covers, refs under `refs/remotes/`."""
@@ -374,12 +376,26 @@ class GitClassifier:
         if has_dynamic_part(subcommand) or is_expanded_word(subcommand):
             self.ask_as_unclassified()
             return
-        if not self.targets_project(directory, git_dir, work_tree):
-            self.ask_as_unclassified()
+        elsewhere = not self.targets_project(directory, git_dir, work_tree)
         if subcommand in GIT_BUILTIN_SUBCOMMANDS:
+            if elsewhere:
+                self.classify_elsewhere(invocation, subcommand, rest)
             self.classify_subcommand(invocation, subcommand, rest, directory, git_dir)
         else:
-            self.classify_alias(invocation, subcommand, rest, directory, git_dir, work_tree)
+            # An alias is judged by what it expands to, which classify reads again.
+            with ask_unless_harmless(self.classifier, elsewhere):
+                self.classify_alias(
+                    invocation, subcommand, rest, directory, git_dir, work_tree, elsewhere
+                )
+
+    def classify_elsewhere(self, invocation, subcommand, arguments):
+        """Marks a `git` command aimed at another repository or an unknown folder: harmless when
+        it only reads, else unclassified."""
+        reads = only_reads(subcommand, arguments, invocation.has_unknown_arguments)
+        if reads and not runs_option_values(subcommand, arguments):
+            self.add_class(HARMLESS_CLASS)
+        else:
+            self.ask_as_unclassified()
 
     def classify_config_override(self, assignment):
         key = assignment.partition("=")[0].lower()
@@ -407,8 +423,9 @@ class GitClassifier:
             for target in targets
         )
 
-    def classify_alias(self, invocation, name, arguments, directory, git_dir, work_tree):
-        """Classifies what the alias `name` runs; a name that is no readable alias asks."""
+    def classify_alias(self, invocation, name, arguments, directory, git_dir, work_tree, elsewhere):
+        """Classifies what the alias `name` runs; a name that is no readable alias asks, and so
+        does a shell command `elsewhere`, which does not count as reading."""
         value = None
         if directory is not None and ALIAS_NAME.fullmatch(name):
             selection = [] if git_dir is None else [f"--git-dir={git_dir}"]
@@ -417,6 +434,8 @@ class GitClassifier:
             self.ask_as_unclassified()
             return
         if value.startswith("!"):
+            if elsewhere:
+                self.ask_as_unclassified()
             script = f"{value[1:]} {shlex.join(arguments)}"
             self.classifier.classify_script(script, directory, invocation.nesting + 1, True)
             return

@@ -2,8 +2,8 @@
 `refs/remotes/`, and files.
 
 The hook loader runs it from the default branch's Git blob (autonomy.HOOK_MODULES), so it imports
-only the standard library, autonomy_controls, autonomy_git_classes, autonomy_control_writes and
-autonomy_program_writes.
+only the standard library, autonomy_controls, autonomy_harmless_calls, autonomy_git_classes,
+autonomy_control_writes and autonomy_program_writes.
 """
 
 import re
@@ -16,6 +16,7 @@ from autonomy_git_classes import (
     local_control,
     writes_remote_refs,
 )
+from autonomy_harmless_calls import shortens_an_output_option
 from autonomy_program_writes import ProgramWrites
 
 STASH_ENTRY = re.compile(r"stash@\{[0-9]+\}")
@@ -91,12 +92,9 @@ def output_targets(subcommand, arguments):
     targets = []
     for index, word in enumerate(arguments):
         name, has_equals, attached = word.partition("=")
-        if not name.startswith("--ou"):
-            continue
-        is_file = "--output".startswith(name)
-        if is_file or "--output-directory".startswith(name):
+        if shortens_an_output_option(name):
             value = attached if has_equals else "".join(arguments[index + 1 : index + 2])
-            targets.append((value, not is_file))
+            targets.append((value, not "--output".startswith(name)))
     if subcommand in ("format-patch", "archive"):
         values = split_options(arguments, ("-o",))[1]
         targets += [(value, subcommand == "format-patch") for value in values_of(values, "-o")]

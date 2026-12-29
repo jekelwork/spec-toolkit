@@ -95,6 +95,7 @@ CONTROL_FILES = (
     "scripts/autonomy_controls.py",
     "scripts/autonomy_git_classes.py",
     "scripts/autonomy_git_writes.py",
+    "scripts/autonomy_harmless_calls.py",
     "scripts/autonomy_hook_command.py",
     "scripts/autonomy_hooks.py",
     "scripts/autonomy_invocations.py",

@@ -7,7 +7,9 @@ least to most:
   request and review fix, and never merges on its own.
 - **`auto`**: the agent opens issues, creates branches, commits, pushes, opens pull requests and
   fixes review findings without asking. It still asks before a merge.
-- **`yolo`**: works like `auto` for now; a later version lets it merge when a merge check passes.
+- **`yolo`**: works like `auto`, and its agent hooks also do not ask about
+  [harmless calls](#harmless-calls-in-yolo). A later version lets it merge when a merge check
+  passes.
 
 With nothing set, every agent works in `guarded`, as it always has. Bootstrap never asks about or
 writes a mode.
@@ -126,7 +128,8 @@ Each hook sees every tool call before it runs and gives one of three answers:
 | Merges with `--admin` | deny | deny | deny |
 | A sub-agent's commit, push, pull request or merge | deny | deny | deny |
 | Skips or weakens a check: `--no-verify`, a force push, a push to another branch, a `git config` write, Git hook variables | ask | ask | ask |
-| A call the hook cannot tell is safe: a `git` or `gh` command it cannot read, a `gh api` write, a GitHub or Git MCP tool that is not on its read-only list | ask | ask | ask |
+| A [harmless call](#harmless-calls-in-yolo) | ask | ask | no decision |
+| Any other call the hook cannot tell is safe: a `git` or `gh` command it cannot read, a `gh api` write, a GitHub or Git MCP tool that is not on its read-only list | ask | ask | ask |
 | Commit, push, open a pull request | ask | no decision | no decision |
 | Merge | ask | ask | ask |
 | Anything else | no decision | no decision | no decision |
@@ -151,14 +154,42 @@ Left to you:
 - **A stale ref lock file** that Git tells you to remove (`.git/refs/…/<name>.lock`) is not
   blocked; the agent may remove it.
 
+### Harmless calls in `yolo`
+
+In `yolo` nobody watches the session, so an ask about a call that does no harm only leaves the
+agent waiting. These five kinds get no decision in `yolo`. In `guarded` and `auto` they are asked
+about like any other call the hook cannot tell is safe.
+
+1. **A Git command that only reads**, aimed at another repository or a folder the hook cannot work
+   out, such as `log`, `status`, `diff`, `branch --list` or `config --get`.
+2. **A variable passed to inline code that could write**, when the command itself sets the variable
+   to fixed text before the call, such as `P=out.txt; python3 -c '…' "$P"` or a `for` loop over
+   up to eight plain words.
+3. **Inline code that only mentions `git` or `gh` as text**, such as
+   `python3 -c 'print("git push")'`. This covers Python, Node, Deno, Bun, Ruby, Perl, PHP and awk.
+4. **`cd` or `pushd` to a folder whose path holds `git` or `gh`.**
+5. **A `gh api` request that only renders Markdown.**
+
+These still ask in `yolo`:
+
+- a change in another repository, and a Git option there that writes a file or runs a command;
+- inline code that could write to a place the hook cannot work out, such as a variable the command
+  does not set;
+- inline code that can start a program, or whose output goes to a shell, `source`, `xargs`,
+  `parallel`, `ssh`, `su` or PowerShell;
+- inline code in a call that names a local control anywhere, or that has one as a variable's value
+  or as its folder.
+
+A call that changes a local control is still denied, and every other ask and deny stays.
+
 ### `guarded` in Codex and the Copilot cloud agent
 
 There nobody can answer an ask, so an ask is a refusal. In `guarded` these hooks therefore drop
-every ask: commit, push, pull request, weakening and unclear calls get no decision, and the agent
-asks you by instruction. Every deny stays: local controls, every merge (agents do not merge in
-`guarded`), `--admin` and a sub-agent's commit, push, pull request or merge. Copilot counts as the
-cloud agent when `GITHUB_ACTIONS=true` is set in the hook's environment. In `auto` and `yolo` the
-asks stay, and Codex gets them as denies.
+every ask: commit, push, pull request, weakening, unclear and harmless calls get no decision, and
+the agent asks you by instruction. Every deny stays: local controls, every merge (agents do not
+merge in `guarded`), `--admin` and a sub-agent's commit, push, pull request or merge. Copilot
+counts as the cloud agent when `GITHUB_ACTIONS=true` is set in the hook's environment. In `auto`
+and `yolo` the asks stay, and Codex gets them as denies.
 
 ### Trust the Codex hooks once
 
@@ -198,6 +229,11 @@ hostile prompt. If you worry about attacks, run your agents in a sandbox of thei
   recognise. So a repository script that pushes or opens a pull request from inside Python is not
   seen, nor a script that writes a local control, including `agent_setup.py sync` run from an
   edited working copy.
+- **Code that starts Git through a module of the project or another library is not seen**, just as
+  a script run by its name is not.
+- **A reading Git command can run a program that the other repository's own settings name**, such
+  as a diff filter. A clone does not copy those settings, and the hooks do not stop an agent from
+  running a program in another folder either.
 - **Programs on `PATH` are trusted** when their folder is outside the project, even one you can
   write to.
 - **Switching or resetting a whole branch** can replace a committed control file, such as a hook
