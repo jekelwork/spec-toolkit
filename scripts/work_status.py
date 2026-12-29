@@ -19,19 +19,20 @@ import blast_radius
 import display_text
 import gh_git
 import open_decisions
+import open_work_items
 import pr_conventions
 import roadmap_issues
 from task_line import read_task_line
-from work_command_errors import CommandFailed, CommandRefused
+from work_command_errors import CommandFailed, CommandRefused, ReadError, UsageError, as_read_error
 
 FAILED = {"failure", "cancelled", "timed_out", "action_required", "startup_failure", "stale"}
 
 
 def read_json(what, *args):
     try:
-        with blast_radius.as_read_error(what):
+        with as_read_error(what):
             return json.loads(gh_git.run_gh(*args).stdout)
-    except blast_radius.ReadError as error:
+    except ReadError as error:
         raise CommandFailed(f"GitHub read failed: {error}") from None
     except ValueError:
         raise CommandFailed(f"Could not read {what}: GitHub's answer was not understood") from None
@@ -40,7 +41,7 @@ def read_json(what, *args):
 def read_issue(api, number):
     result = gh_git.run_gh("api", f"{api}/issues/{number}", check=False)
     if result.returncode != 0:
-        if blast_radius.NOT_FOUND.search(result.stderr):
+        if open_work_items.NOT_FOUND.search(result.stderr):
             return None, False, ""
         raise CommandFailed(f"Could not read #{number}: {result.stderr.strip()}")
     try:
@@ -104,8 +105,8 @@ def read_decisions(api, number):
 
 
 def feature_of(body):
-    marker = blast_radius.PHASE_MARKER.search(body)
-    if marker and blast_radius.FEATURE_PATH.fullmatch(marker["feature"]):
+    marker = open_work_items.PHASE_MARKER.search(body)
+    if marker and open_work_items.FEATURE_PATH.fullmatch(marker["feature"]):
         return marker["feature"]
     return None
 
@@ -182,7 +183,7 @@ def main(argv=None, root=None):
         where = Path(root or gh_git.run_git("rev-parse", "--show-toplevel",
                                             cwd=Path.cwd()).stdout.strip())
         data = collect(where)
-    except (CommandRefused, blast_radius.UsageError) as error:
+    except (CommandRefused, UsageError) as error:
         print(display_text.printable_lines(f"Refused: {error}"), file=sys.stderr)
         return 1
     except (CommandFailed, gh_git.CommandError, OSError) as error:

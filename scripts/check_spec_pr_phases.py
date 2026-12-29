@@ -23,8 +23,9 @@ import re
 from pathlib import Path
 import sys
 
-import blast_radius
+import blast_radius_section
 import gh_git
+import markdown_line_scan
 
 ALLOW_LABEL = "combined-spec-pr-approved"
 DESIGN_FILES = ("spec.md", "plan.md")
@@ -161,7 +162,7 @@ def read_on_ref(ref, path):
 
 def has_clarifications(text):
     lines = text.split("\n")
-    fenced = blast_radius.fenced_lines(lines)
+    fenced = markdown_line_scan.fenced_lines(lines)
     return any(
         not fenced[i] and CLARIFICATIONS.fullmatch(line.rstrip("\r"))
         for i, line in enumerate(lines)
@@ -191,8 +192,8 @@ def run_clarify_recorded(args):
 def section_problem(text):
     """Why the plan's Blast radius section is not good, or None."""
     lines = text.split("\n")
-    bounds, reason = blast_radius.classify_block(
-        lines, blast_radius.PLAN_SECTION_OPENINGS, blast_radius.PLAN_SECTION_LINES
+    bounds, reason = blast_radius_section.classify_block(
+        lines, blast_radius_section.PLAN_SECTION_OPENINGS, blast_radius_section.PLAN_SECTION_LINES
     )
     if not bounds:
         return "has no ## Blast radius section ending in its provenance line"
@@ -203,9 +204,9 @@ def section_problem(text):
 
 def base_has_section(text):
     lines = text.split("\n")
-    fenced = blast_radius.fenced_lines(lines)
+    fenced = markdown_line_scan.fenced_lines(lines)
     return any(
-        not fenced[i] and blast_radius.BLAST_RADIUS_HEADING.fullmatch(line.rstrip("\r"))
+        not fenced[i] and blast_radius_section.BLAST_RADIUS_HEADING.fullmatch(line.rstrip("\r"))
         for i, line in enumerate(lines)
     )
 

@@ -29,16 +29,19 @@ from urllib.parse import urlparse
 from typing import NamedTuple
 
 import blast_radius
+import blast_radius_section
 import bootstrap
 import bootstrap_steps
 import check_roadmap
 import check_roadmap_dependencies as dependencies
 import display_text
 import gh_git
+import markdown_line_scan
+import open_work_items
 import pr_conventions
 import roadmap_issues
 import roadmap_status
-from work_command_errors import CommandFailed, CommandRefused
+from work_command_errors import CommandFailed, CommandRefused, ReadError, UsageError, as_read_error
 
 PREFIXES = [work_id.upper() for work_id in pr_conventions.ISSUE_WORK_IDS]
 TYPED_TITLE = re.compile(rf"({'|'.join(PREFIXES)}):[ \t]+(\S.*)")
@@ -88,7 +91,7 @@ class Issue(NamedTuple):
 def read_issue(api, number):
     result = gh_git.run_gh("api", f"{api}/issues/{number}", check=False)
     if result.returncode != 0:
-        if blast_radius.NOT_FOUND.search(result.stderr):
+        if open_work_items.NOT_FOUND.search(result.stderr):
             raise CommandRefused(f"#{number} is not an issue of this repository. Give the number "
                                  f"of an open issue: {KINDS}.")
         raise CommandFailed(f"Could not read #{number}: {result.stderr.strip()}")
@@ -124,9 +127,9 @@ def read_comments(api, number):
 
 def read_roadmap(root):
     """The text of ROADMAP.md on `origin/main`: the working copy may be behind."""
-    result = gh_git.run_git("show", f"{blast_radius.MAIN_REF}:ROADMAP.md", cwd=root, check=False)
+    result = gh_git.run_git("show", f"{open_work_items.MAIN_REF}:ROADMAP.md", cwd=root, check=False)
     if result.returncode != 0:
-        raise CommandFailed(f"Could not read ROADMAP.md on {blast_radius.MAIN_REF}: "
+        raise CommandFailed(f"Could not read ROADMAP.md on {open_work_items.MAIN_REF}: "
                             f"{result.stderr.strip()}")
     return result.stdout
 
@@ -146,7 +149,7 @@ def classify(issue):
         return "planning", planning["id"]
     if "Story" in issue.labels and PHASE_TITLE.match(roadmap_issues.strip_phase_title_id(issue.title)):
         marker = ROADMAP_PHASE_MARKER.search(issue.body)
-        feature = blast_radius.PHASE_MARKER.search(issue.body)
+        feature = open_work_items.PHASE_MARKER.search(issue.body)
         if not (marker or feature):
             raise CommandRefused(f"#{issue.number} has the Story label but no roadmap marker; "
                                  "Phase issues come from the roadmap sync.")
@@ -181,15 +184,15 @@ def branch_name(issue, kind):
 
 def find_block(issue):
     """The lines of the one Blast radius block, which must be well formed and shown by GitHub.
-    The text reading (`blast_radius.scan_markdown_lines`) only finds the heading and provenance line; whether
-    the block is shown is GitHub's answer (`blast_radius.rendered_visible`), so this needs `gh`
+    The text reading (`markdown_line_scan.scan_markdown_lines`) only finds the heading and provenance line; whether
+    the block is shown is GitHub's answer (`blast_radius_section.rendered_visible`), so this needs `gh`
     signed in and a network. When the renderer cannot be reached this raises `CommandFailed`
     (exit 2), never a guess."""
     lines = issue.body.split("\n")
-    fenced = blast_radius.scan_markdown_lines(lines)[0]
+    fenced = markdown_line_scan.scan_markdown_lines(lines)[0]
     plain = [i for i, line in enumerate(lines) if not fenced[i]]
-    starts = [i for i in plain if blast_radius.BLAST_RADIUS_HEADING.fullmatch(lines[i].rstrip("\r"))]
-    ends = [i for i in plain if blast_radius.PROVENANCE_COMMENT.fullmatch(lines[i].rstrip("\r"))]
+    starts = [i for i in plain if blast_radius_section.BLAST_RADIUS_HEADING.fullmatch(lines[i].rstrip("\r"))]
+    ends = [i for i in plain if blast_radius_section.PROVENANCE_COMMENT.fullmatch(lines[i].rstrip("\r"))]
     fix = (f"Write it with: python3 scripts/blast_radius.py issue-block {issue.number} "
            "--files <path>... --apply")
     if not starts or not ends:
@@ -199,9 +202,9 @@ def find_block(issue):
         raise CommandRefused(f"#{issue.number} has more than one Blast radius block, visible or "
                              f"hidden. Leave one. {fix}")
     try:
-        bounds, problem = blast_radius.classify_block(
-            lines, hides_block=blast_radius.rendered_hides_block)
-    except blast_radius.RenderError as error:
+        bounds, problem = blast_radius_section.classify_block(
+            lines, hides_block=blast_radius_section.rendered_hides_block)
+    except blast_radius_section.RenderError as error:
         raise CommandFailed(f"Cannot check the Blast radius block: {error}") from None
     if not bounds or problem:
         raise CommandRefused(f"The Blast radius block of #{issue.number} is not well formed, or "
@@ -213,7 +216,7 @@ def has_plan(body):
     """Whether the body has a `## Plan` section that GitHub shows with text in it: the heading
     must come back from the renderer as an `<h2>`, with text before the next `<h2>`. Each
     `## Plan` line carries a random marker of letters and digits in the copy that is rendered.
-    Needs `gh` signed in and a network (`blast_radius.render_markdown`); when the renderer cannot
+    Needs `gh` signed in and a network (`blast_radius_section.render_markdown`); when the renderer cannot
     be reached this raises `CommandFailed` (exit 2), never a guess."""
     lines = body.split("\n")
     headings = [i for i, line in enumerate(lines) if PLAN_HEADING.fullmatch(line.rstrip("\r"))]
@@ -223,8 +226,8 @@ def has_plan(body):
     markers = {i: f"markplan{token}n{i}z" for i in headings}
     marked = [f"{line.rstrip()} {markers[i]}" if i in markers else line for i, line in enumerate(lines)]
     try:
-        rendered = blast_radius.render_markdown("\n".join(marked))
-    except blast_radius.RenderError as error:
+        rendered = blast_radius_section.render_markdown("\n".join(marked))
+    except blast_radius_section.RenderError as error:
         raise CommandFailed(f"Cannot check the ## Plan section: {error}") from None
     # defensive: the API already removes comments from the HTML
     html = re.sub(r"<!--.*?-->", "", rendered, flags=re.DOTALL)
@@ -470,7 +473,7 @@ def linked_worktrees(root):
 def merged_state(root, path, branch, repo):
     """`(None, None, None)` without a merged pull request, else `(number, reason, tip)`: `reason`
     is None when the worktree can go, or why it stays; `tip` is the branch tip that was checked."""
-    with blast_radius.as_read_error("merged pull requests"):
+    with as_read_error("merged pull requests"):
         output = gh_git.run_gh("pr", "list", "--repo", repo, "--head", branch, "--state", "merged",
                                "--json", "number,headRefOid").stdout
     merged = json.loads(output)
@@ -525,7 +528,7 @@ def remove_merged_worktrees(root, repo):
             removed += 1
             print(display_text.printable_text(f"Removed the worktree {path} and its branch {branch}: "
                                          f"pull request #{number} merged."))
-        except (CommandFailed, gh_git.CommandError, blast_radius.ReadError, OSError, ValueError,
+        except (CommandFailed, gh_git.CommandError, ReadError, OSError, ValueError,
                 KeyError, TypeError) as error:
             print(display_text.printable_text(f"Warning: could not clean up {path} ({branch}): {error}"))
     return removed
@@ -535,7 +538,7 @@ def create_branch(root, issue, branch, worktree, repo, progress, on_main, checke
     """Fast-forward `main`, create the linked branch and check it out; returns where it is.
     `checked` is the `origin/main` commit the checks ran against."""
     if on_main:
-        step(gh_git.run_git("merge", "--ff-only", blast_radius.MAIN_REF, cwd=root, check=False),
+        step(gh_git.run_git("merge", "--ff-only", open_work_items.MAIN_REF, cwd=root, check=False),
              "Updating main", progress)
         progress.did("updated main from origin/main")
         if remove_merged_worktrees(root, repo) and not worktree:
@@ -568,7 +571,7 @@ def recheck(issue, where, api):
     try:
         code = blast_radius.recheck_overlaps(argparse.Namespace(feature=None, issue=str(issue.number)),
                                     where, api)
-    except blast_radius.UsageError as error:
+    except UsageError as error:
         print(display_text.error_text(f"Warning: {error}", single_line=True))
         code = 1
     if code != 0:
@@ -591,14 +594,14 @@ def start(args, root):
 
     try:
         api = blast_radius.repository_api()
-    except blast_radius.ReadError as error:
+    except ReadError as error:
         raise CommandFailed(f"GitHub read failed: {error}") from None
     repo = api.removeprefix("repos/")
     check_origin(root, repo)
     try:
-        with blast_radius.as_read_error("the repository URL"):
+        with as_read_error("the repository URL"):
             api_url = gh_git.run_gh("repo", "view", "--json", "url", "--jq", ".url").stdout.strip()
-    except blast_radius.ReadError as error:
+    except ReadError as error:
         raise CommandFailed(f"GitHub read failed: {error}") from None
     check_host(root, api_url)
     issue = read_issue(api, args.issue)
@@ -627,7 +630,7 @@ def start(args, root):
 
     worktree = None if here else root.parent / f"{root.name}-{issue.number}"
     check_branch_free(root, branch, worktree)
-    checked = gh_git.run_git("rev-parse", blast_radius.MAIN_REF, cwd=root).stdout.strip()
+    checked = gh_git.run_git("rev-parse", open_work_items.MAIN_REF, cwd=root).stdout.strip()
 
     for note in notes:
         print(display_text.printable_text(note))
@@ -688,7 +691,7 @@ def main(argv=None, root=None):
             start(args, Path(top))
         except gh_git.CommandError as error:
             raise command_failed(error) from error
-    except (CommandRefused, blast_radius.UsageError) as error:
+    except (CommandRefused, UsageError) as error:
         print(display_text.printable_lines(f"Refused: {error}"), file=sys.stderr)
         return 1
     except CommandFailed as error:

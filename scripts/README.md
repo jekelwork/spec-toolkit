@@ -157,7 +157,7 @@ a `\uXXXX` escape (`\UXXXXXXXX` above U+FFFF).
 
 `path_globs.py` (standard library only) matches a path against a glob such as `migrations/**`. The
 rules are written at the top of the file. `project_context.py` uses it to check the `paths` of
-`[blast_radius]` failures and `blast_radius.py` to match files against them.
+`[blast_radius]` failures and `blast_radius_report.py` to match files against them.
 
 `github` (code in `bootstrap_github.py`) previews by default, one line per change grouped as
 Labels, Board, Ruleset, Actions and Views; `--apply` makes them and `--check` changes nothing and exits 1 on drift.
@@ -410,6 +410,17 @@ features with an open Phase. A file counts when a text names it, for example `sc
 only when one file in the repository has that name; write `./README.md` to name the file in the root
 when that name is not unique. Issues from outside contributors are skipped. Overlaps never block
 anything.
+
+`blast_radius.py` holds the four commands. The rest of the code:
+
+| Module | What it holds |
+| --- | --- |
+| `file_overlaps.py` | The files a text names, and which work touches the same ones |
+| `open_work_items.py` | Reading the open issues and features from GitHub |
+| `blast_radius_report.py` | Route, irreversible failures in reach, and the text of the block |
+| `blast_radius_section.py` | Finding, checking and replacing the block in an issue or `plan.md` |
+| `markdown_line_scan.py` | Which lines are inside code fences or HTML comments |
+| `work_command_errors.py` | The errors these commands, `start_work.py` and others raise |
 
 ```bash
 python3 scripts/blast_radius.py collisions [--item ID] [--draft FILE --as ID]

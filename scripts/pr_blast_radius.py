@@ -24,10 +24,16 @@ from urllib.parse import quote
 sys.path.append(str(Path(__file__).resolve().parent))
 
 import blast_radius  # noqa: E402
+import blast_radius_report  # noqa: E402
 import display_text  # noqa: E402
+import file_overlaps  # noqa: E402
 import gh_git  # noqa: E402
+import open_work_items  # noqa: E402
 import path_globs  # noqa: E402
 import pr_conventions  # noqa: E402
+from work_command_errors import (  # noqa: E402
+    ReadError, UsageError, WriteError, as_read_error, command_failure_text, error_text,
+)
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -128,7 +134,7 @@ LOW, NORMAL, HIGH = "low", "normal", "high"
 LEVELS = (LOW, NORMAL, HIGH)  # lowest first
 IMPLEMENTATION_PROFILE = "implementation"
 # A profile gives its files this level; any other profile gives normal.
-PROFILE_LEVELS = {blast_radius.DEFAULT_PROFILE: LOW, blast_radius.ESCALATED_PROFILE: HIGH}
+PROFILE_LEVELS = {blast_radius_report.DEFAULT_PROFILE: LOW, blast_radius_report.ESCALATED_PROFILE: HIGH}
 
 # Files that set the level: a pull request changing one is high, because it could lower the level
 # of its own report. The scripts are this script and every script it imports, directly or not; a
@@ -138,13 +144,19 @@ LEVEL_FILES = (
     "agent-definitions/agents.toml",
     "scripts/pr_blast_radius.py",
     "scripts/blast_radius.py",
+    "scripts/blast_radius_report.py",
+    "scripts/blast_radius_section.py",
     "scripts/check_roadmap_dependencies.py",
     "scripts/display_text.py",
+    "scripts/file_overlaps.py",
     "scripts/gh_git.py",
+    "scripts/markdown_line_scan.py",
+    "scripts/open_work_items.py",
     "scripts/path_globs.py",
     "scripts/pr_conventions.py",
     "scripts/project_context.py",
     "scripts/roadmap_issues.py",
+    "scripts/work_command_errors.py",
 )
 # Any workflow can write as `github-actions[bot]` and so rewrite the report comment.
 LEVEL_GLOBS = (".github/workflows/**", ".github/actions/**")
@@ -245,14 +257,14 @@ def rate(files, complete, config, config_error=False, budget_low=False):
     failure; 5. the routes: each file takes its route's profile's level, the pull request the
     highest, and the first file at that level decides.
     """
-    config = config or blast_radius.BlastConfig({}, [])
+    config = config or blast_radius_report.BlastConfig({}, [])
     paths = [path for changed in files for path in changed.paths]
     reach = None
     if not config_error and config.failures:
-        reach = blast_radius.failures_in_reach(config, [blast_radius.FileCitation(p) for p in paths], ())
+        reach = blast_radius_report.failures_in_reach(config, [file_overlaps.FileCitation(p) for p in paths], ())
 
     def high(reason, checked=True):
-        return Rating(HIGH, blast_radius.ESCALATED_PROFILE, reason, reach, checked)
+        return Rating(HIGH, blast_radius_report.ESCALATED_PROFILE, reason, reach, checked)
 
     if budget_low:
         return high("CI could not read the changed files because the API budget is low (few GitHub "
@@ -274,13 +286,13 @@ def rate(files, complete, config, config_error=False, budget_low=False):
         return high(f"It changes {names_text(in_reach)}. A mistake there can cause damage that a "
                     "revert can't undo.")
     if not files:
-        return Rating(LOW, blast_radius.DEFAULT_PROFILE, "The pull request changes no files.",
+        return Rating(LOW, blast_radius_report.DEFAULT_PROFILE, "The pull request changes no files.",
                       reach)
     level, route, profile, path = max(
         (route_of(config, changed) for changed in files),
         key=lambda found: LEVELS.index(found[0]))
     if level == HIGH:
-        profile = blast_radius.ESCALATED_PROFILE
+        profile = blast_radius_report.ESCALATED_PROFILE
     if route:
         reason = (f"The project rates changes to {shown_path(path)} as {level} "
                   f"(the {route} route in project-context.toml).")
@@ -411,12 +423,12 @@ class PullRequest(NamedTuple):
 
 def read_json(what, *args):
     """The JSON a `gh api` read answers; `ReadError` names `what` and never repeats the answer."""
-    with blast_radius.as_read_error(what):
+    with as_read_error(what):
         text = gh_git.run_gh(*args).stdout
     try:
         return json.loads(text)
     except ValueError:
-        raise blast_radius.ReadError(f"could not read {what}: the answer is not JSON") from None
+        raise ReadError(f"could not read {what}: the answer is not JSON") from None
 
 
 def read_remaining(*resources):
@@ -430,7 +442,7 @@ def read_remaining(*resources):
         except (KeyError, TypeError):
             remaining = None
         if not isinstance(remaining, int) or isinstance(remaining, bool):
-            raise blast_radius.ReadError("could not read the API quota: unexpected answer")
+            raise ReadError("could not read the API quota: unexpected answer")
         found.append(remaining)
     return min(found)
 
@@ -449,7 +461,7 @@ def read_pull_request(api, number):
     if (not isinstance(head, str) or not COMMIT_ID.fullmatch(head)
             or not is_count(changed_files) or not isinstance(body, (str, type(None)))
             or not is_count(comments)):
-        raise blast_radius.ReadError("could not read the pull request: unexpected answer")
+        raise ReadError("could not read the pull request: unexpected answer")
     return PullRequest(head, changed_files, body or "", comments, *branch_names(answer))
 
 
@@ -486,7 +498,7 @@ def read_files(api, number, changed_files, remaining):
             batch = read_json("the changed files", "api",
                               f"{api}/pulls/{number}/files?per_page={FILES_PER_PAGE}&page={page}")
             if not isinstance(batch, list):
-                raise blast_radius.ReadError("could not read the changed files: unexpected answer")
+                raise ReadError("could not read the changed files: unexpected answer")
             entries += batch
             if len(batch) < FILES_PER_PAGE:
                 break
@@ -494,7 +506,7 @@ def read_files(api, number, changed_files, remaining):
     try:
         return file_list(entries, changed_files), budget_low
     except (KeyError, TypeError, AttributeError):
-        raise blast_radius.ReadError("could not read the changed files: unexpected answer") from None
+        raise ReadError("could not read the changed files: unexpected answer") from None
 
 
 # -- the overlaps -------------------------------------------------------------------------------
@@ -530,7 +542,7 @@ class PrCounts(NamedTuple):
 
 
 class OverlapReport(NamedTuple):
-    found: list | None  # sorted `blast_radius.Overlap`s; None when the overlaps were not checked
+    found: list | None  # sorted `file_overlaps.FileOverlap`s; None when the overlaps were not checked
     counts: PrCounts | None
     unchecked_cause: str | None  # the fixed phrase saying why, when `found` is None
     own_id: str | None = None  # this pull request's item id in `found`, so only the other is named
@@ -549,15 +561,15 @@ def citations_of(files):
     found = []
     for changed in files:
         path = changed.previous_path if changed.status == "renamed" else changed.path
-        found += ([blast_radius.FileCitation(path, start, end) for start, end in changed.ranges]
-                  or [blast_radius.FileCitation(path)])
+        found += ([file_overlaps.FileCitation(path, start, end) for start, end in changed.ranges]
+                  or [file_overlaps.FileCitation(path)])
     return found
 
 
 def pull_request_number(entry):
     number = entry.get("number") if isinstance(entry, dict) else None
     if not is_count(number) or number == 0:
-        raise blast_radius.ReadError("could not read the open pull requests: unexpected answer")
+        raise ReadError("could not read the open pull requests: unexpected answer")
     return number
 
 
@@ -568,14 +580,14 @@ def read_other_pull_requests(api, base_ref, own_number):
     through one page of its files, and one with a full page is skipped and counted.
     """
     if not isinstance(base_ref, str) or not base_ref:
-        raise blast_radius.ReadError("could not read the open pull requests: no base branch")
+        raise ReadError("could not read the open pull requests: no base branch")
     # The workflow runs only when the base is the default branch, so this lists that branch's pulls.
     listing = read_json(
         "the open pull requests", "api",
         f"{api}/pulls?state=open&base={quote(base_ref, safe='')}&sort=updated&direction=desc"
         f"&per_page={PULL_REQUEST_PAGE}&page=1")
     if not isinstance(listing, list):
-        raise blast_radius.ReadError("could not read the open pull requests: unexpected answer")
+        raise ReadError("could not read the open pull requests: unexpected answer")
     numbers = [pull_request_number(entry) for entry in listing]
     kept = [number for number in numbers if number != own_number][:OTHER_PULL_REQUESTS]
     items, not_compared = [], 0
@@ -583,19 +595,19 @@ def read_other_pull_requests(api, base_ref, own_number):
         entries = read_json("the files of a pull request", "api",
                             f"{api}/pulls/{number}/files?per_page={FILES_PAGE}&page=1")
         if not isinstance(entries, list):
-            raise blast_radius.ReadError("could not read the files of a pull request: "
-                                         "unexpected answer")
+            raise ReadError("could not read the files of a pull request: "
+                            "unexpected answer")
         if len(entries) >= FILES_PAGE:
             not_compared += 1
             continue
         try:
             files = [changed_file(item) for item in entries]
         except (KeyError, TypeError, AttributeError):
-            raise blast_radius.ReadError(
+            raise ReadError(
                 "could not read the files of a pull request: unexpected answer") from None
-        items.append(blast_radius.WorkItem(f"{blast_radius.PULL_REQUEST_ID}{number}", "pull-request",
-                                           citations_of(files), "files of the pull request"))
-    items.sort(key=lambda item: blast_radius.item_sort_key(item.id))
+        items.append(file_overlaps.WorkItem(f"{file_overlaps.PULL_REQUEST_ID}{number}", "pull-request",
+                                            citations_of(files), "files of the pull request"))
+    items.sort(key=lambda item: file_overlaps.item_sort_key(item.id))
     return items, not_compared, len(listing) >= PULL_REQUEST_PAGE
 
 
@@ -626,14 +638,14 @@ def without_own_work(items, issue_number, is_phase):
 
 def find_own_overlaps(me, others):
     """The overlaps of the work item `me` with each of `others`, the tightest class first."""
-    found = [overlap for other in others if (overlap := blast_radius.tightest_overlap(me, other))]
-    return blast_radius.sorted_overlaps(found)
+    found = [overlap for other in others if (overlap := file_overlaps.tightest_overlap(me, other))]
+    return file_overlaps.sorted_overlaps(found)
 
 
 def read_overlaps(api, root, number, pull, files):
     """The overlaps of this pull request with the other open work, or why they were not checked.
 
-    Raises `BudgetLow` and `blast_radius.ReadError` for the failures `check_overlaps` words.
+    Raises `BudgetLow` and `work_command_errors.ReadError` for the failures `check_overlaps` words.
     """
     if read_remaining() < OVERLAP_RESERVE:
         raise BudgetLow()
@@ -644,12 +656,12 @@ def read_overlaps(api, root, number, pull, files):
         if read_remaining("core", "graphql") < OVERLAP_RESERVE:
             raise BudgetLow()
 
-    work, counts = blast_radius.read_items(api, root, max_pages=MAX_ISSUE_PAGES,
-                                           before_features=check_budget_before_features)
+    work, counts = open_work_items.read_items(api, root, max_pages=MAX_ISSUE_PAGES,
+                                              before_features=check_budget_before_features)
     work = without_own_work(work, *own_work(pull, api))
     compared = others + work
-    me = blast_radius.WorkItem(f"{blast_radius.PULL_REQUEST_ID}{number}", "pull-request",
-                               citations_of(files), "files of the pull request")
+    me = file_overlaps.WorkItem(f"{file_overlaps.PULL_REQUEST_ID}{number}", "pull-request",
+                                citations_of(files), "files of the pull request")
     totals = PrCounts(
         len(others), sum(1 for item in work if item.kind == "typed-issue"),
         sum(1 for item in work if item.kind == "feature"),
@@ -671,11 +683,11 @@ def check_overlaps(api, root, number, pull, files, budget_low):
         return read_overlaps(api, root, number, pull, files.files)
     except BudgetLow:
         return not_checked(BUDGET_LOW)
-    except blast_radius.TooManyPagesError as error:
-        print(blast_radius.error_text(f"Note: {error}"), file=sys.stderr)
+    except open_work_items.TooManyPagesError as error:
+        print(error_text(f"Note: {error}"), file=sys.stderr)
         return not_checked(TOO_MANY_ISSUES)
     except Exception as error:  # nothing about the overlaps may change the level or end the run
-        print(blast_radius.error_text(f"Note: the overlaps were not checked: {error}"),
+        print(error_text(f"Note: the overlaps were not checked: {error}"),
               file=sys.stderr)
         return not_checked(UNREADABLE)
 
@@ -685,11 +697,11 @@ def overlapping_item(overlap, own_id):
     only the same file."""
     index = 1 if overlap.items[0] == own_id else 0
     item = overlap.items[index]
-    if overlap.cls == blast_radius.SAME_FILE:
+    if overlap.cls == file_overlaps.SAME_FILE:
         return item
     cited = overlap.evidence[index]
     noun = "line" if cited.start == cited.end else "lines"
-    return f"{item} ({noun} {blast_radius.format_line_span(cited)})"
+    return f"{item} ({noun} {file_overlaps.format_line_span(cited)})"
 
 
 def overlap_bullets(overlaps):
@@ -714,8 +726,8 @@ def overlap_bullets(overlaps):
             overlapping_item(overlap, overlaps.own_id))
     bullets = []
     for cls, items_by_path in items_by_class.items():
-        bullets.append(f"- **Other open work on {blast_radius.OVERLAP_LABELS[cls]}:** "
-                       f"{blast_radius.OVERLAP_ADVICE[cls]}")
+        bullets.append(f"- **Other open work on {file_overlaps.OVERLAP_LABELS[cls]}:** "
+                       f"{file_overlaps.OVERLAP_ADVICE[cls]}")
         bullets += [f"  - {shown_path(path)}: {', '.join(items)}"
                     for path, items in items_by_path.items()]
     more = len(overlaps.found) - len(shown)
@@ -780,7 +792,7 @@ def read_comment_page(api, number, page):
         "the comments", "api",
         f"{api}/issues/{number}/comments?per_page={COMMENTS_PER_PAGE}&page={page}")
     if not isinstance(comments, list):
-        raise blast_radius.ReadError("could not read the comments: unexpected answer")
+        raise ReadError("could not read the comments: unexpected answer")
     return comments
 
 
@@ -807,11 +819,11 @@ def send_comment(method, path, body):
     try:
         result = gh_git.run_gh("api", "-X", method, path, "-F", "body=@-", input=body, check=False)
     except gh_git.CommandError as error:
-        raise blast_radius.WriteError(
-            f"could not write the report comment: {blast_radius.command_failure_text(error)}"
+        raise WriteError(
+            f"could not write the report comment: {command_failure_text(error)}"
         ) from error
     if result.returncode != 0:
-        raise blast_radius.WriteError(f"could not write the report comment: {result.stderr.strip()}")
+        raise WriteError(f"could not write the report comment: {result.stderr.strip()}")
 
 
 def delete_comment(api, comment_id):
@@ -819,11 +831,11 @@ def delete_comment(api, comment_id):
         result = gh_git.run_gh("api", "-X", "DELETE", f"{api}/issues/comments/{comment_id}",
                                check=False)
     except gh_git.CommandError as error:
-        raise blast_radius.WriteError(
-            f"could not delete an old report comment: {blast_radius.command_failure_text(error)}"
+        raise WriteError(
+            f"could not delete an old report comment: {command_failure_text(error)}"
         ) from error
     if result.returncode != 0:
-        raise blast_radius.WriteError(
+        raise WriteError(
             f"could not delete an old report comment: {result.stderr.strip()}")
 
 
@@ -859,11 +871,11 @@ def build_parser():
 def parse_arguments(argv):
     args = build_parser().parse_args(argv)
     if not POSITIVE_INTEGER.fullmatch(args.pr_number) or int(args.pr_number) == 0:
-        raise blast_radius.UsageError(
+        raise UsageError(
             f"Not a positive pull request number: {display_text.quoted_value(args.pr_number)}")
     args.number = int(args.pr_number)
     if (args.apply or args.not_rated) and os.environ.get("GITHUB_ACTIONS") != "true":
-        raise blast_radius.UsageError(
+        raise UsageError(
             "only CI writes the report: --apply and --not-rated run only in GitHub Actions")
     return args
 
@@ -873,7 +885,7 @@ def repository_api():
     if not name:
         return blast_radius.repository_api()
     if not REPOSITORY_NAME.fullmatch(name):
-        raise blast_radius.UsageError("GITHUB_REPOSITORY is not of the form owner/name")
+        raise UsageError("GITHUB_REPOSITORY is not of the form owner/name")
     return f"repos/{name}"
 
 
@@ -882,16 +894,16 @@ def rules_commit(root):
     done = gh_git.run_git("rev-parse", "HEAD", cwd=root, check=False)
     commit = done.stdout.strip()
     if done.returncode != 0 or not COMMIT_ID.fullmatch(commit):
-        raise blast_radius.ReadError("could not read the rules commit (git rev-parse HEAD)")
+        raise ReadError("could not read the rules commit (git rev-parse HEAD)")
     return commit
 
 
 def load_config(root):
     """(configuration, whether it could not be read); the reason goes to the log only."""
     try:
-        return blast_radius.load_blast_config(root), False
-    except blast_radius.UsageError as error:
-        print(blast_radius.error_text(f"Note: {error}"), file=sys.stderr)
+        return blast_radius_report.load_blast_config(root), False
+    except UsageError as error:
+        print(error_text(f"Note: {error}"), file=sys.stderr)
         return None, True
 
 
@@ -930,12 +942,12 @@ def report(args, api, root, rules):
     reports = find_reports(api, args.number, second.comments)
     try:
         publish(api, args.number, reports[0] if reports else None, text)
-    except blast_radius.WriteError:
+    except WriteError:
         if reports:  # best effort: the run failed, so the report must not claim to rate this head
             try:
                 send_comment("PATCH", f"{api}/issues/comments/{reports[0].id}",
                              render_not_rated(first.head, rules, run_url()))
-            except blast_radius.WriteError:
+            except WriteError:
                 pass
         raise
     for old in reports[1:]:
@@ -953,17 +965,17 @@ def main(argv=None, root=ROOT):
         if args.not_rated:
             return mark_not_rated(api, args.number, rules)
         return report(args, api, root, rules)
-    except blast_radius.UsageError as error:
-        print(blast_radius.error_text(f"Error: {error}"), file=sys.stderr)
+    except UsageError as error:
+        print(error_text(f"Error: {error}"), file=sys.stderr)
         return 1
-    except (blast_radius.ReadError, blast_radius.WriteError) as error:
-        print(blast_radius.error_text(f"Error: {error}"), file=sys.stderr)
+    except (ReadError, WriteError) as error:
+        print(error_text(f"Error: {error}"), file=sys.stderr)
         return 2
     except SystemExit:
         raise
     except BaseException as error:  # never show a traceback; KeyboardInterrupt counts too
         detail = str(error) or type(error).__name__
-        print(blast_radius.error_text(f"Error: something went wrong: {detail}"), file=sys.stderr)
+        print(error_text(f"Error: something went wrong: {detail}"), file=sys.stderr)
         return 2
 
 
