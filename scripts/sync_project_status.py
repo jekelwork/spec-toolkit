@@ -362,6 +362,7 @@ def reconcile_statuses(
     project_owner=None,
     project_number=None,
     state_overrides=None,
+    only_issues=None,
     write_labels,
     update_board,
 ):
@@ -375,11 +376,16 @@ def reconcile_statuses(
 
     `state_overrides` maps an issue number to the (state, state_reason) it has or is about to
     have, for a caller that just changed it (or previews the change in a dry run).
+
+    `only_issues` is a collection of issue numbers: without `issue_number`, all issues are still
+    read once, but only these are reconciled; numbers the listing lacks are skipped.
     """
     if update_board and (project_owner is None or project_number is None):
         sys.exit("Board owner and number are required to set board Statuses.")
     issues = target_issues(owner, repo, issue_number)
     targets = set(issues)
+    if issue_number is None and only_issues is not None:
+        targets &= set(only_issues)
     if issue_number is not None:
         role = roadmap_role(issues[issue_number])
         if role:

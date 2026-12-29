@@ -3,6 +3,7 @@ import io
 import json
 import os
 from pathlib import Path
+import runpy
 import sys
 import tempfile
 from types import SimpleNamespace
@@ -375,12 +376,13 @@ class SyncTaskIssuesTest(unittest.TestCase):
         changes = {1: ("closed", "completed"), 20: ("closed", "completed")}
         with patch.object(sync_task_issues, "load_status_sync", return_value=status):
             sync_task_issues.sync_phase_statuses(
-                "o", "r", args, changes, False, write_labels=False, update_board=True
+                "o", "r", args, {1, 20}, changes, False, write_labels=False, update_board=True
             )
 
-        self.assertEqual([1, 20], [c.kwargs["issue_number"] for c in status.reconcile_statuses.call_args_list])
-        for call in status.reconcile_statuses.call_args_list:
-            self.assertEqual(changes, call.kwargs["state_overrides"])
+        call = status.reconcile_statuses.call_args
+        self.assertEqual(1, status.reconcile_statuses.call_count)
+        self.assertEqual({1, 20}, call.kwargs["only_issues"])
+        self.assertEqual(changes, call.kwargs["state_overrides"])
 
     def test_dry_run_does_not_close(self):
         fake = FakeGitHub()
@@ -687,7 +689,7 @@ class PhaseSyncTest(unittest.TestCase):
         '[project]\nname = "Example"\n\n[review]\nrequired_approvals = 0\n')
 
     def run_sync(
-        self, fake, *argv, feature=FEATURE_900, skip_project=True, context_text=None
+        self, fake, *argv, feature=FEATURE_900, skip_project=True, context_text=None, entry=None
     ):
         output = io.StringIO()
         args = ["--feature", feature, *argv]
@@ -702,10 +704,20 @@ class PhaseSyncTest(unittest.TestCase):
             sync_task_issues.time, "sleep"
         ), contextlib.redirect_stdout(output):
             try:
-                result = sync_task_issues.main(args)
+                result = (entry or sync_task_issues.main)(args)
             except SystemExit as error:
                 result = error.code
         return result, output.getvalue()
+
+    def start_as_script(self, args):
+        """Run a copy of the script in the fixture repository the way `python3 <file>` does."""
+        script = self.root / "scripts" / "sync_task_issues.py"
+        script.parent.mkdir(exist_ok=True)
+        script.write_bytes(Path(sync_task_issues.__file__).read_bytes())
+        with patch.object(sys, "argv", [str(script), *args]), patch.object(
+            sys, "path", list(sys.path)
+        ):
+            runpy.run_path(str(script), run_name="__main__")
 
     def test_wait_for_phase_issues_backs_off_for_about_a_minute(self):
         sleeps = []
@@ -1174,6 +1186,64 @@ class PhaseSyncTest(unittest.TestCase):
         self.assertEqual(0, result)
         self.assertEqual(mutations, len(fake.mutations()))
         self.assertIn("in sync", output)
+
+    def with_wrong_status_label(self, number):
+        """A synced repository where one issue's status label was then changed by hand.
+
+        Nothing has started, so the right label of the Epic and of every Phase is planned.
+        """
+        fake = self.initialized()
+        self.run_sync(fake, "--apply")
+        labels = fake.issues[number]["labels"]
+        labels[:] = [name for name in labels if not name.startswith("status: ")]
+        labels.append("status: done")
+        return fake, "status: planned"
+
+    def assert_check_reports_the_label(self, fake, number, right):
+        mutations = len(fake.mutations())
+        result, output = self.run_sync(fake, "--check")
+
+        self.assertEqual(1, result)
+        self.assertIn(f"[dry-run] #{number}: add {right}", output)
+        self.assertIn(f"[dry-run] #{number}: remove status: done", output)
+        self.assertEqual(mutations, len(fake.mutations()))
+        return output
+
+    def test_check_reports_a_wrong_status_label_on_an_unchanged_phase(self):
+        fake, right = self.with_wrong_status_label(3)
+        fake.add_issue(
+            9, "<!-- speckit-roadmap-phase: 901#phase-1 -->",
+            title="901 · Phase 1: Other", label="Story",
+        )
+        fake.issues[9]["labels"].append("status: done")
+
+        output = self.assert_check_reports_the_label(fake, 3, right)
+
+        self.assertNotIn("#9:", output)
+
+    def test_check_reports_a_wrong_status_label_on_the_epic(self):
+        fake, right = self.with_wrong_status_label(1)
+
+        self.assert_check_reports_the_label(fake, 1, right)
+
+    def test_check_of_a_directly_started_script_fails_on_a_wrong_status_label(self):
+        fake, _ = self.with_wrong_status_label(3)
+
+        result, output = self.run_sync(fake, "--check", entry=self.start_as_script)
+
+        self.assertEqual(1, result, output)
+        self.assertIn("out of sync", output)
+
+    def test_apply_repairs_a_wrong_status_label_and_check_then_passes(self):
+        for number in (3, 1):
+            with self.subTest(number=number):
+                fake, right = self.with_wrong_status_label(number)
+
+                self.run_sync(fake, "--apply")
+
+                self.assertEqual([right], self.status_labels_of(fake.issues[number]))
+                result, output = self.run_sync(fake, "--check")
+                self.assertEqual(0, result, output)
 
     def test_check_and_apply_are_exclusive(self):
         errors = io.StringIO()

@@ -954,7 +954,7 @@ class StatusSyncModesTest(unittest.TestCase):
     }
 
     def run_reconcile(self, issues, *, write_labels, update_board, branches=(), apply=True,
-                      board_failure=None):
+                      board_failure=None, only_issues=None):
         """Return (events, result, stderr): the label edits and board writes in order."""
         by_number = {issue["number"]: issue for issue in issues}
         events = []
@@ -996,6 +996,7 @@ class StatusSyncModesTest(unittest.TestCase):
                 "example-org", "example", apply=apply,
                 project_owner="example-org", project_number=42,
                 write_labels=write_labels, update_board=update_board,
+                only_issues=only_issues,
             )
             board_calls = (
                 project_item_call.call_count, project_class.call_count, ensure_removed.call_count
@@ -1021,6 +1022,19 @@ class StatusSyncModesTest(unittest.TestCase):
                 ("issue", "edit", "11", "--repo", "example-org/example",
                  "--add-label", "status: in progress"),
             ],
+            self.edits(events),
+        )
+
+    def test_only_issues_limits_the_targets_and_skips_unlisted_numbers(self):
+        events, result, _, _, _ = self.run_reconcile(
+            [self.EPIC, self.PHASE], write_labels=True, update_board=False,
+            branches=["11-phase-1-example"], only_issues={11, 999},
+        )
+
+        self.assertTrue(result)
+        self.assertEqual(
+            [("issue", "edit", "11", "--repo", "example-org/example",
+              "--add-label", "status: in progress")],
             self.edits(events),
         )
 
