@@ -1079,4 +1079,7 @@ def run_task_sync(argv=None):
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    # Run the imported module, not this `__main__` copy, so there is one shared PENDING list.
+    import sync_task_issues
+
+    sys.exit(sync_task_issues.main())

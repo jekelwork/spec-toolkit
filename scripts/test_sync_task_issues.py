@@ -3,6 +3,7 @@ import io
 import json
 import os
 from pathlib import Path
+import runpy
 import sys
 import tempfile
 from types import SimpleNamespace
@@ -688,7 +689,7 @@ class PhaseSyncTest(unittest.TestCase):
         '[project]\nname = "Example"\n\n[review]\nrequired_approvals = 0\n')
 
     def run_sync(
-        self, fake, *argv, feature=FEATURE_900, skip_project=True, context_text=None
+        self, fake, *argv, feature=FEATURE_900, skip_project=True, context_text=None, entry=None
     ):
         output = io.StringIO()
         args = ["--feature", feature, *argv]
@@ -703,10 +704,20 @@ class PhaseSyncTest(unittest.TestCase):
             sync_task_issues.time, "sleep"
         ), contextlib.redirect_stdout(output):
             try:
-                result = sync_task_issues.main(args)
+                result = (entry or sync_task_issues.main)(args)
             except SystemExit as error:
                 result = error.code
         return result, output.getvalue()
+
+    def start_as_script(self, args):
+        """Run a copy of the script in the fixture repository the way `python3 <file>` does."""
+        script = self.root / "scripts" / "sync_task_issues.py"
+        script.parent.mkdir(exist_ok=True)
+        script.write_bytes(Path(sync_task_issues.__file__).read_bytes())
+        with patch.object(sys, "argv", [str(script), *args]), patch.object(
+            sys, "path", list(sys.path)
+        ):
+            runpy.run_path(str(script), run_name="__main__")
 
     def test_wait_for_phase_issues_backs_off_for_about_a_minute(self):
         sleeps = []
@@ -1214,6 +1225,14 @@ class PhaseSyncTest(unittest.TestCase):
         fake, right = self.with_wrong_status_label(1)
 
         self.assert_check_reports_the_label(fake, 1, right)
+
+    def test_check_of_a_directly_started_script_fails_on_a_wrong_status_label(self):
+        fake, _ = self.with_wrong_status_label(3)
+
+        result, output = self.run_sync(fake, "--check", entry=self.start_as_script)
+
+        self.assertEqual(1, result, output)
+        self.assertIn("out of sync", output)
 
     def test_apply_repairs_a_wrong_status_label_and_check_then_passes(self):
         for number in (3, 1):

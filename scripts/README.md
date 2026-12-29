@@ -1219,7 +1219,7 @@ python3 scripts/sync_task_issues.py --roadmap-only --apply --skip-project
   daily preview identifies missed Phase updates. To apply a recovery immediately, run
   **Sync Phase Issues** on `main` with **Apply changes** selected and no feature
   input; review the preview first if applying changes has not been approved.
-- Other scripts use this one with `import sync_task_issues`, so a process loads it once: `roadmap_status.py`, `sync_roadmap_issues.py`, `sync_project_status.py` and `bootstrap_steps.py`. A directly started `sync_task_issues.py` is a separate copy. Its `load_status_sync` imports `sync_project_status` inside the function, because that script imports this one at its top.
+- Other scripts use this one with `import sync_task_issues`, so a process loads it once: `roadmap_status.py`, `sync_roadmap_issues.py`, `sync_project_status.py` and `bootstrap_steps.py`. A directly started `sync_task_issues.py` imports itself the same way and runs that copy. Its `load_status_sync` imports `sync_project_status` inside the function, because that script imports this one at its top.
 - Maintaining `tasks.md` directly in reviewed implementation PRs is allowed. Rerun `speckit-analyze` after structural edits (Phases, tasks, dependencies), not after checkbox-only or wording changes.
 
 ## sync_project_status.py
