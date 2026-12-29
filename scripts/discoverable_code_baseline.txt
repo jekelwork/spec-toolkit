@@ -1,8 +1,6 @@
 # Known discoverable-code violations. Only shrinks: fix an entry, then run --prune-baseline.
 module-size	scripts/agent_setup.py	-
 module-size	scripts/bootstrap_github.py	-
-module-size	scripts/bootstrap_start.py	-
-module-size	scripts/bootstrap_steps.py	-
 module-size	scripts/pr_blast_radius.py	-
 module-size	scripts/sync_roadmap_issues.py	-
 module-size	scripts/sync_task_issues.py	-

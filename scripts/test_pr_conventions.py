@@ -749,7 +749,7 @@ class MergeDangerDoorTest(unittest.TestCase):
 
     def test_the_bootstrap_pattern_matches_bootstrap_steps(self):
         sys.path.insert(0, str(SCRIPT.parent))
-        import bootstrap_steps  # noqa: PLC0415  (a long import chain, so only the test loads it)
+        import bootstrap_steps  # noqa: PLC0415  (only this test needs it)
 
         self.assertEqual(bootstrap_steps.BRANCH_PATTERN.pattern,
                          pr_conventions.BOOTSTRAP_BRANCH_PATTERN.pattern)

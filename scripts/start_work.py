@@ -31,7 +31,7 @@ from typing import NamedTuple
 import blast_radius
 import blast_radius_section
 import bootstrap
-import bootstrap_steps
+import bootstrap_origin_checks
 import check_roadmap
 import check_roadmap_dependencies as dependencies
 import display_text
@@ -401,8 +401,8 @@ def check_host(root, api_url):
 
 def check_origin(root, repo):
     """`origin` must name the repository `gh` uses, as in bootstrap (docs/bootstrap.md)."""
-    reads = bootstrap_steps.OriginReads(lambda: bootstrap.remote_defaults(root))
-    stop = reads.stop(repo, bootstrap_steps.MISMATCH_ISSUE)
+    reads = bootstrap_origin_checks.OriginReads(lambda: bootstrap.remote_defaults(root))
+    stop = reads.stop(repo, bootstrap_origin_checks.MISMATCH_ISSUE)
     if stop:
         raise CommandRefused(f"Repository check failed: {stop['title']}. {stop['text']} Try: {stop['command']}")
 

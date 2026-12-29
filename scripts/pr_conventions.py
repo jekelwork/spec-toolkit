@@ -268,8 +268,8 @@ def ensure_phase_reference(
     return f"{content}{separator}Part of #{issue_number}\n", True
 
 
-# A copy of bootstrap_steps.BRANCH_PATTERN: importing bootstrap_steps would load its long import
-# chain in the pre-push hook and the PR job. A test keeps the two patterns equal.
+# A copy of bootstrap_steps.BRANCH_PATTERN, so the pre-push hook and the PR job load no bootstrap
+# module. A test keeps the two patterns equal.
 BOOTSTRAP_BRANCH_PATTERN = re.compile(r"([1-9][0-9]*)-chore-bootstrap(?:-[a-z0-9]+)*\Z")
 # "Door: two-way", "**Door:** one-way — why", "- **Door**: two-way": up to three spaces of
 # indent (four is a code block), an optional list marker, bold around the label allowed.

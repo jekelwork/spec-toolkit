@@ -37,7 +37,7 @@ locally or on GitHub.
 `check --json`, whose stdout stays one JSON document). A usage error prints none. See
 [Terminal, `--no-input` and exit codes](../docs/bootstrap.md#terminal---no-input-and-exit-codes).
 
-`check --json` (code in `bootstrap_steps.py`) prints exactly one JSON document on stdout, with all
+`check --json` (code in `bootstrap_report.py`) prints exactly one JSON document on stdout, with all
 12 steps (`id`, `state`, `blocking`, `actor`, `needs_confirmation`, `performable`, `action`,
 `details` and more), `result`, `next_step`, `default_branch`, `bootstrap_merged` and an integer
 `format_version`. It never writes and never runs `git fetch`; a failing `gh` call makes the steps
@@ -46,8 +46,8 @@ that need GitHub `not_checked` instead of ending the report. Exit codes: 0 when 
 made (a message on stderr, nothing on stdout). The fields and every step's `details` keys are in
 [Machine-readable status](../docs/bootstrap.md#machine-readable-status).
 
-`start` (code in `bootstrap_start.py`, with the step catalogue in `bootstrap_steps.py`) works
-through the steps from the first unfinished one. At the five steps it can do (`bootstrap_issue`,
+`start` (code in `bootstrap_start.py`, with the step catalogue in `bootstrap_steps.py`; the
+[modules](#bootstrap-modules) are listed below) works through the steps from the first unfinished one. At the five steps it can do (`bootstrap_issue`,
 `project_context`, `github_settings`, `pull_request`, `first_sync`) it prints a preview ending in
 a step-name line (`Confirm "<fixed step label>":`) and `confirm: <step-id>@<digest>` (copy the
 latter) and, in a terminal, asks `Proceed? [y/N]`. Without a terminal or with
@@ -205,6 +205,23 @@ install the fake from `fake_github.py` and never reach GitHub. What it manages:
   `--apply` never lowers the approval count or last-push approval of an
   existing ruleset unless `--allow-weaken` is given: it prints a `Warning:` and leaves the setting,
   and `--check` exits 1.
+
+### Bootstrap modules
+
+| Module | What it holds |
+| --- | --- |
+| `bootstrap_steps.py` | The step catalogue, and the file names, links and patterns the steps share |
+| `bootstrap_repository_reads.py` | What the steps read about the repository and its default branch |
+| `bootstrap_origin_checks.py` | Whether `origin` names the repository `gh` uses |
+| `bootstrap_setup_steps.py` | State of the local steps, prerequisites to roadmap |
+| `bootstrap_settings_steps.py` | State of the GitHub settings, board credential and board workflows |
+| `bootstrap_pull_request_steps.py` | State of the pull request and its merge |
+| `bootstrap_first_sync_step.py` | State of the first sync |
+| `bootstrap_report.py` | The `check --json` report |
+| `bootstrap_start.py` | The `start` command: its options and the loop over the steps |
+| `bootstrap_start_session.py` | What every `start` action shares: environment, exit codes, base class |
+| `bootstrap_start_preview.py` | A step's preview and its digest |
+| `bootstrap_start_issue.py`, `bootstrap_start_context.py`, `bootstrap_start_settings.py`, `bootstrap_start_pull_request.py`, `bootstrap_start_first_sync.py` | One `start` action each |
 
 ## project_context.py
 
@@ -1230,7 +1247,7 @@ python3 scripts/sync_task_issues.py --roadmap-only --apply --skip-project
   daily preview identifies missed Phase updates. To apply a recovery immediately, run
   **Sync Phase Issues** on `main` with **Apply changes** selected and no feature
   input; review the preview first if applying changes has not been approved.
-- Other scripts use this one with `import sync_task_issues`, so a process loads it once: `roadmap_status.py`, `sync_roadmap_issues.py`, `sync_project_status.py` and `bootstrap_steps.py`. A directly started `sync_task_issues.py` imports itself the same way and runs that copy. Its `load_status_sync` imports `sync_project_status` inside the function, because that script imports this one at its top.
+- Other scripts use this one with `import sync_task_issues`, so a process loads it once: `roadmap_status.py`, `sync_roadmap_issues.py`, `sync_project_status.py`, `bootstrap_origin_checks.py` and `bootstrap_first_sync_step.py`. A directly started `sync_task_issues.py` imports itself the same way and runs that copy. Its `load_status_sync` imports `sync_project_status` inside the function, because that script imports this one at its top.
 - Maintaining `tasks.md` directly in reviewed implementation PRs is allowed. Rerun `speckit-analyze` after structural edits (Phases, tasks, dependencies), not after checkbox-only or wording changes.
 
 ## sync_project_status.py

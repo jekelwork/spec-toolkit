@@ -201,7 +201,7 @@ def _next_answer(answers):
 
 
 class ScriptStandIn:
-    """Stands in for `bootstrap_steps.subprocess`, which starts only the toolkit's `python3`
+    """Stands in for `bootstrap_repository_reads.subprocess`, which starts only the toolkit's `python3`
     scripts: every run gives the same streams and exit code, and `calls` records each argv."""
 
     def __init__(self, stdout="", stderr="", returncode=0):

@@ -59,14 +59,14 @@ class SharedSyncModulesTest(unittest.TestCase):
     PROGRAM = """
 import sys
 sys.path.insert(0, sys.argv[1])
-import bootstrap_steps
+import bootstrap_first_sync_step
 import roadmap_status
 import sync_project_status
 import sync_roadmap_issues
 import sync_task_issues
 
 status = sync_task_issues.load_status_sync()
-for name, module in (("bootstrap_steps", bootstrap_steps.sync_task_issues),
+for name, module in (("first_sync_step", bootstrap_first_sync_step.sync_task_issues),
                      ("roadmap_status", roadmap_status.sync),
                      ("sync_roadmap_issues", sync_roadmap_issues.sync),
                      ("sync_project_status", sync_project_status.sync),
@@ -74,7 +74,7 @@ for name, module in (("bootstrap_steps", bootstrap_steps.sync_task_issues),
     assert module is sync_task_issues, name + " has its own task sync"
 assert status is sync_project_status, "load_status_sync loaded its own status sync"
 assert sync_task_issues.load_status_sync() is status, "load_status_sync loads on every call"
-assert bootstrap_steps.sync_roadmap_issues is sync_roadmap_issues, "own roadmap sync"
+assert bootstrap_first_sync_step.sync_roadmap_issues is sync_roadmap_issues, "own roadmap sync"
 calls = []
 status.reconcile_statuses = lambda *args, **kwargs: calls.append(args)
 sync_roadmap_issues.STATUS_LABEL_CHANGES[1] = ("closed", "completed")
