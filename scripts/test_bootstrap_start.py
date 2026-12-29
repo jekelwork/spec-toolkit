@@ -5,6 +5,7 @@ import dataclasses
 import errno
 import functools
 import hashlib
+import importlib
 import io
 import json
 import os
@@ -7866,10 +7867,16 @@ class SharedEscapingTest(RepositoryStartTestCase):
 
         self.assertEqual(["--owner plain"], flags)
 
-    def test_the_printable_alias_is_the_shared_one(self):
-        import display_text
-
-        self.assertIs(display_text.printable_text, display_text.printable_text)
+    def test_every_start_module_escapes_with_the_shared_functions(self):
+        checked = set()
+        for path in sorted(Path(bootstrap_start.__file__).parent.glob("bootstrap_start*.py")):
+            module = importlib.import_module(path.stem)
+            for name in ("printable_text", "printable_lines"):
+                if hasattr(module, name):
+                    with self.subTest(module=path.stem, name=name):
+                        self.assertIs(getattr(display_text, name), getattr(module, name))
+                    checked.add(name)
+        self.assertEqual({"printable_text", "printable_lines"}, checked)
 
     def test_a_line_feed_in_a_usage_error_gives_one_line_escaped_once(self):
         for argv, expected in (

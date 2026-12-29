@@ -60,6 +60,7 @@ class SharedSyncModulesTest(unittest.TestCase):
 import sys
 sys.path.insert(0, sys.argv[1])
 import bootstrap_first_sync_step
+import bootstrap_origin_checks
 import roadmap_status
 import sync_project_status
 import sync_roadmap_issues
@@ -67,6 +68,7 @@ import sync_task_issues
 
 status = sync_task_issues.load_status_sync()
 for name, module in (("first_sync_step", bootstrap_first_sync_step.sync_task_issues),
+                     ("origin_checks", bootstrap_origin_checks.sync_task_issues),
                      ("roadmap_status", roadmap_status.sync),
                      ("sync_roadmap_issues", sync_roadmap_issues.sync),
                      ("sync_project_status", sync_project_status.sync),

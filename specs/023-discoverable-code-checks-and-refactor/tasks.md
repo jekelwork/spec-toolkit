@@ -189,7 +189,7 @@ size entries of the large modules this Phase does not split.
 ### Phase close
 
 - [x] T050 [US4] Run `python3 scripts/check_discoverable_code.py --prune-baseline` and commit only removed lines; confirm the baseline holds only entries 022 owns and the size entries of modules over 800 lines this Phase does not split (FR-015, SC-003) (depends on T049).
-- [ ] T051 Run the full `scripts/` suite, `python3 scripts/repository_checks.py`, `python3 scripts/agent_setup.py check`, `python3 scripts/export_toolkit.py --check`, `python3 -m unittest scripts.test_fresh_export` and `python3 scripts/pr_ready.py`, then `code-reviewer` on the Phase 4 diff; fix Critical and Required findings and relay the others with file:line (depends on T050).
+- [x] T051 Run the full `scripts/` suite, `python3 scripts/repository_checks.py`, `python3 scripts/agent_setup.py check`, `python3 scripts/export_toolkit.py --check`, `python3 -m unittest scripts.test_fresh_export` and `python3 scripts/pr_ready.py`, then `code-reviewer` on the Phase 4 diff; fix Critical and Required findings and relay the others with file:line (depends on T050).
 
 ---
 
