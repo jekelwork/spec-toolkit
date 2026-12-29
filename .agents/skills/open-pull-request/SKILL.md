@@ -68,7 +68,9 @@ approval.
   one-way — a wrong board setting written to a real repository stays after a revert; someone must
   fix it on GitHub by hand." File and line ranges go on the optional Where to look line: up to
   three, each with a few words on why, only when the door is one-way or one spot carries most of
-  the risk.
+  the risk. Write each as a link to those lines at the pull request's head commit:
+  `[path:start-end](https://github.com/<owner>/<repo>/blob/<commit>/path#Lstart-Lend)`. For a
+  Markdown file, put `?plain=1` before the `#`.
 - **Fill the Rule change line when the pull request changes a rule.** A change to `AGENTS.md`, an
   agent definition, a skill, `docs/rule-map.md` or a file the rule map names writes `none` for
   wording only, `check - <enforcer>` for a rule a script, CI job, hook or ruleset now enforces, or
