@@ -4,6 +4,7 @@ An override wins over its core template, so a Spec Kit upgrade that changes only
 would be silently ignored.
 """
 
+import difflib
 import unittest
 from pathlib import Path
 
@@ -43,24 +44,24 @@ def read_template(path):
 
 
 class TemplateOverridesTest(unittest.TestCase):
-    maxDiff = None
-
     def test_overrides_match_core_templates_apart_from_deliberate_differences(self):
         overrides = sorted((TEMPLATES / "overrides").glob("*.md"))
         self.assertTrue(overrides, "no template overrides found")
         for override in overrides:
             with self.subTest(override=override.name):
-                expected = read_template(TEMPLATES / override.name)
+                core = TEMPLATES / override.name
+                self.assertTrue(core.is_file(), f"Core template missing: {core}. Spec Kit may have"
+                                " removed or renamed it: move or delete the override too.")
+                expected = read_template(core)
                 for core_text, override_text in DELIBERATE_TEMPLATE_DIFFERENCES.get(override.name, []):
                     expected = expected.replace(core_text, override_text)
-                self.assertEqual(
-                    expected,
-                    read_template(override),
-                    f"\n.specify/templates/overrides/{override.name} is out of step with"
-                    f" .specify/templates/{override.name}. Carry the upstream change over to the"
-                    " override, or list a deliberate difference in"
-                    " scripts/test_template_overrides.py.",
-                )
+                differences = "\n".join(difflib.unified_diff(
+                    expected.splitlines(), read_template(override).splitlines(),
+                    f"core {override.name}", f"overrides/{override.name}", n=0, lineterm=""))
+                if differences:
+                    self.fail(f"Template override out of step: overrides/{override.name}. Carry the"
+                              " upstream change over to the override, or list a deliberate"
+                              f" difference in scripts/test_template_overrides.py.\n{differences}")
 
 
 if __name__ == "__main__":
