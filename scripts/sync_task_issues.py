@@ -22,6 +22,9 @@ as completed; a completed Phase with unchecked work in tasks.md is reopened. The
 closes once its spec-plan issue is completed and every currently defined Phase is complete.
 A Phase removed from tasks.md while still Planned is closed as not planned; if it is In
 progress, In review or Done, the sync stops and explains how to resolve it.
+
+Every run also checks the status label of the Epic and of each Phase issue of the feature, so a
+wrong or missing label is a pending change.
 """
 
 import argparse
@@ -795,28 +798,28 @@ def sync_project(owner, repo, args, phase_issues, feature, apply, removed=()):
     return changed
 
 
-def sync_phase_statuses(owner, repo, args, state_changes, apply, *, write_labels, update_board):
-    """Set the status labels and the board Status of Phases and Epics this run changed.
+def sync_phase_statuses(
+    owner, repo, args, issue_numbers, state_changes, apply, *, write_labels, update_board
+):
+    """Set the status labels or the board Status of the given Phase and Epic issues.
 
     Changes made with GITHUB_TOKEN do not trigger the status workflow, so the labels and the
     board would stay stale until its daily run. A dry run previews the status the new state will
-    get; every call sees all the run's changes, so a Phase's Epic is previewed with its own new
-    state too. `write_labels` and `update_board` choose the parts; the board needs `args` to
-    carry the Project owner and number.
+    get from `state_changes`, so a Phase's Epic is previewed with its own new state too.
+    `write_labels` and `update_board` choose the parts; the board needs `args` to carry the
+    Project owner and number.
     """
-    status = load_status_sync()
-    for number in sorted(state_changes):
-        status.reconcile_statuses(
-            owner,
-            repo,
-            issue_number=number,
-            apply=apply,
-            project_owner=args.project_owner if update_board else None,
-            project_number=args.project_number if update_board else None,
-            state_overrides=state_changes,
-            write_labels=write_labels,
-            update_board=update_board,
-        )
+    load_status_sync().reconcile_statuses(
+        owner,
+        repo,
+        only_issues=issue_numbers,
+        apply=apply,
+        project_owner=args.project_owner if update_board else None,
+        project_number=args.project_number if update_board else None,
+        state_overrides=state_changes,
+        write_labels=write_labels,
+        update_board=update_board,
+    )
 
 
 def project_arguments(args):
@@ -1019,11 +1022,18 @@ def run_task_sync(argv=None):
         args.apply,
         state_changes,
     )
-    # Labels first: a failing board call below must not leave a status label unwritten.
-    if state_changes:
-        sync_phase_statuses(
-            owner, repo, args, state_changes, args.apply, write_labels=True, update_board=False
-        )
+    # Labels are checked on the Epic and every Phase issue, not only the ones changed here, so a
+    # label that drifted is reported by --check. They go first: a failing board call below must
+    # not leave a status label unwritten.
+    labelled_issues = {
+        roadmap_epic["number"],
+        *(issue["number"] for issue in phase_issues.values()),
+        *state_changes,
+    }
+    sync_phase_statuses(
+        owner, repo, args, labelled_issues, state_changes, args.apply,
+        write_labels=True, update_board=False,
+    )
 
     project_changes = 0
     if not args.skip_project:
@@ -1032,8 +1042,8 @@ def run_task_sync(argv=None):
         )
         if state_changes:
             sync_phase_statuses(
-                owner, repo, args, state_changes, args.apply,
-                write_labels=False, update_board=True,
+                owner, repo, args, {roadmap_epic["number"], *state_changes}, state_changes,
+                args.apply, write_labels=False, update_board=True,
             )
     if roadmap_epic.get("state") != "closed":
         reasons = roadmap_issues.epic_close_blockers(all_complete, planning_issues)
@@ -1069,4 +1079,7 @@ def run_task_sync(argv=None):
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    # Run the imported module, not this `__main__` copy, so there is one shared PENDING list.
+    import sync_task_issues
+
+    sys.exit(sync_task_issues.main())
