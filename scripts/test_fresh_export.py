@@ -16,6 +16,7 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+import agent_setup  # noqa: E402
 import export_toolkit  # noqa: E402
 
 REPO = Path(__file__).resolve().parent.parent
@@ -160,6 +161,17 @@ class FreshExportTest(unittest.TestCase):
         for name in ("docs/rule-map.md", ".agents/skills/start-work/SKILL.md",
                      ".agents/skills/open-pull-request/SKILL.md"):
             self.assertTrue((self.export / name).is_file(), name)
+
+    def test_no_exported_skill_sets_allowed_tools(self):
+        skill_files = sorted((self.export / ".agents" / "skills").glob("*/SKILL.md"))
+        self.assertTrue(skill_files)
+        for skill_file in skill_files:
+            with self.subTest(skill=skill_file.parent.name):
+                fields, _ = agent_setup.read_frontmatter(skill_file)
+                keys = {key.strip("\"'").lower() for key in fields}
+                # Only here, not in agent_setup.py: a project may use the key in its own skills.
+                self.assertNotIn("allowed-tools", keys, "it skips the user's permission prompt; "
+                                 "remove it from every skill the template ships")
 
     @unittest.skipIf(os.environ.get("GITHUB_JOB") == JOB_THAT_SKIPS_THE_EXPORT_SUITE,
                      'the "Toolkit export" job runs the export\'s unit tests')
