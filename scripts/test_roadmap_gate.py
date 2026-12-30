@@ -804,11 +804,11 @@ class RoadmapGateTest(unittest.TestCase):
             ):
                 roadmap_gate.roadmap_id_from_issue_chain(chain, ENTRIES)
 
-    def test_workflow_uses_trusted_base_and_read_only_permissions(self):
+    def test_workflow_uses_default_branch_code_and_read_only_permissions(self):
         workflow = (ROOT / ".github/workflows/roadmap-gate.yml").read_text(encoding="utf-8")
         self.assertIn("pull_request_target:", workflow)
-        self.assertRegex(workflow, r"types:\s*\[opened,\s*reopened,\s*synchronize,\s*labeled,\s*unlabeled\]")
-        self.assertIn("ref: ${{ github.event.pull_request.base.sha }}", workflow)
+        self.assertRegex(workflow, r"types:\s*\[opened,\s*reopened,\s*synchronize,\s*edited,\s*labeled,\s*unlabeled\]")
+        self.assertIn("ref: ${{ github.sha }}", workflow)
         self.assertNotRegex(workflow, r"ref:\s*\$\{\{\s*github\.event\.pull_request\.head")
         self.assertRegex(
             workflow,

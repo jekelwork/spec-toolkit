@@ -166,7 +166,7 @@ NON_LEVEL_FILES = (
     "ROADMAP.md", "plan.md", "spec.md", "tasks.md",
     ".github/pull_request_template.md", ".specify/extensions.yml",
     ".specify/memory/constitution.md", "AGENTS.md", "CLAUDE.md", "docs/bootstrap.md",
-    "docs/rule-map.md",
+    "docs/rule-map.md", "scripts/check-secrets.mjs", "scripts/check-secrets.test.mjs",
 )
 # Statuses of a file that appears under a new path.
 NEW_PATH_STATUSES = ("added", "renamed", "copied")

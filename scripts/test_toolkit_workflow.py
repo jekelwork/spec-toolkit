@@ -305,7 +305,6 @@ class SecretScanScriptTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
     def test_a_token_that_only_a_merge_commit_adds_fails(self):
-        """Merge commits are skipped per commit, so the net-change scan must catch this."""
         self.commit({"README.md": "base\n"})
         self.start_pull_request()
         self.git("checkout", "-q", "-b", "side")
@@ -318,6 +317,54 @@ class SecretScanScriptTest(unittest.TestCase):
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
         self.assertIn("config.txt:1", result.stderr)
         self.assertIn("rotate the credential", result.stderr)
+
+    def test_a_token_a_merge_commit_adds_and_a_later_commit_removes_fails(self):
+        self.commit({"README.md": "base\n"})
+        self.start_pull_request()
+        self.git("checkout", "-q", "main")
+        self.commit({"base-only.txt": "nothing secret\n"}, "base moves on")
+        self.git("update-ref", "refs/remotes/origin/main", "HEAD")
+        self.git("checkout", "-q", "pull-request")
+        self.commit({"notes.txt": "nothing secret\n"})
+        self.git("merge", "-q", "--no-ff", "--no-commit", "main")
+        self.commit({"config.txt": f"TOKEN={SAMPLE_GITHUB_TOKEN}\n"}, "merge main")
+        merge_commit = self.git("rev-parse", "HEAD")
+        self.remove_and_commit("config.txt")
+        result = self.run_scan()
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn(merge_commit, result.stderr)
+
+    def test_a_base_file_with_a_token_taken_while_resolving_a_conflict_is_not_reported(self):
+        self.commit({"notes.txt": "base\n"})
+        self.start_pull_request()
+        self.commit({"notes.txt": "pull request\n", "other.txt": "nothing secret\n"})
+        self.git("checkout", "-q", "main")
+        self.commit({"notes.txt": f"TOKEN={SAMPLE_GITHUB_TOKEN}\n"}, "base moves on")
+        self.git("update-ref", "refs/remotes/origin/main", "HEAD")
+        self.git("checkout", "-q", "pull-request")
+        subprocess.run(["git", "merge", "-q", "main"], cwd=self.repo, capture_output=True,
+                       env=hermetic_git_env({}), check=False)  # exits 1: a conflict
+        self.git("checkout", "-q", "--theirs", "notes.txt")
+        self.commit({}, "merge main")
+        result = self.run_scan()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_a_token_added_while_resolving_a_merge_conflict_fails(self):
+        self.commit({"notes.txt": "base\n"})
+        self.start_pull_request()
+        self.commit({"notes.txt": "pull request\n"})
+        self.git("checkout", "-q", "main")
+        self.commit({"notes.txt": "main\n"}, "base moves on")
+        self.git("update-ref", "refs/remotes/origin/main", "HEAD")
+        self.git("checkout", "-q", "pull-request")
+        subprocess.run(["git", "merge", "-q", "main"], cwd=self.repo, capture_output=True,
+                       env=hermetic_git_env({}), check=False)  # exits 1: a conflict
+        self.commit({"notes.txt": f"TOKEN={SAMPLE_GITHUB_TOKEN}\n"}, "merge main")
+        merge_commit = self.git("rev-parse", "HEAD")
+        self.commit({"notes.txt": "both\n"})
+        result = self.run_scan()
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn(merge_commit, result.stderr)
 
     def test_deleting_a_base_file_that_contains_a_token_passes(self):
         self.commit({"old.txt": f"TOKEN={SAMPLE_GITHUB_TOKEN}\n"})
@@ -356,6 +403,17 @@ class SecretScanScriptTest(unittest.TestCase):
 
 
 WORKFLOWS = WORKFLOW.parent
+
+
+class TargetBranchChangeTest(unittest.TestCase):
+    def test_every_required_check_runs_again_when_the_pull_request_is_edited(self):
+        # GitHub sends `edited` when a pull request gets another target branch.
+        for name in ("toolkit.yml", "spec-pr-phases.yml", "roadmap-gate.yml", "pr-conventions.yml"):
+            with self.subTest(workflow=name):
+                text = (WORKFLOWS / name).read_text(encoding="utf-8")
+                self.assertRegex(text, r"(?m)^    types: \[.*\bedited\b.*\]$")
+
+
 OWNER_STEP = "Read configured Project owner"
 BOARD_STEP = "Set up the board credential"
 ISSUE_SYNCS = ("sync-roadmap-issues.yml", "sync-phase-issues.yml")

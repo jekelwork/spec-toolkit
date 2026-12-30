@@ -17,10 +17,10 @@ jobs:
       group: pr-conventions-${{ github.event.pull_request.number }}
       cancel-in-progress: true
     steps:
-      # pull_request_target has write access, so only execute trusted code from the base commit.
+      # pull_request_target has write access, so only execute code from the default branch.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.event.pull_request.base.sha }}
+          ref: ${{ github.sha }}
           persist-credentials: false
 
       - name: Parse branch name
@@ -117,7 +117,7 @@ jobs:
             --body-file "$body_file"
 
       # Runs even when the door check failed, so both failures show at once. The rule map is
-      # read from the base commit checked out above. The body is untrusted: it is passed as a
+      # read from the default branch checked out above. The body is untrusted: it is passed as a
       # file and never echoed. The files API lists at most 3000 files, so a pull request that
       # reports more changed files than the API returned, or 3000 or more, fails closed.
       - name: Check the rule change line
@@ -148,7 +148,7 @@ jobs:
             | jq 'map(length) | add // 0')
 
           if [[ "$returned" -lt "$CHANGED_FILES" || "$CHANGED_FILES" -ge 3000 ]]; then
-            echo "Rule change check failed: not every changed file could be read (the files API lists at most 3000)." >&2
+            echo "Rule change check failed: not every changed file could be read (the files API lists at most 3000). Split a larger pull request." >&2
             exit 1
           fi
 

@@ -4,6 +4,8 @@ name: Toolkit
 
 on:
   pull_request:
+    # `edited` runs the checks again when the pull request gets another target branch.
+    types: [opened, reopened, synchronize, edited]
 
 permissions:
   contents: read
@@ -72,7 +74,9 @@ jobs:
         # does not change the run. It runs from $RUNNER_TEMP, so it must import only Node builtins.
         # Each scan moves HEAD to the base of a change and keeps that change's content in the index,
         # then scans the index against HEAD. First the net change of the pull request, then each
-        # non-merge commit against its parent, so a token added and later removed still fails.
+        # commit against its parent, so a token added and later removed still fails. A merge commit
+        # fails only when the scans against its first and its second parent both find a token: what
+        # the merge itself adds differs from both, what it brings in from a branch only from one.
         env:
           BASE_REF: ${{ github.base_ref }}
         run: |
@@ -85,15 +89,20 @@ jobs:
             echo "Secret scan found a token in this pull request. Remove the value from the branch history (rewrite the branch and force-push), then rotate the credential." >&2
             exit 1
           fi
-          commits=$(git rev-list --reverse --no-merges "origin/$BASE_REF..$head_commit")
+          scan_commit_against() {
+            git read-tree "$commit" && git reset -q --soft "$1" && node "$scanner" --staged
+          }
+          commits=$(git rev-list --reverse "origin/$BASE_REF..$head_commit")
           for commit in $commits; do
             if ! parent=$(git rev-parse --verify -q "$commit^"); then
               echo "Secret scan cannot check commit $commit: it has no parent. Remove it from the branch history (rewrite the branch and force-push)." >&2
               exit 1
             fi
-            git read-tree "$commit"
-            git reset -q --soft "$parent"
-            if ! node "$scanner" --staged; then
+            if ! scan_commit_against "$parent"; then
+              if merged=$(git rev-parse --verify -q "$commit^2"); then
+                echo "Commit $commit is a merge; scanning it against its second parent."
+                if scan_commit_against "$merged"; then continue; fi
+              fi
               echo "Secret scan found a token in commit $commit. Remove the value from the branch history (rewrite the branch and force-push), then rotate the credential." >&2
               exit 1
             fi

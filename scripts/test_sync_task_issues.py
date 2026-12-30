@@ -1705,6 +1705,15 @@ class PhaseSyncTest(unittest.TestCase):
         self.assertIn("Remove the marker", result)
         self.assertIn("closed issues still match", result)
 
+    def test_duplicate_hint_explains_label_removal_for_an_outside_duplicate(self):
+        fake = self.initialized()
+        fake.add_issue(9, EPIC_900)
+
+        result, _ = self.run_sync(fake, "--apply")
+
+        self.assertIn("If someone outside the project opened the duplicate, remove its Epic, "
+                      "Story or Planning label instead.", result)
+
     def test_duplicate_phase_issues_explain_marker_removal(self):
         fake = self.initialized()
         fake.add_issue(10, PHASE_1_900)
