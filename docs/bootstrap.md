@@ -254,7 +254,9 @@ It reads `project-context.toml` (run `init` first). Exit codes: 0 done or nothin
   it untouched (a table with no filter, sort or grouping) and every other view is `Epics` or `Phases`,
   so only `Epics` and `Phases` remain. No other view is renamed, changed or deleted.
 - **Ruleset** `Default branch protection`: no deletion or force pushes, a pull request with
-  `required_approvals` approvals, and the required checks. An existing ruleset keeps its other
+  `required_approvals` approvals, and the required checks. The required checks must
+  come from GitHub Actions, and no branch is excluded (if you added branches to
+  the ruleset, its excludes stay and a `Note:` names them). An existing ruleset keeps its other
   settings. With 2 or more approvals, stale approvals are dismissed when new commits are pushed.
 - **Actions:** the repository's fork pull request workflow approval policy is raised to
   `all_external_contributors`, so workflows that run a pull request's code wait for approval from every
@@ -281,7 +283,7 @@ the "Default branch ruleset" check reports drift.
 
 **Secret scan** (a job in the Toolkit workflow) runs `scripts/check-secrets.mjs`, the scanner of the
 pre-commit hook, in CI on every file a pull request adds or changes: first the net change, then each
-non-merge commit, so a token added in one commit and removed in a later one still fails. It uses the
+commit, so a token added in one commit and removed in a later one still fails. It uses the
 scanner from the base branch. The check is in the ruleset's required checks: once the job is on
 `main`, an admin runs `python3 scripts/bootstrap.py github --apply`; until then the "Default branch
 ruleset" check reports drift. To undo it, an admin removes the check in Settings → Rules first, then

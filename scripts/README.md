@@ -194,7 +194,7 @@ install the fake from `fake_github.py` and never reach GitHub. What it manages:
   stale approvals on push when it is 2 or more), and the
   required checks `Spec and plan merge before tasks`, `Validate branch and link issue`,
   `Repository tools`, `Roadmap prerequisites`, `YAML and JSON format` and `Secret scan` from
-  GitHub Actions. When it exists, only these
+  GitHub Actions, with no excluded branch. When it exists, only these
   values change; every other rule and setting (Copilot code review, bypass actors) is kept. With
   `required_approvals = 0` the pull request rule stays, so a solo project still uses pull requests
   but needs no approval; GitHub's "Require an additional approval for unattributed Copilot pull
@@ -1076,7 +1076,7 @@ reads. Phase-only
 attribution beyond that is a human review boundary, not code-path ownership
 enforcement: reviewers must ensure implementation uses its proper Phase branch
 and issue rather than a passing spec/chore branch. The workflow
-executes only the exact trusted base commit; it never executes PR-head code.
+executes only the default branch's code; it never executes PR-head code.
 The branch/base event snapshot and live API reads are not atomic and may become
 stale. Prerequisite Epic reopen/close or other Epic changes do not retrigger this
 PR-only workflow. Rerun the gate before merge whenever prerequisites, blockers,

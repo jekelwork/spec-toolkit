@@ -563,8 +563,15 @@ def merge_ruleset(current, approvals, plan, allow_weaken=False):
     if "~DEFAULT_BRANCH" not in include:
         plan.add("Ruleset", "include ~DEFAULT_BRANCH")
         include.append("~DEFAULT_BRANCH")
+    excluded = ref_name.get("exclude") or []
+    if excluded and include == ["~DEFAULT_BRANCH"]:
+        plan.add("Ruleset", f"remove the excluded branches {', '.join(excluded)}")
+        excluded = []
+    elif excluded:  # a ruleset someone widened: its excludes may be about the other branches
+        plan.notes.append(f"{RULESET_NAME} excludes {', '.join(excluded)}; check that this does "
+                          "not match the default branch")
     merged["conditions"] = {**conditions, "ref_name": {
-        **ref_name, "include": include, "exclude": ref_name.get("exclude") or []}}
+        **ref_name, "include": include, "exclude": excluded}}
     rules = {rule["type"]: rule for rule in merged["rules"]}
     for wanted_rule in wanted["rules"]:
         kind = wanted_rule["type"]
@@ -601,6 +608,11 @@ def merge_ruleset(current, approvals, plan, allow_weaken=False):
                 parameters["strict_required_status_checks_policy"] = True
             checks = parameters.setdefault("required_status_checks", [])
             have = {check["context"] for check in checks}
+            for check in checks:
+                if (check["context"] in REQUIRED_CHECKS
+                        and check.get("integration_id") != GITHUB_ACTIONS_APP_ID):
+                    plan.add("Ruleset", f"take required check {check['context']} from GitHub Actions")
+                    check["integration_id"] = GITHUB_ACTIONS_APP_ID
             for check in wanted_rule["parameters"]["required_status_checks"]:
                 if check["context"] not in have:
                     plan.add("Ruleset", f"add required check {check['context']}")
@@ -624,6 +636,7 @@ def plan_ruleset(repo, approvals, allow_weaken=False):
         listed = gh_git.run_gh(
             "api", f"repos/{repo}/rulesets?includes_parents=false&per_page=100", json=True)
         found = next((r for r in listed if r.get("name") == RULESET_NAME
+                      and r.get("target", "branch") == "branch"
                       and r.get("source_type", "Repository") == "Repository"), None)
         current = None
         if found:

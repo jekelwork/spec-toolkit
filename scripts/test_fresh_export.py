@@ -203,6 +203,18 @@ class ManifestExcludesRepositoryOnlyFilesTest(unittest.TestCase):
 
         self.assertEqual(excluded, sorted(DISCOVERABLE_CODE_FILES))
 
+    def test_every_exclude_pattern_matches_a_file(self):
+        # An excluded file that is renamed would otherwise be exported without a decision.
+        manifest = REPO / export_toolkit.DEFAULT_MANIFEST
+        _, exclude, _ = export_toolkit.parse_manifest(manifest.read_text(encoding="utf-8"), "working tree")
+        paths = git(REPO, "ls-files", "--cached", "--others", "--exclude-standard", "-z").split("\0")
+
+        unmatched = [pattern for pattern in exclude
+                     if not any(export_toolkit.any_match([pattern], path) for path in paths if path)]
+
+        # project-brief.md is optional.
+        self.assertEqual([pattern for pattern in unmatched if pattern != "project-brief.md"], [])
+
 
 class RealRepositoryUntouchedTest(unittest.TestCase):
     def test_building_the_commit_writes_no_objects_to_the_real_repository(self):

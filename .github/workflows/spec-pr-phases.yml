@@ -2,7 +2,7 @@ name: Spec PR phases
 
 on:
   pull_request:
-    types: [opened, reopened, synchronize, labeled, unlabeled]
+    types: [opened, reopened, synchronize, edited, labeled, unlabeled]
 
 permissions:
   contents: read
@@ -21,9 +21,14 @@ jobs:
       - name: List the pull request files
         id: files
         env:
+          CHANGED_FILES: ${{ github.event.pull_request.changed_files }}
           GH_TOKEN: ${{ github.token }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
         run: |
+          if [ "$CHANGED_FILES" -ge 3000 ]; then
+            echo "The files API lists at most 3000 files, so this pull request cannot be checked. Split it into smaller pull requests." >&2
+            exit 1
+          fi
           gh api "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER/files" --paginate \
             --jq '.[] | "\(.status)\t\(.filename)"' > "$RUNNER_TEMP/pr-files.txt"
       - name: Fail when a new tasks.md shares a PR with spec.md or plan.md, or its plan is not merged

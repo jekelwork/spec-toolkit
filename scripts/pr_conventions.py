@@ -322,7 +322,7 @@ CONSTITUTION_FILE = ".specify/memory/constitution.md"
 
 
 def base_is_bootstrapped(root: Path) -> bool:
-    """Tells whether the checked-out base commit already has a constitution.
+    """Tells whether the checked-out default branch already has a constitution.
 
     The bootstrap pull request is the one that adds it, so a base that has it is past bootstrap
     and no branch name is exempt. The branch name alone is chosen by the author.
@@ -370,7 +370,23 @@ RULE_FILES = (
     ".github/pull_request_template.md",
 )
 MANIFEST_PATTERN = re.compile(r"^\.specify/integrations/[^/]+\.manifest\.json$")
-RULE_DIRECTORIES = ("agent-definitions/", ".agents/skills/")
+RULE_DIRECTORIES = ("agent-definitions/", ".agents/skills/", ".github/workflows/",
+                    ".github/actions/")
+# The scripts that the jobs of the required checks start. A test keeps the list complete.
+REQUIRED_CHECK_SCRIPTS = (
+    "scripts/agent_setup.py",
+    "scripts/check-secrets.mjs",
+    "scripts/check-secrets.test.mjs",
+    "scripts/check_roadmap.py",
+    "scripts/check_spec_pr_phases.py",
+    "scripts/check_tasks_order.py",
+    "scripts/check_tool_neutral_text.py",
+    "scripts/pr_conventions.py",
+    "scripts/project_context.py",
+    "scripts/repository_checks.py",
+    "scripts/roadmap_gate.py",
+    "scripts/run_unit_tests.py",
+)
 
 
 MARKDOWN_LINK = re.compile(r"^\[[^\]]*\]\(([^)\s]+)\)$")
@@ -405,7 +421,7 @@ def rule_map_where_paths(rule_map: str) -> list[str]:
 def rule_change_applies(
     changed_paths: Iterable[str], where_paths: Iterable[str], generated_paths: Iterable[str]
 ) -> bool:
-    """Tells whether a pull request changes a file that carries rules.
+    """Tells whether a pull request changes a file that carries rules or runs a required check.
 
     Files that Spec Kit generated (listed in its manifests) do not count.
     """
@@ -419,7 +435,8 @@ def rule_change_applies(
     for path in changed_paths:
         if path in generated:
             continue
-        if path in RULE_FILES or path in mapped or path.startswith(RULE_DIRECTORIES):
+        if (path in RULE_FILES or path in REQUIRED_CHECK_SCRIPTS or path in mapped
+                or path.startswith(RULE_DIRECTORIES)):
             return True
     return False
 
@@ -432,10 +449,10 @@ def check_rule_change(
     generated_paths: Iterable[str] = (),
     base_bootstrapped: bool = True,
 ) -> Optional[str]:
-    """Checks the 'Rule change' line of a pull request that changes a rule file.
+    """Checks the 'Rule change' line of a pull request that changes a rule or a required check.
 
-    Returns "none", "check" or "prose"; "not applicable" when no rule file changed; None for the
-    bootstrap pull request. The error text is fixed: the body is untrusted and never echoed.
+    Returns "none", "check" or "prose"; "not applicable" when rule_change_applies says no; None
+    for the bootstrap pull request. The error text is fixed: the body is untrusted and never echoed.
     """
     if BOOTSTRAP_BRANCH_PATTERN.match(branch) and not base_bootstrapped:
         return None
@@ -453,9 +470,10 @@ def check_rule_change(
         if text and not re.search(r"<[^>]*>", text):
             return form
     raise ConventionError(
-        "Rule change check failed: this pull request changes a file that carries rules, and its "
-        "body has no filled 'Rule change:' line ('none', 'check - <enforcer>' or "
-        "'prose - <why no check can enforce it>'). Fill the Merge danger section of "
+        "Rule change check failed: this pull request changes a file that carries rules or runs "
+        "a required check, and its body has no filled 'Rule change:' line ('none', "
+        "'check - <enforcer>' or 'prose - <why no check can enforce it>'). Fill the Merge danger "
+        "section of "
         ".github/pull_request_template.md (outside comments and code blocks); see "
         "docs/review-and-approvals.md#merge-danger." + comment_opener_hint(body)
     )
@@ -554,7 +572,7 @@ def parse_arguments() -> argparse.Namespace:
 
     rule_parser = subparsers.add_parser(
         "check-rule-change",
-        help="Fail when a PR that changes a rule file has no filled 'Rule change:' line.",
+        help="Fail when a PR that changes a rule or a required check has no filled 'Rule change:' line.",
     )
     rule_parser.add_argument("branch")
     rule_parser.add_argument("--body-file", required=True, type=Path)
