@@ -1,7 +1,6 @@
 ---
 name: github-project-tasks
 description: Find GitHub Issues assigned to a user on a GitHub Projects (v2) board. Use when the user asks to check their assigned tasks, what's on their plate, or their items on a GitHub project board/org project.
-allowed-tools: Bash(gh:*) Bash(python3:*)
 license: MIT
 metadata:
   author: user
