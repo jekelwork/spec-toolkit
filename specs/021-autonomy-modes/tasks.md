@@ -187,8 +187,8 @@ fixed rule is refused; `security-auditor` reviewed the Phase diff.
 
 ### Phase 3 wrap-up
 
-- [ ] T055 Run `security-auditor` on the Phase 3 diff; fix its Critical and High findings, and relay the others to the user (depends on T054).
-- [ ] T056 Run the full `scripts/` suite, `python3 scripts/repository_checks.py`, `python3 scripts/check_tasks_order.py specs/021-autonomy-modes/tasks.md` and quickstart "Phase 3" steps 1–5 in a scratch repository; time `can-merge` there and confirm it finishes in under 20 seconds (plan Performance Goals); record the Phase pull request's reason why the hookless never-merge rule stays an instruction (principle VIII, research R9); confirm every new test was seen failing first; check neutrality as in T021; record the results for the Phase pull request; ask the maintainer before deleting the scratch repository (depends on T055).
+- [X] T055 Run `security-auditor` on the Phase 3 diff; fix its Critical and High findings, and relay the others to the user (depends on T054).
+- [X] T056 Run the full `scripts/` suite, `python3 scripts/repository_checks.py`, `python3 scripts/check_tasks_order.py specs/021-autonomy-modes/tasks.md` and quickstart "Phase 3" steps 1–5 in a scratch repository; time `can-merge` there and confirm it finishes in under 20 seconds (plan Performance Goals); record the Phase pull request's reason why the hookless never-merge rule stays an instruction (principle VIII, research R9); confirm every new test was seen failing first; check neutrality as in T021; record the results for the Phase pull request; ask the maintainer before deleting the scratch repository (depends on T055).
 
 ---
 
