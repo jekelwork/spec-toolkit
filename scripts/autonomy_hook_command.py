@@ -15,7 +15,8 @@ AUTONOMY_LOADER_DEADLINE_SECONDS = 25
 AUTONOMY_DENY_PREFIX = "Autonomy hook could not decide: "
 # The fixed program every generated hook runs (specs research R2): it runs the default branch's
 # autonomy.py and the modules its HOOK_MODULES names, all from one commit and never the working
-# copy, and denies on any failure. Splitting a module does not change this text.
+# copy, and denies on any failure. Splitting a module does not change this text. With the event
+# word it is the after-tool hook; its shell command drops all output and exits 0 whatever happens.
 AUTONOMY_LOADER_SOURCE = r"""
 import json
 import os
@@ -26,6 +27,7 @@ import time
 import types
 
 AGENT = sys.argv[1]
+AFTER_TOOL = sys.argv[2:] == ["after-tool"]
 REMOTE_PREFIX = "refs/remotes/origin/"
 FALLBACK_REF = "refs/remotes/origin/main"
 FETCH_FIX = "run `git fetch origin` and `git remote set-head origin --auto`"
@@ -221,6 +223,12 @@ def run_default_branch_hook(input_text):
         load_module(environment, root, ref, commit, name)
     hooks = sys.modules["autonomy_hooks"]
     hooks.PROJECT_ROOT, hooks.DEFAULT_BRANCH_REF = root, ref
+    if AFTER_TOOL:
+        # A default branch from before the merge check has nothing to run.
+        after_tool_hook = getattr(hooks, "after_tool_hook", None)
+        if after_tool_hook is not None:
+            after_tool_hook(AGENT, input_text, commit)
+        return "", "", 0
     output, error_output, exit_code = hooks.hook(AGENT, input_text, commit)
     if not (isinstance(output, str) and isinstance(error_output, str) and exit_code in (0, 2)):
         raise TypeError("hook() did not answer with two texts and exit code 0 or 2")
@@ -345,18 +353,48 @@ export PATH
 """
 
 
-def autonomy_hook_command(agent, deadline_seconds=AUTONOMY_LOADER_DEADLINE_SECONDS):
+# The after-tool hook runs after every tool call, so without a merge record it ends here, with
+# shell builtins only and before python3. It reads the common Git folder as the loader does.
+AUTONOMY_SHELL_RECORD_GUARD = """\
+folder=$(cd -P -- "$start" 2>/dev/null && pwd -P) || exit 0
+while [ -n "$folder" ] && ! [ -e "$folder/.git" ]; do folder=${folder%/*}; done
+[ -n "$folder" ] || exit 0
+git_dir=$folder/.git
+if [ -f "$git_dir" ]; then
+line=
+IFS= read -r line 2>/dev/null <"$git_dir"
+case $line in "gitdir: "*) git_dir=${line#gitdir: } ;; *) exit 0 ;; esac
+case $git_dir in /*) ;; *) git_dir=$folder/$git_dir ;; esac
+fi
+shared=
+[ -f "$git_dir/commondir" ] && IFS= read -r shared 2>/dev/null <"$git_dir/commondir"
+case $shared in /*) common=$shared ;; *) common=$git_dir/$shared ;; esac
+set -- "$common"/autonomy/*.json
+[ -e "$1" ] || exit 0
+"""
+
+
+def autonomy_hook_command(agent, deadline_seconds=AUTONOMY_LOADER_DEADLINE_SECONDS, after_tool=False):
     """Returns the shell command of the autonomy hook of `agent`; it names no machine path.
 
     The shell part runs in /bin/sh whatever shell the agent uses, takes the project's entries off
     PATH, and runs python3 from /, so no version manager reads the project's settings. It denies
     when python3 is missing or ends with another exit code than the loader's (0, and 2 for Claude
-    Code), because the agent would otherwise let the tool run.
+    Code), because the agent would otherwise let the tool run. With `after_tool` it is the
+    after-tool hook: it prints nothing, exits 0 whatever happens and starts python3 only when a
+    merge record waits for its audit comment.
     """
     if agent not in HOOK_COMMAND_AGENTS:
         raise ValueError(f"Autonomy hook command has no agent {agent!r}")
     start = "${CLAUDE_PROJECT_DIR:-.}" if agent == "claude" else "."
     loader = autonomy_loader_program(deadline_seconds)
+    if after_tool:
+        script = (
+            f'start="{start}"\n{AUTONOMY_SHELL_RECORD_GUARD}{AUTONOMY_SHELL_PATH_GUARD}'
+            "command -v python3 >/dev/null || exit 0; cd /; "
+            f"python3 -I -S -c {shlex.quote(loader)} {agent} after-tool >/dev/null 2>&1; exit 0"
+        )
+        return f"/bin/sh -c {shlex.quote(script)}"
     missing = shell_deny_block(
         agent, "python3 was not found; install Python 3.11 or later and put it on PATH"
     )

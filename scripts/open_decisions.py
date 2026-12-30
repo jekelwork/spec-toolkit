@@ -12,17 +12,18 @@ command refuses and names both. Exit 0; 1 refused; 2 Git or GitHub failed. See s
 """
 
 import argparse
-import json
 from pathlib import Path
 import sys
 
 import blast_radius
 import display_text
 import gh_git
+from open_decisions_comment import (  # noqa: F401  (callers use open_decisions.<name>)
+    OPEN_DECISIONS_MARKER, current_login, items_of, marked_comments, one_comment, read_comments)
 import start_work
 from work_command_errors import CommandFailed, CommandRefused, ReadError, UsageError, as_read_error
 
-MARKER = "<!-- open-decisions -->"
+MARKER = OPEN_DECISIONS_MARKER
 MAX_FILE_BYTES = 64 * 1024
 
 
@@ -38,56 +39,6 @@ def checked_repository_api(root):
     except (ReadError, gh_git.CommandError) as error:
         raise CommandFailed(f"Repository check failed: {error}") from None
     return api
-
-
-def current_login():
-    """The login of the user `gh` is logged in as: the Open decisions comment is theirs."""
-    try:
-        with as_read_error("the gh user"):
-            login = gh_git.run_gh("api", "user", "--jq", ".login").stdout.strip()
-    except ReadError as error:
-        raise CommandFailed(f"GitHub read failed: {error}") from None
-    if not login:
-        raise CommandFailed("Could not read the gh user: GitHub's answer was empty")
-    return login
-
-
-def read_comments(api, number):
-    """Read all comments of an issue from GitHub."""
-    result = gh_git.run_gh(
-        "api", "--paginate", f"{api}/issues/{number}/comments?per_page=100", "--jq",
-        ".[] | {id, body, author_association, login: .user.login}", check=False)
-    if result.returncode != 0:
-        raise CommandFailed(f"Could not read the comments of #{number}: {result.stderr.strip()}")
-    try:
-        return [json.loads(line) for line in result.stdout.splitlines()]
-    except ValueError:
-        raise CommandFailed(f"Could not read the comments of #{number}: GitHub's answer was not "
-                            "understood") from None
-
-
-def marked_comments(comments, login):
-    """The comments of `login` that start with the marker."""
-    return [c for c in comments
-            if c.get("login") == login and (c.get("body") or "").startswith(MARKER)]
-
-
-def items_of(comment):
-    """The items of a marked comment: its lines without the marker, trimmed at both ends."""
-    lines = [line for line in comment["body"].replace("\r\n", "\n").split("\n")
-             if line.strip() != MARKER]
-    text = "\n".join(lines).strip()
-    return text.split("\n") if text else []
-
-
-def one_comment(comments, number, login):
-    """The one marked comment of an issue, None when there is none; two are a refusal."""
-    found = marked_comments(comments, login)
-    if len(found) > 1:
-        ids = " and ".join(f"comment {c['id']} (by {c.get('login') or 'unknown'})" for c in found)
-        raise CommandRefused(f"#{number} has two Open decisions comments: {ids}. Delete one, then "
-                             "run this again.")
-    return found[0] if found else None
 
 
 def write(*args, what):

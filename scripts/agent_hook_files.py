@@ -3,7 +3,7 @@
 The files and their formats are in specs/021-autonomy-modes/contracts/hook-protocol.md "Files".
 `.codex/hooks.json` and `.github/hooks/autonomy.json` are generated whole. In
 `.claude/settings.json` only the autonomy hooks are generated: every other setting and hook there
-is the repository's own.
+is the repository's own. Each file holds one before-tool hook and one after-tool hook.
 """
 
 import json
@@ -19,13 +19,22 @@ HOOK_TIMEOUT_SECONDS = autonomy_hook_command.AUTONOMY_LOADER_DEADLINE_SECONDS + 
 # Every generated command holds it, so it tells an autonomy hook from any other.
 AUTONOMY_HOOK_MARKER = autonomy_hook_command.AUTONOMY_DENY_PREFIX.strip()
 CLAUDE_EVENT = "PreToolUse"
+AFTER_TOOL_EVENT = "PostToolUse"
 
 
-def matcher_group(agent):
+def matcher_group(agent, after_tool=False):
     """Returns the catch-all hook group of Claude Code or Codex, which share a format."""
-    command = autonomy_hook_command.autonomy_hook_command(agent)
+    command = autonomy_hook_command.autonomy_hook_command(agent, after_tool=after_tool)
     hook = {"type": "command", "command": command, "timeout": HOOK_TIMEOUT_SECONDS}
     return {"matcher": "*", "hooks": [hook]}
+
+
+def event_groups(agent):
+    """Returns (event, group) for the before-tool and the after-tool hook of `agent`."""
+    return [
+        (CLAUDE_EVENT, matcher_group(agent)),
+        (AFTER_TOOL_EVENT, matcher_group(agent, after_tool=True)),
+    ]
 
 
 def json_file_text(document):
@@ -35,14 +44,18 @@ def json_file_text(document):
 
 def whole_hook_files():
     """Returns {path: text} of the hook files that hold nothing but the autonomy hook."""
-    copilot_hook = {
-        "type": "command",
-        "bash": autonomy_hook_command.autonomy_hook_command("copilot"),
-        "timeoutSec": HOOK_TIMEOUT_SECONDS,
+    copilot_hooks = {
+        event: [{
+            "type": "command",
+            "bash": autonomy_hook_command.autonomy_hook_command("copilot", after_tool=after_tool),
+            "timeoutSec": HOOK_TIMEOUT_SECONDS,
+        }]
+        for event, after_tool in (("preToolUse", False), ("postToolUse", True))
     }
+    codex_hooks = {event: [group] for event, group in event_groups("codex")}
     return {
-        CODEX_HOOKS: json_file_text({"hooks": {CLAUDE_EVENT: [matcher_group("codex")]}}),
-        COPILOT_HOOKS: json_file_text({"version": 1, "hooks": {"preToolUse": [copilot_hook]}}),
+        CODEX_HOOKS: json_file_text({"hooks": codex_hooks}),
+        COPILOT_HOOKS: json_file_text({"version": 1, "hooks": copilot_hooks}),
     }
 
 
@@ -110,13 +123,15 @@ def without_autonomy_hooks(hooks):
 
 def claude_settings_text(settings):
     """Returns the new `.claude/settings.json` text, or None when `settings` already holds
-    exactly the generated autonomy hook."""
+    exactly the generated autonomy hooks."""
     hooks = settings.get("hooks", {})
-    wanted = matcher_group("claude")
-    if find_autonomy_groups(hooks) == [(CLAUDE_EVENT, wanted)]:
+    wanted = event_groups("claude")
+    found = find_autonomy_groups(hooks)
+    if len(found) == len(wanted) and all(pair in found for pair in wanted):
         return None
     merged = without_autonomy_hooks(hooks)
-    merged[CLAUDE_EVENT] = [*merged.get(CLAUDE_EVENT, []), wanted]
+    for event, group in wanted:
+        merged[event] = [*merged.get(event, []), group]
     return json_file_text({**settings, "hooks": merged})
 
 
