@@ -12,7 +12,6 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-import blast_radius  # noqa: E402
 from fake_github import FakeGitHub  # noqa: E402
 import gh_git  # noqa: E402
 import open_decisions  # noqa: E402

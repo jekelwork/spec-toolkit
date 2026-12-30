@@ -16,7 +16,13 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import blast_radius  # noqa: E402
-from blast_radius import FileCitation  # noqa: E402
+import blast_radius_report  # noqa: E402
+import blast_radius_section  # noqa: E402
+import file_overlaps  # noqa: E402
+import markdown_line_scan  # noqa: E402
+import open_work_items  # noqa: E402
+import work_command_errors  # noqa: E402
+from file_overlaps import FileCitation  # noqa: E402
 import fake_github  # noqa: E402,F401
 import fake_markdown  # noqa: E402
 from fake_github import API, FakeGitHub  # noqa: E402
@@ -142,10 +148,10 @@ class CitationTest(unittest.TestCase):
             "Makefile": "",
         })
         self.addCleanup(self.directory.cleanup)
-        self.tracked = blast_radius.tracked_files(root)
+        self.tracked = file_overlaps.tracked_files(root)
 
     def cite(self, text):
-        return blast_radius.extract_citations(text, self.tracked)
+        return file_overlaps.extract_citations(text, self.tracked)
 
     def test_tracked_files_come_from_git(self):
         self.assertIn("scripts/tool.py", self.tracked)
@@ -173,10 +179,10 @@ class CitationTest(unittest.TestCase):
     def test_a_bare_name_resolves_to_a_file_two_folders_deep(self):
         root, directory = make_repo({"a/b/c.py": ""})
         self.addCleanup(directory.cleanup)
-        tracked = blast_radius.tracked_files(root)
-        self.assertEqual(blast_radius.extract_citations("fix c.py", tracked),
+        tracked = file_overlaps.tracked_files(root)
+        self.assertEqual(file_overlaps.extract_citations("fix c.py", tracked),
                          [FileCitation("a/b/c.py", None, None)])
-        self.assertEqual(blast_radius.extract_citations("fix c.py:3-5", tracked),
+        self.assertEqual(file_overlaps.extract_citations("fix c.py:3-5", tracked),
                          [FileCitation("a/b/c.py", 3, 5)])
 
     def test_a_non_ascii_tracked_path_is_listed_unquoted(self):
@@ -184,7 +190,7 @@ class CitationTest(unittest.TestCase):
         with patch.dict(os.environ, {"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}):
             root, directory = make_repo({"donn\u00e9es/x.sql": "", "scripts/a.py": ""})
             self.addCleanup(directory.cleanup)
-            tracked = blast_radius.tracked_files(root)
+            tracked = file_overlaps.tracked_files(root)
         self.assertEqual(sorted(tracked), ["donn\u00e9es/x.sql", "scripts/a.py"])
 
     def test_a_tracked_path_with_an_unsafe_character_is_dropped(self):
@@ -192,9 +198,9 @@ class CitationTest(unittest.TestCase):
             root, directory = make_repo({"scripts/a.py": "", "scripts/b\x1b[31m.py": "",
                                          "scripts/c\u202e.py": "", "bad\nname.py": ""})
             self.addCleanup(directory.cleanup)
-            tracked = blast_radius.tracked_files(root)
+            tracked = file_overlaps.tracked_files(root)
         self.assertEqual(tracked, ["scripts/a.py"])
-        self.assertEqual(blast_radius.extract_citations("b\x1b[31m.py", tracked), [])
+        self.assertEqual(file_overlaps.extract_citations("b\x1b[31m.py", tracked), [])
 
     def test_a_tracked_path_that_is_not_utf8_does_not_crash_the_listing(self):
         with patch.dict(os.environ, {"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}):
@@ -204,7 +210,7 @@ class CitationTest(unittest.TestCase):
                                   input=b"x", capture_output=True, check=True).stdout.decode().strip()
             subprocess.run(["git", "-C", str(root), "update-index", "--add", "--cacheinfo",
                             f"100644,{blob},data/caf\xe9".encode("latin-1")], check=True)
-            tracked = blast_radius.tracked_files(root)
+            tracked = file_overlaps.tracked_files(root)
         self.assertIn("scripts/a.py", tracked)
         self.assertEqual(len(tracked), 2)
         self.assertIn("data/caf\ufffd", tracked)  # replaced, so printable: no lone surrogate
@@ -212,11 +218,11 @@ class CitationTest(unittest.TestCase):
     def test_a_token_without_a_slash_is_a_basename_even_when_a_root_file_has_the_name(self):
         root, directory = make_repo({"README.md": "", "docs/README.md": "", "scripts/tool.py": ""})
         self.addCleanup(directory.cleanup)
-        tracked = blast_radius.tracked_files(root)
-        self.assertEqual(blast_radius.extract_citations("update README.md", tracked), [])
-        self.assertEqual(blast_radius.extract_citations("update docs/README.md", tracked),
+        tracked = file_overlaps.tracked_files(root)
+        self.assertEqual(file_overlaps.extract_citations("update README.md", tracked), [])
+        self.assertEqual(file_overlaps.extract_citations("update docs/README.md", tracked),
                          [FileCitation("docs/README.md")])
-        self.assertEqual(blast_radius.extract_citations("`README.md`", ["README.md"]),
+        self.assertEqual(file_overlaps.extract_citations("`README.md`", ["README.md"]),
                          [FileCitation("README.md")])
 
     def test_a_leading_dot_slash_is_removed(self):
@@ -225,11 +231,11 @@ class CitationTest(unittest.TestCase):
     def test_dot_slash_names_a_file_from_the_repository_root(self):
         root, directory = make_repo({"README.md": "", "docs/README.md": "", "docs/guide.md": ""})
         self.addCleanup(directory.cleanup)
-        tracked = blast_radius.tracked_files(root)
-        self.assertEqual(blast_radius.extract_citations("see ./README.md", tracked),
+        tracked = file_overlaps.tracked_files(root)
+        self.assertEqual(file_overlaps.extract_citations("see ./README.md", tracked),
                          [FileCitation("README.md")])
-        self.assertEqual(blast_radius.extract_citations("see ./guide.md", tracked), [])
-        self.assertEqual(blast_radius.extract_citations("see guide.md", tracked),
+        self.assertEqual(file_overlaps.extract_citations("see ./guide.md", tracked), [])
+        self.assertEqual(file_overlaps.extract_citations("see guide.md", tracked),
                          [FileCitation("docs/guide.md")])  # a bare name is unique, so it counts
 
     def test_huge_line_numbers_do_not_crash(self):
@@ -255,16 +261,16 @@ class CitationTest(unittest.TestCase):
             "- Files: `config/settings.json`,\n  `LICENSE`\n- Overlaps: none `Makefile`\n\n"
             "## Complexity Tracking\n\n`docs/README.md`\n"
         )
-        paths = [c.path for c in blast_radius.plan_citations(plan, self.tracked)]
+        paths = [c.path for c in file_overlaps.plan_citations(plan, self.tracked)]
         self.assertEqual(sorted(paths), ["LICENSE", "config/settings.json"])
 
     def test_plan_without_a_blast_radius_section_is_read_whole(self):
         plan = "## Technical Context\n\nUses `scripts/tool.py:1-5` and LICENSE.\n"
-        paths = [c.path for c in blast_radius.plan_citations(plan, self.tracked)]
+        paths = [c.path for c in file_overlaps.plan_citations(plan, self.tracked)]
         self.assertEqual(sorted(paths), ["LICENSE", "scripts/tool.py"])
 
     def files_line(self, text):
-        return blast_radius.blast_radius_files_line(text)
+        return file_overlaps.blast_radius_files_line(text)
 
     def section(self, files, route="code"):
         return (f"## Blast radius\n\n- Files: {files}\n- Route: {route}\n\n"
@@ -310,7 +316,7 @@ class CitationTest(unittest.TestCase):
 
 
 def item(item_id, *citations, kind="typed-issue"):
-    return blast_radius.WorkItem(item_id, kind, list(citations), "test")
+    return file_overlaps.WorkItem(item_id, kind, list(citations), "test")
 
 
 def lines(path, start, end=None):
@@ -322,15 +328,15 @@ WHOLE = "scripts/a.py"
 
 class ClassificationTest(unittest.TestCase):
     def overlap(self, a, b):
-        return blast_radius.find_overlaps([item("#1", *a), item("#2", *b)])
+        return file_overlaps.find_overlaps([item("#1", *a), item("#2", *b)])
 
     def only(self, a, b):
         [overlap] = self.overlap(a, b)
         return overlap
 
     def test_thresholds_are_module_constants(self):
-        self.assertEqual(blast_radius.SAME_AREA_GAP, 60)
-        self.assertEqual(blast_radius.WHOLE_FILE_RANGE, 40)
+        self.assertEqual(file_overlaps.SAME_AREA_GAP, 60)
+        self.assertEqual(file_overlaps.WHOLE_FILE_RANGE, 40)
 
     def test_intersecting_ranges_are_same_lines(self):
         self.assertEqual(self.only([lines(WHOLE, 10, 20)], [lines(WHOLE, 20, 30)]).cls, "same-lines")
@@ -368,42 +374,42 @@ class ClassificationTest(unittest.TestCase):
         first = [FileCitation(f"first/{n}.py", 1, 2) for n in range(50_000)] + [lines("y.py", 1, 5)]
         second = [FileCitation(f"second/{n}.py", 1, 2) for n in range(5_000)] + [lines("y.py", 3, 8)]
         started = time.monotonic()
-        overlap = blast_radius.tightest_overlap(item("#1", *first), item("#2", *second))
+        overlap = file_overlaps.tightest_overlap(item("#1", *first), item("#2", *second))
         self.assertLess(time.monotonic() - started, 1.0)
         self.assertEqual((overlap.cls, overlap.path), ("same-lines", "y.py"))
 
     def test_lines_name_items_in_id_order_with_their_own_ranges(self):
-        [overlap] = blast_radius.find_overlaps([
+        [overlap] = file_overlaps.find_overlaps([
             item("specs/011-x", lines("a.py", 420, 431)), item("#90", lines("a.py", 380, 388))])
         self.assertEqual(
-            blast_radius.overlap_line(overlap),
+            file_overlaps.overlap_line(overlap),
             "#90 and specs/011-x change nearby lines in `./a.py` (380-388 and 420-431): "
             "do one after the other")
-        [overlap] = blast_radius.find_overlaps([
+        [overlap] = file_overlaps.find_overlaps([
             item("#71", lines("a.py", 385, 390)), item("#63", lines("a.py", 380, 388))])
         self.assertEqual(
-            blast_radius.overlap_line(overlap),
+            file_overlaps.overlap_line(overlap),
             "#63 and #71 change the same lines in `./a.py` (380-388 and 385-390): "
             "don't work on both at once")
-        [overlap] = blast_radius.find_overlaps([item("#9", FileCitation("a.py")), item("#10", FileCitation("a.py"))])
+        [overlap] = file_overlaps.find_overlaps([item("#9", FileCitation("a.py")), item("#10", FileCitation("a.py"))])
         self.assertEqual(
-            blast_radius.overlap_line(overlap),
+            file_overlaps.overlap_line(overlap),
             "#9 and #10 change the same file `./a.py`: fine in parallel, expect merge conflicts")
 
     def test_the_single_item_form_names_only_the_other_item(self):
-        [overlap] = blast_radius.find_overlaps([
+        [overlap] = file_overlaps.find_overlaps([
             item("#63", lines("a.py", 380, 388)), item("#71", lines("a.py", 420, 431))])
         self.assertEqual(
-            blast_radius.overlap_line(overlap, me="#63"),
+            file_overlaps.overlap_line(overlap, me="#63"),
             "#71 changes nearby lines in `./a.py` (420-431): do one after the other")
         self.assertEqual(
-            blast_radius.overlap_line(overlap, me="#71"),
+            file_overlaps.overlap_line(overlap, me="#71"),
             "#63 changes nearby lines in `./a.py` (380-388): do one after the other")
-        [overlap] = blast_radius.find_overlaps([item("#1", lines("a.py", 5)), item("#2", lines("a.py", 5))])
-        self.assertEqual(blast_radius.overlap_line(overlap, me="#1"),
+        [overlap] = file_overlaps.find_overlaps([item("#1", lines("a.py", 5)), item("#2", lines("a.py", 5))])
+        self.assertEqual(file_overlaps.overlap_line(overlap, me="#1"),
                          "#2 changes the same lines in `./a.py` (5): don't work on both at once")
-        [overlap] = blast_radius.find_overlaps([item("#1", FileCitation("a.py")), item("#2", FileCitation("a.py"))])
-        self.assertEqual(blast_radius.overlap_line(overlap, me="#2"),
+        [overlap] = file_overlaps.find_overlaps([item("#1", FileCitation("a.py")), item("#2", FileCitation("a.py"))])
+        self.assertEqual(file_overlaps.overlap_line(overlap, me="#2"),
                          "#1 changes the same file `./a.py`: fine in parallel, expect merge conflicts")
 
     def test_the_closest_pair_of_citations_in_a_file_decides(self):
@@ -415,12 +421,12 @@ class ClassificationTest(unittest.TestCase):
 
     def test_an_item_is_never_paired_with_itself(self):
         one = item("#1", FileCitation("a.py"))
-        self.assertEqual(blast_radius.find_overlaps([one, one]), [])
-        self.assertEqual(blast_radius.find_overlaps([one]), [])
+        self.assertEqual(file_overlaps.find_overlaps([one, one]), [])
+        self.assertEqual(file_overlaps.find_overlaps([one]), [])
 
     def test_every_pair_of_three_items_is_considered(self):
         items = [item(f"#{n}", FileCitation("a.py")) for n in (1, 2, 3)]
-        pairs = [overlap.items for overlap in blast_radius.find_overlaps(items)]
+        pairs = [overlap.items for overlap in file_overlaps.find_overlaps(items)]
         self.assertEqual(pairs, [("#1", "#2"), ("#1", "#3"), ("#2", "#3")])
 
 
@@ -444,7 +450,7 @@ class ReadItemsTest(unittest.TestCase):
         self.enterContext(gh_git.using(gh=self.fake))
 
     def read(self):
-        items, counts = blast_radius.read_items(API, self.root)
+        items, counts = open_work_items.read_items(API, self.root)
         return {item.id: item for item in items}, counts
 
     def test_typed_issues_are_read_whole_and_spec_issues_are_not(self):
@@ -534,16 +540,16 @@ class ReadItemsTest(unittest.TestCase):
 
     def test_a_failing_read_raises_instead_of_returning_nothing(self):
         self.fake.unauthenticated = True
-        with self.assertRaises(blast_radius.ReadError) as raised:
-            blast_radius.read_items(API, self.root)
+        with self.assertRaises(work_command_errors.ReadError) as raised:
+            open_work_items.read_items(API, self.root)
         self.assertIn("issues", str(raised.exception))
 
     def test_a_failing_branch_read_raises(self):
         self.fake.add_issue(10, phase_body(), title="Phase 1: x")
         self.fake.linked_branches[10] = ["10-phase-1"]
         self.fake.fail_on = lambda args: any("/contents/" in arg for arg in args)
-        with self.assertRaises(blast_radius.ReadError):
-            blast_radius.read_items(API, self.root)
+        with self.assertRaises(work_command_errors.ReadError):
+            open_work_items.read_items(API, self.root)
 
     def test_a_contents_answer_that_is_not_a_base64_file_is_a_read_error(self):
         self.fake.add_issue(10, phase_body(), title="Phase 1: x")
@@ -558,8 +564,8 @@ class ReadItemsTest(unittest.TestCase):
         ):
             with self.subTest(payload=payload):
                 self.fake.contents_payloads[("10-phase-1", path)] = payload
-                with self.assertRaises(blast_radius.ReadError):
-                    blast_radius.read_items(API, self.root)
+                with self.assertRaises(work_command_errors.ReadError):
+                    open_work_items.read_items(API, self.root)
 
     def test_only_a_real_404_means_no_file(self):
         self.fake.add_issue(10, phase_body(), title="Phase 1: x")
@@ -572,8 +578,8 @@ class ReadItemsTest(unittest.TestCase):
             return real(*args, **options)
 
         with gh_git.using(gh=fail):
-            with self.assertRaises(blast_radius.ReadError):
-                blast_radius.read_items(API, self.root)
+            with self.assertRaises(work_command_errors.ReadError):
+                open_work_items.read_items(API, self.root)
 
     def test_a_feature_path_that_is_not_a_plain_spec_folder_is_ignored(self):
         self.fake.add_issue(10, phase_body(feature="specs/../etc"), title="Phase 1: x")
@@ -603,15 +609,15 @@ class ReadItemsTest(unittest.TestCase):
     def test_git_ls_files_runs_once_per_read(self):
         self.fake.add_issue(1, "`scripts/a.py`", title="FIX: x")
         with patch.object(gh_git, "run_git", side_effect=gh_git.run_git) as spy:
-            blast_radius.read_items(API, self.root)
+            open_work_items.read_items(API, self.root)
         listings = [c for c in spy.call_args_list if "ls-files" in c.args]
         self.assertEqual(len(listings), 1)
 
     def test_a_failed_read_is_a_read_error_naming_what_was_read(self):
         self.fake.add_issue(1, "`scripts/a.py`", title="FIX: x")
         self.fake.fail_on = lambda args: "issues?state=open" in " ".join(args)
-        with self.assertRaises(blast_radius.ReadError) as raised:
-            blast_radius.read_items(API, self.root)
+        with self.assertRaises(work_command_errors.ReadError) as raised:
+            open_work_items.read_items(API, self.root)
         self.assertEqual(str(raised.exception),
                          "could not read the open issues: simulated failure")
 
@@ -619,14 +625,14 @@ class ReadItemsTest(unittest.TestCase):
         def cannot_start(*args, **options):
             raise gh_git.CommandError("cannot run gh: no such program", "gh api")
 
-        with gh_git.using(gh=cannot_start), self.assertRaises(blast_radius.ReadError) as raised:
-            blast_radius.read_items(API, self.root)
+        with gh_git.using(gh=cannot_start), self.assertRaises(work_command_errors.ReadError) as raised:
+            open_work_items.read_items(API, self.root)
         self.assertEqual(str(raised.exception),
                          "could not read the open issues: cannot run gh: no such program")
 
     def test_git_ls_files_decodes_its_answer_with_replacement_characters(self):
         with patch.object(gh_git, "run_git", side_effect=gh_git.run_git) as spy:
-            blast_radius.tracked_files(self.root)
+            file_overlaps.tracked_files(self.root)
         listing = next(call for call in spy.call_args_list if "ls-files" in call.args)
         self.assertEqual((listing.args, listing.kwargs["errors"], listing.kwargs["cwd"]),
                          (("ls-files", "-z"), "replace", self.root))
@@ -634,8 +640,8 @@ class ReadItemsTest(unittest.TestCase):
     def test_a_missing_origin_main_is_a_read_error_not_a_feature_naming_no_files(self):
         git(self.root, "update-ref", "-d", "refs/remotes/origin/main")
         self.fake.add_issue(10, phase_body(), title="Phase 1: x")
-        with self.assertRaises(blast_radius.ReadError) as raised:
-            blast_radius.read_items(API, self.root)
+        with self.assertRaises(work_command_errors.ReadError) as raised:
+            open_work_items.read_items(API, self.root)
         self.assertEqual(str(raised.exception), "could not read origin/main: run git fetch origin")
 
     def test_the_command_exits_2_with_the_message_and_never_says_no_overlap(self):
@@ -661,7 +667,7 @@ class ReadItemsTest(unittest.TestCase):
 
     def test_a_missing_file_on_an_existing_origin_main_stays_absent(self):
         self.fake.add_issue(10, phase_body(feature="specs/901-other"), title="Phase 1: o")
-        items, _ = blast_radius.read_items(API, self.root)
+        items, _ = open_work_items.read_items(API, self.root)
         self.assertEqual(items[0].citations, [])
 
     def test_a_feature_has_its_phase_issue_numbers_and_other_items_have_none(self):
@@ -673,13 +679,13 @@ class ReadItemsTest(unittest.TestCase):
         self.assertEqual(items["#12"].issues, ())
 
     def test_a_work_item_made_without_issues_has_none(self):
-        self.assertEqual(blast_radius.WorkItem("#1", "typed-issue", [], "").issues, ())
+        self.assertEqual(file_overlaps.WorkItem("#1", "typed-issue", [], "").issues, ())
 
     def test_a_page_cap_stops_at_that_many_pages_and_names_the_cap(self):
         for number in range(1, 252):
             self.fake.add_issue(number, "`scripts/a.py`", title="FIX: thing")
-        with self.assertRaises(blast_radius.ReadError) as raised:
-            blast_radius.read_items(API, self.root, max_pages=2)
+        with self.assertRaises(work_command_errors.ReadError) as raised:
+            open_work_items.read_items(API, self.root, max_pages=2)
         self.assertIn("more than 2 pages", str(raised.exception))
         pages = [call for call in self.fake.calls if any("issues?state=open" in a for a in call)]
         self.assertEqual(len(pages), 3)  # two pages, then one more to see that there is another
@@ -687,7 +693,7 @@ class ReadItemsTest(unittest.TestCase):
     def test_a_listing_that_fits_the_cap_is_read_in_full(self):
         for number in range(1, 201):
             self.fake.add_issue(number, "`scripts/a.py`", title="FIX: thing")
-        items, _ = blast_radius.read_items(API, self.root, max_pages=2)
+        items, _ = open_work_items.read_items(API, self.root, max_pages=2)
         self.assertEqual(len(items), 200)
 
     def test_pull_requests_do_not_count_as_issues_under_a_cap(self):
@@ -695,7 +701,7 @@ class ReadItemsTest(unittest.TestCase):
         self.fake.add_issue(2, "`scripts/a.py`", title="FIX: x", author="outsider",
                             author_association="NONE")
         self.fake.add_issue(3, "`scripts/b.py`", title="FIX: y")
-        items, counts = blast_radius.read_items(API, self.root, max_pages=2)
+        items, counts = open_work_items.read_items(API, self.root, max_pages=2)
         self.assertEqual([item.id for item in items], ["#3"])
         self.assertEqual(counts.skipped_untrusted, 1)
 
@@ -704,15 +710,15 @@ class ReadItemsTest(unittest.TestCase):
             issue = {"number": number, "title": "FIX: x", "body": "`scripts/a.py`",
                      "author": "a", "author_association": "OWNER", "labels": []}
             with self.subTest(number=number), \
-                    patch.object(blast_radius, "list_open_issues", return_value=[issue]):
-                with self.assertRaises(blast_radius.ReadError):
-                    blast_radius.read_items(API, self.root)
+                    patch.object(open_work_items, "list_open_issues", return_value=[issue]):
+                with self.assertRaises(work_command_errors.ReadError):
+                    open_work_items.read_items(API, self.root)
 
     def test_the_default_stays_unlimited_for_the_other_commands(self):
         self.fake.page_size = 1
         for number in range(1, 15):
             self.fake.add_issue(number, "`scripts/a.py`", title="FIX: thing")
-        items, _ = blast_radius.read_items(API, self.root)
+        items, _ = open_work_items.read_items(API, self.root)
         self.assertEqual(len(items), 14)
 
 
@@ -842,7 +848,7 @@ class CollisionsTest(unittest.TestCase):
                 self.assertIn("#1 and #77 change the same lines", out)
         self.assertEqual(blast_radius.normalize_id("#007"), "#7")
         self.assertEqual(blast_radius.normalize_id("0"), "#0")
-        with self.assertRaises(blast_radius.UsageError):
+        with self.assertRaises(work_command_errors.UsageError):
             blast_radius.normalize_id("9" * 5000)
 
     def test_draft_replaces_the_open_item_with_the_same_id(self):
@@ -957,7 +963,7 @@ class CollisionsTest(unittest.TestCase):
         self.issue(1, "`scripts/a.py`")
         code, out, _ = self.collisions("--item", "1")
         self.assertEqual(code, 0)
-        self.assertEqual(out.splitlines(), [blast_radius.NOTHING_COMPARED, COUNTS.format(0, 0, 0, 0)])
+        self.assertEqual(out.splitlines(), [open_work_items.NOTHING_COMPARED, COUNTS.format(0, 0, 0, 0)])
 
     def test_the_item_without_a_draft_is_left_out_of_the_counts_of_the_others(self):
         self.issue(1, "`scripts/a.py`")
@@ -1008,7 +1014,7 @@ class CollisionsTest(unittest.TestCase):
         self.assertIn("Error: --draft and --as must be used together", err)
 
     def test_an_unexpected_problem_exits_2_with_one_line(self):
-        with patch.object(blast_radius, "read_items", side_effect=RuntimeError("boom")):
+        with patch.object(open_work_items, "read_items", side_effect=RuntimeError("boom")):
             code, out, err = self.collisions()
         self.assertEqual(code, 2)
         self.assertEqual(err.splitlines(), ["Error: something went wrong: boom"])
@@ -1063,21 +1069,21 @@ class CollisionsTest(unittest.TestCase):
         self.assertEqual(len(out.splitlines()), 50 * 49 // 2 + 1)
 
 
-LEAK = blast_radius.Failure("leak-to-template", "a published file names this repository",
-                            ["scripts/export_toolkit.py", "templates/**"])
-LOSS = blast_radius.Failure("data-loss", "a migration deletes records", ["migrations/**"])
+LEAK = blast_radius_report.IrreversibleFailure("leak-to-template", "a published file names this repository",
+                                               ["scripts/export_toolkit.py", "templates/**"])
+LOSS = blast_radius_report.IrreversibleFailure("data-loss", "a migration deletes records", ["migrations/**"])
 ROUTES = {"docs": "default", "code": "implementation"}
 
 
 def config(routes=ROUTES, failures=(LEAK, LOSS)):
-    return blast_radius.BlastConfig(dict(routes), list(failures))
+    return blast_radius_report.BlastConfig(dict(routes), list(failures))
 
 
 def build(files, items=(), skipped=0, cfg=None, **options):
     cfg = config() if cfg is None else cfg
     options.setdefault("route", "code")
-    return blast_radius.build_report("#5", [FileCitation(f) for f in files], list(items), skipped, cfg,
-                                     **options)
+    return blast_radius_report.build_report("#5", [FileCitation(f) for f in files], list(items), skipped, cfg,
+                                            **options)
 
 
 class BuildReportTest(unittest.TestCase):
@@ -1102,11 +1108,11 @@ class BuildReportTest(unittest.TestCase):
         self.assertEqual(report.in_reach, [LEAK, LOSS])  # configuration order
 
     def test_an_unknown_in_reach_name_is_a_usage_error_naming_it(self):
-        with self.assertRaisesRegex(blast_radius.UsageError, "no-such-failure"):
+        with self.assertRaisesRegex(work_command_errors.UsageError, "no-such-failure"):
             build(["docs/d.md"], in_reach=["no-such-failure"])
 
     def test_in_reach_with_no_list_set_is_a_usage_error_naming_it(self):
-        with self.assertRaisesRegex(blast_radius.UsageError, "data-loss"):
+        with self.assertRaisesRegex(work_command_errors.UsageError, "data-loss"):
             build(["docs/d.md"], cfg=config(failures=()), in_reach=["data-loss"])
 
     def test_a_failure_in_reach_sets_critical_review(self):
@@ -1126,11 +1132,11 @@ class BuildReportTest(unittest.TestCase):
         self.assertFalse(report.escalated)
 
     def test_an_unknown_route_is_a_usage_error_naming_it(self):
-        with self.assertRaisesRegex(blast_radius.UsageError, "ops"):
+        with self.assertRaisesRegex(work_command_errors.UsageError, "ops"):
             build(["docs/d.md"], route="ops")
 
     def test_a_route_is_required_when_a_table_is_set(self):
-        with self.assertRaisesRegex(blast_radius.UsageError, "--route"):
+        with self.assertRaisesRegex(work_command_errors.UsageError, "--route"):
             build(["docs/d.md"], route=None)
 
     def test_without_a_route_table_no_route_is_needed(self):
@@ -1138,7 +1144,7 @@ class BuildReportTest(unittest.TestCase):
         self.assertEqual((report.route, report.profile), ("none", "default"))
 
     def test_without_a_route_table_a_given_route_is_still_unknown(self):
-        with self.assertRaisesRegex(blast_radius.UsageError, "code"):
+        with self.assertRaisesRegex(work_command_errors.UsageError, "code"):
             build(["docs/d.md"], route="code", cfg=config(routes={}))
 
     def test_no_failure_list_is_not_none_in_reach(self):
@@ -1150,19 +1156,19 @@ class BuildReportTest(unittest.TestCase):
         self.assertEqual(build(["docs/d.md"]).in_reach, [])
 
     def test_overlaps_are_those_that_involve_the_item_and_the_draft_replaces_the_open_one(self):
-        other = blast_radius.WorkItem("#7", "typed-issue", [FileCitation("scripts/a.py", 10, 20)], "")
-        stale = blast_radius.WorkItem("#5", "typed-issue", [FileCitation("docs/d.md")], "")
-        third = blast_radius.WorkItem("#8", "typed-issue", [FileCitation("scripts/a.py", 12, 14)], "")
+        other = file_overlaps.WorkItem("#7", "typed-issue", [FileCitation("scripts/a.py", 10, 20)], "")
+        stale = file_overlaps.WorkItem("#5", "typed-issue", [FileCitation("docs/d.md")], "")
+        third = file_overlaps.WorkItem("#8", "typed-issue", [FileCitation("scripts/a.py", 12, 14)], "")
         draft_files = [FileCitation("scripts/a.py", 15, 25)]
-        report = blast_radius.build_report("#5", draft_files, [other, stale, third], 0,
-                                           config(), route="code")
+        report = blast_radius_report.build_report("#5", draft_files, [other, stale, third], 0,
+                                                  config(), route="code")
         self.assertEqual([o.items for o in report.overlaps],
                          [("#5", "#7"), ("#5", "#8")])
-        self.assertEqual(report.counts, blast_radius.Counts(2, 0, 0, 0))
+        self.assertEqual(report.counts, open_work_items.ComparedCounts(2, 0, 0, 0))
         self.assertEqual(report.files, draft_files)
 
     def test_the_item_with_the_same_id_is_not_compared_with_itself(self):
-        stale = blast_radius.WorkItem("#5", "typed-issue", [FileCitation("scripts/a.py")], "")
+        stale = file_overlaps.WorkItem("#5", "typed-issue", [FileCitation("scripts/a.py")], "")
         report = build(["scripts/a.py"], items=[stale])
         self.assertEqual(report.overlaps, [])
 
@@ -1172,26 +1178,26 @@ class LoadConfigTest(unittest.TestCase):
         context = ('[blast_radius.routes]\ndocs = "default"\n\n'
                    '[[blast_radius.irreversible_failures]]\nname = "data-loss"\n'
                    'outcome = "records are lost"\npaths = ["migrations/**"]\n')
-        cfg = blast_radius.blast_config(tomllib.loads(context))
+        cfg = blast_radius_report.blast_config(tomllib.loads(context))
         self.assertEqual(cfg.routes, {"docs": "default"})
-        self.assertEqual(cfg.failures, [blast_radius.Failure("data-loss", "records are lost",
-                                                             ["migrations/**"])])
+        self.assertEqual(cfg.failures, [blast_radius_report.IrreversibleFailure("data-loss", "records are lost",
+                                                                                ["migrations/**"])])
 
     def test_a_context_without_the_section_has_nothing_set(self):
-        cfg = blast_radius.blast_config({})
+        cfg = blast_radius_report.blast_config({})
         self.assertEqual((cfg.routes, cfg.failures), ({}, []))
 
     def test_table_routes_give_their_profile_and_their_paths(self):
         context = ('[blast_radius.routes]\ndocs = "default"\n'
                    'code = { profile = "implementation", paths = ["scripts/**", "*.py"] }\n'
                    'lib = { profile = "implementation" }\n')
-        cfg = blast_radius.blast_config(tomllib.loads(context))
+        cfg = blast_radius_report.blast_config(tomllib.loads(context))
         self.assertEqual(cfg.routes, {"docs": "default", "code": "implementation",
                                       "lib": "implementation"})
         self.assertEqual(cfg.route_paths, {"docs": [], "code": ["scripts/**", "*.py"], "lib": []})
 
     def test_a_context_without_routes_has_no_route_paths(self):
-        self.assertEqual(blast_radius.blast_config({}).route_paths, {})
+        self.assertEqual(blast_radius_report.blast_config({}).route_paths, {})
 
 
 ROUTE_TABLE = """
@@ -1277,7 +1283,7 @@ class LoadBlastConfigTest(unittest.TestCase):
     def load(self, files):
         root, directory = make_repo(files)
         self.addCleanup(directory.cleanup)
-        return blast_radius.load_blast_config(root)
+        return blast_radius_report.load_blast_config(root)
 
     def test_a_missing_project_context_has_nothing_set(self):
         cfg = self.load({"a.py": ""})
@@ -1290,31 +1296,31 @@ class LoadBlastConfigTest(unittest.TestCase):
         self.assertEqual([f.name for f in cfg.failures], ["data-loss"])
 
     def test_a_bad_section_is_a_usage_error_naming_it(self):
-        with self.assertRaisesRegex(blast_radius.UsageError, "project-context.toml: .*blast_radius"):
+        with self.assertRaisesRegex(work_command_errors.UsageError, "project-context.toml: .*blast_radius"):
             self.load({"project-context.toml": CONTEXT + "\n[blast_radius]\nroutes = 5\n",
                        "agent-definitions/agents.toml": AGENTS})
 
     def test_a_route_with_an_unknown_profile_is_a_usage_error(self):
         table = ROUTE_TABLE.replace('"default"', '"nope"')
-        with self.assertRaisesRegex(blast_radius.UsageError, "nope"):
+        with self.assertRaisesRegex(work_command_errors.UsageError, "nope"):
             self.load({"project-context.toml": CONTEXT + table,
                        "agent-definitions/agents.toml": AGENTS})
 
     def test_a_toml_error_is_a_usage_error_naming_the_file(self):
-        with self.assertRaisesRegex(blast_radius.UsageError, "project-context.toml"):
+        with self.assertRaisesRegex(work_command_errors.UsageError, "project-context.toml"):
             self.load({"project-context.toml": "not = [valid"})
 
     def test_a_missing_agents_file_is_a_usage_error_when_routes_are_set(self):
-        with self.assertRaisesRegex(blast_radius.UsageError, "agents.toml"):
+        with self.assertRaisesRegex(work_command_errors.UsageError, "agents.toml"):
             self.load({"project-context.toml": CONTEXT + ROUTE_TABLE})
 
     def test_the_file_is_read_once(self):
         root, directory = make_repo({"project-context.toml": CONTEXT + ROUTE_TABLE,
                                      "agent-definitions/agents.toml": AGENTS})
         self.addCleanup(directory.cleanup)
-        with patch.object(blast_radius.project_context, "load_context",
-                          wraps=blast_radius.project_context.load_context) as load:
-            blast_radius.load_blast_config(root)
+        with patch.object(blast_radius_report.project_context, "load_context",
+                          wraps=blast_radius_report.project_context.load_context) as load:
+            blast_radius_report.load_blast_config(root)
         self.assertEqual(load.call_count, 1)
 
 
@@ -1358,28 +1364,28 @@ class TableRouteCommandsTest(unittest.TestCase):
 
 class CountsTextTest(unittest.TestCase):
     def test_counts_line_and_the_block_share_one_text(self):
-        counts = blast_radius.Counts(9, 2, 3, 1)
-        text = blast_radius.counts_text(counts)
+        counts = open_work_items.ComparedCounts(9, 2, 3, 1)
+        text = open_work_items.counts_text(counts)
         self.assertEqual(text, "9 issues and 2 features in progress "
                                "(3 name no files; skipped 1 from outside contributors)")
-        self.assertEqual(blast_radius.counts_line(counts), f"Compared {text}.")
+        self.assertEqual(open_work_items.counts_line(counts), f"Compared {text}.")
 
 
 def block(files=("scripts/a.py",), items=(), skipped=0, cfg=None, **options):
-    return blast_radius.render_block(build(files, items, skipped, cfg, **options)).split("\n")
+    return blast_radius_report.render_block(build(files, items, skipped, cfg, **options)).split("\n")
 
 
 class RenderBlockTest(unittest.TestCase):
     def test_a_block_with_nothing_in_reach(self):
-        other = blast_radius.WorkItem("#7", "typed-issue", [FileCitation("scripts/a.py", 420, 431)], "")
+        other = file_overlaps.WorkItem("#7", "typed-issue", [FileCitation("scripts/a.py", 420, 431)], "")
         draft_cite = [FileCitation("scripts/a.py", 380, 388), FileCitation("scripts/test_a.py")]
-        issues = [blast_radius.WorkItem(f"#{n}", "typed-issue", [] if n < 13 else [FileCitation("x")], "")
+        issues = [file_overlaps.WorkItem(f"#{n}", "typed-issue", [] if n < 13 else [FileCitation("x")], "")
                   for n in range(10, 18)]
-        features = [blast_radius.WorkItem(f"specs/00{n}-x", "feature", [FileCitation("x")], "")
+        features = [file_overlaps.WorkItem(f"specs/00{n}-x", "feature", [FileCitation("x")], "")
                     for n in (1, 2)]
-        report = blast_radius.build_report("#5", draft_cite, [other, *issues, *features],
-                                           0, config(), route="code")
-        self.assertEqual(blast_radius.render_block(report).split("\n"), [
+        report = blast_radius_report.build_report("#5", draft_cite, [other, *issues, *features],
+                                                  0, config(), route="code")
+        self.assertEqual(blast_radius_report.render_block(report).split("\n"), [
             "## Blast radius",
             "",
             "- Irreversible failures: none in reach.",
@@ -1403,14 +1409,14 @@ class RenderBlockTest(unittest.TestCase):
         self.assertTrue(lines[-1].startswith("<!-- blast-radius: route=code profile=critical-review"))
 
     def test_an_outcome_that_ends_in_a_full_stop_does_not_get_two(self):
-        loss = blast_radius.Failure("data-loss", "records are lost.", ["migrations/**"])
+        loss = blast_radius_report.IrreversibleFailure("data-loss", "records are lost.", ["migrations/**"])
         lines = block(["migrations/x.sql"], cfg=config(failures=[loss]))
         self.assertEqual(lines[2], "- Irreversible failure in reach: data-loss — records are lost.")
 
     def test_an_outcome_that_ends_in_punctuation_gets_no_full_stop(self):
         for ending in (".", "!", "?"):
             with self.subTest(ending=ending):
-                loss = blast_radius.Failure("data-loss", f"records are lost{ending}", ["migrations/**"])
+                loss = blast_radius_report.IrreversibleFailure("data-loss", f"records are lost{ending}", ["migrations/**"])
                 lines = block(["migrations/x.sql"], cfg=config(failures=[loss]))
                 self.assertEqual(
                     lines[2], f"- Irreversible failure in reach: data-loss — records are lost{ending}")
@@ -1439,8 +1445,8 @@ class RenderBlockTest(unittest.TestCase):
         self.assertEqual(lines[-1], "<!-- blast-radius: route=none profile=default compared=0 -->")
 
     def test_overlaps_are_joined_with_a_semicolon_or_none(self):
-        a = blast_radius.WorkItem("#7", "typed-issue", [FileCitation("scripts/a.py", 1, 5)], "")
-        b = blast_radius.WorkItem("#8", "typed-issue", [FileCitation("scripts/a.py")], "")
+        a = file_overlaps.WorkItem("#7", "typed-issue", [FileCitation("scripts/a.py", 1, 5)], "")
+        b = file_overlaps.WorkItem("#8", "typed-issue", [FileCitation("scripts/a.py")], "")
         lines = block(items=[a, b])
         overlaps = next(line for line in lines if line.startswith("- Overlaps:"))
         self.assertEqual(overlaps, "- Overlaps: #7 changes the same file `scripts/a.py`: "
@@ -1455,31 +1461,31 @@ class RenderBlockTest(unittest.TestCase):
                                (FileCitation("README.md", 4, 4), "- Files: `./README.md:4`"),
                                (FileCitation("scripts/a.py", 4, 4), "- Files: `scripts/a.py:4`")):
             with self.subTest(text=text):
-                report = blast_radius.build_report("#5", [citation], [], 0, config(), route="code")
-                self.assertIn(text, blast_radius.render_block(report))
+                report = blast_radius_report.build_report("#5", [citation], [], 0, config(), route="code")
+                self.assertIn(text, blast_radius_report.render_block(report))
 
     def test_a_rendered_root_file_reads_back_as_the_root_file(self):
         tracked = ["README.md", "scripts/README.md"]
         for citation in (FileCitation("README.md"), FileCitation("README.md", 3, 9)):
             with self.subTest(citation=citation):
-                report = blast_radius.build_report("#5", [citation], [], 0, config(), route="code")
-                files = next(line for line in blast_radius.render_block(report).splitlines()
+                report = blast_radius_report.build_report("#5", [citation], [], 0, config(), route="code")
+                files = next(line for line in blast_radius_report.render_block(report).splitlines()
                              if line.startswith("- Files:"))
-                self.assertEqual(blast_radius.extract_citations(files, tracked), [citation])
+                self.assertEqual(file_overlaps.extract_citations(files, tracked), [citation])
 
     def test_an_overlap_line_names_a_root_file_with_a_leading_dot_slash(self):
-        a = blast_radius.WorkItem("#7", "typed-issue", [FileCitation("README.md")], "")
-        b = blast_radius.WorkItem("#8", "typed-issue", [FileCitation("README.md")], "")
+        a = file_overlaps.WorkItem("#7", "typed-issue", [FileCitation("README.md")], "")
+        b = file_overlaps.WorkItem("#8", "typed-issue", [FileCitation("README.md")], "")
         self.assertIn("#8 changes the same file `./README.md`", "\n".join(block(items=[a, b], files=["README.md"])))
 
     def test_a_single_line_file_is_cited_as_one_number(self):
-        report = blast_radius.build_report("#5", [FileCitation("a.py", 7, 7)], [], 0, config(),
-                                           route="code")
-        self.assertIn("- Files: `./a.py:7`", blast_radius.render_block(report))
+        report = blast_radius_report.build_report("#5", [FileCitation("a.py", 7, 7)], [], 0, config(),
+                                                  route="code")
+        self.assertIn("- Files: `./a.py:7`", blast_radius_report.render_block(report))
 
     def test_the_provenance_line_is_the_last_line_and_counts_compared(self):
-        items = [blast_radius.WorkItem(f"#{n}", "typed-issue", [], "") for n in range(10, 14)]
-        items.append(blast_radius.WorkItem("specs/001-x", "feature", [], ""))
+        items = [file_overlaps.WorkItem(f"#{n}", "typed-issue", [], "") for n in range(10, 14)]
+        items.append(file_overlaps.WorkItem("specs/001-x", "feature", [], ""))
         lines = block(items=items, skipped=2)
         self.assertEqual(lines[-1],
                          "<!-- blast-radius: route=code profile=implementation compared=5 -->")
@@ -1500,7 +1506,7 @@ OLD_BLOCK = BLOCK.replace("scripts/a.py", "scripts/old.py").replace("route=docs"
 
 
 def not_well_formed(body):
-    bounds, reason = blast_radius.classify_block(body.split("\n"))
+    bounds, reason = blast_radius_section.classify_block(body.split("\n"))
     return bool(bounds) and reason is not None
 
 
@@ -1510,7 +1516,7 @@ def count_blocks(body):
 
 class ReplaceBlockTest(unittest.TestCase):
     def replaced(self, body):
-        return blast_radius.replace_block(body, BLOCK)
+        return blast_radius_section.replace_block(body, BLOCK)
 
     def test_an_existing_block_is_replaced_and_the_rest_is_unchanged_byte_for_byte(self):
         before, after = "Intro é\r\n\r\nmore\r\n\r\n", "\r\n\r\nAfter\t \r\n"
@@ -1591,7 +1597,7 @@ class ReplaceBlockTest(unittest.TestCase):
                 once = self.replaced(body)
                 self.assertEqual(once, f"{body}{closing}\n\n{BLOCK}")
                 lines = once.split("\n")
-                self.assertEqual(blast_radius.classify_block(lines)[0][0], lines.index("## Blast radius"))
+                self.assertEqual(blast_radius_section.classify_block(lines)[0][0], lines.index("## Blast radius"))
                 self.assertEqual(self.replaced(once), once)
                 self.assertEqual(count_blocks(self.replaced(once)), 1)
 
@@ -1695,7 +1701,7 @@ class ReplaceBlockTest(unittest.TestCase):
                 once = self.replaced(body)
                 self.assertEqual(once, f"{body}{closing}{BLOCK}")
                 lines = once.split("\n")
-                self.assertEqual(blast_radius.classify_block(lines), ((len(lines) - 9, len(lines) - 1), None))
+                self.assertEqual(blast_radius_section.classify_block(lines), ((len(lines) - 9, len(lines) - 1), None))
                 self.assertEqual(self.replaced(once), once)  # the next write replaces it
                 self.assertEqual(count_blocks(self.replaced(once)), 1)
 
@@ -1731,40 +1737,40 @@ class ReplaceBlockTest(unittest.TestCase):
                      "text <!-- a --> more\n", "```\n<!-- fenced\n```\n",
                      "~~~\n<!-- fenced\n~~~\n", "<!-- one -->\n"):
             with self.subTest(body=body):
-                self.assertFalse(blast_radius.comment_is_open(body.split("\n")))
+                self.assertFalse(markdown_line_scan.comment_is_open(body.split("\n")))
                 self.assertEqual(self.replaced(body), f"{body}\n{BLOCK}")
         for body in ("text <!-- note\n", "    <!-- indented\n", "<!-- one --> text <!-- two\n",
                      "- item <!-- note\n", "> <!-- quoted\n", "<!-- note\n", " <!-- note\n",
                      "   <!-- note\n", "<!--note", "an unmatched ` then <!-- note\n",
                      "`a` <!-- note\n"):
             with self.subTest(body=body):
-                self.assertTrue(blast_radius.comment_is_open(body.split("\n")))
+                self.assertTrue(markdown_line_scan.comment_is_open(body.split("\n")))
 
     def test_a_comment_stays_open_until_a_line_containing_the_closer_and_that_line_may_open_it(self):
-        self.assertFalse(blast_radius.comment_is_open(["<!-- one line -->"]))
-        self.assertTrue(blast_radius.comment_is_open(["<!-- a", "b", "c"]))
-        self.assertFalse(blast_radius.comment_is_open(["<!-- a", "b", "c --> text"]))
-        self.assertFalse(blast_radius.comment_is_open(["<!-- a", "b", "-->", "<!-- c -->"]))
-        self.assertTrue(blast_radius.comment_is_open(["<!-- a", "-->", "<!-- c"]))
+        self.assertFalse(markdown_line_scan.comment_is_open(["<!-- one line -->"]))
+        self.assertTrue(markdown_line_scan.comment_is_open(["<!-- a", "b", "c"]))
+        self.assertFalse(markdown_line_scan.comment_is_open(["<!-- a", "b", "c --> text"]))
+        self.assertFalse(markdown_line_scan.comment_is_open(["<!-- a", "b", "-->", "<!-- c -->"]))
+        self.assertTrue(markdown_line_scan.comment_is_open(["<!-- a", "-->", "<!-- c"]))
 
     def test_a_fence_opened_inside_an_open_comment_does_not_hide_the_block_after_it(self):
         body = f"<!-- note\n```\n-->\n{OLD_BLOCK}\nAfter\n"
         self.assertEqual(self.replaced(body), f"<!-- note\n```\n-->\n{BLOCK}\nAfter\n")
 
     def test_a_comment_after_a_closed_fence_opens_and_a_fenced_closer_is_ignored(self):
-        self.assertTrue(blast_radius.comment_is_open("```\ncode\n```\n<!-- note".split("\n")))
-        self.assertTrue(blast_radius.comment_is_open("<!-- note\n```\n-->\nx\n<!-- again".split("\n")))
-        self.assertFalse(blast_radius.comment_is_open("<!-- note\n```\n-->\n```\n<!-- hidden".split("\n")))
+        self.assertTrue(markdown_line_scan.comment_is_open("```\ncode\n```\n<!-- note".split("\n")))
+        self.assertTrue(markdown_line_scan.comment_is_open("<!-- note\n```\n-->\nx\n<!-- again".split("\n")))
+        self.assertFalse(markdown_line_scan.comment_is_open("<!-- note\n```\n-->\n```\n<!-- hidden".split("\n")))
 
     def test_classify_block_says_why_a_block_is_left_in_place(self):
-        classify = lambda body: blast_radius.classify_block(body.split("\n"))
+        classify = lambda body: blast_radius_section.classify_block(body.split("\n"))
         self.assertEqual(classify("text"), (None, None))
         self.assertEqual(classify(OLD_BLOCK)[1], None)
         hand = OLD_BLOCK.replace("- Overlaps: none", "hand")
-        self.assertEqual(classify(hand)[1], blast_radius.NOT_WELL_FORMED)
-        self.assertEqual(classify(f"<!-- note\n\n{OLD_BLOCK}")[1], blast_radius.HIDDEN)
+        self.assertEqual(classify(hand)[1], blast_radius_section.NOT_WELL_FORMED)
+        self.assertEqual(classify(f"<!-- note\n\n{OLD_BLOCK}")[1], blast_radius_section.HIDDEN_BLOCK)
         # both: not well formed wins
-        self.assertEqual(classify(f"<!-- note\n\n{hand}")[1], blast_radius.NOT_WELL_FORMED)
+        self.assertEqual(classify(f"<!-- note\n\n{hand}")[1], blast_radius_section.NOT_WELL_FORMED)
 
     def test_an_unwell_formed_block_with_an_open_fence_gets_the_fence_closed(self):
         body = OLD_BLOCK.replace("- Overlaps: none", "hand") + "\n```\nexample\n"
@@ -1775,19 +1781,19 @@ class OpenCommentRuleTest(unittest.TestCase):
     """The open-comment rule of research R8 (#220): one state, each line read left to right."""
 
     def replaced(self, body):
-        return blast_radius.replace_block(body, BLOCK)
+        return blast_radius_section.replace_block(body, BLOCK)
 
     def is_open(self, text):
-        return blast_radius.comment_is_open(text.split("\n"))
+        return markdown_line_scan.comment_is_open(text.split("\n"))
 
     def classify(self, body):
-        return blast_radius.classify_block(body.split("\n"))[1]
+        return blast_radius_section.classify_block(body.split("\n"))[1]
 
     def assert_hidden_then_settles(self, opener):
         """`opener` leaves a comment open above an old block: the block is left in place, the new
         block goes after a visible closer, and a second write replaces it."""
         body = f"{opener}\n\n{OLD_BLOCK}\n-->\n"
-        self.assertEqual(self.classify(body), blast_radius.HIDDEN)
+        self.assertEqual(self.classify(body), blast_radius_section.HIDDEN_BLOCK)
         once = self.replaced(body)
         self.assertTrue(once.startswith(body))
         self.assertTrue(once.endswith(BLOCK))
@@ -1808,7 +1814,7 @@ class OpenCommentRuleTest(unittest.TestCase):
             with self.subTest(text=text):
                 self.assertTrue(self.is_open(text))
         body = f"see <!-- here\n\n{OLD_BLOCK}\n"
-        self.assertEqual(self.classify(body), blast_radius.HIDDEN)  # a needless block, never hidden
+        self.assertEqual(self.classify(body), blast_radius_section.HIDDEN_BLOCK)  # a needless block, never hidden
 
     def test_code_spans_are_matched_backtick_runs_on_one_line(self):
         self.assertFalse(self.is_open("`<!--`"))
@@ -1860,7 +1866,7 @@ class OpenCommentRuleTest(unittest.TestCase):
         self.assertTrue(self.is_open("> <!-- a\n```\n-->\n```"))  # the fenced `-->` is code
         self.assertTrue(self.is_open("> <!-- a\n```\n<!-- -->\n```\n"))
         self.assertTrue(self.is_open("> <!-- a\n`<!-- b -->`"))
-        marker = blast_radius.scan_markdown_lines("> <!-- a\n```\ncode".split("\n"))
+        marker = markdown_line_scan.scan_markdown_lines("> <!-- a\n```\ncode".split("\n"))
         self.assertEqual(marker[2], "```")  # the fence is open at the end, inside the comment
 
     def test_a_comment_inside_it_that_is_not_a_line_comment_is_ignored(self):
@@ -1907,7 +1913,7 @@ class OpenCommentRuleTest(unittest.TestCase):
                      "> <!--\n```\n<!-- -->\n```\n\n## Blast radius"):
             with self.subTest(body=body):
                 lines = body.split("\n")
-                self.assertTrue(blast_radius.scan_markdown_lines(lines)[1][lines.index("## Blast radius")])
+                self.assertTrue(markdown_line_scan.scan_markdown_lines(lines)[1][lines.index("## Blast radius")])
 
     def test_a_closer_line_makes_the_heading_visible_with_the_fence_closed_first_render_cases(self):
         self.assertEqual(self.replaced("> <!-- a\n```\ncode"),
@@ -1917,7 +1923,7 @@ class OpenCommentRuleTest(unittest.TestCase):
                 result = self.replaced(opener)
                 self.assertEqual(result, f"{opener}\n\n<!-- -->\n\n{BLOCK}")
                 lines = result.split("\n")
-                self.assertFalse(blast_radius.scan_markdown_lines(lines)[1][lines.index("## Blast radius")])
+                self.assertFalse(markdown_line_scan.scan_markdown_lines(lines)[1][lines.index("## Blast radius")])
 
     def test_a_comment_opener_inside_an_open_line_comment_does_not_stop_its_closer(self):
         body = "<!-- a <!-- b\n-->\n\n" + OLD_BLOCK + "\n"
@@ -1941,7 +1947,7 @@ class OpenCommentRuleTest(unittest.TestCase):
 
     def test_not_well_formed_wins_over_hidden(self):
         hand = OLD_BLOCK.replace("- Overlaps: none", "hand")
-        self.assertEqual(self.classify(f"> <!-- a\n\n{hand}"), blast_radius.NOT_WELL_FORMED)
+        self.assertEqual(self.classify(f"> <!-- a\n\n{hand}"), blast_radius_section.NOT_WELL_FORMED)
 
     # -- the end of the text ------------------------------------------------------------------
 
@@ -1959,8 +1965,8 @@ class OpenCommentRuleTest(unittest.TestCase):
                 self.assertTrue(once.endswith(BLOCK))
                 self.assertIn("\n\n<!-- -->\n\n", once)
                 lines = once.split("\n")
-                self.assertFalse(blast_radius.scan_markdown_lines(lines)[1][lines.index("## Blast radius")])
-                self.assertFalse(blast_radius.scan_markdown_lines(lines)[3])
+                self.assertFalse(markdown_line_scan.scan_markdown_lines(lines)[1][lines.index("## Blast radius")])
+                self.assertFalse(markdown_line_scan.scan_markdown_lines(lines)[3])
 
     def test_writing_twice_settles_on_one_block(self):
         for body in ("", "text", "<!-- a", "> <!-- a", "<div>\n<!-- a\n", "x <!-- a", "- <!-- a\n```\nx",
@@ -1980,7 +1986,7 @@ class OpenCommentRuleTest(unittest.TestCase):
     def test_the_plan_files_line_lookup_ignores_a_section_inside_a_code_fence(self):
         section = "## Blast radius\n\n- Files: `scripts/a.py`\n\n" + BLOCK.splitlines()[-1]
         text = f"```\n## Blast radius\n\n- Files: `scripts/fenced.py`\n```\n\n{section}\n"
-        self.assertEqual(blast_radius.blast_radius_files_line(text), "- Files: `scripts/a.py`")
+        self.assertEqual(file_overlaps.blast_radius_files_line(text), "- Files: `scripts/a.py`")
 
     # -- review fixes: what counts as an HTML-block line, blank lines, short comment forms ------
 
@@ -2007,7 +2013,7 @@ class OpenCommentRuleTest(unittest.TestCase):
         self.assertTrue(self.is_open(f"{self.HTML_FENCED}\n-->\nb\n-->"))  # no line comment
         self.assertTrue(self.is_open("<div>\n~~~\n<!-- x\n~~~"))
         self.assertTrue(self.is_open("<div>\r```\r<!-- x\r```"))  # a lone "\r" breaks lines
-        self.assertIsNone(blast_radius.scan_markdown_lines("<div>\n```\ncode".split("\n"))[2])
+        self.assertIsNone(markdown_line_scan.scan_markdown_lines("<div>\n```\ncode".split("\n"))[2])
 
     def test_a_block_under_such_a_comment_is_left_in_place_and_a_second_write_settles(self):
         self.assert_hidden_then_settles(self.HTML_FENCED)
@@ -2037,7 +2043,7 @@ class OpenCommentRuleTest(unittest.TestCase):
         visible = f"<div>\r\n```\r\n<!-- x\r\n```\r\n\r\n<!-- -->\r\n\r\n{old}\r\nAfter\r\n"
         self.assertEqual(self.replaced(visible), visible.replace(old, BLOCK))
         hidden = f"<div>\r\n```\r\n<!-- x\r\n```\r\n\r\n{old}\r\n-->\r\n"
-        self.assertEqual(self.classify(hidden), blast_radius.HIDDEN)
+        self.assertEqual(self.classify(hidden), blast_radius_section.HIDDEN_BLOCK)
         once = self.replaced(hidden)
         self.assertTrue(once.startswith(hidden))
         self.assertEqual(self.replaced(once), once)
@@ -2072,13 +2078,13 @@ class RenderedReadingTest(unittest.TestCase):
     pairing out of step, and a real `<!--` is then read as fenced code."""
 
     def is_open(self, text):
-        return blast_radius.comment_is_open(text.split("\n"))
+        return markdown_line_scan.comment_is_open(text.split("\n"))
 
     def hidden(self, text):
-        return blast_radius.scan_markdown_lines(text.split("\n"))[1]
+        return markdown_line_scan.scan_markdown_lines(text.split("\n"))[1]
 
     def fenced(self, text):
-        return blast_radius.scan_markdown_lines(text.split("\n"))[0]
+        return markdown_line_scan.scan_markdown_lines(text.split("\n"))[0]
 
     # -- which lines start an HTML block ---------------------------------------------------------
 
@@ -2242,7 +2248,7 @@ def hides_text_below_php_line(text):
 
 
 def fails_to_render(text):
-    raise blast_radius.RenderError("Could not render the body: stub failure")
+    raise blast_radius_section.RenderError("Could not render the body: stub failure")
 
 
 class RenderMarkdownTest(unittest.TestCase):
@@ -2266,10 +2272,10 @@ class RenderMarkdownTest(unittest.TestCase):
     def test_the_body_goes_to_gh_on_stdin_and_the_html_comes_back(self):
         gh = self.gh_answering(self.finished(0, "<p>x</p>"))
         with gh_git.using(gh=gh):
-            html = blast_radius.render_markdown("body text")
+            html = blast_radius_section.render_markdown("body text")
         self.assertEqual(html, "<p>x</p>")
         (args, options), = gh.calls
-        self.assertEqual(args, blast_radius.RENDER_COMMAND)
+        self.assertEqual(args, blast_radius_section.RENDER_COMMAND)
         self.assertEqual(args[:4], ("api", "-X", "POST", "/markdown"))
         self.assertNotIn("body text", args)
         self.assertEqual(options["input"], "body text")
@@ -2277,8 +2283,8 @@ class RenderMarkdownTest(unittest.TestCase):
     def test_a_failed_gh_call_is_a_render_error_that_names_the_cause_and_the_fix(self):
         failed = self.finished(1, stderr="HTTP 401: Bad credentials\n")
         with gh_git.using(gh=self.gh_answering(failed)):
-            with self.assertRaises(blast_radius.RenderError) as caught:
-                blast_radius.render_markdown("body")
+            with self.assertRaises(blast_radius_section.RenderError) as caught:
+                blast_radius_section.render_markdown("body")
         message = str(caught.exception)
         self.assertTrue(message.startswith("Could not render the body with GitHub's renderer: "))
         self.assertIn("HTTP 401: Bad credentials", message)
@@ -2288,8 +2294,8 @@ class RenderMarkdownTest(unittest.TestCase):
         missing = gh_git.CommandError(
             "cannot run gh: [Errno 2] No such file or directory: 'gh'", "gh api")
         with gh_git.using(gh=self.gh_answering(missing)):
-            with self.assertRaises(blast_radius.RenderError) as caught:
-                blast_radius.render_markdown("body")
+            with self.assertRaises(blast_radius_section.RenderError) as caught:
+                blast_radius_section.render_markdown("body")
         self.assertTrue(str(caught.exception).startswith(
             "Could not render the body with GitHub's renderer: "))
         self.assertIn("Install gh", str(caught.exception))
@@ -2297,15 +2303,15 @@ class RenderMarkdownTest(unittest.TestCase):
     def test_a_gh_call_that_timed_out_says_to_try_again_without_the_install_advice(self):
         timed_out = gh_git.CommandError("gh api failed: timed out after 60s", "gh api")
         with gh_git.using(gh=self.gh_answering(timed_out)):
-            with self.assertRaises(blast_radius.RenderError) as caught:
-                blast_radius.render_markdown("body")
+            with self.assertRaises(blast_radius_section.RenderError) as caught:
+                blast_radius_section.render_markdown("body")
         self.assertEqual("Could not render the body with GitHub's renderer: "
                          "gh api failed: timed out after 60s. Try again.", str(caught.exception))
 
     def test_a_failed_gh_call_with_no_message_says_there_was_no_answer(self):
         with gh_git.using(gh=self.gh_answering(self.finished(1))):
-            with self.assertRaises(blast_radius.RenderError) as caught:
-                blast_radius.render_markdown("body")
+            with self.assertRaises(blast_radius_section.RenderError) as caught:
+                blast_radius_section.render_markdown("body")
         self.assertIn("renderer: no answer from gh.", str(caught.exception))
 
 
@@ -2313,14 +2319,14 @@ class RenderedVisibleTest(unittest.TestCase):
     """`rendered_visible`: whether GitHub shows a block, judged from the rendered HTML."""
 
     def setUp(self):
-        patcher = patch.object(blast_radius, "render_markdown",
+        patcher = patch.object(blast_radius_section, "render_markdown",
                                side_effect=fake_markdown.render_markdown_offline)
         self.render = patcher.start()
         self.addCleanup(patcher.stop)
 
     def visible(self, body):
         lines = body.split("\n")
-        return blast_radius.rendered_visible(lines, *blast_radius.block_bounds(lines))
+        return blast_radius_section.rendered_visible(lines, *blast_radius_section.block_bounds(lines))
 
     def test_a_block_that_the_renderer_shows_is_visible(self):
         self.assertTrue(self.visible(f"Intro\n\n{BLOCK}\n"))
@@ -2366,7 +2372,7 @@ class RenderedVisibleTest(unittest.TestCase):
 
     def test_a_render_error_is_not_turned_into_an_answer(self):
         self.render.side_effect = fails_to_render
-        with self.assertRaises(blast_radius.RenderError):
+        with self.assertRaises(blast_radius_section.RenderError):
             self.visible(BLOCK)
 
 
@@ -2378,7 +2384,7 @@ class LiveRenderTest(unittest.TestCase):
 
     def visible(self, body):
         lines = body.split("\n")
-        return blast_radius.rendered_visible(lines, *blast_radius.block_bounds(lines))
+        return blast_radius_section.rendered_visible(lines, *blast_radius_section.block_bounds(lines))
 
     def test_a_plain_block_is_visible(self):
         self.assertTrue(self.visible(f"Intro\n\n{BLOCK}\n"))
@@ -2404,7 +2410,7 @@ class IssueBlockTest(unittest.TestCase):
         set_origin_main(self.root)
         self.fake = FakeGitHub()
         self.enterContext(gh_git.using(gh=self.fake))
-        renderer = patch.object(blast_radius, "render_markdown",
+        renderer = patch.object(blast_radius_section, "render_markdown",
                                 side_effect=fake_markdown.render_markdown_offline)
         self.render = renderer.start()
         self.addCleanup(renderer.stop)
@@ -2780,7 +2786,7 @@ class IssueBlockTest(unittest.TestCase):
         self.assertIn("Wrote the Blast radius block to #5.", out)
 
     def test_a_failed_write_is_not_a_read_error_and_still_exits_2(self):
-        self.assertFalse(issubclass(blast_radius.WriteError, blast_radius.ReadError))
+        self.assertFalse(issubclass(work_command_errors.WriteError, work_command_errors.ReadError))
         self.issue(5, "Plan")
         self.fake.fail_on = lambda args: args[1:3] == ("-X", "PATCH")
         code, _, err = self.run_block("--apply")
@@ -2953,7 +2959,7 @@ COMPLEXITY = "## Complexity Tracking\n\n| Violation | Why |\n"
 
 
 def section(files=("scripts/a.py",), **options):
-    return blast_radius.render_section(build(files, **options)).split("\n")
+    return blast_radius_report.render_section(build(files, **options)).split("\n")
 
 
 class RenderSectionTest(unittest.TestCase):
@@ -2971,7 +2977,7 @@ class RenderSectionTest(unittest.TestCase):
         ]))
 
     def test_several_failures_in_reach_are_separate_paragraphs(self):
-        two = config(failures=(LOSS, blast_radius.Failure("leak", "a secret leaks", ["scripts/**"])))
+        two = config(failures=(LOSS, blast_radius_report.IrreversibleFailure("leak", "a secret leaks", ["scripts/**"])))
         lines = section(("migrations/m.sql", "scripts/a.py"), cfg=two, in_reach=["data-loss", "leak"])
         self.assertEqual(lines[2:6], [
             "Irreversible failure in reach: data-loss — a migration deletes records.",
@@ -3007,7 +3013,7 @@ class RenderSectionTest(unittest.TestCase):
 
 class ReplaceSectionTest(unittest.TestCase):
     def replaced(self, body):
-        return blast_radius.replace_section(body, PLAN_SECTION)
+        return blast_radius_section.replace_section(body, PLAN_SECTION)
 
     def test_a_section_goes_before_a_complexity_tracking_heading(self):
         self.assertEqual(self.replaced(f"Intro\n\n{COMPLEXITY}"),
@@ -3076,8 +3082,8 @@ class ReplaceSectionTest(unittest.TestCase):
         again = self.replaced(body)
         self.assertTrue(again.startswith(body.split(COMPLEXITY)[0]))
         self.assertEqual(again.count("<!-- blast-radius:"), 2)
-        self.assertEqual(blast_radius.classify_block(
-            again.split("\n"), blast_radius.PLAN_SECTION_OPENINGS, blast_radius.PLAN_SECTION_LINES)[1],
+        self.assertEqual(blast_radius_section.classify_block(
+            again.split("\n"), blast_radius_section.PLAN_SECTION_OPENINGS, blast_radius_section.PLAN_SECTION_LINES)[1],
             None)
 
     def test_writing_twice_settles_on_one_section(self):
@@ -3094,7 +3100,7 @@ class ReplaceSectionTest(unittest.TestCase):
 
     def test_the_last_section_is_the_one_a_files_line_is_read_from(self):
         body = self.replaced(f"{OLD_SECTION}\n\nhand\n\n{COMPLEXITY}")
-        self.assertEqual(blast_radius.blast_radius_files_line(body), "- Files: `scripts/a.py`")
+        self.assertEqual(file_overlaps.blast_radius_files_line(body), "- Files: `scripts/a.py`")
 
 
 class PlanSectionTest(unittest.TestCase):
@@ -3306,45 +3312,45 @@ class ScanTextTest(unittest.TestCase):
     """What `scan_text` reads after a `-->` and which `-->` it closes at (#304, research R8)."""
 
     def scan(self, text, comment=None, html_block=False):
-        return blast_radius.scan_text(text, comment, html_block)
+        return markdown_line_scan.scan_text(text, comment, html_block)
 
     def test_a_comment_opened_right_after_a_closing_marker_is_seen(self):
-        self.assertEqual(self.scan("<!-- a --><!-- b"), blast_radius.OTHER_COMMENT)
-        self.assertEqual(self.scan("a --><!-- b", blast_radius.LINE_COMMENT),
-                         blast_radius.OTHER_COMMENT)
+        self.assertEqual(self.scan("<!-- a --><!-- b"), markdown_line_scan.OTHER_COMMENT)
+        self.assertEqual(self.scan("a --><!-- b", markdown_line_scan.LINE_COMMENT),
+                         markdown_line_scan.OTHER_COMMENT)
 
     def test_a_code_span_right_after_a_closing_marker_still_hides_its_text(self):
         self.assertIsNone(self.scan("<!-- a -->`<!-- b`"))
-        self.assertIsNone(self.scan("a -->`<!-- b`", blast_radius.LINE_COMMENT))
+        self.assertIsNone(self.scan("a -->`<!-- b`", markdown_line_scan.LINE_COMMENT))
 
     def test_text_after_a_closing_marker_is_still_read_for_a_second_comment(self):
-        self.assertEqual(self.scan("<!-- a --> <!-- b"), blast_radius.OTHER_COMMENT)
-        self.assertEqual(self.scan("--> <!-- b", blast_radius.LINE_COMMENT),
-                         blast_radius.OTHER_COMMENT)
+        self.assertEqual(self.scan("<!-- a --> <!-- b"), markdown_line_scan.OTHER_COMMENT)
+        self.assertEqual(self.scan("--> <!-- b", markdown_line_scan.LINE_COMMENT),
+                         markdown_line_scan.OTHER_COMMENT)
 
     def test_a_code_span_does_not_end_the_reading_of_the_line(self):
-        self.assertEqual(self.scan("`a` <!-- b"), blast_radius.OTHER_COMMENT)
+        self.assertEqual(self.scan("`a` <!-- b"), markdown_line_scan.OTHER_COMMENT)
 
     def test_a_line_comment_closes_at_the_first_marker_not_the_last(self):
         text = "a --> ` b --> <!-- c ` d"  # the code span after the first marker hides the opener
-        self.assertIsNone(self.scan(text, blast_radius.LINE_COMMENT))
+        self.assertIsNone(self.scan(text, markdown_line_scan.LINE_COMMENT))
 
     def test_a_comment_closed_on_its_own_line_closes_at_the_first_marker_not_the_last(self):
         self.assertIsNone(self.scan("<!-- a --> ` b --> <!-- c ` d"))
 
     def test_a_line_comment_that_closes_at_the_start_of_a_line_is_closed(self):
-        self.assertIsNone(self.scan("-->", blast_radius.LINE_COMMENT))
-        self.assertIsNone(self.scan("--> text", blast_radius.LINE_COMMENT))
+        self.assertIsNone(self.scan("-->", markdown_line_scan.LINE_COMMENT))
+        self.assertIsNone(self.scan("--> text", markdown_line_scan.LINE_COMMENT))
 
     def test_an_unclosed_comment_at_index_zero_is_a_line_comment_unless_in_an_html_block(self):
-        self.assertEqual(self.scan("<!-- a"), blast_radius.LINE_COMMENT)
-        self.assertEqual(self.scan("<!-- a", html_block=True), blast_radius.OTHER_COMMENT)
-        self.assertEqual(self.scan("x <!-- a"), blast_radius.OTHER_COMMENT)
-        self.assertEqual(self.scan("x<!-- a"), blast_radius.OTHER_COMMENT)
+        self.assertEqual(self.scan("<!-- a"), markdown_line_scan.LINE_COMMENT)
+        self.assertEqual(self.scan("<!-- a", html_block=True), markdown_line_scan.OTHER_COMMENT)
+        self.assertEqual(self.scan("x <!-- a"), markdown_line_scan.OTHER_COMMENT)
+        self.assertEqual(self.scan("x<!-- a"), markdown_line_scan.OTHER_COMMENT)
 
     def test_a_block_after_a_comment_closed_and_reopened_on_one_line_is_hidden(self):
         body = f"<!-- a --><!-- b\n\n{OLD_BLOCK}\n-->\n"
-        self.assertEqual(blast_radius.classify_block(body.split("\n"))[1], blast_radius.HIDDEN)
+        self.assertEqual(blast_radius_section.classify_block(body.split("\n"))[1], blast_radius_section.HIDDEN_BLOCK)
 
 
 class RecheckTest(unittest.TestCase):
@@ -3573,12 +3579,12 @@ class RecheckTest(unittest.TestCase):
 
 class ImportedNamesTest(unittest.TestCase):
     def test_the_heading_and_provenance_patterns_match_a_written_block(self):
-        self.assertTrue(blast_radius.BLAST_RADIUS_HEADING.fullmatch("## Blast radius"))
-        self.assertTrue(blast_radius.PROVENANCE_COMMENT.fullmatch(
+        self.assertTrue(blast_radius_section.BLAST_RADIUS_HEADING.fullmatch("## Blast radius"))
+        self.assertTrue(blast_radius_section.PROVENANCE_COMMENT.fullmatch(
             "<!-- blast-radius: route=typed-issue profile=default compared=3 -->"))
 
     def test_the_argument_parser_raises_instead_of_exiting(self):
-        with self.assertRaises(blast_radius.UsageError):
+        with self.assertRaises(work_command_errors.UsageError):
             blast_radius.BlastRadiusArgumentParser().parse_args(["--unknown"])
 
 
@@ -3593,7 +3599,7 @@ class MessageOpeningTest(unittest.TestCase):
         self.enterContext(gh_git.using(gh=self.fake))
 
     def usage_error(self, call):
-        with self.assertRaises(blast_radius.UsageError) as raised:
+        with self.assertRaises(work_command_errors.UsageError) as raised:
             call()
         return str(raised.exception)
 

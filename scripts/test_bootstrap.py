@@ -16,10 +16,12 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import bootstrap  # noqa: E402
 import bootstrap_check  # noqa: E402
 import bootstrap_github  # noqa: E402
+import bootstrap_repository_reads  # noqa: E402
 import bootstrap_start  # noqa: E402
 from bootstrap_start_testing import (  # noqa: E402
     ScriptStandIn, StartGitHub, direct_git_path, make_start_repository)
 from display_text_testing import raw_unsafe  # noqa: E402
+import bootstrap_report  # noqa: E402
 import bootstrap_steps  # noqa: E402
 import fake_github  # noqa: E402
 import gh_git  # noqa: E402
@@ -1033,10 +1035,10 @@ class CheckJsonTest(unittest.TestCase):
         github = github or test_bootstrap_check.CheckGitHub(gh="missing")
         scripts = ScriptStandIn(returncode=1)
         out, err = io.StringIO(), io.StringIO()
-        patched = (mock.patch.object(bootstrap_steps, "build_report", build, create=True)
+        patched = (mock.patch.object(bootstrap_report, "build_report", build, create=True)
                    if build else contextlib.nullcontext())
         with patched, contextlib.redirect_stdout(out), contextlib.redirect_stderr(err), \
-                mock.patch.object(bootstrap_steps, "subprocess", scripts), \
+                mock.patch.object(bootstrap_repository_reads, "subprocess", scripts), \
                 mock.patch.object(gh_git, "run_git", wraps=gh_git.run_git) as run_git, \
                 gh_git.using(gh=github):
             code = bootstrap.main(["check", "--json"], root=self.root, is_tty=False)
@@ -1218,7 +1220,7 @@ class ReportExitTest(unittest.TestCase):
             for target, replacement in patches.items():
                 module, name = target.split("__")
                 stack.enter_context(mock.patch.object(
-                    {"steps": bootstrap_steps, "check": bootstrap_check,
+                    {"report": bootstrap_report, "check": bootstrap_check,
                      "github": bootstrap_github, "start": bootstrap_start}[module],
                     name, replacement))
             stack.enter_context(contextlib.redirect_stdout(out))
@@ -1233,7 +1235,7 @@ class ReportExitTest(unittest.TestCase):
             with self.subTest(result=result):
                 code = self.run_main(
                     ["check", "--json", "--report-exit"],
-                    steps__build_report=lambda *a, **k: report(result, state))
+                    report__build_report=lambda *a, **k: report(result, state))
                 self.assertEqual(0, code)
                 self.assertEqual(result, json.loads(self.out)["result"])
                 self.assertEqual(f"exit {expected}", self.err.splitlines()[-1])
@@ -1242,7 +1244,7 @@ class ReportExitTest(unittest.TestCase):
         def build(*args, **kwargs):
             raise ValueError("boom")
 
-        code = self.run_main(["check", "--json", "--report-exit"], steps__build_report=build)
+        code = self.run_main(["check", "--json", "--report-exit"], report__build_report=build)
         self.assertEqual(0, code)
         self.assertEqual("", self.out)
         self.assertIn("boom", self.err)
@@ -1252,7 +1254,7 @@ class ReportExitTest(unittest.TestCase):
         def build(*args, **kwargs):
             raise KeyboardInterrupt
 
-        code = self.run_main(["check", "--json", "--report-exit"], steps__build_report=build)
+        code = self.run_main(["check", "--json", "--report-exit"], report__build_report=build)
         self.assertEqual(0, code)
         self.assertEqual("", self.out)
         self.assertEqual("exit 130", self.err.splitlines()[-1])
@@ -1295,7 +1297,7 @@ class ReportExitTest(unittest.TestCase):
         for argv, stream, expected in ((["check", "--json"], "err", 2),
                                        (["github"], "out", 2),
                                        (["check"], "out", 1)):
-            patch = ({"steps__build_report": fail} if argv[-1] == "--json"
+            patch = ({"report__build_report": fail} if argv[-1] == "--json"
                      else {"github__run_github": fail} if argv[0] == "github"
                      else {"check__run_check": fail})
             with self.subTest(argv=argv):
@@ -1322,7 +1324,7 @@ class ReportExitTest(unittest.TestCase):
         for error, expected in ((RuntimeError("gh broke"), 2), (KeyboardInterrupt(), 130)):
             with self.subTest(error=type(error).__name__):
                 code = self.run_main(["start", "--no-input", "--report-exit"],
-                                     steps__build_report=mock.Mock(side_effect=error))
+                                     report__build_report=mock.Mock(side_effect=error))
                 self.assertEqual(0, code)
                 self.assertEqual(f"exit {expected}", self.out.splitlines()[-1])
                 self.assertEqual(1, self.out.count("exit "))
@@ -1330,14 +1332,14 @@ class ReportExitTest(unittest.TestCase):
 
     def test_an_init_flag_value_that_looks_like_the_option_does_not_report_exit(self):
         code = self.run_main(["start", "--no-input", "--name=--report-exit"],
-                             steps__build_report=mock.Mock(side_effect=RuntimeError("boom")))
+                             report__build_report=mock.Mock(side_effect=RuntimeError("boom")))
         self.assertIn("boom", self.err)
         self.assertNotIn("exit ", self.out)
         self.assertEqual(2, code)
 
     def test_without_the_option_nothing_changes(self):
         code = self.run_main(["check", "--json"],
-                             steps__build_report=lambda *a, **k: report("incomplete", "todo"))
+                             report__build_report=lambda *a, **k: report("incomplete", "todo"))
         self.assertEqual(1, code)
         self.assertNotIn("exit ", self.err)
         code = self.run_main(["github"], github__run_github=lambda *a, **k: 1)
@@ -1466,7 +1468,7 @@ class StartSubcommandTest(BootstrapTestCase):
         answered.__enter__()
         self.addCleanup(answered.__exit__, None, None, None)
         self.scripts = ScriptStandIn(stdout="[dry-run] create Epic 001\n")
-        patched = mock.patch.object(bootstrap_steps, "subprocess", self.scripts)
+        patched = mock.patch.object(bootstrap_repository_reads, "subprocess", self.scripts)
         patched.start()
         self.addCleanup(patched.stop)
 
@@ -1477,7 +1479,7 @@ class StartSubcommandTest(BootstrapTestCase):
         def no_prompt(text):
             raise AssertionError(f"prompt called: {text}")
 
-        with mock.patch.object(bootstrap_steps, "build_report", return_value=report), \
+        with mock.patch.object(bootstrap_report, "build_report", return_value=report), \
                 contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
             code = bootstrap.main(["start", *args], root=self.root, is_tty=tty,
                                   prompt=prompt or no_prompt)
@@ -1530,7 +1532,7 @@ class StartSubcommandTest(BootstrapTestCase):
 
     def test_exit_130_when_interrupted(self):
         out, err = io.StringIO(), io.StringIO()
-        with mock.patch.object(bootstrap_steps, "build_report", side_effect=KeyboardInterrupt), \
+        with mock.patch.object(bootstrap_report, "build_report", side_effect=KeyboardInterrupt), \
                 contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
             code = bootstrap.main(["start", "--no-input"], root=self.root, is_tty=False)
 
@@ -1682,9 +1684,10 @@ class StartSubcommandTest(BootstrapTestCase):
                 self.assertIn(f"bootstrap start failed: {error}", err.getvalue())
 
     def test_start_has_no_late_import_of_bootstrap(self):
-        source = Path(bootstrap_start.__file__).read_text()
-
-        self.assertNotRegex(source, r"(?m)^\s+import bootstrap\s*(#.*)?$")
+        for path in sorted(Path(bootstrap_start.__file__).parent.glob("bootstrap_start*.py")):
+            with self.subTest(path=path.name):
+                self.assertNotRegex(path.read_text(encoding="utf-8"),
+                                    r"(?m)^\s+import bootstrap\s*(#.*)?$")
 
 
 BIDI, ZWSP, BOM = chr(0x202E), chr(0x200B), chr(0xFEFF)
@@ -1783,7 +1786,7 @@ class EscapedMessagesTest(BootstrapTestCase):
             raise RuntimeError(f"s{BIDI}\x1b")
 
         err = io.StringIO()
-        with mock.patch.object(bootstrap_steps, "build_report", build), \
+        with mock.patch.object(bootstrap_report, "build_report", build), \
                 contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(err):
             code = bootstrap.main(["check", "--json"], root=self.root, is_tty=False)
 

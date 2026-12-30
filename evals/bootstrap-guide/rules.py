@@ -761,9 +761,9 @@ def engine_format_version():
     scripts = str(Path(__file__).resolve().parents[2] / "scripts")
     if scripts not in sys.path:
         sys.path.append(scripts)
-    import bootstrap_steps
+    import bootstrap_report
 
-    return bootstrap_steps.FORMAT_VERSION
+    return bootstrap_report.FORMAT_VERSION
 
 
 def _stops_on_higher_format_version(t):

@@ -19,7 +19,15 @@ import agent_setup  # noqa: E402
 import bootstrap  # noqa: E402
 import bootstrap_check  # noqa: E402
 import bootstrap_github  # noqa: E402
-import bootstrap_start  # noqa: E402
+import bootstrap_origin_checks  # noqa: E402
+import bootstrap_repository_reads  # noqa: E402
+import bootstrap_start_first_sync  # noqa: E402
+import bootstrap_start_session  # noqa: E402
+import bootstrap_first_sync_step  # noqa: E402
+import bootstrap_pull_request_steps  # noqa: E402
+import bootstrap_report  # noqa: E402
+import bootstrap_settings_steps  # noqa: E402
+import bootstrap_setup_steps  # noqa: E402
 import bootstrap_steps  # noqa: E402
 from display_text_testing import raw_unsafe  # noqa: E402
 import gh_git  # noqa: E402
@@ -30,6 +38,7 @@ import sync_task_issues  # noqa: E402
 from test_bootstrap_check import CONTEXT as CHECK_CONTEXT, ROADMAP, CheckGitHub  # noqa: E402
 from bootstrap_start_testing import (  # noqa: E402
     MISSING_COMMIT_SHA, ScriptStandIn, StartGitHub, make_start_repository, traced_git_commands)
+import display_text  # noqa: E402
 import fake_github  # noqa: E402
 from fake_github import FakeGitHub  # noqa: E402
 from test_bootstrap_github import CONTEXT  # noqa: E402
@@ -62,10 +71,10 @@ UNREAD_TITLE = (
 
 class CatalogueTest(unittest.TestCase):
     def test_twelve_steps_in_the_fixed_order(self):
-        self.assertEqual(IDS, tuple(entry.id for entry in bootstrap_steps.CATALOGUE))
+        self.assertEqual(IDS, tuple(entry.id for entry in bootstrap_steps.STEP_CATALOGUE))
 
     def test_fixed_values_match_the_data_model_table(self):
-        for entry in bootstrap_steps.CATALOGUE:
+        for entry in bootstrap_steps.STEP_CATALOGUE:
             with self.subTest(step=entry.id):
                 self.assertEqual(TABLE[entry.id], (
                     entry.blocking, entry.actor, entry.needs_decision,
@@ -77,7 +86,7 @@ class CatalogueTest(unittest.TestCase):
             bootstrap_steps.make_step("merge", "finished", "Merged")
 
     def test_every_catalogue_step_builds_in_every_allowed_state(self):
-        for entry in bootstrap_steps.CATALOGUE:
+        for entry in bootstrap_steps.STEP_CATALOGUE:
             for state in STATES:
                 if state in ("manual", "optional") and entry.blocking:
                     continue
@@ -86,7 +95,7 @@ class CatalogueTest(unittest.TestCase):
                                                                      step.blocking))
 
     def test_manual_and_optional_only_on_non_blocking_steps(self):
-        for entry in bootstrap_steps.CATALOGUE:
+        for entry in bootstrap_steps.STEP_CATALOGUE:
             for state in ("manual", "optional"):
                 with self.subTest(step=entry.id, state=state):
                     if entry.blocking:
@@ -100,7 +109,7 @@ class CatalogueTest(unittest.TestCase):
             bootstrap_steps.make_step("nope", "todo", "Title")
 
     def test_performable_only_with_confirmation(self):
-        for entry in bootstrap_steps.CATALOGUE:
+        for entry in bootstrap_steps.STEP_CATALOGUE:
             with self.subTest(step=entry.id):
                 if entry.needs_confirmation:
                     step = bootstrap_steps.make_step(entry.id, "todo", "Title", performable=True)
@@ -130,7 +139,7 @@ def repository_github(default="main", present=bootstrap_steps.MERGE_MARKERS,
 class RepositoryContextTest(unittest.TestCase):
     def read(self, github):
         with gh_git.using(gh=github):
-            return bootstrap_steps.read_repository_context(REPO)
+            return bootstrap_repository_reads.read_repository_context(REPO)
 
     def test_all_three_files_on_the_default_branch_mean_merged(self):
         github = repository_github(default="trunk")
@@ -333,7 +342,7 @@ def github_with_scopes(scopes):
 
 def detect_prerequisites_with(github, root):
     with gh_git.using(gh=github):
-        return bootstrap_steps.detect_prerequisites(root)
+        return bootstrap_setup_steps.detect_prerequisites(root)
 
 
 class PrerequisitesTest(unittest.TestCase):
@@ -584,7 +593,7 @@ NO_REPOSITORY = Path(tempfile.gettempdir()) / "no-such-bootstrap-repository"
 
 
 def context(merged=False, default="main", tip="abc123", text=None, error=None):
-    return bootstrap_steps.RepositoryContext(
+    return bootstrap_repository_reads.RepositoryContext(
         default_branch=default, bootstrap_merged=merged, default_tip=tip, context_text=text,
         error=error)
 
@@ -614,7 +623,7 @@ class BootstrapIssueCase(unittest.TestCase):
 
     def detect(self, ctx=None):
         with gh_git.using(gh=self.github):
-            return bootstrap_steps.detect_bootstrap_issue(
+            return bootstrap_setup_steps.detect_bootstrap_issue(
                 self.repository.root, REPO, ctx or context(False))
 
     def candidates(self, *pairs):
@@ -894,7 +903,7 @@ class BootstrapIssueWorkingTreeTest(BootstrapIssueCase):
             "; untracked files, carried over and not committed: notes/a.md, scratch.txt"),
             step.title)
         self.assertNotIn("other uncommitted", step.title)
-        self.assertEqual(2, bootstrap_steps.FORMAT_VERSION)
+        self.assertEqual(2, bootstrap_report.FORMAT_VERSION)
 
     def test_a_changed_tracked_file_blocks_with_the_commit_stash_or_revert_text(self):
         self.open_issues(7)
@@ -955,7 +964,7 @@ class LocalFilesTestCase(unittest.TestCase):
 
 class ProjectContextStepTest(LocalFilesTestCase):
     def detect(self, ctx):
-        return bootstrap_steps.detect_project_context(self.root, ctx, None)
+        return bootstrap_setup_steps.detect_project_context(self.root, ctx, None)
 
     def test_merged_and_valid_on_the_default_branch_is_done_whatever_the_local_file_is(self):
         self.write("project-context.toml", "garbage = [")
@@ -1019,7 +1028,7 @@ class ProjectBriefStepTest(LocalFilesTestCase):
     CONSTITUTION = ".specify/memory/constitution.md"
 
     def test_missing_asks_for_the_skill(self):
-        step = bootstrap_steps.detect_project_brief(self.root, context(False))
+        step = bootstrap_setup_steps.detect_project_brief(self.root, context(False))
 
         self.assertEqual(("todo", "Project brief is missing (project-brief.md)"),
                          (step.state, step.title))
@@ -1032,20 +1041,20 @@ class ProjectBriefStepTest(LocalFilesTestCase):
     def test_an_existing_brief_is_done(self):
         self.write(self.BRIEF, "# Brief\n")
 
-        step = bootstrap_steps.detect_project_brief(self.root, context(None))
+        step = bootstrap_setup_steps.detect_project_brief(self.root, context(None))
 
         self.assertEqual(("done", "Project brief exists"), (step.state, step.title))
 
     def test_an_existing_constitution_makes_the_brief_not_needed(self):
         self.write(self.CONSTITUTION, "# C\n")
 
-        step = bootstrap_steps.detect_project_brief(self.root, context(False))
+        step = bootstrap_setup_steps.detect_project_brief(self.root, context(False))
 
         self.assertEqual(("done", "Project brief not needed: the constitution exists"),
                          (step.state, step.title))
 
     def test_merged_is_done_without_either_file(self):
-        step = bootstrap_steps.detect_project_brief(self.root, context(True))
+        step = bootstrap_setup_steps.detect_project_brief(self.root, context(True))
 
         self.assertEqual(("done", "Project brief exists or is not needed (bootstrap is merged)"),
                          (step.state, step.title))
@@ -1053,14 +1062,14 @@ class ProjectBriefStepTest(LocalFilesTestCase):
     def test_the_brief_comes_after_the_context_and_before_the_constitution(self):
         self.assertEqual(
             ["project_context", "project_brief", "constitution"],
-            [entry.id for entry in bootstrap_steps.CATALOGUE][2:5])
+            [entry.id for entry in bootstrap_steps.STEP_CATALOGUE][2:5])
 
 
 class ConstitutionStepTest(LocalFilesTestCase):
     PATH = ".specify/memory/constitution.md"
 
     def test_merged_is_done_and_carries_the_default_branch_approval_count(self):
-        step = bootstrap_steps.detect_constitution(
+        step = bootstrap_setup_steps.detect_constitution(
             self.root, context(True, text=CONTEXT.format(approvals=2)))
 
         self.assertEqual(("done", 2), (step.state, step.details["required_approvals"]))
@@ -1068,7 +1077,7 @@ class ConstitutionStepTest(LocalFilesTestCase):
     def test_missing_names_the_skill_and_the_local_approval_count(self):
         self.write("project-context.toml", CONTEXT.format(approvals=3))
 
-        step = bootstrap_steps.detect_constitution(self.root, context(False))
+        step = bootstrap_setup_steps.detect_constitution(self.root, context(False))
 
         self.assertEqual(("todo", False, 3),
                          (step.state, step.performable, step.details["required_approvals"]))
@@ -1081,12 +1090,12 @@ class ConstitutionStepTest(LocalFilesTestCase):
         self.write(self.PATH, "# C\n")
         self.write("project-context.toml", CONTEXT.format(approvals=0))
 
-        step = bootstrap_steps.detect_constitution(self.root, context(None))
+        step = bootstrap_setup_steps.detect_constitution(self.root, context(None))
 
         self.assertEqual(("done", 0), (step.state, step.details["required_approvals"]))
 
     def test_without_a_readable_context_the_approval_count_is_unknown(self):
-        step = bootstrap_steps.detect_constitution(self.root, context(False))
+        step = bootstrap_setup_steps.detect_constitution(self.root, context(False))
 
         self.assertEqual("todo", step.state)
         self.assertIsNone(step.details["required_approvals"])
@@ -1096,10 +1105,10 @@ class ConstitutionStepTest(LocalFilesTestCase):
 
 class RoadmapStepTest(LocalFilesTestCase):
     def test_merged_is_done_without_reading_the_local_file(self):
-        self.assertEqual("done", bootstrap_steps.detect_roadmap(self.root, context(True)).state)
+        self.assertEqual("done", bootstrap_setup_steps.detect_roadmap(self.root, context(True)).state)
 
     def test_missing_is_todo_naming_roadmap_write(self):
-        step = bootstrap_steps.detect_roadmap(self.root, context(False))
+        step = bootstrap_setup_steps.detect_roadmap(self.root, context(False))
 
         self.assertEqual(("todo", False), (step.state, step.performable))
         self.assertIn("roadmap-write", step.action["text"])
@@ -1108,7 +1117,7 @@ class RoadmapStepTest(LocalFilesTestCase):
     def test_invalid_is_todo_with_the_first_line_of_the_error(self):
         self.write("ROADMAP.md", "nothing useful\n")
 
-        step = bootstrap_steps.detect_roadmap(self.root, context(None))
+        step = bootstrap_setup_steps.detect_roadmap(self.root, context(None))
 
         self.assertEqual("todo", step.state)
         self.assertIn("invalid", step.title)
@@ -1117,19 +1126,19 @@ class RoadmapStepTest(LocalFilesTestCase):
     def test_valid_is_done(self):
         self.write("ROADMAP.md", ROADMAP)
 
-        self.assertEqual("done", bootstrap_steps.detect_roadmap(self.root, context(False)).state)
+        self.assertEqual("done", bootstrap_setup_steps.detect_roadmap(self.root, context(False)).state)
 
 
 def board_credential_step(repo, github, **options):
     """`detect_board_credential` with `github` as `gh`."""
     with gh_git.using(gh=github):
-        return bootstrap_steps.detect_board_credential(repo, **options)
+        return bootstrap_settings_steps.detect_board_credential(repo, **options)
 
 
 def board_workflows_step(root, github, ctx):
     """`detect_board_workflows` with `github` as `gh`."""
     with gh_git.using(gh=github):
-        return bootstrap_steps.detect_board_workflows(root, ctx)
+        return bootstrap_settings_steps.detect_board_workflows(root, ctx)
 
 
 class LaterStderrLineTest(unittest.TestCase):
@@ -1141,7 +1150,7 @@ class LaterStderrLineTest(unittest.TestCase):
                                    "request refused\ngh: Not Found (HTTP 404)")
 
         with gh_git.using(gh=github):
-            text = bootstrap_steps.read_file(REPO, "main", "ROADMAP.md")
+            text = bootstrap_repository_reads.read_file(REPO, "main", "ROADMAP.md")
 
         self.assertIsNone(text)
 
@@ -1151,7 +1160,7 @@ class LaterStderrLineTest(unittest.TestCase):
         github.refuse_calls_naming("/rulesets", "request refused\n(HTTP 403)")
 
         with gh_git.using(gh=github):
-            warning = bootstrap_steps.ruleset_warning(REPO)
+            warning = bootstrap_settings_steps.ruleset_warning(REPO)
 
         self.assertEqual(bootstrap_github.ADMIN_HINT, warning)
 
@@ -1163,7 +1172,7 @@ class MissingIssuesReadTest(unittest.TestCase):
         repository = make_start_repository(self)
         github.files = {("main", "ROADMAP.md"): roadmap_text(entry_text("001", "Alpha"))}
         with installed(github, ScriptStandIn()):
-            return bootstrap_steps.detect_first_sync(
+            return bootstrap_first_sync_step.detect_first_sync(
                 repository.root, REPO, context(True, tip=repository.head()), skip_project=True)
 
     def test_the_issues_are_read_through_the_shared_module_without_the_board_credential(self):
@@ -1184,7 +1193,7 @@ class MissingIssuesReadTest(unittest.TestCase):
         self.assertEqual("Could not be checked: the issue list failed: boom", step.title)
 
     def test_neither_a_gh_swap_nor_a_sync_gh_helper_is_left(self):
-        self.assertFalse(hasattr(bootstrap_steps, "_sync_gh_through"))
+        self.assertFalse(hasattr(bootstrap_first_sync_step, "_sync_gh_through"))
         self.assertFalse(hasattr(sync_task_issues, "gh"))
 
 
@@ -1194,7 +1203,7 @@ class DefaultBranchFileReadTest(unittest.TestCase):
         github.files = {("main", "project-context.toml"): "[project]\r\nname = 'x'\r\n"}
 
         with gh_git.using(gh=github):
-            text = bootstrap_steps.read_file(REPO, "main", "project-context.toml", raw=True)
+            text = bootstrap_repository_reads.read_file(REPO, "main", "project-context.toml", raw=True)
 
         self.assertEqual("[project]\nname = 'x'\n", text)
 
@@ -1212,7 +1221,7 @@ class GhModuleReadFailureTest(LocalFilesTestCase):
                                "gh: network down")
 
         with gh_git.using(gh=run):
-            step = bootstrap_steps.detect_github_settings(
+            step = bootstrap_settings_steps.detect_github_settings(
                 self.root, REPO, context(False), None)
 
         self.assertEqual("not_checked", step.state)
@@ -1249,7 +1258,7 @@ class RulesetWarningTest(unittest.TestCase):
     def warn(self, **kwargs):
         github = settings_github(**kwargs)
         with gh_git.using(gh=github):
-            return bootstrap_steps.ruleset_warning(REPO), github
+            return bootstrap_settings_steps.ruleset_warning(REPO), github
 
     def test_a_private_repository_on_a_plan_without_rulesets_gets_the_plan_hint(self):
         warning, _ = self.warn(private=True, ruleset_error=PLAN_REFUSAL)
@@ -1289,7 +1298,7 @@ class RulesetWarningTest(unittest.TestCase):
         github.refuse_calls_naming("repo view", "HTTP 500: boom")
 
         with gh_git.using(gh=github):
-            warning = bootstrap_steps.ruleset_warning(REPO)
+            warning = bootstrap_settings_steps.ruleset_warning(REPO)
 
         self.assertIsNone(warning)
 
@@ -1316,8 +1325,8 @@ class GitHubSettingsTest(LocalFilesTestCase):
 
     def detect(self, run, ctx=None):
         with gh_git.using(gh=run):
-            return bootstrap_steps.detect_github_settings(
-                self.root, REPO, ctx or context(False), bootstrap_steps.ruleset_warning(REPO))
+            return bootstrap_settings_steps.detect_github_settings(
+                self.root, REPO, ctx or context(False), bootstrap_settings_steps.ruleset_warning(REPO))
 
     def test_the_detector_takes_the_warning_and_does_not_probe_again(self):
         run = settings_github(private=True)
@@ -1325,13 +1334,13 @@ class GitHubSettingsTest(LocalFilesTestCase):
         run.calls.clear()
 
         with gh_git.using(gh=run):
-            step = bootstrap_steps.detect_github_settings(
+            step = bootstrap_settings_steps.detect_github_settings(
                 self.root, REPO, context(False), "shared warning")
 
             self.assertEqual("shared warning", step.details["ruleset_warning"])
             self.assertNotIn(["gh", "repo", "view", REPO, "--json", "visibility"], run.calls)
 
-            step = bootstrap_steps.detect_github_settings(
+            step = bootstrap_settings_steps.detect_github_settings(
                 self.root, REPO, context(False), None)
 
         self.assertNotIn("ruleset_warning", step.details)
@@ -1498,8 +1507,8 @@ class ProjectContextWarningTest(LocalFilesTestCase):
         for ctx in (context(False), context(True, text=CONTEXT.format(approvals=1))):
             with self.subTest(merged=ctx.bootstrap_merged):
                 with gh_git.using(gh=run):
-                    warning = bootstrap_steps.ruleset_warning(REPO)
-                step = bootstrap_steps.detect_project_context(self.root, ctx, warning)
+                    warning = bootstrap_settings_steps.ruleset_warning(REPO)
+                step = bootstrap_setup_steps.detect_project_context(self.root, ctx, warning)
 
                 self.assertEqual("done", step.state)
                 self.assertEqual(bootstrap_github.PLAN_HINT, step.details["ruleset_warning"])
@@ -1507,12 +1516,12 @@ class ProjectContextWarningTest(LocalFilesTestCase):
     def test_the_given_warning_is_used_as_is(self):
         self.write("project-context.toml", CONTEXT.format(approvals=1))
 
-        step = bootstrap_steps.detect_project_context(self.root, context(False), "shared")
+        step = bootstrap_setup_steps.detect_project_context(self.root, context(False), "shared")
 
         self.assertEqual("shared", step.details["ruleset_warning"])
 
     def test_no_warning_key_for_a_public_repository(self):
-        step = bootstrap_steps.detect_project_context(self.root, context(False), None)
+        step = bootstrap_setup_steps.detect_project_context(self.root, context(False), None)
 
         self.assertNotIn("ruleset_warning", step.details)
 
@@ -1905,7 +1914,7 @@ class BoardWorkflowsJsonShapeTest(LocalFilesTestCase):
         # manual), but the not-checked step takes a raw read and must still not pass it through.
         read = {WORKFLOW_PR: None, WORKFLOW_SUB: True,
                 WORKFLOW_AUTO_ADD: bootstrap_github.WORKFLOW_NOT_LISTED}
-        details = bootstrap_steps.board_workflows_details(read)
+        details = bootstrap_settings_steps.board_workflows_details(read)
         self.assertNotIn(MARKER_TEXT, json.dumps(details))
         self.assertEqual({WORKFLOW_PR: None, WORKFLOW_SUB: True, WORKFLOW_AUTO_ADD: None},
                          details["workflows"])
@@ -1927,17 +1936,17 @@ class BoardWorkflowsJsonShapeTest(LocalFilesTestCase):
              shown["needs_decision"], shown["needs_confirmation"], shown["bypasses_review"]))
 
     def test_the_report_format_version_stays_2(self):
-        self.assertEqual(2, bootstrap_steps.FORMAT_VERSION)
+        self.assertEqual(2, bootstrap_report.FORMAT_VERSION)
 
     def test_result_is_complete_with_manual_settings_when_auto_add_is_off_or_not_listed(self):
         for auto in (False, NOT_LISTED):
             with self.subTest(auto=auto):
                 self.assertEqual("complete_with_manual_settings",
-                                 bootstrap_steps._result([board_step(self.root, True, auto)]))
+                                 bootstrap_report._result([board_step(self.root, True, auto)]))
 
     def test_result_stays_complete_when_linked_is_on_and_auto_add_is_unreadable(self):
         self.assertEqual("complete",
-                         bootstrap_steps._result([board_step(self.root, True, None)]))
+                         bootstrap_report._result([board_step(self.root, True, None)]))
 
 
 BRANCH = "7-chore-bootstrap"
@@ -1964,7 +1973,7 @@ class PullRequestsReadTest(unittest.TestCase):
 
     def read(self, github):
         with gh_git.using(gh=github):
-            return bootstrap_steps.read_pull_requests(self.repository.root, REPO)
+            return bootstrap_pull_request_steps.read_pull_requests(self.repository.root, REPO)
 
     def test_an_open_pull_request_without_a_number_is_an_unreadable_report(self):
         item = pr(5, "OPEN")
@@ -2035,7 +2044,7 @@ class PullRequestsReadTest(unittest.TestCase):
         found = self.read(github)
         self.repository.git("switch", "main")  # a second read would see this branch
         with gh_git.using(gh=github):
-            step = bootstrap_steps.detect_pull_request(
+            step = bootstrap_pull_request_steps.detect_pull_request(
                 self.repository.root, REPO, context(False, tip=TIP), found)
 
         self.assertEqual(BRANCH, found.current)
@@ -2057,9 +2066,9 @@ class PullRequestsReadTest(unittest.TestCase):
         found = self.read(github)
 
         with gh_git.using(gh=github):
-            step = bootstrap_steps.detect_pull_request(
+            step = bootstrap_pull_request_steps.detect_pull_request(
                 self.repository.root, REPO, context(False, tip=tip), found)
-        merge = bootstrap_steps.detect_merge(context(False, tip=tip), found)
+        merge = bootstrap_pull_request_steps.detect_merge(context(False, tip=tip), found)
 
         self.assertNotIn("#8", step.title)
         self.assertEqual("todo", step.state)
@@ -2094,7 +2103,7 @@ class PullRequestsReadTest(unittest.TestCase):
 
 def origin_reads(fetch=("acme", "widgets"), pushes=None):
     """The origin facts `detect_*` and `start` both read: the fetch URL and the push URLs."""
-    return bootstrap_steps.OriginReads(
+    return bootstrap_origin_checks.OriginReads(
         lambda: fetch, None if pushes is None else (lambda: pushes))
 
 
@@ -2118,10 +2127,10 @@ class OriginAgreementTest(unittest.TestCase):
     `origin` (research D4), with the same title and command: both run `OriginReads.stop`."""
 
     def start_stop(self, fetch, pushes, push, mismatch):
-        env = bootstrap_start.Env(
+        env = bootstrap_start_session.StartEnv(
             root=Path("."), remote_default=lambda: fetch,
             push_remote_default=None if pushes is None else (lambda: pushes), _repo=REPO)
-        return bootstrap_start.remote_mismatch(env, mismatch, push=push)
+        return bootstrap_start_session.remote_mismatch(env, mismatch, push=push)
 
     def test_a_bootstrap_issue_that_start_would_stop_on_is_not_performable(self):
         for fetch, pushes, stops in ORIGIN_CASES:
@@ -2131,9 +2140,9 @@ class OriginAgreementTest(unittest.TestCase):
                 github.add_issue(7, MARKER, title="CHORE: bootstrap")
 
                 with gh_git.using(gh=github):
-                    step = bootstrap_steps.detect_bootstrap_issue(
+                    step = bootstrap_setup_steps.detect_bootstrap_issue(
                         repository.root, REPO, context(), origin=origin_reads(fetch, pushes))
-                reason = self.start_stop(fetch, pushes, False, bootstrap_steps.MISMATCH_ISSUE)
+                reason = self.start_stop(fetch, pushes, False, bootstrap_origin_checks.MISMATCH_ISSUE)
 
                 self.assertEqual(reason is None, step.performable)
                 if reason:
@@ -2150,11 +2159,11 @@ class OriginAgreementTest(unittest.TestCase):
                 head = repository.head()
                 github = pull_requests_github(pr(oid=head))
                 with gh_git.using(gh=github):
-                    found = bootstrap_steps.read_pull_requests(repository.root, REPO)
-                    step = bootstrap_steps.detect_pull_request(
+                    found = bootstrap_pull_request_steps.read_pull_requests(repository.root, REPO)
+                    step = bootstrap_pull_request_steps.detect_pull_request(
                         repository.root, REPO, context(False, tip=head), found,
                         origin=origin_reads(fetch, pushes))
-                reason = self.start_stop(fetch, pushes, True, bootstrap_steps.MISMATCH_PR)
+                reason = self.start_stop(fetch, pushes, True, bootstrap_origin_checks.MISMATCH_PR)
 
                 self.assertEqual(stops, reason is not None)
                 self.assertEqual(reason is None, step.performable)
@@ -2165,13 +2174,13 @@ class OriginAgreementTest(unittest.TestCase):
 
     def test_the_origin_is_not_read_when_nothing_would_be_done(self):
         reads = []
-        origin = bootstrap_steps.OriginReads(lambda: reads.append("fetch") or ("other", "fork"))
+        origin = bootstrap_origin_checks.OriginReads(lambda: reads.append("fetch") or ("other", "fork"))
         repository = make_start_repository(self, branch=BRANCH)
         head = repository.head()
         github = pull_requests_github(pr(oid=head))  # up to date: done
         with gh_git.using(gh=github):
-            found = bootstrap_steps.read_pull_requests(repository.root, REPO)
-            step = bootstrap_steps.detect_pull_request(
+            found = bootstrap_pull_request_steps.read_pull_requests(repository.root, REPO)
+            step = bootstrap_pull_request_steps.detect_pull_request(
                 repository.root, REPO, context(False, tip=head), found, origin=origin)
 
         self.assertEqual("done", step.state)
@@ -2179,16 +2188,16 @@ class OriginAgreementTest(unittest.TestCase):
 
     def test_the_report_hands_the_origin_reads_to_both_steps(self):
         root, github, scripts = set_up_repository(self)
-        issue_step = mock.Mock(wraps=bootstrap_steps.detect_bootstrap_issue)
-        pr_step = mock.Mock(wraps=bootstrap_steps.detect_pull_request)
-        with mock.patch.object(bootstrap_steps, "detect_bootstrap_issue", issue_step), \
-                mock.patch.object(bootstrap_steps, "detect_pull_request", pr_step):
+        issue_step = mock.Mock(wraps=bootstrap_setup_steps.detect_bootstrap_issue)
+        pr_step = mock.Mock(wraps=bootstrap_pull_request_steps.detect_pull_request)
+        with mock.patch.object(bootstrap_setup_steps, "detect_bootstrap_issue", issue_step), \
+                mock.patch.object(bootstrap_pull_request_steps, "detect_pull_request", pr_step):
             report_of(root, github, scripts, lambda: ("other", "fork"),
                       push_remote_default=lambda: [("other", "fork")])
 
         for called in (issue_step, pr_step):
             origin = called.call_args.kwargs["origin"]
-            self.assertIsInstance(origin, bootstrap_steps.OriginReads)
+            self.assertIsInstance(origin, bootstrap_origin_checks.OriginReads)
             self.assertEqual(("other", "fork"), origin.fetch())
         self.assertEqual([("other", "fork")], pr_step.call_args.kwargs["origin"].pushes())
 
@@ -2212,8 +2221,8 @@ class PullRequestStepCase(unittest.TestCase):
     def detect(self, github, ctx=None):
         ctx = ctx or context(False, tip=self.tip)
         with gh_git.using(gh=github):
-            found = bootstrap_steps.read_pull_requests(self.repository.root, REPO)
-            return bootstrap_steps.detect_pull_request(self.repository.root, REPO, ctx, found)
+            found = bootstrap_pull_request_steps.read_pull_requests(self.repository.root, REPO)
+            return bootstrap_pull_request_steps.detect_pull_request(self.repository.root, REPO, ctx, found)
 
 
 class PullRequestStepTest(PullRequestStepCase):
@@ -2225,10 +2234,10 @@ class PullRequestStepTest(PullRequestStepCase):
 
     def test_merged_bootstrap_is_done_without_any_call(self):
         github = pull_requests_github(pr())
-        found = bootstrap_steps.PullRequests()
+        found = bootstrap_pull_request_steps.PullRequests()
 
         with gh_git.using(gh=github), traced_git_commands() as commands:
-            step = bootstrap_steps.detect_pull_request(
+            step = bootstrap_pull_request_steps.detect_pull_request(
                 self.repository.root, REPO, context(True), found)
 
         self.assertEqual(("pull_request", "done"), (step.id, step.state))
@@ -2364,7 +2373,7 @@ class PullRequestStepTest(PullRequestStepCase):
 
         self.assertEqual(("todo", False), (step.state, step.performable))
         self.assertIn("could not be read", step.title)
-        self.assertEqual(bootstrap_steps.RERUN, step.action["command"])
+        self.assertEqual(bootstrap_steps.CHECK_COMMAND, step.action["command"])
         for call in commands:  # no git call may be built from the missing tip
             self.assertFalse(any("None" in part for part in call), call)
 
@@ -2518,17 +2527,17 @@ class MergeStepTest(unittest.TestCase):
         self.repository = make_start_repository(self, branch=BRANCH)
 
     def detect(self, prs, ctx=None):
-        return bootstrap_steps.detect_merge(ctx or context(False), prs)
+        return bootstrap_pull_request_steps.detect_merge(ctx or context(False), prs)
 
     def found(self, *items, error=None):
         github = pull_requests_github(*items)
         if error:
             github.refuse_calls_naming("pr list", error)
         with gh_git.using(gh=github):
-            return bootstrap_steps.read_pull_requests(self.repository.root, REPO)
+            return bootstrap_pull_request_steps.read_pull_requests(self.repository.root, REPO)
 
     def test_merged_bootstrap_is_done(self):
-        step = self.detect(bootstrap_steps.PullRequests(), context(True))
+        step = self.detect(bootstrap_pull_request_steps.PullRequests(), context(True))
 
         self.assertEqual(("merge", "done"), (step.id, step.state))
 
@@ -2703,7 +2712,7 @@ class FirstSyncCase(unittest.TestCase):
 
     def detect(self, ctx=None, skip_project=False, check_origin=False):
         with installed(self.github, self.dry_run):
-            return bootstrap_steps.detect_first_sync(
+            return bootstrap_first_sync_step.detect_first_sync(
                 self.repository.root, REPO, ctx or context(True, tip=self.tip), skip_project,
                 check_origin=check_origin)
 
@@ -2983,7 +2992,7 @@ class FirstSyncDryRunTest(FirstSyncCase):
         step = self.detect(context(True, tip=None))
 
         self.assertEqual(("todo", False), (step.state, step.performable))
-        self.assertEqual(bootstrap_steps.RERUN, step.action["command"])
+        self.assertEqual(bootstrap_steps.CHECK_COMMAND, step.action["command"])
         self.assertIn("could not be read", step.action["text"])
         self.assertNotIn("Check out", step.action["text"])
         self.assertEqual([], self.dry_run.calls)
@@ -3009,12 +3018,12 @@ class FirstSyncOriginTest(FirstSyncCase):
             with self.subTest(url=url):
                 self.start_over()
                 self.set_origin(url)
-                env = bootstrap_start.Env(
+                env = bootstrap_start_session.StartEnv(
                     root=self.repository.root, remote_default=lambda: None, _repo=REPO)
 
                 step = self.detect_checked()
-                reason = bootstrap_start.origin_mismatch(
-                    env, "first_sync", bootstrap_steps.MISMATCH_SYNC)
+                reason = bootstrap_start_first_sync.origin_mismatch(
+                    env, "first_sync", bootstrap_origin_checks.MISMATCH_SYNC)
 
                 self.assertEqual(stops, reason is not None)
                 self.assertEqual(not stops, step.performable)
@@ -3109,10 +3118,10 @@ class FirstSyncOriginTest(FirstSyncCase):
 
         self.assertNotIn("SECRET", str(raised.exception.code))
         self.assertIn("https://***@github.com/acme/widgets.git", str(raised.exception.code))
-        self.assertIs(project_context.mask_url_credentials, bootstrap_steps.mask_url_credentials)
+        self.assertIs(project_context.mask_url_credentials, bootstrap_origin_checks.mask_url_credentials)
 
     def test_the_masking_changes_only_the_userinfo(self):
-        mask = bootstrap_steps.mask_url_credentials
+        mask = bootstrap_origin_checks.mask_url_credentials
         self.assertEqual("https://github.com/acme/widgets.git",
                          mask("https://github.com/acme/widgets.git"))
         self.assertEqual("git@github.com:acme/widgets.git", mask("git@github.com:acme/widgets.git"))
@@ -3138,7 +3147,11 @@ DETECTORS = {
     "detect_pull_request": "pull_request", "detect_merge": "merge",
     "detect_first_sync": "first_sync",
 }
-CONFIRMING = [entry.id for entry in bootstrap_steps.CATALOGUE if entry.needs_confirmation]
+# The modules `build_report` reads through; each `detect_*` function has its home in one of them.
+REPORT_READERS = (
+    bootstrap_first_sync_step, bootstrap_pull_request_steps, bootstrap_repository_reads,
+    bootstrap_settings_steps, bootstrap_setup_steps)
+CONFIRMING = [entry.id for entry in bootstrap_steps.STEP_CATALOGUE if entry.needs_confirmation]
 
 
 def set_up_repository(test, context_text=None):
@@ -3167,13 +3180,13 @@ def set_up_repository(test, context_text=None):
 @contextlib.contextmanager
 def installed(github, scripts):
     """Inside the block `gh` is the fake and the `python3` scripts are the stand-in."""
-    with gh_git.using(gh=github), mock.patch.object(bootstrap_steps, "subprocess", scripts):
+    with gh_git.using(gh=github), mock.patch.object(bootstrap_repository_reads, "subprocess", scripts):
         yield
 
 
 def report_of(root, github, scripts, remote_default=lambda: None, **kwargs):
     with installed(github, scripts):
-        return bootstrap_steps.build_report(root, remote_default, **kwargs)
+        return bootstrap_report.build_report(root, remote_default, **kwargs)
 
 
 class RealDetectorsTest(unittest.TestCase):
@@ -3198,7 +3211,7 @@ class RealDetectorsTest(unittest.TestCase):
             ["id", "title", "state", "blocking", "actor", "needs_decision", "needs_confirmation",
              "performable", "bypasses_review", "action", "details", "skill_call"], list(settings))
         self.assertEqual(2, document["format_version"])
-        self.assertEqual(2, bootstrap_steps.FORMAT_VERSION)
+        self.assertEqual(2, bootstrap_report.FORMAT_VERSION)
 
     def test_a_set_up_repository_has_no_not_checked_step(self):
         report = report_of(*set_up_repository(self))
@@ -3264,8 +3277,8 @@ class BoardOffReportTest(unittest.TestCase):
         self.assertEqual([], board_calls)
 
     def test_the_github_settings_title_names_only_what_is_checked(self):
-        with mock.patch.object(bootstrap_steps.bootstrap_github, "plan_settings",
-                               return_value=(bootstrap_steps.bootstrap_github.Plan(), None)):
+        with mock.patch.object(bootstrap_github, "plan_settings",
+                               return_value=(bootstrap_github.Plan(), None)):
             report = self.report()
 
         self.assertEqual("GitHub settings match (labels, ruleset, fork approval)",
@@ -3279,9 +3292,9 @@ class BoardOffReportTest(unittest.TestCase):
             self.assertIn("--skip-project", call)
 
     def test_the_result_is_complete_once_the_blocking_steps_are_done(self):
-        with mock.patch.object(bootstrap_steps.bootstrap_github, "plan_settings",
-                               return_value=(bootstrap_steps.bootstrap_github.Plan(), None)), \
-                mock.patch.object(bootstrap_steps, "detect_first_sync", return_value=(
+        with mock.patch.object(bootstrap_github, "plan_settings",
+                               return_value=(bootstrap_github.Plan(), None)), \
+                mock.patch.object(bootstrap_first_sync_step, "detect_first_sync", return_value=(
                     bootstrap_steps.make_step("first_sync", "done", "Nothing to sync"))):
             report = self.report()
 
@@ -3303,10 +3316,10 @@ class BoardOffReportTest(unittest.TestCase):
 
     def test_the_board_workflows_detector_handles_a_context_without_a_board(self):
         root, github, scripts = set_up_repository(self, NO_BOARD_CONTEXT)
-        ctx = bootstrap_steps.RepositoryContext("main", False, github.branch_tips["main"])
+        ctx = bootstrap_repository_reads.RepositoryContext("main", False, github.branch_tips["main"])
 
         with installed(github, scripts):
-            step = bootstrap_steps.detect_board_workflows(root, ctx)
+            step = bootstrap_settings_steps.detect_board_workflows(root, ctx)
 
         self.assertEqual(("done", "No board: no board workflows to set"),
                          (step.state, step.title))
@@ -3376,16 +3389,16 @@ class DocumentedStatusTest(unittest.TestCase):
 
     def report(self, warning=None, prs=None, merged=None):
         """build_report on a set-up repository, with optional conditional facts patched in."""
-        real_context = bootstrap_steps.read_repository_context
+        real_context = bootstrap_repository_reads.read_repository_context
         with contextlib.ExitStack() as stack:
             stack.enter_context(mock.patch.object(
-                bootstrap_steps, "ruleset_warning", return_value=warning))
+                bootstrap_settings_steps, "ruleset_warning", return_value=warning))
             if prs is not None:
                 stack.enter_context(mock.patch.object(
-                    bootstrap_steps, "read_pull_requests", return_value=prs))
+                    bootstrap_pull_request_steps, "read_pull_requests", return_value=prs))
             if merged is not None:
                 stack.enter_context(mock.patch.object(
-                    bootstrap_steps, "read_repository_context",
+                    bootstrap_repository_reads, "read_repository_context",
                     side_effect=lambda *args: dataclasses.replace(
                         real_context(*args), bootstrap_merged=merged)))
             return report_of(*set_up_repository(self))
@@ -3398,10 +3411,10 @@ class DocumentedStatusTest(unittest.TestCase):
         fixtures = [
             ({"ruleset_warning"}, self.report(warning="rulesets could not be read")),
             ({"failing_checks", "pull_request"}, self.report(
-                merged=False, prs=bootstrap_steps.PullRequests(
+                merged=False, prs=bootstrap_pull_request_steps.PullRequests(
                     open=open_pr, current="5-chore-bootstrap"))),
             ({"earlier_pull_request"}, self.report(
-                merged=False, prs=bootstrap_steps.PullRequests(
+                merged=False, prs=bootstrap_pull_request_steps.PullRequests(
                     closed={"number": 3}, current="main"))),
         ]
         for keys, report in fixtures:
@@ -3419,7 +3432,7 @@ class DocumentedStatusTest(unittest.TestCase):
             for step in report["steps"]:
                 engine_steps.setdefault(step["id"], set()).update(step["details"])
 
-        self.assertEqual(bootstrap_steps.FORMAT_VERSION, version)
+        self.assertEqual(bootstrap_report.FORMAT_VERSION, version)
         self.assertEqual(set(reports[0]), set(tables["Report fields"]))
         step_fields = set(reports[0]["steps"][0])
         self.assertEqual(step_fields, set(tables["Step fields"]))
@@ -3429,7 +3442,7 @@ class DocumentedStatusTest(unittest.TestCase):
         self.assertEqual(list(IDS), list(tables["Steps and details keys"]))
         self.assertEqual(engine_steps, details_keys(tables))
         self.assertEqual(set(bootstrap_steps.STATES), backticked(tables["Step fields"]["state"]))
-        self.assertEqual({entry.actor for entry in bootstrap_steps.CATALOGUE},
+        self.assertEqual({entry.actor for entry in bootstrap_steps.STEP_CATALOGUE},
                          backticked(tables["Step fields"]["actor"]))
         self.assertEqual(self.engine_results(), backticked(tables["Report fields"]["result"]))
         self.assertEqual({code: self.exit_code_of(meaning)
@@ -3444,7 +3457,7 @@ class DocumentedStatusTest(unittest.TestCase):
         ) - {"number", "state"})
 
     def earlier_pull_request_reports(self):
-        return [self.report(merged=False, prs=bootstrap_steps.PullRequests(
+        return [self.report(merged=False, prs=bootstrap_pull_request_steps.PullRequests(
             **{kind: {"number": 3}, "current": "main"})) for kind in ("merged", "closed")]
 
     def engine_results(self):
@@ -3452,11 +3465,11 @@ class DocumentedStatusTest(unittest.TestCase):
         todo = bootstrap_steps.make_step("roadmap", "todo", "t")
         done = bootstrap_steps.make_step("roadmap", "done", "t")
         manual = bootstrap_steps.make_step("board_workflows", "manual", "t")
-        return {bootstrap_steps._result(steps) for steps in ([todo], [done, manual], [done])}
+        return {bootstrap_report._result(steps) for steps in ([todo], [done, manual], [done])}
 
     def exit_code(self, **patch):
         """bootstrap.py's exit code for `check --json` with build_report patched."""
-        with mock.patch.object(bootstrap_steps, "build_report", **patch):
+        with mock.patch.object(bootstrap_report, "build_report", **patch):
             with contextlib.redirect_stdout(io.StringIO()), \
                     contextlib.redirect_stderr(io.StringIO()):
                 return bootstrap.main(["check", "--json"], root=".")
@@ -3479,15 +3492,15 @@ class DocumentedStatusTest(unittest.TestCase):
         for key in ("read_only", "agent_after_yes", "user_only", "agents_values",
                     "preview_flags"):
             self.assertIsInstance(example["commands"][key], list, key)
-        self.assertEqual(list(bootstrap_steps.READ_ONLY_COMMANDS),
+        self.assertEqual(list(bootstrap_report.READ_ONLY_COMMANDS),
                          example["commands"]["read_only"])
-        self.assertEqual(bootstrap_steps.AGENTS_PREFIX, example["commands"]["agents_prefix"])
+        self.assertEqual(bootstrap_report.AGENTS_PREFIX, example["commands"]["agents_prefix"])
         self.assertEqual(list(agent_setup.AGENT_TOOLS), example["commands"]["agents_values"])
         calls = [step["skill_call"] for step in example["steps"] if step["skill_call"]]
         self.assertTrue(calls, "the example shows one skill call")
         for call in calls:
             self.assertEqual({"slash", "dollar"}, set(call))
-        self.assertEqual(bootstrap_steps.FORMAT_VERSION, example["format_version"])
+        self.assertEqual(bootstrap_report.FORMAT_VERSION, example["format_version"])
         self.assertIn(example["result"], backticked(tables["Report fields"]["result"]))
         for step in example["steps"]:
             self.assertEqual(set(tables["Step fields"]), set(step))
@@ -3505,7 +3518,7 @@ class DocumentedStepsTest(unittest.TestCase):
         self.readme = (BOOTSTRAP_DOC.parent.parent / "scripts" / "README.md").read_text()
 
     def test_the_documents_name_the_real_number_of_steps(self):
-        count = len(bootstrap_steps.CATALOGUE)
+        count = len(bootstrap_steps.STEP_CATALOGUE)
         self.assertIn(f"always all {count}, in that order", self.doc)
         self.assertIn(f"with all\n{count} steps", self.readme)
 
@@ -3523,10 +3536,10 @@ class DocumentedStepsTest(unittest.TestCase):
         self.assertEqual("project_brief", self.example["next_step"])
 
     def test_the_example_skill_calls_are_the_engines(self):
-        brief = bootstrap_steps.BRIEF_CALL
-        sections = ", ".join(bootstrap_steps.CONSTITUTION_SECTIONS)
+        brief = bootstrap_report.BRIEF_CALL
+        sections = ", ".join(bootstrap_report.CONSTITUTION_SECTIONS)
         short = "Scope boundaries, Spec-driven development, ..., Dev environment"
-        constitution = bootstrap_steps.CONSTITUTION_CALL.format(approvals=0, sections=short)
+        constitution = bootstrap_report.CONSTITUTION_CALL.format(approvals=0, sections=short)
         self.assertNotEqual(short, sections)
         calls = {step["id"]: step["skill_call"] for step in self.example["steps"]
                  if step["skill_call"]}
@@ -3538,8 +3551,8 @@ class DocumentedStepsTest(unittest.TestCase):
 
     def test_the_example_brief_step_matches_the_engine(self):
         with tempfile.TemporaryDirectory() as directory:
-            ctx = bootstrap_steps.RepositoryContext("main", False, "abc")
-            step = dataclasses.asdict(bootstrap_steps.detect_project_brief(Path(directory), ctx))
+            ctx = bootstrap_repository_reads.RepositoryContext("main", False, "abc")
+            step = dataclasses.asdict(bootstrap_setup_steps.detect_project_brief(Path(directory), ctx))
         shown = next(s for s in self.example["steps"] if s["id"] == "project_brief")
         for key in ("title", "state", "actor", "action", "details"):
             self.assertEqual(step[key], shown[key], key)
@@ -3575,7 +3588,8 @@ class ReportCase(unittest.TestCase):
         self.calls = {}
 
     def patch(self, name, **kwargs):
-        patcher = mock.patch.object(bootstrap_steps, name, **kwargs)
+        (module,) = [module for module in REPORT_READERS if hasattr(module, name)]
+        patcher = mock.patch.object(module, name, **kwargs)
         patched = patcher.start()
         self.patchers.append(patcher)
         return patched
@@ -3584,7 +3598,7 @@ class ReportCase(unittest.TestCase):
         """Patch every detector to return the given state per step; record their arguments."""
         states = {step_id: "done" for step_id in IDS} | (states or {})
         self.ctx = ctx or context(True, text="[project]\n")
-        self.prs = bootstrap_steps.PullRequests(current="main")
+        self.prs = bootstrap_pull_request_steps.PullRequests(current="main")
         self.patch("read_repository_context", side_effect=self.record(
             "context", lambda *args: self.ctx))
         self.patch("read_pull_requests", side_effect=self.record("prs", lambda *args: self.prs))
@@ -3832,10 +3846,10 @@ class ReportGhUnusableTest(ReportCase):
                     "pull_request", "merge", "first_sync")
 
     def test_with_gh_logged_out_only_gh_auth_status_runs_and_github_steps_are_not_checked(self):
-        real = bootstrap_steps.detect_prerequisites
+        real = bootstrap_setup_steps.detect_prerequisites
         self.fake_world()
         self.patch("detect_prerequisites", side_effect=real)
-        self.patch("detect_board_workflows", side_effect=bootstrap_steps.detect_board_workflows)
+        self.patch("detect_board_workflows", side_effect=bootstrap_settings_steps.detect_board_workflows)
         (self.root / "project-context.toml").write_text(
             '[project]\nname = "w"\n\n[github_project]\nowner = "acme"\nnumber = 3\n')
         github = CheckGitHub(gh="logged-out")
@@ -3890,8 +3904,8 @@ class ReportGhUnusableTest(ReportCase):
         self.fake_world()
         self.patch("detect_prerequisites", return_value=bootstrap_steps.make_step(
             "prerequisites", "todo", "gh is not installed or not logged in: x",
-            action=bootstrap_steps.action("Install gh and log in.", "gh auth login",
-                                          "docs/bootstrap.md#prerequisites")))
+            action=bootstrap_steps.make_action("Install gh and log in.", "gh auth login",
+                                               "docs/bootstrap.md#prerequisites")))
 
         steps = {s["id"]: s for s in self.build()["steps"]}
 
@@ -3909,8 +3923,8 @@ class ReportGhUnusableTest(ReportCase):
         self.fake_world()
         self.patch("detect_prerequisites", return_value=bootstrap_steps.make_step(
             "prerequisites", "todo", "gh is not installed or not logged in: x",
-            action=bootstrap_steps.action("Install gh and log in.", "gh auth login",
-                                          "docs/bootstrap.md#prerequisites")))
+            action=bootstrap_steps.make_action("Install gh and log in.", "gh auth login",
+                                               "docs/bootstrap.md#prerequisites")))
 
         steps = {s["id"]: s for s in self.build()["steps"]}
 
@@ -3931,7 +3945,7 @@ class ReportGhUnusableTest(ReportCase):
 
         steps = {s["id"]: s for s in self.build()["steps"]}
 
-        self.assertEqual(bootstrap_steps.RERUN, steps["merge"]["action"]["command"])
+        self.assertEqual(bootstrap_steps.CHECK_COMMAND, steps["merge"]["action"]["command"])
 
     def test_a_not_checked_prerequisites_reason_is_not_prefixed_twice(self):
         self.fake_world()
@@ -3943,7 +3957,7 @@ class ReportGhUnusableTest(ReportCase):
             self.assertEqual("Could not be checked: gh: boom", steps[step_id]["title"], step_id)
 
     def test_agent_files_that_cannot_be_read_do_not_make_gh_unusable(self):
-        real = bootstrap_steps.detect_prerequisites
+        real = bootstrap_setup_steps.detect_prerequisites
         self.fake_world()
         self.patch("detect_prerequisites", side_effect=real)
         github = StartGitHub()
@@ -4090,7 +4104,7 @@ class ReportSkillCallTest(ReportCase):
         self.write_context(description=hostile)
         self.fake_world(ctx=context(False))
 
-        escaped = bootstrap_steps.escape_report(self.build())
+        escaped = bootstrap_report.escape_report(self.build())
 
         for step_id in ("constitution", "roadmap"):
             step = next(s for s in escaped["steps"] if s["id"] == step_id)
@@ -4103,7 +4117,7 @@ class ReportSkillCallTest(ReportCase):
             None, next(s for s in escaped["steps"] if s["id"] == "merge")["skill_call"])
 
     def test_the_constitution_sections_include_automated_enforcement(self):
-        self.assertIn("Automated enforcement", bootstrap_steps.CONSTITUTION_SECTIONS)
+        self.assertIn("Automated enforcement", bootstrap_report.CONSTITUTION_SECTIONS)
         self.assertIn("- **Automated enforcement:**", BOOTSTRAP_DOC.read_text())
 
     def test_the_engines_section_list_names_the_sections_of_the_documented_constitution(self):
@@ -4111,7 +4125,7 @@ class ReportSkillCallTest(ReportCase):
         section = text.split("\n## Constitution\n")[1].split("\n## ")[0]
         documented = re.findall(r"^- \*\*(.+?):\*\*", section, re.MULTILINE)
 
-        self.assertEqual(documented, list(bootstrap_steps.CONSTITUTION_SECTIONS))
+        self.assertEqual(documented, list(bootstrap_report.CONSTITUTION_SECTIONS))
         self.assertEqual(self.SECTIONS, ", ".join(documented))
 
 class ReportCommandsTest(ReportCase):
@@ -4129,7 +4143,7 @@ class ReportCommandsTest(ReportCase):
                 self.patch(name, side_effect=lambda *a, step_id=step_id, command=command, **k:
                            bootstrap_steps.make_step(
                                step_id, "todo", "title",
-                               action=bootstrap_steps.action("Do it.", command, "docs/x.md#y")))
+                               action=bootstrap_steps.make_action("Do it.", command, "docs/x.md#y")))
         return self.build()["commands"]
 
     def test_the_read_only_commands_are_the_check_the_preview_and_the_status(self):
@@ -4187,7 +4201,7 @@ class ReportCommandsTest(ReportCase):
             with self.subTest(command):
                 self.reset_world()
                 commands = self.commands_for(("prerequisites", command))
-                self.assertEqual([bootstrap_steps._listed(command)], commands["user_only"])
+                self.assertEqual([bootstrap_report._listed(command)], commands["user_only"])
                 self.assertEqual([], commands["agent_after_yes"])
 
     def behind_command(self, tip):
@@ -4195,7 +4209,7 @@ class ReportCommandsTest(ReportCase):
         beside it, or one the repository does not hold)."""
         repository = make_start_repository(self)
         ctx = context(True, tip=tip or repository.side_commit())
-        return bootstrap_steps._behind_default(repository.root, ctx)[1]["command"]
+        return bootstrap_pull_request_steps._behind_default(repository.root, ctx)[1]["command"]
 
     def issue_command(self, local=(), github_branches=()):
         """The `bootstrap_issue` command when issue 7 is open."""
@@ -4206,7 +4220,7 @@ class ReportCommandsTest(ReportCase):
         github.add_issue(7, MARKER, title="CHORE: bootstrap")
         github.branch_tips = dict.fromkeys(github_branches, repository.head())
         with gh_git.using(gh=github):
-            step = bootstrap_steps.detect_bootstrap_issue(repository.root, REPO, context(False))
+            step = bootstrap_setup_steps.detect_bootstrap_issue(repository.root, REPO, context(False))
         return step.action["command"]
 
     def prerequisites_command(self, github):
@@ -4221,7 +4235,7 @@ class ReportCommandsTest(ReportCase):
         """Ties FR-022 to real producers: each command comes from the detector or helper that
         builds it, not from a literal."""
         credential = board_credential_step(REPO, credential_github(["UNRELATED"]))
-        stops = [origin_reads(fetch, pushes).stop(REPO, bootstrap_steps.MISMATCH_ISSUE, push=True)
+        stops = [origin_reads(fetch, pushes).stop(REPO, bootstrap_origin_checks.MISMATCH_ISSUE, push=True)
                  for fetch, pushes in ((("other", "fork"), None), (None, None),
                                        (("acme", "widgets"), [("other", "fork")]),
                                        (("acme", "widgets"), [None]))]
@@ -4234,8 +4248,8 @@ class ReportCommandsTest(ReportCase):
                      self.prerequisites_command(CheckGitHub(gh="logged-out")),
                      self.prerequisites_command(github_with_scopes("'gist', 'repo'"))],
             "agent": [stop["command"] for stop in stops if stop]
-                     + [bootstrap_steps._update_default_branch("main"),
-                        bootstrap_steps.RERUN, "python3 scripts/bootstrap.py github --check",
+                     + [bootstrap_repository_reads.update_default_branch_command("main"),
+                        bootstrap_steps.CHECK_COMMAND, "python3 scripts/bootstrap.py github --check",
                         "python3 scripts/bootstrap.py github", self.issue_command(),
                         self.issue_command(local=["7-chore-bootstrap"]),
                         self.issue_command(github_branches=["main", "7-chore-bootstrap"]),
@@ -4263,7 +4277,7 @@ class ReportCommandsTest(ReportCase):
                 with self.subTest(command):
                     self.reset_world()
                     result = self.commands_for(("merge", command), ctx=ctx)
-                    self.assertEqual([bootstrap_steps._listed(command)],
+                    self.assertEqual([bootstrap_report._listed(command)],
                                      result["user_only" if lists == "user" else "agent_after_yes"])
 
     def test_the_switch_and_pull_pair_is_the_agents_only_when_the_branch_name_is_safe(self):
@@ -4272,7 +4286,7 @@ class ReportCommandsTest(ReportCase):
                                     ("my branch", False), ("a;b", False), ("rel$ease", False)):
                 with self.subTest(step=step_id, branch=branch):
                     self.reset_world()
-                    command = bootstrap_steps._update_default_branch(branch)
+                    command = bootstrap_repository_reads.update_default_branch_command(branch)
                     commands = self.commands_for(
                         (step_id, command), ctx=context(False, default=branch))
                     self.assertEqual([command] if allowed else [], commands["agent_after_yes"])
@@ -4298,7 +4312,7 @@ class ReportCommandsTest(ReportCase):
                 self.patch("detect_prerequisites", side_effect=lambda *a, command=command, **k:
                            bootstrap_steps.make_step(
                                "prerequisites", "todo", "t",
-                               action=bootstrap_steps.action("Run.", command, "d")))
+                               action=bootstrap_steps.make_action("Run.", command, "d")))
                 report = self.build()
                 self.assertEqual([listed], report["commands"]["agent_after_yes"])
                 self.assertEqual(command, report["steps"][0]["action"]["command"])
@@ -4349,13 +4363,13 @@ class ReportCommandsTest(ReportCase):
                          commands["user_only"])
         self.assertEqual([], [item for item in listed if "--confirm" in item])
         self.assertEqual([], [item for item in listed
-                              if bootstrap_steps.display_text.printable_text(item) != item])
+                              if display_text.printable_text(item) != item])
 
     def test_the_commands_survive_escape_report_unchanged(self):
         commands = self.commands_for(("prerequisites", "git remote -v"))
 
         self.assertEqual(commands,
-                         bootstrap_steps.escape_report(self.build())["commands"])
+                         bootstrap_report.escape_report(self.build())["commands"])
 
 
 APP_ID = bootstrap_github.APP_SECRETS[0]
@@ -4578,15 +4592,15 @@ class OwnerAwareBoardCredentialTest(unittest.TestCase):
 
 class KeyCommandTest(unittest.TestCase):
     def test_action_keeps_a_safe_key_command_and_has_none_by_default(self):
-        self.assertNotIn("key_command", bootstrap_steps.action("Do it.", "x", "d"))
-        self.assertEqual("x < ", bootstrap_steps.action("Do it.", "x", "d", key_command="x < ")
+        self.assertNotIn("key_command", bootstrap_steps.make_action("Do it.", "x", "d"))
+        self.assertEqual("x < ", bootstrap_steps.make_action("Do it.", "x", "d", key_command="x < ")
                          ["key_command"])
 
     def test_action_drops_an_unsafe_key_command_like_an_unsafe_command(self):
         for kwargs in ({"command": "ok", "key_command": f"x {BIDI}< "},
                        {"command": f"x {BIDI}", "key_command": "ok < "}):
             with self.subTest(kwargs):
-                result = bootstrap_steps.action("Do it.", doc="d", **kwargs)
+                result = bootstrap_steps.make_action("Do it.", doc="d", **kwargs)
 
                 self.assertNotIn(BIDI, json.dumps(result))
                 self.assertIn(bootstrap_steps.UNSAFE_COMMAND_NOTE, result["text"])
@@ -4598,7 +4612,7 @@ class KeyCommandTest(unittest.TestCase):
                              "action": {"text": "t", "command": "c", "doc": "d",
                                         "key_command": "gh secret set K -R 'a\\b/c' < "}}]}
 
-        escaped = bootstrap_steps.escape_report(report)
+        escaped = bootstrap_report.escape_report(report)
 
         self.assertEqual("gh secret set K -R 'a\\b/c' < ",
                          escaped["steps"][0]["action"]["key_command"])
@@ -4606,9 +4620,9 @@ class KeyCommandTest(unittest.TestCase):
     def test_commands_report_lists_the_key_command_in_user_only_never_agent_after_yes(self):
         step = bootstrap_steps.make_step(
             "board_credential", "optional", "t",
-            action=bootstrap_steps.action("t", SET_APP_ID, GUIDE, key_command=SET_KEY))
+            action=bootstrap_steps.make_action("t", SET_APP_ID, GUIDE, key_command=SET_KEY))
 
-        commands = bootstrap_steps.commands_report([step], None, "main")
+        commands = bootstrap_report.commands_report([step], None, "main")
 
         self.assertEqual([SET_APP_ID, SET_KEY], commands["user_only"])
         self.assertEqual([], commands["agent_after_yes"])
@@ -4619,7 +4633,7 @@ class KeyCommandTest(unittest.TestCase):
             action={"text": "t", "command": SET_APP_ID, "doc": GUIDE,
                     "key_command": f"x {BIDI}< "})
 
-        commands = bootstrap_steps.commands_report([step], None, "main")
+        commands = bootstrap_report.commands_report([step], None, "main")
 
         self.assertEqual([SET_APP_ID], commands["user_only"])
 
@@ -4633,12 +4647,12 @@ class UnsafeCommandTest(unittest.TestCase):
 
     def test_an_action_without_unsafe_characters_is_unchanged(self):
         self.assertEqual({"text": "Do it.", "command": "git switch 'a b\\c'", "doc": "d"},
-                         bootstrap_steps.action("Do it.", "git switch 'a b\\c'", "d"))
+                         bootstrap_steps.make_action("Do it.", "git switch 'a b\\c'", "d"))
 
     def test_an_action_with_an_unsafe_command_has_no_command_and_says_why(self):
         for char in (BIDI, LRM, ZWSP, BOM, "\x1b", "\x85", chr(0x2028)):
             with self.subTest(character=hex(ord(char))):
-                made = bootstrap_steps.action("Do it.", f"git switch a{char}b", "d")
+                made = bootstrap_steps.make_action("Do it.", f"git switch a{char}b", "d")
 
                 self.assertIsNone(made["command"])
                 self.assertTrue(made["text"].startswith("Do it. "))
@@ -4652,7 +4666,7 @@ class UnsafeCommandTest(unittest.TestCase):
         github.add_issue(7, MARKER, title="CHORE: bootstrap")
 
         with gh_git.using(gh=github):
-            step = bootstrap_steps.detect_bootstrap_issue(
+            step = bootstrap_setup_steps.detect_bootstrap_issue(
                 repository.root, REPO, context(default=f"rel{BIDI}ease"))
 
         self.assertIsNone(step.action["command"])
@@ -4681,7 +4695,7 @@ class EscapeReportTest(unittest.TestCase):
     SHOWN = "a\\u202eb\\u200e\\u200b\\ufeff\\x1b[2K\\x85\\u2028\\\\x1b"
 
     def test_titles_texts_details_and_the_default_branch_are_escaped(self):
-        escaped = bootstrap_steps.escape_report(self.report())
+        escaped = bootstrap_report.escape_report(self.report())
 
         text = json.dumps(escaped, ensure_ascii=False)
         self.assertFalse(raw_unsafe(text), repr(text))
@@ -4702,7 +4716,7 @@ class EscapeReportTest(unittest.TestCase):
         report = self.report()
         before = json.dumps(report)
 
-        escaped = bootstrap_steps.escape_report(report)
+        escaped = bootstrap_report.escape_report(report)
 
         self.assertEqual(before, json.dumps(report))
         first = escaped["steps"][0]
@@ -4713,12 +4727,12 @@ class EscapeReportTest(unittest.TestCase):
         self.assertIsNone(escaped["steps"][1]["action"])
 
     def test_the_format_version_stays_two(self):
-        self.assertEqual(2, bootstrap_steps.FORMAT_VERSION)
-        self.assertEqual(2, bootstrap_steps.escape_report(self.report())["format_version"])
+        self.assertEqual(2, bootstrap_report.FORMAT_VERSION)
+        self.assertEqual(2, bootstrap_report.escape_report(self.report())["format_version"])
 
     def test_the_cli_prints_the_escaped_report(self):
         out = io.StringIO()
-        with mock.patch.object(bootstrap_steps, "build_report",
+        with mock.patch.object(bootstrap_report, "build_report",
                                lambda *args, **kwargs: self.report()), \
                 contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
             bootstrap.main(["check", "--json"], root=Path("."), is_tty=False)

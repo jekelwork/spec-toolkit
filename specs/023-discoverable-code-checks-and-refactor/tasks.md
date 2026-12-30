@@ -177,19 +177,19 @@ size entries of the large modules this Phase does not split.
 
 ### Setup
 
-- [ ] T045 Run `python3 scripts/start_work.py` for this Phase's issue after the Phase 3 pull requests merged, read its overlap report, run the full `scripts/` suite and `python3 scripts/check_discoverable_code.py`, and record that they pass; in the pull request, list the concepts each of the three modules holds and the new module name for each (plan.md "Structure Decision").
+- [x] T045 Run `python3 scripts/start_work.py` for this Phase's issue after the Phase 3 pull requests merged, read its overlap report, run the full `scripts/` suite and `python3 scripts/check_discoverable_code.py`, and record that they pass; in the pull request, list the concepts each of the three modules holds and the new module name for each (plan.md "Structure Decision").
 
 ### Split (US4)
 
-- [ ] T046 [US4] Write failing tests that import each moved function from its new module, in the existing `scripts/test_blast_radius.py` and its sibling `scripts/test_blast_radius_*.py` files, keeping every existing assertion; the size limit itself is already guarded by T016's run of the check on this repository (depends on T045).
-- [ ] T047 [US4] Implement T046: split `scripts/blast_radius.py` by concept into new `scripts/` modules named after what each holds, each 800 lines or shorter, and update its callers, tests and `scripts/README.md` (depends on T046).
-- [ ] T048 [US4] Write failing tests that import each moved function from its new module in `scripts/test_bootstrap_steps.py` and `scripts/test_bootstrap_start.py` (or the existing tests that cover them), keeping every existing assertion (depends on T047).
-- [ ] T049 [US4] Implement T048: split `scripts/bootstrap_steps.py` and `scripts/bootstrap_start.py` by concept into new `scripts/` modules named after what each holds, each 800 lines or shorter, and update their callers, tests, `scripts/README.md` and `docs/bootstrap.md` where they name moved code (depends on T048).
+- [x] T046 [US4] Write failing tests that import each moved function from its new module, in the existing `scripts/test_blast_radius.py` and its sibling `scripts/test_blast_radius_*.py` files, keeping every existing assertion; the size limit itself is already guarded by T016's run of the check on this repository (depends on T045).
+- [x] T047 [US4] Implement T046: split `scripts/blast_radius.py` by concept into new `scripts/` modules named after what each holds, each 800 lines or shorter, and update its callers, tests and `scripts/README.md` (depends on T046).
+- [x] T048 [US4] Write failing tests that import each moved function from its new module in `scripts/test_bootstrap_steps.py` and `scripts/test_bootstrap_start.py` (or the existing tests that cover them), keeping every existing assertion (depends on T047).
+- [x] T049 [US4] Implement T048: split `scripts/bootstrap_steps.py` and `scripts/bootstrap_start.py` by concept into new `scripts/` modules named after what each holds, each 800 lines or shorter, and update their callers, tests, `scripts/README.md` and `docs/bootstrap.md` where they name moved code (depends on T048).
 
 ### Phase close
 
-- [ ] T050 [US4] Run `python3 scripts/check_discoverable_code.py --prune-baseline` and commit only removed lines; confirm the baseline holds only entries 022 owns and the size entries of modules over 800 lines this Phase does not split (FR-015, SC-003) (depends on T049).
-- [ ] T051 Run the full `scripts/` suite, `python3 scripts/repository_checks.py`, `python3 scripts/agent_setup.py check`, `python3 scripts/export_toolkit.py --check`, `python3 -m unittest scripts.test_fresh_export` and `python3 scripts/pr_ready.py`, then `code-reviewer` on the Phase 4 diff; fix Critical and Required findings and relay the others with file:line (depends on T050).
+- [x] T050 [US4] Run `python3 scripts/check_discoverable_code.py --prune-baseline` and commit only removed lines; confirm the baseline holds only entries 022 owns and the size entries of modules over 800 lines this Phase does not split (FR-015, SC-003) (depends on T049).
+- [x] T051 Run the full `scripts/` suite, `python3 scripts/repository_checks.py`, `python3 scripts/agent_setup.py check`, `python3 scripts/export_toolkit.py --check`, `python3 -m unittest scripts.test_fresh_export` and `python3 scripts/pr_ready.py`, then `code-reviewer` on the Phase 4 diff; fix Critical and Required findings and relay the others with file:line (depends on T050).
 
 ---
 

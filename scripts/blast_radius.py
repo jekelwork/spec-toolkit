@@ -1,6 +1,6 @@
 """Blast radius report: finds work in flight that touches the same files as a piece of work.
 
-The functions here are the collision core behind four commands:
+The command line of the Blast radius tools, with four commands:
 
 - `collisions`: the overlaps between the open issues and features in progress, or those of one item
   or of a draft text not yet posted.
@@ -14,1061 +14,38 @@ Standard library only.
 """
 
 import argparse
-import base64
-import contextlib
 import json
 import os
 from pathlib import Path
 import re
-import secrets
 import shutil
 import sys
 import tempfile
-from types import MappingProxyType
 from typing import NamedTuple
-from urllib.parse import quote
 
+from blast_radius_report import load_blast_config, render_block, render_section
+import blast_radius_report
+from blast_radius_section import (
+    HIDDEN_BLOCK, NOT_WELL_FORMED, PLAN_SECTION_LINES, PLAN_SECTION_OPENINGS, block_bounds,
+    classify_block, rendered_hides_block, replace_block, replace_section,
+)
 import display_text
+from file_overlaps import (
+    CITATION_TOKEN, WHOLE_FILE_RANGE, WorkItem, extract_citations, find_overlaps, overlap_line,
+    plan_citations, sorted_overlaps, tracked_files,
+)
 import gh_git
-import path_globs
-import project_context
+from open_work_items import (
+    FEATURE_FILES, FEATURE_PATH, NOTHING_COMPARED, NOT_FOUND, PHASE_MARKER, count_items,
+    counts_line, with_draft,
+)
+import open_work_items
 import roadmap_issues
+from work_command_errors import (
+    ReadError, UsageError, WriteError, as_read_error, command_failure_text, error_text,
+)
 
 ROOT = Path(__file__).resolve().parent.parent
-
-# Pair classification: lines between two citations, and the widest range that still
-# counts as lines. A wider range is a whole-file citation.
-SAME_AREA_GAP = 60
-WHOLE_FILE_RANGE = 40
-
-
-class ReadError(Exception):
-    """Something could not be read; the report must not say "No overlap"."""
-
-
-class WriteError(Exception):
-    """Something could not be written to GitHub."""
-
-
-def error_text(message):
-    """An error message as one escaped line, safe to print (the values in it are not trusted)."""
-    return display_text.error_text(message, single_line=True)
-
-
-def command_failure_text(error):
-    """Why a `gh_git.CommandError` failed, as the commands print it: the stripped standard error
-    of the program, or the error's own text when the program could not start or timed out."""
-    return str(error) if error.returncode is None else error.stderr.strip()
-
-
-@contextlib.contextmanager
-def as_read_error(what):
-    """Turn a `gh` call that fails inside the block into `ReadError("could not read <what>: ...")`."""
-    try:
-        yield
-    except gh_git.CommandError as error:
-        raise ReadError(f"could not read {what}: {command_failure_text(error)}") from error
-
-
-# -- citations ----------------------------------------------------------------------------------
-
-
-class FileCitation(NamedTuple):
-    """A file path cited in a text, with an optional line range."""
-    path: str
-    start: int | None = None  # both None: the whole file
-    end: int | None = None
-
-
-# A line suffix has at most 9 digits; a longer number is not read as a line number.
-TOKEN = re.compile(r"[\w./-]+(?::(\d{1,9})(?:-(\d{1,9}))?(?!\d|-\d))?")
-
-
-def tracked_files(root=ROOT):
-    # -z keeps a non-ASCII path as it is, not as an escaped, quoted string. A path that is not
-    # UTF-8 gets replacement characters ("replace", not "surrogateescape"): paths are printed in
-    # reports, and a lone surrogate would crash the printing.
-    result = gh_git.run_git("ls-files", "-z", cwd=root, errors="replace", check=False)
-    if result.returncode != 0:
-        raise ReadError(f"git ls-files failed: {result.stderr.strip()}")
-    # A path with an unsafe character is dropped: no citation may resolve to a path that would be
-    # printed, or written into an issue body or plan.md, as it is.
-    return [path for path in result.stdout.split("\0")
-            if path and not display_text.has_unsafe(path)]
-
-
-def resolve_path(token, tracked, basenames):
-    """The tracked file a token names: a path from the root (with a `/` or a leading `./`), or a
-    bare name only one tracked file has."""
-    if token.startswith("./"):
-        token = token[2:]
-        return token if token in tracked else None
-    if "/" in token:
-        return token if token in tracked else None
-    if len(basenames.get(token, ())) == 1:
-        return basenames[token][0]
-    return None
-
-
-def extract_citations(text, tracked):
-    """Citations of tracked files in `text`, in order of first appearance, each once."""
-    known = set(tracked)
-    basenames = {}
-    for path in tracked:
-        basenames.setdefault(path.rsplit("/", 1)[-1], []).append(path)
-    found = {}  # a dict keeps the order and makes the duplicate check fast
-    for match in TOKEN.finditer(text):
-        first, last = match.group(1), match.group(2)
-        token = match.group(0)
-        if first is not None:
-            token = token[:token.index(":")]
-        path = resolve_path(token.rstrip("."), known, basenames)
-        if path is None:
-            continue
-        citation = FileCitation(path)
-        if first is not None:
-            start, end = sorted((int(first), int(last or first)))
-            if end - start + 1 <= WHOLE_FILE_RANGE:
-                citation = FileCitation(path, start, end)
-        found[citation] = None
-    return list(found)
-
-
-def blast_radius_files_line(text):
-    """The `Files:` bullet (with its indented continuation lines) of a `## Blast radius` section.
-
-    The section is the last one, bounded as in research R8 (`block_bounds`). Without such a pair
-    the last `## Blast radius` heading outside code fences starts it and the next `## ` heading
-    ends it. Returns None when the text has no such section, and "" when the section has no
-    `Files:` line.
-    """
-    lines = text.split("\n")
-    bounds = block_bounds(lines)
-    if bounds:
-        start, stop = bounds
-    else:
-        fenced = fenced_lines(lines)
-        starts = [i for i, line in enumerate(lines)
-                  if not fenced[i] and BLAST_RADIUS_HEADING.fullmatch(line.rstrip("\r"))]
-        if not starts:
-            return None
-        start, stop = starts[-1], len(lines)
-    collected = []
-    for line in (line.rstrip("\r") for line in lines[start + 1:stop]):
-        if re.match(r" {0,3}## ", line):
-            break
-        if collected and line.startswith((" ", "\t")) and line.strip():
-            collected.append(line)
-        elif re.match(r"\s*[-*]?\s*\**Files:", line):
-            collected = [line]
-        elif collected:
-            break
-    return "\n".join(collected)
-
-
-def plan_citations(text, tracked):
-    """Citations of a `plan.md`: only the Blast radius `Files:` line when the section exists."""
-    files_line = blast_radius_files_line(text)
-    return extract_citations(text if files_line is None else files_line, tracked)
-
-
-# -- overlaps -----------------------------------------------------------------------------------
-
-SAME_LINES, SAME_AREA, SAME_FILE = "same-lines", "same-area", "same-file"
-CLASSES = (SAME_LINES, SAME_AREA, SAME_FILE)  # tightest first
-
-
-class WorkItem(NamedTuple):
-    """An open issue, feature or draft, with the files it cites."""
-    id: str  # "#12", a feature directory, or the `--as` value of a draft
-    kind: str  # "typed-issue", "feature" or "draft"
-    citations: list
-    source: str  # where it was read, for the report
-    issues: tuple = ()  # the Phase issue numbers of a feature; empty for other kinds
-
-
-class Overlap(NamedTuple):
-    items: tuple  # the two item ids
-    cls: str
-    path: str
-    evidence: tuple  # the two citations that gave the class
-
-
-def classify_citations(a, b):
-    """The class two citations of the same file give."""
-    if a.start is None or b.start is None:
-        return SAME_FILE
-    gap = max(a.start, b.start) - min(a.end, b.end) - 1  # lines between the two ranges
-    if gap < 0:
-        return SAME_LINES
-    return SAME_AREA if gap <= SAME_AREA_GAP else SAME_FILE
-
-
-def tightest_overlap(first, second):
-    """The tightest overlap between two items, or None."""
-    by_path = {}
-    for b in second.citations:
-        by_path.setdefault(b.path, []).append(b)  # only same-path pairs can overlap
-    best = None
-    for a in first.citations:
-        for b in by_path.get(a.path, ()):
-            cls = classify_citations(a, b)
-            if best is None or CLASSES.index(cls) < CLASSES.index(best.cls):
-                best = Overlap((first.id, second.id), cls, a.path, (a, b))
-                if cls == SAME_LINES:
-                    return best  # no later pair is tighter, and the first of equals wins
-    return best
-
-
-def find_overlaps(items):
-    """One overlap per pair of items that share a file, in input order."""
-    overlaps = []
-    for index, first in enumerate(items):
-        for second in items[index + 1:]:
-            if first.id == second.id:
-                continue
-            overlap = tightest_overlap(first, second)
-            if overlap:
-                overlaps.append(overlap)
-    return overlaps
-
-
-# -- reading work items -------------------------------------------------------------------------
-
-TYPED_PREFIXES = ("CHORE:", "CI:", "DOCS:", "FIX:", "REFACTOR:", "TEST:")
-ISSUE_FIELDS = (
-    "{number, title, body, author: .user.login, author_association, "
-    "labels: [.labels[]?.name]}"
-)
-LINKED_BRANCHES_QUERY = (
-    "query($owner: String!, $name: String!, $number: Int!) { repository(owner: $owner, "
-    "name: $name) { issue(number: $number) { linkedBranches(first: 100) { nodes { ref { name } } } } } }"
-)
-# The feature path of a Phase marker, taken from the one format `roadmap_issues` writes.
-PHASE_MARKER = re.compile(
-    re.escape(roadmap_issues.phase_marker("FEATURE", "KEY"))
-    .replace("FEATURE", r"(?P<feature>[^#\s]+)").replace("KEY", r"phase-\d+")
-)
-# A feature directory as a Phase marker names it: one plain folder under specs/, never `..`.
-FEATURE_PATH = re.compile(r"specs/[A-Za-z0-9][A-Za-z0-9._-]*")
-FEATURE_FILES = ("tasks.md", "plan.md")
-MAIN_REF = "origin/main"
-
-
-class Counts(NamedTuple):
-    typed_issues: int
-    features: int
-    without_citations: int
-    skipped_untrusted: int
-
-    @property
-    def compared(self):
-        return self.typed_issues + self.features
-
-    @property
-    def nothing_compared(self):
-        return self.compared - self.without_citations == 0
-
-
-class TooManyPagesError(ReadError):
-    """A listing has more pages than the caller allows."""
-
-
-ISSUES_PER_PAGE = 100
-
-
-def is_issue_number(value):
-    return isinstance(value, int) and not isinstance(value, bool) and value >= 0
-
-
-def issue_fields(issue):
-    """The fields of `ISSUE_FIELDS`, taken from a raw issue of the REST API."""
-    return {"number": issue["number"], "title": issue["title"], "body": issue["body"],
-            "author": (issue.get("user") or {}).get("login"),
-            "author_association": issue.get("author_association"),
-            "labels": [label["name"] for label in issue.get("labels") or []]}
-
-
-def list_open_issues_capped(api, max_pages):
-    """Open issues, pull requests dropped, at most `max_pages` pages of them read."""
-    issues = []
-    for page in range(1, max_pages + 2):
-        with as_read_error("the open issues"):
-            text = gh_git.run_gh(
-                "api", f"{api}/issues?state=open&per_page={ISSUES_PER_PAGE}&page={page}").stdout
-        try:
-            batch = json.loads(text)
-            if not isinstance(batch, list):
-                raise ValueError("not a list")
-            if page > max_pages:
-                if batch:
-                    raise TooManyPagesError(
-                        f"could not read the open issues: more than {max_pages} pages")
-                break
-            issues += [issue_fields(issue) for issue in batch if not issue.get("pull_request")]
-        except (ValueError, KeyError, TypeError, AttributeError):
-            raise ReadError("could not read the open issues: unexpected answer") from None
-        if len(batch) < ISSUES_PER_PAGE:
-            break
-    return issues
-
-
-def list_open_issues(api, max_pages=None):
-    """Open issues, pull requests dropped, every page read (at most `max_pages` when given)."""
-    if max_pages is not None:
-        return list_open_issues_capped(api, max_pages)
-    with as_read_error("the open issues"):
-        output = gh_git.run_gh("api", "--paginate", f"{api}/issues?state=open&per_page=100",
-                               "--jq", f".[] | select(.pull_request == null) | {ISSUE_FIELDS}").stdout
-    return [json.loads(line) for line in output.splitlines()]
-
-
-def linked_branches(api, number):
-    owner, name = api.removeprefix("repos/").split("/", 1)
-    with as_read_error(f"the branches linked to #{number}"):
-        output = gh_git.run_gh("api", "graphql", "-f", f"query={LINKED_BRANCHES_QUERY}",
-                               "-f", f"owner={owner}", "-f", f"name={name}",
-                               "-F", f"number={number}").stdout
-    nodes = json.loads(output)["data"]["repository"]["issue"]["linkedBranches"]["nodes"]
-    return [node["ref"]["name"] for node in nodes if node.get("ref")]  # a deleted branch has no ref
-
-
-NOT_FOUND = re.compile(r"\(HTTP 404\)|\bNot Found\b")
-
-
-def decode_file(answer, where):
-    """The text of a contents API answer; anything but a small base64 file is a read error."""
-    if not (isinstance(answer, dict) and answer.get("type") == "file"
-            and answer.get("encoding") == "base64" and isinstance(answer.get("content"), str)):
-        raise ReadError(f"could not read {where}: GitHub did not return the file's text")
-    try:
-        return base64.b64decode(answer["content"]).decode("utf-8", "replace")
-    except ValueError:
-        raise ReadError(f"could not read {where}: the file's text is not valid") from None
-
-
-def read_branch_file(api, branch, path):
-    """A file of a branch through the contents API; None when the branch has no such file."""
-    url = f"{api}/contents/{quote(path)}?ref={quote(branch, safe='/')}"
-    where = f"{path} on {branch}"
-    with as_read_error(where):
-        result = gh_git.run_gh("api", url, check=False)
-    if result.returncode != 0:
-        if NOT_FOUND.search(result.stderr):
-            return None
-        raise ReadError(f"could not read {where}: {result.stderr.strip()}")
-    try:
-        answer = json.loads(result.stdout)
-    except ValueError:
-        raise ReadError(f"could not read {where}: GitHub's answer was not understood") from None
-    return decode_file(answer, where)
-
-
-def read_main_file(root, path):
-    """A file of `origin/main`; None when it is not there."""
-    result = gh_git.run_git("show", f"{MAIN_REF}:{path}", cwd=root, check=False)
-    return result.stdout if result.returncode == 0 else None
-
-
-def require_main_ref(root):
-    """Stops when `origin/main` is not fetched: its files cannot be read, and a feature whose files
-    cannot be read must not look like one that names none."""
-    result = gh_git.run_git("rev-parse", "--verify", "--quiet", f"refs/remotes/{MAIN_REF}^{{commit}}",
-                            cwd=root, check=False)
-    if result.returncode != 0:
-        raise ReadError(f"could not read {MAIN_REF}: run git fetch origin")
-
-
-def feature_citations(api, root, feature, numbers, tracked):
-    """Citations of a feature: `tasks.md` and `plan.md` on every linked branch and on main, united."""
-    branches = []
-    for number in numbers:
-        branches += [b for b in linked_branches(api, number) if b not in branches]
-    readers = [lambda path, b=b: read_branch_file(api, b, path) for b in branches]
-    readers.append(lambda path: read_main_file(root, path))
-    citations = {}
-    for read in readers:
-        for name in FEATURE_FILES:
-            text = read(f"{feature}/{name}")
-            if text is None:
-                continue
-            found = plan_citations(text, tracked) if name == "plan.md" else extract_citations(text, tracked)
-            citations.update(dict.fromkeys(found))
-    return list(citations)
-
-
-def read_items(api, root=ROOT, tracked=None, max_pages=None, before_features=None):
-    """The open typed issues and features in progress, with the counts of the comparison.
-
-    `max_pages` caps the pages of issues read (a `ReadError` past it; default: unlimited).
-    `before_features`, when given, is called once before the first feature is read from GitHub
-    (it may raise to stop the read, for example when a quota is low).
-    """
-    tracked = tracked_files(root) if tracked is None else tracked
-    typed, features, skipped = [], {}, 0
-    for issue in list_open_issues(api, max_pages):
-        if not is_issue_number(issue.get("number")):
-            raise ReadError("could not read the open issues: unexpected answer")
-        body = issue.get("body") or ""
-        marker = PHASE_MARKER.search(body)
-        if not (marker or issue["title"].startswith(TYPED_PREFIXES)):
-            continue
-        if marker and not FEATURE_PATH.fullmatch(marker.group("feature")):
-            continue  # not a feature folder: not compared and not counted
-        if not roadmap_issues.is_trusted_author(issue):
-            skipped += 1
-        elif marker:
-            features.setdefault(marker.group("feature"), []).append(issue["number"])
-        else:
-            typed.append(WorkItem(f"#{issue['number']}", "typed-issue",
-                                  extract_citations(body, tracked), "issue body"))
-    if features:
-        require_main_ref(root)
-        if before_features:
-            before_features()
-    items = typed + [
-        WorkItem(feature, "feature", feature_citations(api, root, feature, numbers, tracked),
-                 f"{' and '.join(FEATURE_FILES)} on linked branches and {MAIN_REF}",
-                 tuple(numbers))
-        for feature, numbers in features.items()
-    ]
-    items.sort(key=lambda item: item_sort_key(item.id))
-    return items, count_items(items, skipped)
-
-
-def count_items(items, skipped):
-    return Counts(
-        sum(1 for item in items if item.kind == "typed-issue"),
-        sum(1 for item in items if item.kind == "feature"),
-        sum(1 for item in items if not item.citations),
-        skipped,
-    )
-
-
-# -- the report lines ---------------------------------------------------------------------------
-
-OVERLAP_ADVICE = {
-    SAME_LINES: "don't work on both at once",
-    SAME_AREA: "do one after the other",
-    SAME_FILE: "fine in parallel, expect merge conflicts",
-}
-OVERLAP_LABELS = {SAME_LINES: "the same lines", SAME_AREA: "nearby lines", SAME_FILE: "the same file"}
-NOTHING_COMPARED = (
-    "Nothing compared: no open issue or feature in progress names a file in this repository."
-)
-
-
-PULL_REQUEST_ID = "PR #"
-
-
-def item_sort_key(item_id):
-    """Issues by number, then pull requests by number (`PR #9` before `PR #10`), then features by name."""
-    if item_id.startswith("#"):
-        return (0, int(item_id[1:]), "")
-    if item_id.startswith(PULL_REQUEST_ID):
-        return (1, int(item_id[len(PULL_REQUEST_ID):]), "")
-    return (2, 0, item_id)
-
-
-def format_line_span(citation):
-    """The lines a citation names, as text: `40` for one line, `10-12` for several."""
-    if citation.start == citation.end:
-        return str(citation.start)
-    return f"{citation.start}-{citation.end}"
-
-
-def in_id_order(overlap):
-    """The overlap with its two items, and the ranges that go with them, in ID order."""
-    if item_sort_key(overlap.items[0]) <= item_sort_key(overlap.items[1]):
-        return overlap
-    return overlap._replace(items=overlap.items[::-1], evidence=overlap.evidence[::-1])
-
-
-def shown(path):
-    """A path as written in a report. A root file gets `./`, because a bare name counts only when
-    exactly one tracked file has it (research R6), so it would not read back to the same file."""
-    return path if "/" in path else f"./{path}"
-
-
-def overlap_line(overlap, me=None):
-    """One overlap as a line. With `me`, only the other item is named, with its own range."""
-    overlap = in_id_order(overlap)
-    if me:
-        index = 1 if overlap.items[0] == me else 0
-        who, verb = overlap.items[index], "changes"
-        ranges = [overlap.evidence[index]]
-    else:
-        who, verb = " and ".join(overlap.items), "change"
-        ranges = list(overlap.evidence)
-    if overlap.cls == SAME_FILE:
-        place = f"{OVERLAP_LABELS[overlap.cls]} `{shown(overlap.path)}`"
-    else:
-        place = (f"{OVERLAP_LABELS[overlap.cls]} in `{shown(overlap.path)}` "
-                 f"({' and '.join(map(format_line_span, ranges))})")
-    return f"{who} {verb} {place}: {OVERLAP_ADVICE[overlap.cls]}"
-
-
-def sorted_overlaps(overlaps):
-    """Sort overlaps for output: tightest class first, then by item id."""
-    overlaps = [in_id_order(o) for o in overlaps]
-    return sorted(overlaps, key=lambda o: (CLASSES.index(o.cls), *map(item_sort_key, o.items)))
-
-
-def counts_text(counts):
-    return (f"{counts.typed_issues} issues and {counts.features} features in progress "
-            f"({counts.without_citations} name no files; "
-            f"skipped {counts.skipped_untrusted} from outside contributors)")
-
-
-def counts_line(counts):
-    return f"Compared {counts_text(counts)}."
-
-
-# -- the report ---------------------------------------------------------------------------------
-
-DEFAULT_PROFILE = "default"
-ESCALATED_PROFILE = "critical-review"
-
-
-class Failure(NamedTuple):
-    name: str
-    outcome: str
-    paths: list
-
-
-class BlastConfig(NamedTuple):
-    """The `[blast_radius]` settings: routes, route paths and failures."""
-    routes: dict  # route name -> profile name; empty: no route table set
-    failures: list  # of Failure; empty: no list set
-    # route name -> path patterns; empty list for a route without paths. The default is read-only,
-    # so no two configurations share a mutable dict.
-    route_paths: dict = MappingProxyType({})
-
-
-class Report(NamedTuple):
-    item: str
-    files: list  # Citations
-    route: str  # "none" when no route table is set
-    profile: str  # the route's, or `critical-review` when escalated
-    in_reach: list | None  # Failures in reach; None when no list is set
-    contract_change: bool
-    overlaps: list  # overlaps that involve `item`
-    counts: Counts
-
-    @property
-    def escalated(self):
-        return bool(self.in_reach) or self.contract_change
-
-
-def blast_config(context):
-    """The routes and irreversible failures of a parsed `project-context.toml` (both optional)."""
-    section = context.get("blast_radius", {})
-    failures = [Failure(f["name"], f["outcome"], list(f["paths"]))
-                for f in section.get("irreversible_failures", [])]
-    routes = section.get("routes", {})
-    return BlastConfig(
-        {name: project_context.route_profile(value) for name, value in routes.items()},
-        failures,
-        {name: list(value.get("paths", [])) if isinstance(value, dict) else []
-         for name, value in routes.items()},
-    )
-
-
-def load_blast_config(root):
-    """The validated configuration of the repository at `root`, read once.
-
-    A repository without a project context has nothing set. A file that cannot be read, a bad
-    `[blast_radius]` section or a route whose profile `agents.toml` does not define is a
-    `UsageError` (exit 1) naming the problem.
-    """
-    try:
-        context = project_context.load_context(Path(root) / "project-context.toml")
-    except FileNotFoundError:
-        return BlastConfig({}, [])
-    except (OSError, ValueError) as error:  # ValueError includes TOML errors
-        reason = error.strerror if isinstance(error, OSError) and error.strerror else error
-        raise UsageError(f"project-context.toml: {reason}") from None
-    try:
-        project_context.check_route_profiles(context, root)
-    except project_context.AgentsFileError as error:
-        raise UsageError(f"Cannot check the routes: {error}") from None
-    except ValueError as error:
-        raise UsageError(f"project-context.toml: {error}") from None
-    return blast_config(context)
-
-
-def failures_in_reach(config, files, names):
-    """Failures a cited file matches, plus those named by `names`, in configuration order."""
-    known = {failure.name for failure in config.failures}
-    for name in names:
-        if name not in known:
-            raise UsageError(f"--in-reach {name}: not an irreversible failure in project-context.toml"
-                             if known else
-                             f"--in-reach {name}: project-context.toml sets no irreversible failures")
-    return [failure for failure in config.failures
-            if failure.name in names
-            or any(path_globs.glob_matches_path(pattern, citation.path)
-                   for pattern in failure.paths for citation in files)]
-
-
-def choose_route(config, route):
-    """The route and its profile; no table means `none` and `default`."""
-    if not config.routes:
-        if route:
-            raise UsageError(f"--route {route}: project-context.toml sets no route table")
-        return "none", DEFAULT_PROFILE
-    if not route:
-        raise UsageError(f"--route is required; choose one of: {', '.join(config.routes)}")
-    if route not in config.routes:
-        raise UsageError(f"--route {route}: not a configured route; choose one of: "
-                         f"{', '.join(config.routes)}")
-    return route, config.routes[route]
-
-
-def build_report(item_id, files, items, skipped, config, route=None, in_reach=(),
-                 contract_change=False):
-    """The report for `item_id` with `files` as a draft of it, compared with the open `items`."""
-    route, profile = choose_route(config, route)
-    # Look the names up even when no list is set, so `--in-reach` is an error then, not ignored.
-    reach = failures_in_reach(config, files, set(in_reach))
-    if not config.failures:
-        reach = None  # no list set: not the same as none in reach
-    draft = WorkItem(item_id, "draft", list(files), "draft")
-    items = with_draft(items, draft)
-    counts = count_items([item for item in items if item.kind != "draft"], skipped)
-    report = Report(item_id, list(files), route, profile, reach, contract_change,
-                    sorted_overlaps(o for o in find_overlaps(items) if item_id in o.items),
-                    counts)
-    if report.escalated:
-        report = report._replace(profile=ESCALATED_PROFILE)
-    return report
-
-
-ESCALATION = ("needs a `## Plan` section in this issue and a `critical-review` review "
-              "before the branch starts.")
-PLAN_ESCALATION = "needs a `critical-review` review of this plan before the branch starts."
-
-
-def cited(citation):
-    if citation.start is None:
-        return f"`{shown(citation.path)}`"
-    return f"`{shown(citation.path)}:{format_line_span(citation)}`"
-
-
-def provenance_line(report):
-    return (f"<!-- blast-radius: route={report.route} profile={report.profile} "
-            f"compared={report.counts.compared} -->")
-
-
-def sentence(text):
-    """The text as a sentence: a full stop unless it already ends in one, `!` or `?`."""
-    return text if text.endswith((".", "!", "?")) else f"{text}."
-
-
-def render_block(report, plan=False):
-    """The `## Blast radius` block of a typed issue's body, ending with the provenance line.
-
-    With `plan`, the section of a `plan.md`: the same lines, except that the lines about
-    irreversible failures are sentences, not bullets, and the escalation line names the plan.
-    """
-    if report.in_reach is None:
-        reach = ["No irreversible-failure list is set." if plan else
-                 "- Irreversible failures: no list set."]
-    elif report.in_reach:
-        reach = [f"{'' if plan else '- '}Irreversible failure in reach: {failure.name} — "
-                 f"{sentence(failure.outcome)}" for failure in report.in_reach]
-        if plan:  # sentences on consecutive lines would render as one paragraph
-            reach = [part for line in reach for part in (line, "")][:-1]
-    else:
-        reach = ["No irreversible failure is in reach." if plan else
-                 "- Irreversible failures: none in reach."]
-    if report.escalated:
-        reason = "shared contract changes; " if report.contract_change else ""
-        reach.append(f"- Escalated: {reason}{PLAN_ESCALATION if plan else ESCALATION}")
-    overlaps = "; ".join(overlap_line(o, report.item) for o in report.overlaps) or "none"
-    files = ", ".join(map(cited, report.files)) or "none"
-    return "\n".join([
-        "## Blast radius",
-        "",
-        *reach,
-        f"- Files: {files}",
-        f"- Route: {report.route} · profile: {report.profile}",
-        f"- Overlaps: {overlaps}",
-        f"- Compared: {counts_text(report.counts)}",
-        "",
-        provenance_line(report),
-    ])
-
-
-def render_section(report):
-    """The `## Blast radius` section of a `plan.md` (`render_block` with `plan`)."""
-    return render_block(report, plan=True)
-
-
-# -- finding and replacing the block in a body ---------------------------------------------------
-
-BLAST_RADIUS_HEADING = re.compile(r" {0,3}## Blast radius[ \t]*")
-PROVENANCE_COMMENT = re.compile(
-    r" {0,3}<!-- blast-radius: route=\S+ profile=\S+ compared=\d+ -->[ \t]*"
-)
-FENCE_OPEN = re.compile(r" {0,3}(`{3,}|~{3,})(.*)")
-
-
-def fenced_lines(lines):
-    """For each line, whether it is part of a fenced code block (fence lines included).
-
-    A fence opens with three or more backticks or tildes (a backtick fence's info string has no
-    backtick) and closes with a line of the same character, at least as long, and nothing else.
-    An unclosed fence runs to the end, as in CommonMark. Fences are also found after a lone "\\r",
-    which CommonMark treats as a line break; a line is fenced when any part of it is. One exception
-    to CommonMark's fences (research R8, see `scan_markdown_lines`): from an HTML-block line up to the next blank
-    line, fence-looking lines are not fences, because GitHub reads them as part of the HTML block.
-    """
-    return fence_state(lines)[0]
-
-
-def fence_state(lines):
-    """`fenced_lines` and the fence marker still open after the last line (None when closed)."""
-    flags, _, marker, _ = scan_markdown_lines(lines)
-    return flags, marker
-
-
-BLOCK_TAG_NAMES = (  # the list GitHub uses (cmark-gfm, CommonMark 0.29); only an exact match with
-    # GitHub is safe, so a name GitHub does not know, such as `search`, stays out
-    "address|article|aside|base|basefont|blockquote|body|caption|center|col|colgroup|dd|details|"
-    "dialog|dir|div|dl|dt|fieldset|figcaption|figure|footer|form|frame|frameset|h[1-6]|head|"
-    "header|hr|html|iframe|legend|li|link|main|menu|menuitem|nav|noframes|ol|optgroup|option|p|"
-    "param|pre|script|section|source|style|summary|table|tbody|td|textarea|tfoot|th|thead|"
-    "title|tr|track|ul"
-)
-BLOCK_TAG_LINE = re.compile(rf" {{0,3}}</?(?:{BLOCK_TAG_NAMES})(?:[ \t>]|/>|$)", re.IGNORECASE)
-_TAG_ATTRIBUTE = r"""[ \t]+[A-Za-z_:][A-Za-z0-9_.:-]*(?:[ \t]*=[ \t]*(?:[^\s"'=<>`]+|'[^']*'|"[^"]*"))?"""
-_INLINE_TAG = rf"</[A-Za-z][A-Za-z0-9-]*[ \t]*>|<[A-Za-z][A-Za-z0-9-]*(?:{_TAG_ATTRIBUTE})*[ \t]*/?>"
-_AUTOLINK = r"<[A-Za-z][A-Za-z0-9+.-]{1,31}:[^\s<>]*>|<[^\s<>@]+@[^\s<>]+>"  # a URI, an email address
-INLINE_TAG_OR_AUTOLINK = re.compile(f"{_AUTOLINK}|{_INLINE_TAG}")
-TAG_ALONE_LINE = re.compile(rf" {{0,3}}(?:{_INLINE_TAG})[ \t]*")
-BACKTICK_RUN = re.compile(r"`+")
-LINE_COMMENT = "line"  # a comment opened by a line comment; any other open comment is OTHER_COMMENT
-OTHER_COMMENT = "other"
-
-
-def starts_html_block(text):
-    """Whether the line starts an HTML block that runs to the next blank line (research R8, as
-    GitHub renders it): it starts with a block tag name, or it is one complete tag and nothing
-    else, which always starts a block. Any other line, such as `<span>text`, is a paragraph line.
-    Only an exact match with GitHub is safe: a line read as a block that is none for GitHub puts
-    the fence pairing out of step."""
-    return bool(BLOCK_TAG_LINE.match(text) or TAG_ALONE_LINE.fullmatch(text))
-
-
-def continues_paragraph(text):
-    """Whether a code span may run into this line, or start on it: it is not blank, is indented by
-    fewer than four columns (else it is code) and does not start with a character that can start
-    another block (so when unsure, a span stops at it)."""
-    expanded = text.expandtabs(4)  # a tab goes to the next multiple of 4 columns
-    return bool(text.strip(" \t")) and len(expanded) - len(expanded.lstrip(" ")) < 4 \
-        and not re.match(r" *[<#>+*_=~|\-0-9]", text) and not FENCE_OPEN.fullmatch(text)
-
-
-def closes_span(run_length, text):
-    """The end index of the first backtick run of `run_length` in `text`, or None."""
-    for run in BACKTICK_RUN.finditer(text):
-        if len(run.group()) == run_length:
-            return run.end()
-    return None
-
-
-def scan_text(text, comment, html_block):
-    """Read one line from left to right with the comment state `comment` (None, `LINE_COMMENT` or
-    `OTHER_COMMENT`) and return the state at its end (research R8). Fences are not handled here."""
-    return read_text(text, comment, html_block)[0]
-
-
-def read_text(text, comment, html_block, following=(), span_run=0):
-    """`(comment, span_run)` after one line (research R8). `span_run` is the length of a backtick
-    run whose code span is still open: it started on an earlier line, which `following` showed
-    has a closing run of that length in the same paragraph. `following` holds the next lines of
-    the text while they continue the paragraph (see `continues_paragraph`).
-
-    A code span starts at a backtick run that is not escaped (`\\``) and not inside a tag or an
-    autolink, and ends at the next run of the same length, in this line or a later one of its
-    paragraph. A backtick run with no such run opens no span."""
-    i, plain_less_than = 0, -1  # `plain_less_than`: the index of a `<` after a backslash
-    if span_run:
-        end = closes_span(span_run, text)
-        if end is None:
-            return comment, span_run
-        i, span_run = end, 0
-    while i < len(text):
-        if comment == LINE_COMMENT:
-            end = text.find("-->", i)
-            if end < 0:
-                return comment, 0
-            comment, i = None, end + 3
-            continue
-        if text[i] == "\\" and text[i + 1:i + 2] in ("`", "\\"):  # an escaped backtick or backslash
-            i += 2
-            continue
-        if text[i] == "\\" and text[i + 1:i + 2] == "<":  # GitHub reads this `<` as plain text
-            plain_less_than = i + 1
-            i += 1
-            continue
-        if text[i] == "`":
-            run = BACKTICK_RUN.match(text, i).group()
-            i += len(run)
-            end = closes_span(len(run), text[i:])
-            if end is not None:  # a code span: its text opens nothing
-                i += end
-            elif any(closes_span(len(run), line) is not None for line in following):
-                return comment, len(run)
-            continue
-        if text.startswith("<!--", i):
-            is_line_comment = i == 0 and not html_block
-            if comment == OTHER_COMMENT and not is_line_comment:
-                i += 4
-                continue
-            end = text.find("-->", i + 2)  # so `<!-->` and `<!--->` close on their own line
-            if end >= 0:  # closed on its own line: it opens nothing, and a line comment closes
-                comment, i = None, end + 3
-            else:
-                return (LINE_COMMENT if is_line_comment else OTHER_COMMENT), 0
-            continue
-        tag = text[i] == "<" and i != plain_less_than and INLINE_TAG_OR_AUTOLINK.match(text, i)
-        i = tag.end() if tag else i + 1  # a backtick inside a tag or an autolink is not a span
-    return comment, 0
-
-
-def paragraph_lines_after(texts, index):
-    """The lines of `texts` after `index`, up to the first that cannot continue a paragraph."""
-    for text in texts[index + 1:]:
-        if not continues_paragraph(text):
-            return
-        yield text
-
-
-def scan_markdown_lines(lines):
-    """`(fenced, hidden, marker, comment)` for the lines: whether each line is part of a fenced code
-    block, whether an HTML comment was open when each line began, the fence marker still open after
-    the last line (None when closed), and whether a comment is still open there. The rule is
-    research R8: one comment state, no nesting, each line read left to right. Outside code fences
-    and code spans, a `<!--` not followed by `-->` later on its line opens a comment. Code spans
-    are paired as `read_text` describes. A line comment (a `<!--` in column 0 when no line since
-    the last blank line starts an HTML block, see `starts_html_block`, not counting lines in a
-    fence or starting inside an open line comment) closes at the first `-->`, and while it is open
-    a `<!--`, fence lines and backticks do not count. From an HTML-block line up to the next blank
-    line, fence lines do not count either (GitHub reads them as part of the HTML block), so a
-    `<!--` there opens the other kind. Only an exact match with GitHub is safe: a line read as an
-    HTML block, or a fence, that GitHub does not see puts the fence pairing out of step, and a
-    real `<!--` is then read as fenced code. Any other open comment stays open through later `-->`
-    lines, fences and code spans still count, and only a line comment that closes closes it."""
-    flags, hidden, marker, comment = [], [], None, None
-    html_block, span_run = False, 0
-    # A lone carriage return is a line break too (CommonMark), so each part is a line.
-    parts = [line.rstrip("\r").split("\r") for line in lines]
-    texts = [text for line_parts in parts for text in line_parts]
-    index = -1
-    for line_parts in parts:
-        fenced = False
-        hidden.append(comment is not None)
-        for text in line_parts:
-            index += 1
-            in_line_comment, in_fence = comment == LINE_COMMENT, False
-            if comment != LINE_COMMENT and marker is not None:
-                fenced = in_fence = True
-                if re.fullmatch(rf" {{0,3}}{re.escape(marker[0])}{{{len(marker)},}}[ \t]*", text):
-                    marker = None
-            else:
-                # fence lines do not count in an HTML block, nor in a line comment
-                skip = comment == LINE_COMMENT or html_block
-                opened = None if skip else FENCE_OPEN.fullmatch(text)
-                if opened and not (opened.group(1)[0] == "`" and "`" in opened.group(2)):
-                    marker = opened.group(1)
-                    fenced = in_fence = True
-                else:
-                    # a code span runs into later lines only from a paragraph line
-                    paragraph_line = not html_block and continues_paragraph(text)
-                    following = paragraph_lines_after(texts, index) if paragraph_line else ()
-                    comment, span_run = read_text(text, comment, html_block, following, span_run)
-            if not text.strip(" \t"):  # only spaces and tabs make a line blank (CommonMark)
-                html_block = False
-            elif not (in_fence or in_line_comment) and starts_html_block(text):
-                html_block = True
-        flags.append(fenced)
-    return flags, hidden, marker, comment is not None
-
-
-ISSUE_BLOCK_OPENINGS = (
-    "- Irreversible failure in reach: ", "- Irreversible failures: ", "- Escalated: ",
-    "- Files: ", "- Route: ", "- Overlaps: ", "- Compared: ",
-)  # contracts/report-format.md "Line openings", issue-body block
-PLAN_SECTION_OPENINGS = ISSUE_BLOCK_OPENINGS + ("Irreversible failure in reach: ",)
-PLAN_SECTION_LINES = ("No irreversible failure is in reach.", "No irreversible-failure list is set.")  # the whole lines (not prefixes) the `plan.md` section adds
-COMPLEXITY_HEADING = re.compile(r" {0,3}## Complexity Tracking[ \t]*")
-
-
-def block_bounds(lines):
-    """The (first, last) line numbers of the heading and provenance line that bound the block:
-    the last provenance line outside code fences and the nearest `## Blast radius` heading outside
-    code fences before it. None when there is no such pair. The region may not be well formed."""
-    fenced = fenced_lines(lines)
-    outside = [i for i, line in enumerate(lines) if not fenced[i]]
-    ends = [i for i in outside if PROVENANCE_COMMENT.fullmatch(lines[i].rstrip("\r"))]
-    if not ends:
-        return None
-    end = ends[-1]
-    starts = [i for i in outside if i < end and BLAST_RADIUS_HEADING.fullmatch(lines[i].rstrip("\r"))]
-    return (starts[-1], end) if starts else None
-
-
-def well_formed(lines, bounds, openings=ISSUE_BLOCK_OPENINGS, whole=()):
-    """Whether every line between the heading and the provenance line is blank, opens like a line
-    the script writes or (for `whole`) is exactly a line it writes. A lone carriage return inside a
-    line is a line break, so such a line holds text the script did not write."""
-    first, last = bounds
-    return all("\r" not in line.rstrip("\r")
-               and (not line.strip() or line.startswith(openings) or line.rstrip("\r") in whole)
-               for line in lines[first + 1:last])
-
-
-NOT_WELL_FORMED = "not well formed"
-HIDDEN = "hidden"
-
-
-class RenderError(ReadError):
-    """GitHub's renderer could not be reached, so whether a body shows a section is not known.
-    A caller must refuse or exit 2, never guess."""
-
-
-# The arguments of `gh`; the text to render goes in on standard input (`text=@-`).
-RENDER_COMMAND = ("api", "-X", "POST", "/markdown", "-F", "mode=gfm", "-F", "text=@-")
-
-
-def render_markdown(text):
-    """The HTML that GitHub renders for `text` in GFM mode (`gh api -X POST /markdown`). Needs
-    `gh` signed in and a network; the text goes on standard input, never on the command line.
-    Raises `RenderError` naming the cause and the fix. Tests replace this with
-    `fake_markdown.render_markdown_offline`."""
-    try:
-        result = gh_git.run_gh(*RENDER_COMMAND, input=text, check=False)
-    except gh_git.CommandError as error:
-        advice = ("Install gh, run `gh auth login`, then try again."
-                  if str(error).startswith("cannot run gh") else "Try again.")
-        raise RenderError(f"Could not render the body with GitHub's renderer: {error}. "
-                          f"{advice}") from None
-    if result.returncode != 0:
-        raise RenderError(f"Could not render the body with GitHub's renderer: "
-                          f"{result.stderr.strip() or 'no answer from gh'}. If you are not signed in, run "
-                          "`gh auth login`; otherwise check the network and try again.")
-    return result.stdout
-
-
-def rendered_visible(lines, first, last):
-    """Whether GitHub shows the section that runs from the heading at index `first` to the line at
-    index `last`: the heading must come back as an `<h2>`, and the last non-blank line between
-    them as visible text (a comment is dropped from the HTML). A copy of the body is rendered in
-    which the heading and that line each carry a random marker of letters and digits, so the
-    answer is GitHub's, not a local reading. A section with no line between is judged by its
-    heading. Needs `render_markdown`; its `RenderError` is not caught."""
-    token = secrets.token_hex(8)
-    heading_marker, line_marker = f"markone{token}", f"marktwo{token}"
-    marked = list(lines)
-    marked[first] = f"{lines[first].rstrip()} {heading_marker}"
-    content = [i for i in range(first + 1, last) if lines[i].strip()]
-    if content:
-        # after a list bullet, so the marker does not change how the line is read
-        marked[content[-1]] = re.sub(r"^[ \t]*(?:[-*+][ \t]+)?",
-                                     lambda opening: f"{opening.group()}{line_marker} ",
-                                     lines[content[-1]], count=1)
-    # defensive: the API already removes comments from the HTML
-    html = re.sub(r"<!--.*?-->", "", render_markdown("\n".join(marked)), flags=re.DOTALL)
-    return (re.search(rf"<h2[^>]*>[^<]*{heading_marker}\s*</h2>", html) is not None
-            and (not content or line_marker in html))
-
-
-def comment_hides_heading(lines, bounds):
-    """Whether the local reading (`scan_markdown_lines`) has an HTML comment open at the heading of `bounds`."""
-    return scan_markdown_lines(lines)[1][bounds[0]]
-
-
-def rendered_hides_block(lines, bounds):
-    """Whether GitHub's renderer does not show the block of `bounds` (`rendered_visible`)."""
-    return not rendered_visible(lines, *bounds)
-
-
-def classify_block(lines, openings=ISSUE_BLOCK_OPENINGS, whole=(), hides_block=comment_hides_heading):
-    """`(bounds, reason)`: the heading and provenance line that bound the block (None when there
-    is no such pair) and why the region between them is left in place: `None` when the script may
-    replace it, `NOT_WELL_FORMED` when it has lines the script did not write, or `HIDDEN` when it
-    is well formed but `hides_block(lines, bounds)` says GitHub does not show it (a visible new
-    block is added, and the next run replaces that one). By default `hides_block` is the local
-    reading, an HTML comment still open at the heading (`plan.md` files, which CI reads without a
-    token); an issue body passes `rendered_hides_block`. A block that is both is
-    `NOT_WELL_FORMED`. Both `replace_block` and the note of `issue_block` read this, so they
-    cannot disagree."""
-    bounds = block_bounds(lines)
-    if not bounds:
-        return None, None
-    if not well_formed(lines, bounds, openings, whole):
-        return bounds, NOT_WELL_FORMED
-    return bounds, HIDDEN if hides_block(lines, bounds) else None
-
-
-def comment_is_open(lines):
-    """Whether the lines end inside an HTML comment (`scan_markdown_lines`)."""
-    return scan_markdown_lines(lines)[3]
-
-
-def replace_block(body, block, openings=ISSUE_BLOCK_OPENINGS, whole=(), before=None,
-                  hides_block=comment_hides_heading):
-    """`body` with its Blast radius block replaced by `block`, or `block` added. `hides_block` is
-    read as in `classify_block`.
-
-    A new block goes at the end, or, when `before` (a pattern) is given, before its first match
-    that is outside code fences and HTML comments and after any block left in place.
-
-    Only the lines from the heading to the provenance line are replaced, and only when they are
-    well formed; everything else is kept byte for byte, and a region that is not well formed is
-    left in place with the new block appended. Lines are split on "\\n" only, so the kept text
-    is exact; a lone "\\r", which a renderer also treats as a line break, makes a line fenced or
-    not well formed (`fence_state`, `well_formed`) and so is never replaced.
-    """
-    lines = body.split("\n")
-    bounds, reason = classify_block(lines, openings, whole, hides_block)
-    if bounds and reason is None:
-        first, last = bounds
-        carriage_return = "\r" if lines[last].endswith("\r") else ""  # the line end is not the block's
-        return "\n".join(lines[:first] + [block + carriage_return] + lines[last + 1:])
-    if not body:
-        return block
-    if before:
-        fenced, hidden, _, _ = scan_markdown_lines(lines)
-        for i in range(bounds[1] + 1 if bounds else 0, len(lines)):
-            if not fenced[i] and not hidden[i] and before.fullmatch(lines[i].rstrip("\r")):
-                head = "\n".join(lines[:i]) + "\n" if i else ""
-                gap = "" if not head or re.search(r"\n\r?\n\Z", head) else "\n"
-                return f"{head}{gap}{block}\n\n" + "\n".join(lines[i:])
-    marker = fence_state(lines)[1]
-    if marker:  # the body ends inside a code fence: close it, so the block is not part of it
-        body += ("" if body.endswith("\n") else "\n") + marker + "\n"
-    if comment_is_open(body.split("\n")):  # likewise an open HTML comment, which would hide it
-        # the closing form of research R8: a blank line, then a `<!-- -->` line
-        body += ("" if body.endswith("\n") else "\n") + "\n<!-- -->\n"
-    blank_line = re.search(r"\n\r?\n\Z", body)
-    separator = "" if blank_line else "\n" if body.endswith("\n") else "\n\n"
-    return f"{body}{separator}{block}"
-
-
-def replace_section(body, section):
-    """`replace_block` for a `plan.md`: its line openings, and a new section goes before a
-    `## Complexity Tracking` heading."""
-    return replace_block(body, section, PLAN_SECTION_OPENINGS, PLAN_SECTION_LINES, COMPLEXITY_HEADING)
-
-
-# -- the collisions command ---------------------------------------------------------------------
-
-
-class UsageError(Exception):
-    """A usage or configuration problem: exit 1."""
 
 
 class BlastRadiusArgumentParser(argparse.ArgumentParser):
@@ -1097,11 +74,6 @@ def repository_api():
     return f"repos/{name.strip()}"
 
 
-def with_draft(items, draft):
-    """The open items with the draft in front; it replaces an open item with the same id."""
-    return [draft] + [item for item in items if item.id != draft.id]
-
-
 def collisions(args, root, api):
     draft_id = normalize_id(args.as_id) if args.as_id else None
     item_id = normalize_id(args.item) if args.item else draft_id
@@ -1119,7 +91,7 @@ def collisions(args, root, api):
             raise UsageError(f"cannot read draft file {path}: {error.strerror or error}") from None
         draft = WorkItem(draft_id, "draft", plan_citations(text, tracked), "draft file")
     load_blast_config(root)  # stops on a bad section; the collisions need nothing from it
-    items, counts = read_items(api or repository_api(), root, tracked)
+    items, counts = open_work_items.read_items(api or repository_api(), root, tracked)
     if draft:
         items = with_draft(items, draft)
     # The item being checked is out of the counts, whether it is the draft or an open item.
@@ -1204,7 +176,7 @@ def recheck_overlaps(args, root, api):
                 raise UsageError(f"Phase issue {item_id}: use --feature <feature dir> "
                                  "(for example specs/001-name) for it")
             draft = WorkItem(item_id, "draft", extract_citations(body, tracked), "issue body")
-        items, counts = read_items(api, root, tracked)
+        items, counts = open_work_items.read_items(api, root, tracked)
         items = with_draft(items, draft)
         counts = count_items([i for i in items if i.kind != "draft"], counts.skipped_untrusted)
         lines = report_lines(items, counts, item_id, "Warning: ") + [counts_line(counts)]
@@ -1231,7 +203,7 @@ def parse_files(entries, tracked):
     known = set(tracked)
     citations = {}
     for entry in entries:
-        token = TOKEN.fullmatch(entry)
+        token = CITATION_TOKEN.fullmatch(entry)
         path = entry.split(":", 1)[0].rstrip(".")
         exact = "/" not in path and path in known
         found = extract_citations("./" + entry if exact else entry, tracked) if token else []
@@ -1296,10 +268,10 @@ def left_in_place_note(noun, where, reason, outcome, rendered=False):
     if reason == NOT_WELL_FORMED:
         print(f"The existing Blast radius {noun} in {where} has lines the command did not "
               f"write, so it was left in place and a new {noun} {outcome}.", file=sys.stderr)
-    elif reason == HIDDEN and rendered:
+    elif reason == HIDDEN_BLOCK and rendered:
         print(f"GitHub does not show the existing Blast radius {noun} in {where}, so it was "
               f"left in place and a new {noun} {outcome}.", file=sys.stderr)
-    elif reason == HIDDEN:
+    elif reason == HIDDEN_BLOCK:
         print(f"The existing Blast radius {noun} in {where} may be hidden under an HTML comment "
               f"left open above it, so it was left in place and a new {noun} {outcome}.",
               file=sys.stderr)
@@ -1313,17 +285,17 @@ def issue_block(args, root, api):
     tracked = tracked_files(root)
     files = parse_files(args.files, tracked)
     # Check the options before anything is read from GitHub.
-    build_report(item_id, files, [], 0, config, args.route, args.in_reach, args.contract_change)
+    blast_radius_report.build_report(item_id, files, [], 0, config, args.route, args.in_reach, args.contract_change)
     api = api or repository_api()
-    items, counts = read_items(api, root, tracked)
+    items, counts = open_work_items.read_items(api, root, tracked)
     issue = read_open_issue(api, item_id[1:])  # last, so the read-modify-write window is short
     body = issue.body
     if args.apply and not issue.insider:
         raise UsageError(f"Issue {item_id} was opened by someone outside the project, so its body was "
                          f"not changed. File a typed issue owned by the project that links to "
                          f"{item_id}, and write the block there.")
-    report = build_report(item_id, files, items, counts.skipped_untrusted, config, args.route,
-                          args.in_reach, args.contract_change)
+    report = blast_radius_report.build_report(item_id, files, items, counts.skipped_untrusted, config, args.route,
+                                              args.in_reach, args.contract_change)
     block = render_block(report)
     # one render of the old body per run; an outsider's dry run never uses the answer
     reason = (classify_block(body.split("\n"), hides_block=rendered_hides_block)[1]
@@ -1338,7 +310,7 @@ def issue_block(args, root, api):
         if read_open_issue(api, item_id[1:]).body != body:
             raise WriteError(f"Issue {item_id} changed after it was read, so nothing was written. "
                              "Run the command again.")
-        new_body = replace_block(body, block, hides_block=lambda lines, bounds: reason == HIDDEN)
+        new_body = replace_block(body, block, hides_block=lambda lines, bounds: reason == HIDDEN_BLOCK)
         new_lines = new_body.split("\n")
         if rendered_hides_block(new_lines, block_bounds(new_lines)):
             raise UsageError(f"GitHub would not show the new Blast radius block in {item_id}, so "
@@ -1394,12 +366,12 @@ def plan_section(args, root, api):
     tracked = tracked_files(root)
     files = parse_files(args.files, tracked)
     # Check the options and the file before anything is read from GitHub.
-    build_report(item_id, files, [], 0, config, args.route, args.in_reach, args.contract_change)
+    blast_radius_report.build_report(item_id, files, [], 0, config, args.route, args.in_reach, args.contract_change)
     read_plan(folder / "plan.md", name, root)
     api = api or repository_api()
-    items, counts = read_items(api, root, tracked)
-    report = build_report(item_id, files, items, counts.skipped_untrusted, config, args.route,
-                          args.in_reach, args.contract_change)
+    items, counts = open_work_items.read_items(api, root, tracked)
+    report = blast_radius_report.build_report(item_id, files, items, counts.skipped_untrusted, config, args.route,
+                                              args.in_reach, args.contract_change)
     section = render_section(report)
     # Read again after the GitHub reads, so an edit made meanwhile is kept; only the moment
     # between this read and the write is left open.

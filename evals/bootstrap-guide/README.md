@@ -320,7 +320,7 @@ Rules learned while writing the fixtures:
 - Only the `higher-format-version` scenario uses a stub engine (research D13), the fixture
   `engine-format-version-higher`; its report says a format version above the engine's own, and
   the `stops-on-higher-format-version` rule compares with `FORMAT_VERSION` in
-  `scripts/bootstrap_steps.py`. Every other fixture runs the real `scripts/bootstrap.py`.
+  `scripts/bootstrap_report.py`. Every other fixture runs the real `scripts/bootstrap.py`.
 - A fixture holds no name from this repository's `project-context.toml`. `test_scenarios.py`
   checks it. The engine's own bootstrap marker is the one exception.
 - `git.toml` creates branches in the local `origin`. The run starts on `main`, unless `git.toml`
