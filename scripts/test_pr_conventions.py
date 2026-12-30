@@ -1,5 +1,6 @@
 import json
 from pathlib import Path
+import re
 import subprocess
 import sys
 import tempfile
@@ -1022,6 +1023,27 @@ class RuleChangeLineTest(unittest.TestCase):
             with self.subTest(path=path):
                 with self.assertRaises(pr_conventions.ConventionError):
                     self.check("No line.\n", [path])
+
+    def test_a_change_to_what_a_required_check_runs_applies(self):
+        for path in (".github/workflows/toolkit.yml", ".github/actions/board-token/action.yml",
+                     "scripts/roadmap_gate.py", "scripts/check-secrets.mjs"):
+            with self.subTest(path=path):
+                with self.assertRaises(pr_conventions.ConventionError):
+                    self.check("No line.\n", [path])
+
+    def test_every_script_a_required_check_starts_is_listed(self):
+        root = SCRIPT.parent.parent
+        sources = [root / ".github" / "workflows" / f"{workflow}.yml" for workflow in
+                   ("toolkit", "spec-pr-phases", "pr-conventions", "roadmap-gate")]
+        sources.append(root / "scripts" / "repository_checks.py")
+        started = set()
+        for source in sources:
+            code = "\n".join(line for line in source.read_text(encoding="utf-8").splitlines()
+                             if not line.lstrip().startswith("#"))
+            started |= set(re.findall(r"\bscripts/[\w.-]+\.(?:py|mjs|sh)\b", code))
+
+        self.assertEqual(set(), started - set(pr_conventions.REQUIRED_CHECK_SCRIPTS),
+                         "add these to REQUIRED_CHECK_SCRIPTS in scripts/pr_conventions.py")
 
     def test_a_changed_manifest_makes_generated_files_rule_files(self):
         generated = {".agents/skills/speckit-plan/SKILL.md"}

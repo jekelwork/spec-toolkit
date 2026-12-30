@@ -440,7 +440,8 @@ def duplicate_hint(marker):
     """How to fix two issues that carry the same marker."""
     return (
         f"Remove the marker {marker} from the duplicate issue, then re-run; closing it is not "
-        "enough, because closed issues still match."
+        "enough, because closed issues still match. If someone outside the project opened the "
+        "duplicate, remove its Epic, Story or Planning label instead."
     )
 
 

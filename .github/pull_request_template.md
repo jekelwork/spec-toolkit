@@ -16,7 +16,7 @@ Door: a two-way door is cheap to walk back: a revert undoes it. A one-way door i
 Blast radius: what stops working if the change is wrong, and how someone would notice (an error message, a failed job, or nothing visible).
 Where to look: optional. When the door is one-way or one spot carries most of the risk, up to three file and line ranges, each with a few words on why. Write each as a link to those lines at the pull request's head commit: [path:start-end](https://github.com/<owner>/<repo>/blob/<commit>/path#Lstart-Lend); for a Markdown file, put ?plain=1 before the #. Leave the line out otherwise.
 Irreversible failures in reach: "none", "none configured" when project-context.toml has no [blast_radius] section, or each failure's outcome from it in plain words. CI fails the pull request when this section uses a failure's name.
-Rule change: when the pull request changes AGENTS.md, an agent definition, a skill, docs/rule-map.md or a file the rule map names, write none (wording only), check - and the enforcer of the new or changed rule, or prose - and why no check can enforce it. CI fails the pull request until this line is filled in; it passes when no such file changed.
+Rule change: when the pull request changes AGENTS.md, an agent definition, a skill, docs/rule-map.md, a file the rule map names, a workflow or action under .github/, or a script that a required check starts, write none (no rule or check changes), check - and the enforcer of the new or changed rule, or prose - and why no check can enforce it. CI fails the pull request until this line is filled in; it passes when no such file changed.
 Keep security details out of this section. See docs/review-and-approvals.md#merge-danger.
 -->
 

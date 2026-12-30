@@ -703,6 +703,18 @@ class AutoAddLineTest(GitHubTestCase):
         self.assertIn("in https://github.com/orgs/acme/projects/3\\u202e open Workflows", line)
 
 
+class TargetListingGitHub(FakeGitHub):
+    """A FakeGitHub whose ruleset listing names each ruleset's target, as GitHub's does."""
+
+    def rest(self, argv, body):
+        reply = super().rest(argv, body)
+        if "-X" in argv or not any("/rulesets?" in arg for arg in argv):
+            return reply
+        targets = {r["id"]: r["target"] for r in self.rulesets if "target" in r}
+        return json.dumps([{**r, "target": targets[r["id"]]} if r["id"] in targets else r
+                           for r in json.loads(reply)])
+
+
 class RulesetTest(GitHubTestCase):
     def test_new_ruleset_has_the_managed_rules(self):
         run = FakeGitHub()
@@ -956,6 +968,76 @@ class RulesetTest(GitHubTestCase):
         self.assertIn("Ruleset: add required check Secret scan", out)
         code, _, _ = self.github(run, "--check")
         self.assertEqual(code, 0)
+
+    def test_excluded_branches_of_an_existing_ruleset_are_removed(self):
+        run = FakeGitHub()
+        self.existing(run)
+        self.managed(run)["conditions"]["ref_name"]["exclude"] = ["refs/heads/main"]
+
+        _, out, _ = self.github(run, "--apply")
+
+        self.assertIn("Ruleset: remove the excluded branches refs/heads/main", out)
+        self.assertEqual([], self.managed(run)["conditions"]["ref_name"]["exclude"])
+        code, out, _ = self.github(run, "--check")
+        self.assertEqual(code, 0, out)
+
+    def test_excluded_branches_of_a_widened_ruleset_stay_with_a_note(self):
+        run = FakeGitHub()
+        self.existing(run)
+        ref_name = self.managed(run)["conditions"]["ref_name"]
+        ref_name["include"], ref_name["exclude"] = ["~DEFAULT_BRANCH", "~ALL"], ["refs/heads/pages"]
+
+        code, out, _ = self.github(run, "--check")
+
+        self.assertEqual(code, 0, out)
+        self.assertIn("Note: Default branch protection excludes refs/heads/pages", out)
+
+    def test_a_required_check_from_another_source_is_taken_from_github_actions(self):
+        run = FakeGitHub()
+        self.existing(run)
+        checks = self.rule(run, "required_status_checks")["parameters"]
+        checks["required_status_checks"] = [
+            {"context": "Secret scan", "integration_id": 7} if c["context"] == "Secret scan" else c
+            for c in checks["required_status_checks"]]
+
+        _, out, _ = self.github(run, "--apply")
+
+        self.assertIn("Ruleset: take required check Secret scan from GitHub Actions", out)
+        written = self.rule(run, "required_status_checks")["parameters"]["required_status_checks"]
+        self.assertIn({"context": "Secret scan", "integration_id": 15368}, written)
+        self.assertEqual(len(written), len(bootstrap_github.REQUIRED_CHECKS))
+        code, out, _ = self.github(run, "--check")
+        self.assertEqual(code, 0, out)
+
+    def test_the_source_of_an_unmanaged_check_is_left_alone(self):
+        run = FakeGitHub()
+        self.existing(run)
+        checks = self.rule(run, "required_status_checks")["parameters"]
+        checks["required_status_checks"].append({"context": "Extra check", "integration_id": 7})
+
+        code, out, _ = self.github(run, "--check")
+
+        self.assertEqual(code, 0, out)
+        self.assertNotIn("Extra check", out)
+
+    def test_a_tag_ruleset_with_the_managed_name_is_not_taken_as_the_managed_one(self):
+        run = TargetListingGitHub()
+        self.existing(run)
+        self.managed(run)["target"] = "tag"
+
+        code, out, _ = self.github(run, "--check")
+
+        self.assertEqual(code, 1, out)
+        self.assertIn("create Default branch protection", out)
+
+    def test_a_listed_ruleset_without_a_target_counts_as_a_branch_ruleset(self):
+        run = FakeGitHub()
+        self.existing(run)
+        del self.managed(run)["target"]
+
+        code, out, _ = self.github(run, "--check")
+
+        self.assertEqual(code, 0, out)
 
     def strict_setting(self, run):
         return self.rule(run, "required_status_checks")["parameters"]
