@@ -12,7 +12,7 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import blast_radius  # noqa: E402
+import blast_radius_report  # noqa: E402
 import pr_blast_radius  # noqa: E402
 import project_context  # noqa: E402
 
@@ -449,8 +449,8 @@ class AdopterDocsTest(unittest.TestCase):
 
     def test_each_doc_rule_phrase_is_in_the_reason_the_script_gives(self):
         changed = pr_blast_radius.ChangedFile
-        config = blast_radius.BlastConfig(
-            {"docs": "default"}, [blast_radius.Failure("loss", "x", ["db/**"])],
+        config = blast_radius_report.BlastConfig(
+            {"docs": "default"}, [blast_radius_report.IrreversibleFailure("loss", "x", ["db/**"])],
             {"docs": ["docs/**"]})
         reasons = {
             "the API budget is low": pr_blast_radius.rate([], True, config, budget_low=True),

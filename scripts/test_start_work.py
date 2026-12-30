@@ -20,6 +20,7 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import blast_radius  # noqa: E402
+import blast_radius_section  # noqa: E402
 import fake_markdown  # noqa: E402
 from fake_github import FakeGitHub  # noqa: E402
 import gh_git  # noqa: E402
@@ -96,7 +97,7 @@ def shows_block_and_plan(text):
 def shows_block_then_fails(text):
     """Stub renderer: shows the block, then cannot render a body that has no block markers."""
     if not BLOCK_MARKERS.search(text):
-        raise blast_radius.RenderError("Could not render the body: down")
+        raise blast_radius_section.RenderError("Could not render the body: down")
     return shows_block(text)
 
 
@@ -139,7 +140,7 @@ class StartWorkTest(unittest.TestCase):
         self.origin_repo = ("o", "r")  # what `origin` names, as bootstrap reads it
         self.origin_url = "https://github.com/o/r.git"
         self.install = patch.object(start_work, "install_dependencies").start()
-        self.render = patch.object(blast_radius, "render_markdown",
+        self.render = patch.object(blast_radius_section, "render_markdown",
                                    side_effect=fake_markdown.render_markdown_offline).start()
         self.enterContext(gh_git.using(gh=self.fake))
         self.remote_defaults = patch.object(
@@ -363,7 +364,7 @@ class StartWorkTest(unittest.TestCase):
 
     def test_a_renderer_failure_stops_with_exit_2_and_says_so(self):
         number = self.typed(body=PLAIN_BLOCK)
-        self.render.side_effect = blast_radius.RenderError(
+        self.render.side_effect = blast_radius_section.RenderError(
             "Could not render the body with GitHub's renderer: HTTP 401")
         self.assertFailedWithoutChange(
             number, "Could not render the body with GitHub's renderer: HTTP 401")
@@ -389,7 +390,7 @@ class StartWorkTest(unittest.TestCase):
 
     def test_a_renderer_failure_on_the_block_names_the_check_first(self):
         number = self.typed(body=PLAIN_BLOCK)
-        self.render.side_effect = blast_radius.RenderError("Could not render the body: down")
+        self.render.side_effect = blast_radius_section.RenderError("Could not render the body: down")
         self.assertFailedWithoutChange(
             number, "Error: Cannot check the Blast radius block: Could not render the body: down")
 
@@ -1214,7 +1215,7 @@ class RulesTest(unittest.TestCase):
     """The pure rules of start_work.py, without a repository."""
 
     def setUp(self):
-        renderer = patch.object(blast_radius, "render_markdown",
+        renderer = patch.object(blast_radius_section, "render_markdown",
                                 side_effect=fake_markdown.render_markdown_offline)
         self.render = renderer.start()
         self.addCleanup(renderer.stop)
@@ -1237,7 +1238,7 @@ class RulesTest(unittest.TestCase):
         self.render.assert_not_called()
 
     def test_a_renderer_failure_is_not_turned_into_an_answer_about_the_plan(self):
-        self.render.side_effect = blast_radius.RenderError("Could not render the body: down")
+        self.render.side_effect = blast_radius_section.RenderError("Could not render the body: down")
         with self.assertRaises(start_work.CommandFailed) as caught:
             start_work.has_plan("## Plan\n\nThe approach.\n")
         self.assertEqual(str(caught.exception),

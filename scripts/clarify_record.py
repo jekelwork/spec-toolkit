@@ -17,7 +17,7 @@ from pathlib import Path
 import re
 import sys
 
-import blast_radius
+import markdown_line_scan
 
 HEADING = re.compile(r" {0,3}## Clarifications[ \t]*")
 ANY_H2 = re.compile(r" {0,3}## \S")
@@ -43,7 +43,7 @@ def with_record(text, line):
 
 def add_section(text, line):
     lines = text.split("\n")
-    fenced = blast_radius.fenced_lines(lines)
+    fenced = markdown_line_scan.fenced_lines(lines)
     outside = [i for i, value in enumerate(lines) if not fenced[i]]
     if any(HEADING.fullmatch(lines[i].rstrip("\r")) for i in outside):
         return None

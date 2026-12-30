@@ -69,7 +69,7 @@ def command_error_text(error):
     return str(error)
 
 
-# Also used by bootstrap_start.py, which must read the origin the way this script does.
+# Also used by bootstrap_origin_checks.py, which must read the origin the way this script does.
 # A trailing slash is allowed: `https://github.com/acme/widgets/` names acme/widgets.
 ORIGIN_URL = re.compile(r"(?:https://github\.com/|git@github\.com:)([^/]+)/(.+?)(?:\.git)?/?$")
 

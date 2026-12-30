@@ -19,8 +19,9 @@ import tempfile
 
 import bootstrap_check
 import bootstrap_github
+import bootstrap_report
 import bootstrap_start
-import bootstrap_steps
+import bootstrap_start_context
 import display_text
 import gh_git
 import project_context
@@ -336,7 +337,7 @@ def init(args, root, is_tty, prompt):
         return
     print(f"Wrote {display_text.printable_text(str(target))}")  # the path comes from the checkout
     if args.owner is not None and not wants_board:
-        print(bootstrap_start.OWNER_IGNORED_NOTICE)
+        print(bootstrap_start_context.OWNER_IGNORED_NOTICE)
     if "--required-approvals" in defaulted and approvals == 0:
         print(
             "Notice: required_approvals = 0 (solo project). "
@@ -476,11 +477,11 @@ def _execute(args, root, is_tty, prompt):
     try:
         if args.command == "check" and getattr(args, "json", False):
             try:
-                report = bootstrap_steps.build_report(
+                report = bootstrap_report.build_report(
                     Path(root), lambda: remote_defaults(Path(root)),
                     lambda: push_remote_defaults(Path(root)),
                 )
-                report = bootstrap_steps.escape_report(report)
+                report = bootstrap_report.escape_report(report)
                 document = json.dumps(report)
             except Exception as error:  # the contract: 2 means no report, never a traceback
                 print(f"bootstrap check failed: {display_text.error_text(error)}",

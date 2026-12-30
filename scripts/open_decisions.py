@@ -20,7 +20,7 @@ import blast_radius
 import display_text
 import gh_git
 import start_work
-from work_command_errors import CommandFailed, CommandRefused
+from work_command_errors import CommandFailed, CommandRefused, ReadError, UsageError, as_read_error
 
 MARKER = "<!-- open-decisions -->"
 MAX_FILE_BYTES = 64 * 1024
@@ -32,10 +32,10 @@ def checked_repository_api(root):
         api = blast_radius.repository_api()
         repo = api.removeprefix("repos/")
         start_work.check_origin(root, repo)
-        with blast_radius.as_read_error("the repository URL"):
+        with as_read_error("the repository URL"):
             api_url = gh_git.run_gh("repo", "view", "--json", "url", "--jq", ".url").stdout.strip()
         start_work.check_host(root, api_url)
-    except (blast_radius.ReadError, gh_git.CommandError) as error:
+    except (ReadError, gh_git.CommandError) as error:
         raise CommandFailed(f"Repository check failed: {error}") from None
     return api
 
@@ -43,9 +43,9 @@ def checked_repository_api(root):
 def current_login():
     """The login of the user `gh` is logged in as: the Open decisions comment is theirs."""
     try:
-        with blast_radius.as_read_error("the gh user"):
+        with as_read_error("the gh user"):
             login = gh_git.run_gh("api", "user", "--jq", ".login").stdout.strip()
-    except blast_radius.ReadError as error:
+    except ReadError as error:
         raise CommandFailed(f"GitHub read failed: {error}") from None
     if not login:
         raise CommandFailed("Could not read the gh user: GitHub's answer was empty")
@@ -157,7 +157,7 @@ def main(argv=None, root=None):
             set_items(api, args.issue, args.file)
         else:
             show_items(api, args.issue)
-    except (CommandRefused, blast_radius.UsageError) as error:
+    except (CommandRefused, UsageError) as error:
         print(display_text.printable_lines(f"Refused: {error}"), file=sys.stderr)
         return 1
     except (CommandFailed, gh_git.CommandError, OSError) as error:

@@ -1,8 +1,8 @@
-"""Offline stand-in for `blast_radius.render_markdown`, used by the unit tests.
+"""Offline stand-in for `blast_radius_section.render_markdown`, used by the unit tests.
 
 It turns a body into the small part of HTML the visibility checks read: `<h2>` for a `## `
 heading, `<li>` for a `- ` line, `<pre>` for fenced lines and `<p>` for any other line, and it
-leaves out HTML comments. It reads comments and fences with `blast_radius.scan_markdown_lines`, so it is only as
+leaves out HTML comments. It reads comments and fences with `markdown_line_scan.scan_markdown_lines`, so it is only as
 exact as that model; `test_blast_radius.LiveRenderTest` (set `BLAST_RADIUS_LIVE_RENDER=1`) shows
 what GitHub's own renderer returns for the same kind of body.
 """
@@ -10,7 +10,7 @@ what GitHub's own renderer returns for the same kind of body.
 import html
 import re
 
-import blast_radius
+import markdown_line_scan
 
 HEADING_LINE = re.compile(r" {0,3}## (.*)")
 LIST_LINE = re.compile(r"[-*+] (.*)")
@@ -24,7 +24,7 @@ def render_nothing(text):
 def render_markdown_offline(text):
     """The HTML the visibility checks read for `text`, as described in the module docstring."""
     lines = text.split("\n")
-    fenced, hidden, _, _ = blast_radius.scan_markdown_lines(lines)
+    fenced, hidden, _, _ = markdown_line_scan.scan_markdown_lines(lines)
     out = []
     for line, in_fence, in_comment in zip(lines, fenced, hidden):
         if in_comment:

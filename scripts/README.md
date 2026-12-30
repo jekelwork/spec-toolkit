@@ -37,7 +37,7 @@ locally or on GitHub.
 `check --json`, whose stdout stays one JSON document). A usage error prints none. See
 [Terminal, `--no-input` and exit codes](../docs/bootstrap.md#terminal---no-input-and-exit-codes).
 
-`check --json` (code in `bootstrap_steps.py`) prints exactly one JSON document on stdout, with all
+`check --json` (code in `bootstrap_report.py`) prints exactly one JSON document on stdout, with all
 12 steps (`id`, `state`, `blocking`, `actor`, `needs_confirmation`, `performable`, `action`,
 `details` and more), `result`, `next_step`, `default_branch`, `bootstrap_merged` and an integer
 `format_version`. It never writes and never runs `git fetch`; a failing `gh` call makes the steps
@@ -46,8 +46,8 @@ that need GitHub `not_checked` instead of ending the report. Exit codes: 0 when 
 made (a message on stderr, nothing on stdout). The fields and every step's `details` keys are in
 [Machine-readable status](../docs/bootstrap.md#machine-readable-status).
 
-`start` (code in `bootstrap_start.py`, with the step catalogue in `bootstrap_steps.py`) works
-through the steps from the first unfinished one. At the five steps it can do (`bootstrap_issue`,
+`start` (code in `bootstrap_start.py`, with the step catalogue in `bootstrap_steps.py`; the
+[modules](#bootstrap-modules) are listed below) works through the steps from the first unfinished one. At the five steps it can do (`bootstrap_issue`,
 `project_context`, `github_settings`, `pull_request`, `first_sync`) it prints a preview ending in
 a step-name line (`Confirm "<fixed step label>":`) and `confirm: <step-id>@<digest>` (copy the
 latter) and, in a terminal, asks `Proceed? [y/N]`. Without a terminal or with
@@ -157,7 +157,7 @@ a `\uXXXX` escape (`\UXXXXXXXX` above U+FFFF).
 
 `path_globs.py` (standard library only) matches a path against a glob such as `migrations/**`. The
 rules are written at the top of the file. `project_context.py` uses it to check the `paths` of
-`[blast_radius]` failures and `blast_radius.py` to match files against them.
+`[blast_radius]` failures and `blast_radius_report.py` to match files against them.
 
 `github` (code in `bootstrap_github.py`) previews by default, one line per change grouped as
 Labels, Board, Ruleset, Actions and Views; `--apply` makes them and `--check` changes nothing and exits 1 on drift.
@@ -205,6 +205,23 @@ install the fake from `fake_github.py` and never reach GitHub. What it manages:
   `--apply` never lowers the approval count or last-push approval of an
   existing ruleset unless `--allow-weaken` is given: it prints a `Warning:` and leaves the setting,
   and `--check` exits 1.
+
+### Bootstrap modules
+
+| Module | What it holds |
+| --- | --- |
+| `bootstrap_steps.py` | The step catalogue, and the file names, links and patterns the steps share |
+| `bootstrap_repository_reads.py` | What the steps read about the repository and its default branch |
+| `bootstrap_origin_checks.py` | Whether `origin` names the repository `gh` uses |
+| `bootstrap_setup_steps.py` | State of the local steps, prerequisites to roadmap |
+| `bootstrap_settings_steps.py` | State of the GitHub settings, board credential and board workflows |
+| `bootstrap_pull_request_steps.py` | State of the pull request and its merge |
+| `bootstrap_first_sync_step.py` | State of the first sync |
+| `bootstrap_report.py` | The `check --json` report |
+| `bootstrap_start.py` | The `start` command: its options and the loop over the steps |
+| `bootstrap_start_session.py` | What every `start` action shares: environment, exit codes, base class |
+| `bootstrap_start_preview.py` | A step's preview and its digest |
+| `bootstrap_start_issue.py`, `bootstrap_start_context.py`, `bootstrap_start_settings.py`, `bootstrap_start_pull_request.py`, `bootstrap_start_first_sync.py` | One `start` action each |
 
 ## project_context.py
 
@@ -410,6 +427,17 @@ features with an open Phase. A file counts when a text names it, for example `sc
 only when one file in the repository has that name; write `./README.md` to name the file in the root
 when that name is not unique. Issues from outside contributors are skipped. Overlaps never block
 anything.
+
+`blast_radius.py` holds the four commands. The rest of the code:
+
+| Module | What it holds |
+| --- | --- |
+| `file_overlaps.py` | The files a text names, and which work touches the same ones |
+| `open_work_items.py` | Reading the open issues and features from GitHub |
+| `blast_radius_report.py` | Route, irreversible failures in reach, and the text of the block |
+| `blast_radius_section.py` | Finding, checking and replacing the block in an issue or `plan.md` |
+| `markdown_line_scan.py` | Which lines are inside code fences or HTML comments |
+| `work_command_errors.py` | The errors these commands, `start_work.py` and others raise |
 
 ```bash
 python3 scripts/blast_radius.py collisions [--item ID] [--draft FILE --as ID]
@@ -1219,7 +1247,7 @@ python3 scripts/sync_task_issues.py --roadmap-only --apply --skip-project
   daily preview identifies missed Phase updates. To apply a recovery immediately, run
   **Sync Phase Issues** on `main` with **Apply changes** selected and no feature
   input; review the preview first if applying changes has not been approved.
-- Other scripts use this one with `import sync_task_issues`, so a process loads it once: `roadmap_status.py`, `sync_roadmap_issues.py`, `sync_project_status.py` and `bootstrap_steps.py`. A directly started `sync_task_issues.py` imports itself the same way and runs that copy. Its `load_status_sync` imports `sync_project_status` inside the function, because that script imports this one at its top.
+- Other scripts use this one with `import sync_task_issues`, so a process loads it once: `roadmap_status.py`, `sync_roadmap_issues.py`, `sync_project_status.py`, `bootstrap_origin_checks.py` and `bootstrap_first_sync_step.py`. A directly started `sync_task_issues.py` imports itself the same way and runs that copy. Its `load_status_sync` imports `sync_project_status` inside the function, because that script imports this one at its top.
 - Maintaining `tasks.md` directly in reviewed implementation PRs is allowed. Rerun `speckit-analyze` after structural edits (Phases, tasks, dependencies), not after checkbox-only or wording changes.
 
 ## sync_project_status.py

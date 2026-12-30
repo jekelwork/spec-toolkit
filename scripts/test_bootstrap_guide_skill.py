@@ -38,6 +38,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import bootstrap  # noqa: E402
+import bootstrap_report  # noqa: E402
 import bootstrap_steps  # noqa: E402
 from skill_text_helpers import (  # noqa: E402
     BOOTSTRAP_GUIDE_REFERENCES, CODE_SPAN, FENCE, LINK, check_links, doc_anchors, remove_phrase,
@@ -127,7 +128,7 @@ def known_names(doc_text):
             # a key is the backticked name before a colon; values in the cell are not keys
             details.update(re.findall(r"`([a-z_]+)`:", cells[2]))
             doc_ids.update(re.findall(r"`([a-z_]+)`", cells[1]))
-    ids = {entry.id for entry in bootstrap_steps.CATALOGUE}
+    ids = {entry.id for entry in bootstrap_steps.STEP_CATALOGUE}
     # values (`todo`, `complete`, ...) and other snake_case words the docs name in this section
     words = set(re.findall(r"`([a-z]+(?:_[a-z]+)*)`", section))
     return {"report": report, "step": step, "details": details, "ids": ids,
@@ -250,8 +251,8 @@ def check_format_version(text):
     if not found:
         return ["the skill does not state the format version it knows ('format version N')"]
     return [
-        f"skill knows format version {v}, engine writes {bootstrap_steps.FORMAT_VERSION}"
-        for v in found if int(v) != bootstrap_steps.FORMAT_VERSION
+        f"skill knows format version {v}, engine writes {bootstrap_report.FORMAT_VERSION}"
+        for v in found if int(v) != bootstrap_report.FORMAT_VERSION
     ]
 
 

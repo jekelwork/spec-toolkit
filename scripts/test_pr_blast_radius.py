@@ -18,8 +18,8 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-import blast_radius  # noqa: E402
-from blast_radius import BlastConfig, Failure  # noqa: E402
+import file_overlaps  # noqa: E402
+from blast_radius_report import BlastConfig, IrreversibleFailure  # noqa: E402
 from fake_github import FakeGitHub, is_mutating  # noqa: E402
 import gh_git  # noqa: E402
 import pr_blast_radius  # noqa: E402
@@ -182,8 +182,8 @@ def changed(path, previous=None, status="modified"):
 CONFIG = BlastConfig(
     {"docs": "default", "code": "implementation", "ops": "critical-review", "notes": "default",
      "strict": "critical-review", "empty": "critical-review"},
-    [Failure("data-loss", "rows are deleted for good", ["db/**"]),
-     Failure("key-leak", "a signing key is exposed", ["keys/*"])],
+    [IrreversibleFailure("data-loss", "rows are deleted for good", ["db/**"]),
+     IrreversibleFailure("key-leak", "a signing key is exposed", ["keys/*"])],
     {"docs": ["docs/**", "**/*.md"], "code": ["src/**"], "ops": ["ops/**"],
      "notes": ["notes/**"], "strict": ["notes/secret/**"], "empty": []},
 )
@@ -543,16 +543,16 @@ def rating_of(*paths, **options):
 
 def same_file_overlap(path, other):
     """A same-file overlap of pull request 7 (the rated one) with `other`."""
-    citation = blast_radius.FileCitation(path)
-    return blast_radius.Overlap(("PR #7", other), blast_radius.SAME_FILE, path,
-                                (citation, citation))
+    citation = file_overlaps.FileCitation(path)
+    return file_overlaps.FileOverlap(("PR #7", other), file_overlaps.SAME_FILE, path,
+                                     (citation, citation))
 
 
 def line_overlap(cls, path, other, start, end):
     """An overlap of pull request 7 (lines 1-2) with `other` (lines `start` to `end`)."""
-    return blast_radius.Overlap(
+    return file_overlaps.FileOverlap(
         ("PR #7", other), cls, path,
-        (blast_radius.FileCitation(path, 1, 2), blast_radius.FileCitation(path, start, end)))
+        (file_overlaps.FileCitation(path, 1, 2), file_overlaps.FileCitation(path, start, end)))
 
 
 class RenderingTest(unittest.TestCase):
@@ -649,7 +649,7 @@ This is advice: it never blocks the merge.
 
     def overlap_bullets_of(self, *overlaps):
         report = pr_blast_radius.OverlapReport(
-            blast_radius.sorted_overlaps(overlaps), pr_blast_radius.NO_COUNTS, None, "PR #7")
+            file_overlaps.sorted_overlaps(overlaps), pr_blast_radius.NO_COUNTS, None, "PR #7")
         text = pr_blast_radius.render_report(rating_of("docs/a.md"), HEAD, RULES, overlaps=report)
         bullets = text.split("list in project-context.toml.\n", 1)[1]
         return bullets.split("\n\nThis is advice", 1)[0]
@@ -669,9 +669,9 @@ This is advice: it never blocks the merge.
     def test_each_class_of_overlap_has_its_own_bullet_tightest_first(self):
         bullets = self.overlap_bullets_of(
             same_file_overlap("src/x.py", "#12"),
-            line_overlap(blast_radius.SAME_AREA, "src/x.py", "#13", 40, 40),
-            line_overlap(blast_radius.SAME_LINES, "src/x.py", "#14", 10, 12),
-            line_overlap(blast_radius.SAME_LINES, "src/x.py", "PR #9", 40, 40))
+            line_overlap(file_overlaps.SAME_AREA, "src/x.py", "#13", 40, 40),
+            line_overlap(file_overlaps.SAME_LINES, "src/x.py", "#14", 10, 12),
+            line_overlap(file_overlaps.SAME_LINES, "src/x.py", "PR #9", 40, 40))
 
         self.assertEqual(
             "- **Other open work on the same lines:** don't work on both at once\n"
