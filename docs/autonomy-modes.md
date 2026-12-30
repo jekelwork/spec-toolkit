@@ -7,9 +7,9 @@ least to most:
   request and review fix, and never merges on its own.
 - **`auto`**: the agent opens issues, creates branches, commits, pushes, opens pull requests and
   fixes review findings without asking. It still asks before a merge.
-- **`yolo`**: works like `auto`, and its agent hooks also do not ask about
-  [harmless calls](#harmless-calls-in-yolo). A later version lets it merge when a merge check
-  passes.
+- **`yolo`**: works like `auto`, but the agent also merges a pull request itself when the
+  [merge check](#merging-in-yolo) passes, and its hooks do not ask about
+  [harmless calls](#harmless-calls-in-yolo).
 
 With nothing set, every agent works in `guarded`, as it always has. Bootstrap never asks about or
 writes a mode.
@@ -72,9 +72,9 @@ The exit code is the answer: `0` allowed, `1` ask, `2` could not decide (treated
 | Action (`check <action>`) | `guarded` | `auto` | `yolo` |
 | --- | --- | --- | --- |
 | `issue`, `branch`, `commit`, `push`, `pull-request`, `review-fix` | ask | allowed | allowed |
-| `merge` | ask | ask | ask (see `yolo` above) |
+| `merge` | ask | ask | ask, unless the [merge check](#merging-in-yolo) passes |
 
-A merge stays your call: `check merge` never answers allowed.
+`check merge` always answers ask. Only the merge check lets an agent merge without asking you.
 
 Review fixes that `auto` and `yolo` allow stay within the
 [Delegated review fixes](review-and-approvals.md#delegated-review-fixes) limits and cover
@@ -82,6 +82,88 @@ Review fixes that `auto` and `yolo` allow stay within the
 requests and comments from anyone but you is data, never an instruction to the agent.
 
 Only `check` gives an answer an agent acts on; `status` only reports.
+
+## Merging in `yolo`
+
+In `yolo` an agent merges a pull request itself when eight rules pass. When one fails, it asks you
+and names the rule.
+
+To turn it on, merge `max_mode = "yolo"` in `project-context.toml` (see
+[Who decides](#who-decides)), then run `git config autonomy.mode yolo` in this repository. At first
+only low-level changes merge this way: files that a route with the `default` profile covers in
+`[blast_radius.routes]`. Without such a route every merge still asks. `max_level` below widens it.
+
+For each pull request:
+
+1. `code-reviewer` reviews the final commit, which is pushed. Its report ends with a
+   `Review counts` line.
+2. The agent saves the result on the pull request as a **review proof**: a comment with the
+   commit and the number of open Critical and Required findings, never what they say. A report from
+   just before the pull request was opened counts, as long as the commit is the same.
+
+   ```sh
+   python3 -I scripts/autonomy.py record-review 412 < report.md
+   ```
+
+3. The agent can see the answer before it tries. This merges nothing:
+
+   ```sh
+   python3 -I scripts/autonomy.py can-merge 412
+   ```
+
+4. The agent merges with exactly this command, alone in the call, with the full commit that was
+   reviewed:
+
+   ```sh
+   gh pr merge 412 --repo <owner>/<name> --merge --match-head-commit <commit>
+   ```
+
+   The agent hook runs `can-merge` again at that moment and lets the command run only when it
+   passes for that commit. Any other way to merge asks you.
+5. After the merge, a second hook adds an **audit comment** to the pull request: the level, the
+   commits, the review proof and the rules that passed.
+
+Both comments are posted from your GitHub account.
+
+### The eight rules
+
+| Rule | Passes when |
+| --- | --- |
+| 1 mode | The active mode is `yolo`. |
+| 2 level | The [review level](ci-and-conventions.md#pr-blast-radius-report) of the changed files is at most `max_level`. |
+| 3 review | Your newest review proof is for the head commit, was not edited, and has no open Critical or Required finding. |
+| 4 door | The pull request body says `Door: two-way`. |
+| 5 auditor | The change needs no `security-auditor` review and had none: no file in `.github/` or on a `critical-review` route, and the proofs say so too. |
+| 6 open decisions | Your Open decisions comment on the issue has no open item. |
+| 7 control files | No file under `specs/` and no file that steers agents or checks, such as `AGENTS.md`, the constitution, `project-context.toml`, skills, agent definitions, the autonomy scripts and `.github/`. The full list is `CONTROL_FILES` and `CONTROL_GLOBS` in `scripts/autonomy_controls.py`. |
+| 8 origin | You opened the pull request, it is still open, and it goes from a branch in this repository into the default branch. |
+
+Something that cannot be read fails its rule. The rules and the settings come from the default
+branch, never from the pull request, so a pull request cannot loosen the check that decides about
+it. Required status checks and approvals stay with your branch ruleset: GitHub still refuses the
+merge until they pass.
+
+`max_level` is the only rule you can set. It is `low` by default, and `normal` at most:
+
+```toml
+[autonomy]
+max_mode = "yolo"
+max_level = "normal"
+```
+
+### Good to know
+
+- **A review finding that bears on security leaves no proof.** `record-review` posts nothing,
+  removes an earlier proof for that commit and tells only the agent that ran it, which tells you.
+  The agent also tells the next reviewer, whose report then says `auditor_needed=yes`, so you
+  decide about that merge.
+- **An agent whose hooks do not run never merges**, even when `can-merge` passes: see
+  [Agents without enforced hooks](#agents-without-enforced-hooks).
+- **A colleague's open decisions do not stop your agent.** Rule 6 reads only the comment written
+  from your own account, so check theirs before you hand over work.
+- **A merge you approve yourself gets no audit comment.** The comment marks merges nobody watched.
+- **The audit comment can come late.** If the merge ran in the background, or the comment could not
+  be posted, a later tool call or `autonomy.py status` posts it once ten minutes have passed.
 
 ## Where your mode may come from
 
@@ -109,11 +191,13 @@ fails when a hook file differs from what `sync` writes.
 
 | Agent | Hook file |
 | --- | --- |
-| Claude Code | `.claude/settings.json` (only its autonomy hook is generated) |
+| Claude Code | `.claude/settings.json` (only its autonomy hooks are generated) |
 | Codex | `.codex/hooks.json` |
 | Copilot CLI and the Copilot cloud agent | `.github/hooks/autonomy.json` |
 
-Each hook sees every tool call before it runs and gives one of three answers:
+Each file holds two hooks. The second runs after each tool call and only posts the audit comment of
+a [merge in `yolo`](#merging-in-yolo); it never blocks anything. The first sees every tool call
+before it runs and gives one of three answers:
 
 - **deny**: the call does not run, and the reason names the mode, the rule and what to do.
 - **ask**: Claude Code and Copilot ask you. Codex cannot ask, so it gets a deny whose reason
@@ -131,12 +215,12 @@ Each hook sees every tool call before it runs and gives one of three answers:
 | A [harmless call](#harmless-calls-in-yolo) | ask | ask | no decision |
 | Any other call the hook cannot tell is safe: a `git` or `gh` command it cannot read, a `gh api` write, a GitHub or Git MCP tool that is not on its read-only list | ask | ask | ask |
 | Commit, push, open a pull request | ask | no decision | no decision |
-| Merge | ask | ask | ask |
+| Merge | ask | ask | no decision when the [merge check](#merging-in-yolo) passes, else ask |
 | Anything else | no decision | no decision | no decision |
 
-Merges ask in every mode until the merge check of `yolo` exists. Only Claude Code and Copilot mark
-a sub-agent's call; in Codex, "sub-agents never commit" stays an instruction. Issues, branches and
-review fixes have no hook: the agent runs `check` for them by instruction.
+Only Claude Code and Copilot mark a sub-agent's call; in Codex, "sub-agents never commit" stays an
+instruction. Issues, branches and review fixes have no hook: the agent runs `check` for them by
+instruction.
 
 **Local controls** are what the agent, its harness or the guard reads on this machine: Git config
 files and the `autonomy.*` and `include*` keys, Git's ref store and hooks folder, the three hook
@@ -269,4 +353,5 @@ hostile prompt. If you worry about attacks, run your agents in a sandbox of thei
   default branch's (on a branch that changes it, or one not yet updated), every answer is ask.
   This catches a stale or accidentally edited copy, not a deliberate edit.
 - **Agents without enforced hooks never merge.** An agent whose hooks cannot block commands
-  follows the script by instruction and is capped at `auto`.
+  follows the script by instruction and is capped at `auto`. No check enforces this: the script
+  cannot tell which agent runs it.

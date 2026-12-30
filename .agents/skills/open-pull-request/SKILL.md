@@ -7,8 +7,9 @@ description: Prepare and open a pull request. Use before opening any pull reques
 
 Do these in order. The checks that enforce part of them are named in `docs/rule-map.md`. The user
 approves every commit, push, pull request and merge of the branch unless
-`python3 -I scripts/autonomy.py check <action>` exits 0 for it; this skill never replaces that
-approval.
+`python3 -I scripts/autonomy.py check <action>` exits 0 for it, or, for a merge in `yolo`, the
+merge check passes ([Merging in yolo](../../../docs/autonomy-modes.md#merging-in-yolo)); this skill
+never replaces that approval.
 
 ## Before the review
 
@@ -98,3 +99,7 @@ approval.
   `project-context.toml` and the constitution wins if they differ; GitHub records each review on the
   pull request, and nothing is written into spec, plan or task documents. To see who approved a
   change, see [Approvals](../../../docs/review-and-approvals.md#approvals).
+- **In `yolo`, record the review and merge through the merge check.** Keep the reviewer's report.
+  When the pull request is open and its checks have passed, follow
+  [Merging in yolo](../../../docs/autonomy-modes.md#merging-in-yolo). When the check says ask, tell
+  the user which rule failed.
