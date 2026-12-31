@@ -102,5 +102,9 @@ argv = ["api", "repos/o/r/actions/permissions/fork-pr-contributor-approval"]
 stdout = '{"approval_policy":"first_time_contributors"}'
 
 [[call]]
+argv = ["api", "-H", "X-GitHub-Api-Version: 2026-03-10", "repos/o/r/actions/policies?has_parents=false&per_page=100"]
+stdout = '{"total_count":0,"policies":[]}'
+
+[[call]]
 argv = ["variable", "list", "--repo", "o/r", "--json", "name"]
 stdout = "[]"

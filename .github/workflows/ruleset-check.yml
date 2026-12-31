@@ -1,9 +1,10 @@
 # Checks that the live GitHub settings match project-context.toml: runs
 # `python3 scripts/bootstrap.py github --check --no-board`, which covers the labels, the
 # default-branch ruleset (for example [review] required_approvals) and the fork pull request
-# approval policy. The Project board and the credential report are skipped (--no-board). It
-# changes nothing: applying stays a manual `python3 scripts/bootstrap.py github --apply` run by a
-# repository admin.
+# approval policy. The Project board and the credential report are skipped (--no-board), and so is
+# the Actions policy of a public repository, which this token cannot read: an admin's
+# `github --check` covers it. It changes nothing: applying stays a manual
+# `python3 scripts/bootstrap.py github --apply` run by a repository admin.
 #
 # Credential: the optional repository secret RULESET_CHECK_TOKEN, passed as GH_TOKEN. The default
 # workflow token lacks Administration read, which the check needs. A fine-grained read-only token

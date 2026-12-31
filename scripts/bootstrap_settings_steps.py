@@ -38,7 +38,8 @@ def ruleset_warning(repo):
 
 
 def detect_github_settings(root, repo, ctx, warning):
-    """Labels, board, views, ruleset and fork approval against `project-context.toml` (D2, D14).
+    """Labels, board, views, ruleset, fork approval and Actions policy against
+    `project-context.toml` (D2, D14).
 
     The approval count comes from the default branch's file once bootstrap is merged, so an
     outdated checkout cannot change the result. `warning` is the run's one `ruleset_warning`.
@@ -95,8 +96,9 @@ def detect_github_settings(root, repo, ctx, warning):
                                "required_approvals.",
                                "python3 scripts/bootstrap.py github --allow-weaken",
                                SETTINGS_DOC))
-    checked = ("labels, board, views, ruleset, fork approval" if "github_project" in context
-               else "labels, ruleset, fork approval")
+    checked = ("labels, board, views, ruleset, fork approval, Actions policy"
+               if "github_project" in context
+               else "labels, ruleset, fork approval, Actions policy")
     return make_step("github_settings", "done", f"GitHub settings match ({checked})",
                      details=details)
 

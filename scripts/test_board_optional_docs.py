@@ -28,7 +28,8 @@ BOARD_OPTIONAL_TEXTS = {
         "**Board (with a board):**",
         "**Board views (with a board):**",
         "Without a board the command prints `Board: off` and checks only the labels (including "
-        "the five status labels), the ruleset and fork approval.",
+        "the five status labels), the ruleset, fork approval and, on a public repository, the "
+        "Actions policy.",
         "Choose the owner first (below). Then run `python3 scripts/bootstrap.py init "
         "--create-board`, then `python3 scripts/bootstrap.py github --apply`, and set a "
         "credential (below).",

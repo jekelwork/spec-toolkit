@@ -239,7 +239,8 @@ python3 scripts/bootstrap.py github --check --no-board  # same, without the boar
 
 It reads `project-context.toml` (run `init` first). Exit codes: 0 done or nothing to do, 1 drift under
 `--check`, 2 error. Without a board the command prints `Board: off` and checks only the labels
-(including the five status labels), the ruleset and fork approval. It manages:
+(including the five status labels), the ruleset, fork approval and, on a public repository, the
+Actions policy. It manages:
 
 - **Labels:** the toolkit's issue and override labels, created or updated.
 - **Board (with a board):** the `Status` options (`Backlog`, `Planned`, `In progress`, `In review`, `Done`), the
@@ -262,6 +263,13 @@ It reads `project-context.toml` (run `init` first). Exit codes: 0 done or nothin
   `all_external_contributors`, so workflows that run a pull request's code wait for approval from every
   outside contributor, not only first-time ones. A stricter policy is never lowered. Needs admin rights.
   Private repositories have no such policy (GitHub answers 422); they are skipped with a `Note:`.
+- **Actions policy (public repositories only):** GitHub blocks the `pull_request_target` event on a
+  public repository unless a policy allows it, and then the required checks never start. The
+  command creates or updates one policy, `Allow pull_request_target for base-only workflows`, for
+  the four workflows that use the event and run only the base branch's code. It never changes or
+  deletes another policy, and keeps other rules you add to this one. Needs admin rights. Private
+  and internal repositories are not affected, so nothing is set there. CI does not check this
+  policy: after you make a repository public, run `github --apply`.
 
 `--apply` never weakens an existing ruleset: it does not lower the approval count, turn off approval
 of the last push unless you pass `--allow-weaken`. Without it, it prints a `Warning:` and leaves the
@@ -269,6 +277,18 @@ setting, and `--check` exits 1. Stale-review dismissal is never turned off by th
 on with 2 or more approvals and otherwise left as it is. When the ruleset has `bypass_actors`, the
 command prints a `Note:`, because anyone or any App listed there can merge around the review
 requirement.
+
+If GitHub refuses to read or write the Actions policy (403 or 404), the command stops with an
+error. Ask an admin to run it, or make the policy by hand in **Settings → Actions → Policies**:
+
+- Name, exactly: `Allow pull_request_target for base-only workflows`
+- Enforcement: **Active**
+- Workflow paths:
+  - `.github/workflows/pr-blast-radius.yml`
+  - `.github/workflows/pr-conventions.yml`
+  - `.github/workflows/roadmap-gate.yml`
+  - `.github/workflows/sync-project-status.yml`
+- Allowed events: `issues`, `pull_request_target`, `push`, `schedule` and `workflow_dispatch`
 
 The ruleset also requires branches to be up to date with `main` before they merge, so a branch
 that is behind must be updated first. For a repository that already has the ruleset, an admin runs
@@ -560,7 +580,9 @@ These sections apply with or without a board.
 `python3 scripts/bootstrap.py github --check --no-board`, which reads the labels, the default-branch
 ruleset and the fork pull request approval policy and changes none. `--no-board` (valid only with
 `--check`) skips the Project board and the credential report, so the token needs no Projects, Secrets
-or Variables access. The workflow's own token lacks Administration read. The supported token is a
+or Variables access. It also skips the Actions policy, which this read-only token cannot read: do not
+widen the token for it, and have an admin run `bootstrap.py github --check`. The workflow's own token
+lacks Administration read. The supported token is a
 fine-grained PAT limited to this repository, whose owner is a repository admin (the fork pull request
 approval call needs Administration read). It is read-only and needs, per call:
 
@@ -1552,6 +1574,7 @@ the reason in `title` and the fix in `action`, and `result` is `incomplete`.
 | `github_project.owner must match the repository owner`       | Use a board owned by the repository's owner; cross-owner boards are not supported.                 |
 | `no GitHub Project #N found`                                 | Create the board and set `github_project.number`.                                                  |
 | `bootstrap.py github` exits 2 on the ruleset (403 or 404)    | Either you lack admin rights (ask an admin) or the plan has no rulesets for a private repository (make it public or upgrade). The message names the likely cause. |
+| `cannot read the Actions policies` or `Could not write the Actions policy`; on a public repository the required checks never start and the runs end in `startup_failure` | Ask an admin to run `python3 scripts/bootstrap.py github --apply`, or make the policy by hand ([GitHub settings](#github-settings)). A run that ended in `startup_failure` cannot be rerun: push a new commit. |
 | `Roadmap validation failed: ROADMAP.md is missing`           | A partial setup: add `ROADMAP.md` (and the other files) in the same pull request.                  |
 | `Missing project context` in a workflow                      | Commit `project-context.toml` (`python3 scripts/bootstrap.py init`).                               |
 | **Repository tools** fails at setup-node                     | `.nvmrc` is missing.                                                                               |

@@ -190,8 +190,8 @@ class StateTest(CheckTestCase):
         self.assertNotIn("✗", self.out)
         self.assertIn("✓", self.line("GitHub settings"))
         self.assertIn("✓", self.line("oard credential"))
-        self.assertIn("GitHub settings match (labels, board, views, ruleset, fork approval)",
-                      self.line("GitHub settings"))
+        self.assertIn("GitHub settings match (labels, board, views, ruleset, fork approval, "
+                      "Actions policy)", self.line("GitHub settings"))
         self.assertIn("If you have not done so yet:", self.out)
         self.assertIn("Start your first feature", self.out)
         self.assertIn("speckit-specify", self.out)

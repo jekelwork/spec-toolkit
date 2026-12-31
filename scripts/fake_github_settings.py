@@ -103,6 +103,11 @@ class FakeRepositorySettings:
         self.fork_approval = "all_external_contributors"
         self.fork_approval_error = None
         self.private = False
+        # The repository's Actions policies, full as GitHub returns one by id; the one here is what
+        # the bootstrap wants, so tests that do not look at policies see no change.
+        self.actions_policies = [self.matching_actions_policy()]
+        self.actions_policy_error = None  # (stderr, fail reads too), like `fork_approval_error`
+        self.actions_policy_calls = []  # the argv of every policy call
         self.org_rulesets = [{"id": 99, "name": bootstrap_github.RULESET_NAME,
                               "source_type": "Organization", "source": "acme", "rules": []}]
         self.org_secrets = []
@@ -156,6 +161,19 @@ class FakeRepositorySettings:
                 "views": [self.view("Epics", "BOARD_LAYOUT", "label:Epic", sorts=1, vertical=1),
                           self.view("Phases", "TABLE_LAYOUT", "label:Story", groups=1)],
             }
+
+    @staticmethod
+    def matching_actions_policy():
+        """An Actions policy as `GET .../actions/policies/<id>` returns it, matching the bootstrap."""
+        return {
+            "id": 20, "name": bootstrap_github.ACTIONS_POLICY_NAME, "target": "actions",
+            "source_type": "Repository", "source": SETTINGS_REPO, "enforcement": "active",
+            "conditions": {"workflow_path": {
+                "exclude": [],
+                "include": list(bootstrap_github.ACTIONS_POLICY_WORKFLOW_PATHS)}},
+            "rules": [{"type": "restrict_action_events", "parameters": {
+                "allowed_events": list(bootstrap_github.ACTIONS_POLICY_ALLOWED_EVENTS)}}],
+        }
 
     def option(self, name, color="GRAY", description=""):
         """A new single-select option of the Status field."""
@@ -279,7 +297,9 @@ class FakeRepositorySettings:
             raise AssertionError(f"unexpected write {argv}")
         if "/views" in path:
             return "Views"
-        return "Actions" if "fork-pr-contributor-approval" in path else "Ruleset"
+        if "fork-pr-contributor-approval" in path or "/actions/policies" in path:
+            return "Actions"
+        return "Ruleset"
 
     def record_write(self, argv, body):
         """Keep a call that changes state, with its plan area."""
@@ -451,6 +471,8 @@ class FakeRepositorySettings:
                 return json.dumps({"approval_policy": self.fork_approval})
             self.fork_approval = body["approval_policy"]
             return ""
+        if "/actions/policies" in route:
+            return self.answer_actions_policy_call(argv, route, method, body)
         if "/rulesets" not in route:
             raise AssertionError(f"unexpected command {argv}")
         if method != "GET" and self.forbid_ruleset_writes:
@@ -475,6 +497,32 @@ class FakeRepositorySettings:
         else:
             index = next(i for i, r in enumerate(self.rulesets) if route.endswith(f"/{r['id']}"))
             self.rulesets[index] = {"id": self.rulesets[index]["id"], **body}
+        return "{}"
+
+    def answer_actions_policy_call(self, argv, route, method, body):
+        """List, read, create or update an Actions policy; the list leaves out conditions and rules."""
+        self.actions_policy_calls.append(argv)
+        if self.actions_policy_error and (method != "GET" or self.actions_policy_error[1]):
+            raise scripted_command_error(self.actions_policy_error[0])
+        is_list = route.endswith("/actions/policies")
+        if method == "GET" and is_list:
+            listed = [{key: value for key, value in policy.items()
+                       if key not in ("conditions", "rules")} for policy in self.actions_policies]
+            return json.dumps({"total_count": len(listed), "policies": listed})
+        if method != "GET":
+            unknown = set(body) - {"name", "enforcement", "conditions", "rules"}
+            if unknown:
+                raise scripted_command_error(
+                    f"Invalid request: unknown properties {sorted(unknown)} (HTTP 422)")
+        if method == "POST":
+            self.actions_policies.append(
+                {"id": 21, "target": "actions", "source_type": "Repository",
+                 "source": SETTINGS_REPO, **body})
+            return "{}"
+        found = next(p for p in self.actions_policies if route.endswith(f"/{p['id']}"))
+        if method == "GET":
+            return json.dumps(found)
+        found.update(body)
         return "{}"
 
     def org_listing(self, key, names):
