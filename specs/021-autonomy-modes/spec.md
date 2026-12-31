@@ -87,10 +87,25 @@ setting that a script reads, not a grant the user retypes in every session."
 
 - Q: Which calls that the hooks cannot classify as safe should `yolo` let through without asking?
   → A: Only the five harmless kinds FR-028 lists. Letting through every call the hooks cannot read
-  was rejected, because a push, merge or delete could then pass without an ask.
+  was rejected, because a push, merge or delete could then pass without an ask. (Replaced
+  2026-12-31: `yolo` asks only about a risk the hooks can name.)
 - Q: Does this change `guarded` or `auto`? → A: No, both keep today's answers for the five kinds.
 - Q: Do the five kinds cover inline code, or a change of folder, that names a local control?
-  → A: No, those calls still ask.
+  → A: No, those calls still ask. (Amended 2026-12-31: a change of folder no longer asks in `yolo`;
+  code that names a local control still does.)
+
+### Session 2026-12-31
+
+- Q: Which calls that the hooks cannot classify as safe should `yolo` ask about? → A: Only those
+  whose risk the hooks can name in plain words (FR-028). A call they cannot judge runs, because a
+  person cannot judge an ask that names no risk either. The person accepts that a push, merge or
+  delete the hooks cannot read then runs without an ask.
+- Q: Does this change `guarded` or `auto`? → A: No, both keep today's decisions.
+- Q: Should the hooks ask before an agent posts a comment or review in the person's name? → A: Yes,
+  in every mode, unless the project turns it off with `ask_before_posting = false` in
+  `[autonomy]`. Without the setting it is on.
+- Q: Does a post from a bot account need the ask? → A: No, but the hooks do not work out which
+  account a command uses. A project whose agents post from a bot account turns the setting off.
 
 ## User Scenarios & Testing *(mandatory)*
 
@@ -99,8 +114,9 @@ setting that a script reads, not a grant the user retypes in every session."
 A person who creates a project from the template and never touches autonomy gets today's
 answers: the agent asks before every issue, branch, commit, push and pull request, relays review
 findings instead of fixing them on its own (outside an explicit delegation), and never merges.
-Bootstrap asks nothing about autonomy. The only new stop is that the hooks keep the agent from
-changing the local controls (FR-014); every other file stays as editable as today.
+Bootstrap asks nothing about autonomy. The only new stops are that the hooks keep the agent from
+changing the local controls (FR-014) and ask before it posts a comment or review in the person's
+name (FR-029); every other file stays as editable as today.
 
 **Why this priority**: The template's safe default must not move. Every other story builds on a
 mode answer that is `guarded` when nothing is set.
@@ -182,7 +198,14 @@ still stopped.
 5. **Given** the mode `yolo`, **When** the agent runs `git log` in another repository, **Then** the
    hooks do not stop it; in `guarded` and `auto` they answer as before.
 6. **Given** the mode `yolo`, **When** the agent commits, pushes or discards work in another
-   repository, **Then** the hooks ask the person.
+   repository, **Then** the hooks ask the person and name that repository as the risk.
+7. **Given** the mode `yolo`, **When** the agent runs a command whose effect the hooks cannot work
+   out and in which they see no named risk, **Then** they do not stop it; in `guarded` and `auto`
+   they answer as before.
+8. **Given** no `ask_before_posting` setting, **When** the agent posts a comment on an issue with
+   `gh`, **Then** the hooks ask the person, in every mode.
+9. **Given** `ask_before_posting = false` on the default branch, **When** the agent posts the same
+   comment, **Then** the hooks do not stop it.
 
 ---
 
@@ -232,6 +255,10 @@ breaks none; the merge check refuses each of the first set, naming the rule, and
   counts as `auto`; a merge needs a per-repository `yolo`.
 - The working copy's `project-context.toml` or autonomy script was edited (committed or not): the
   answers still come from the default branch's copies, so the edit cannot raise the mode.
+- `ask_before_posting` holds anything but `true` or `false`: it counts as `true`, and the check of
+  `project-context.toml` fails.
+- One call holds more than one named risk: the ask names each of them, so the person does not
+  approve one without seeing the other.
 - `max_level` is set above `normal`: the setting is rejected (the most it can be is `normal`), and
   `can-merge` answers ask.
 - The pull request's head moves after the check: the merge is pinned to the checked commit, so
@@ -309,9 +336,9 @@ breaks none; the merge check refuses each of the first set, naming the rule, and
   `git commit`, `git push`, opening a pull request and any pull request merge, and ask the person or
   block when the answer is ask. In `guarded` mode the Codex hooks and the Copilot cloud-agent hooks
   (Copilot running inside GitHub Actions, `GITHUB_ACTIONS=true` in the hook's environment) MUST drop
-  only the asks (commit, push, opening a pull request, FR-013), leaving them to the instructions,
-  because there an ask becomes a refusal; they still block changes to the local controls (FR-014),
-  every merge and any administrator override.
+  only the asks (commit, push, opening a pull request, FR-013, FR-029), leaving them to the
+  instructions, because there an ask becomes a refusal; they still block changes to the local
+  controls (FR-014), every merge and any administrator override.
 - **FR-012**: The hooks MUST treat as a merge every way to merge a pull request they can recognise
   (`gh pr merge`, `gh api` calls to the merge endpoint, the GraphQL merge and auto-merge
   mutations, GitHub MCP merge tools). In `yolo` the only merge the hooks let through without asking
@@ -322,11 +349,12 @@ breaks none; the merge check refuses each of the first set, naming the rule, and
   or weaken the checks around a commit or push: `--no-verify`, variables or options that turn off
   Git hooks, a `git config` write to any key other than `autonomy.*` and `include*` (those are
   blocked, FR-014), a force push, and a push to a branch other than the current branch of the
-  worktree the command targets. They MUST also ask, with the same exception and that of FR-028, for
-  what they cannot classify as safe: a command that mentions `git` or `gh` but cannot be parsed,
-  `gh api` writes, `gh auth token`, `gh alias set`, a request carrying a GitHub token, a Git command
-  aimed at a repository with a different Git common directory, and tools of GitHub or Git-capable
-  MCP servers that are not on a short read-only list. Other MCP servers are not affected.
+  worktree the command targets. In `guarded` and `auto` they MUST also ask, with the same exception,
+  for what they cannot classify as safe (in `yolo`, FR-028 decides about these calls): a command
+  that mentions `git` or `gh` but cannot be parsed, `gh api` writes, `gh auth token`, `gh alias
+  set`, a request carrying a GitHub token, a Git command aimed at a repository with a different Git
+  common directory, and tools of GitHub or Git-capable MCP servers that are not on a short read-only
+  list. Other MCP servers are not affected.
 - **FR-014**: The hooks MUST block, in every mode, changes to the local controls the agent or its
   harness loads, or the guard reads, on this machine: `git config` writes to `autonomy.*` or
   `include*` keys, edits to Git config files, the generated hook files and agent settings files in
@@ -343,20 +371,35 @@ breaks none; the merge check refuses each of the first set, naming the rule, and
   agents this applies to.
 - **FR-016**: The repository checks MUST fail when the generated hook setup differs from what sync
   writes.
-- **FR-028**: When the active mode is `yolo`, the hooks MUST NOT ask because of these harmless calls
-  alone; `guarded` and `auto` MUST answer them as FR-011 and FR-013 say:
-  1. a Git command that only reads, in another repository or in a folder the hooks cannot work out;
-  2. a variable passed to inline code, when the command itself sets it only to fixed values and none
-     of them reaches a local control (FR-014);
-  3. inline code that mentions `git` or `gh` only as text and holds nothing the hooks recognise as
-     starting another program;
-  4. a change of folder to a path whose name holds `git` or `gh`;
-  5. a `gh api` request that only renders Markdown.
+- **FR-028**: When the active mode is `yolo`, the hooks MUST ask only about a risk they can name,
+  and the ask MUST name, in plain words, every such risk in the call. A call they cannot judge MUST
+  get no decision. These are the named risks:
+  1. a merge that the merge check does not let through (FR-012);
+  2. a command that FR-013 says skips or weakens a check, when the hooks can read that it does. A
+     push of all branches or all tags, and one that deletes a branch, count as a push to another
+     branch;
+  3. a change in another repository the hooks can identify: a Git command there that does more than
+     read, fetch or clone. A repository in the system's temporary folders does not count;
+  4. a change on GitHub through `gh api`, through a tool of a GitHub or Git-capable MCP server, or
+     through a `gh` command that publishes a release, syncs a repository, pushes a new one or starts
+     an agent there;
+  5. a command that shows the person's GitHub token or sends it with a request;
+  6. code or a write that the hooks cannot read, in a call that names a local control (FR-014), and
+     a write of many files into the working copy's root or the home folder;
+  7. a comment or review in the person's name (FR-029).
 
-  Whatever else the same command does keeps its own answer. In `yolo` the hooks MUST still ask for a
-  change in another repository, for a variable passed to inline code that could write when its value
-  is unknown, and for inline code that mentions `git` or `gh` and can start a program. They MUST
-  also still ask when inline code, or the folder in kind 4, names a local control (FR-014).
+  So in `yolo` these run without an ask: inline code the hooks cannot read, a variable whose value
+  they do not know, a push whose branch they cannot read, and a Git change in a temporary folder or
+  in a folder they cannot work out. Every deny stays as it is, and `guarded` and `auto` MUST decide
+  as FR-011 and FR-013 say.
+- **FR-029**: In every mode, except as FR-011 allows, the hooks MUST ask before a call that posts a
+  comment or a review on an issue, pull request or discussion through `gh`, `gh api` or a tool of a
+  GitHub MCP server. `[autonomy]` MAY have `ask_before_posting`, `true` by default, read as FR-002
+  reads `max_mode`; `false` turns this ask off. With `false`, `yolo` does not ask about a comment or
+  review whichever way it is posted, while `guarded` and `auto` still answer `gh api` and MCP tools
+  as FR-013 says. The hooks do not work out which account a command posts from. Comments that the
+  toolkit's own scripts post, such as the review proof (FR-019) and the audit comment (FR-025), get
+  no ask.
 
 **The merge check (`yolo`)**
 
@@ -427,6 +470,10 @@ breaks none; the merge check refuses each of the first set, naming the rule, and
   ceiling.
 - **Local controls**: the files and Git config keys the agent or its harness loads on this machine;
   the hooks block changes to them (FR-014).
+- **Named risk**: a risk the hooks can say in plain words; in `yolo` they ask about nothing else
+  (FR-028).
+- **Posting setting** (`ask_before_posting`): whether the hooks ask before a comment or review is
+  posted in the person's name; on unless the project turns it off (FR-029).
 - **Action**: issue, branch, commit, push, pull request, review fix, merge.
 - **Answer**: allowed or ask, with the mode, the sources and, for a merge, the rules checked.
 - **Merge level cap** (`max_level`): the highest blast radius level a `yolo` merge may have.
@@ -445,9 +492,12 @@ breaks none; the merge check refuses each of the first set, naming the rule, and
   by a test over every combination.
 - **SC-005**: A person can switch modes, or turn `yolo` off, with one `git config` command, and the
   next answer reflects it.
-- **SC-006**: Tests cover each of FR-028's five kinds in all three modes: `yolo` does not ask, and
-  `guarded` and `auto` answer as before. A test for each call FR-028 says must still ask shows that
-  it does.
+- **SC-006**: Every ask in `yolo` names its risk: tests cover each risk FR-028 lists and check the
+  words of the reason. For each kind of call that FR-028 lets run, tests show no ask in `yolo` and
+  today's decision in `guarded` and `auto`.
+- **SC-007**: Tests cover each way to post that FR-029 names, in all three modes: the hooks ask when
+  `ask_before_posting` is absent, `true` or invalid, and do not ask because of the post when it is
+  `false`.
 
 ## Assumptions
 
@@ -461,6 +511,9 @@ breaks none; the merge check refuses each of the first set, naming the rule, and
 - The agent merges with the person's own `gh` credential, so the guard is local: hooks stop
   mistakes, not a deliberate bypass (see 006). No Git hook or CI check can see who made a commit,
   so the script is the check and agent hooks add to it (principle VIII).
+- In `yolo` a push, merge or delete hidden in code or in a variable the hooks cannot read runs
+  without an ask (FR-028). The `main` ruleset still guards the default branch, and the hooks catch
+  honest mistakes, not a deliberate bypass.
 - 013 Phase 3 and 006 Phase 1 plan hooks of their own; all share one generated hook setup, and
   whichever entry lands first builds it.
 - `security-auditor` reviewed this spec on 2026-12-13, since it changes who may merge; its High
