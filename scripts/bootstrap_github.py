@@ -1,10 +1,11 @@
 """The `bootstrap.py github` subcommand: preview, apply or check the GitHub settings.
 
 It manages labels, the Projects v2 board (Status options, `Roadmap order`, repository link), the
-default-branch ruleset and the board's `Epics` and `Phases` views (created when missing, never
-changed; GitHub's untouched default view is deleted once only toolkit views are left), and only
-reports on secrets and variables. Every `gh` call goes through `gh_git.run_gh`, so tests never
-reach GitHub; a failed one raises `gh_git.CommandError`.
+default-branch ruleset, the fork pull request approval, on a public repository the Actions policy
+that allows `pull_request_target`, and the board's `Epics` and `Phases` views (created when
+missing, never changed; GitHub's untouched default view is deleted once only toolkit views are
+left), and only reports on secrets and variables. Every `gh` call goes through `gh_git.run_gh`,
+so tests never reach GitHub; a failed one raises `gh_git.CommandError`.
 """
 
 import copy
@@ -224,9 +225,11 @@ def write_graphql(query, variables):
     gh_git.run_gh("api", "graphql", "--input", "-", input=graphql_request(query, variables))
 
 
-def send_api_body(method, path, body):
-    """Send a JSON body to a REST path; the reply, which GitHub may leave empty, is not read."""
-    gh_git.run_gh("api", "-X", method, path, "--input", "-", input=json.dumps(body))
+def send_api_body(method, path, body, headers=()):
+    """Send a JSON body to a REST path; the reply, which GitHub may leave empty, is not read.
+    Each of `headers` is a whole `Name: value` request header."""
+    header_args = [argument for header in headers for argument in ("-H", header)]
+    gh_git.run_gh("api", "-X", method, path, *header_args, "--input", "-", input=json.dumps(body))
 
 
 def is_denied(error):
@@ -702,7 +705,12 @@ FORK_APPROVAL_PRIVATE_NOTE = (
 )
 
 
-def plan_fork_approval(repo):
+def read_repository_is_private(repo):
+    """Whether the repository is private or internal (GitHub's `private` flag), not public."""
+    return gh_git.run_gh("api", f"repos/{repo}", "--jq", ".private", json=True) is True
+
+
+def plan_fork_approval(repo, private):
     """Require approval before workflows run for fork pull requests from any outside contributor.
 
     The PR workflows run the PR's code on `pull_request`; GitHub's default only asks for first-time
@@ -712,7 +720,7 @@ def plan_fork_approval(repo):
     """
     plan = Plan()
     path = f"repos/{repo}/{FORK_APPROVAL_PATH}"
-    if gh_git.run_gh("api", f"repos/{repo}", "--jq", ".private", json=True) is True:
+    if private:
         plan.notes.append(FORK_APPROVAL_PRIVATE_NOTE)
         return plan
     try:
@@ -746,6 +754,113 @@ def plan_fork_approval(repo):
             raise
 
     plan.add("Actions", f"fork PR approval {current} → {FORK_APPROVAL_WANTED}", write)
+    return plan
+
+
+ACTIONS_POLICY_NAME = "Allow pull_request_target for base-only workflows"
+# The workflows that trigger on `pull_request_target` and every event they trigger on (a policy
+# blocks the triggers it leaves out); test_bootstrap_actions_policy compares both with the files.
+ACTIONS_POLICY_WORKFLOW_PATHS = (
+    ".github/workflows/pr-blast-radius.yml",
+    ".github/workflows/pr-conventions.yml",
+    ".github/workflows/roadmap-gate.yml",
+    ".github/workflows/sync-project-status.yml",
+)
+ACTIONS_POLICY_ALLOWED_EVENTS = (
+    "issues", "pull_request_target", "push", "schedule", "workflow_dispatch",
+)
+# The API version GitHub documents for the Actions policy endpoints.
+ACTIONS_POLICY_API_HEADER = "X-GitHub-Api-Version: 2026-03-10"
+ACTIONS_POLICY_HINT = (
+    "this setting needs repository admin rights: ask a repository admin to run "
+    "`bootstrap.py github --apply`, or set it by hand in Settings → Actions → Policies: a policy "
+    f"named '{ACTIONS_POLICY_NAME}', enforcement Active, workflow paths "
+    f"{', '.join(ACTIONS_POLICY_WORKFLOW_PATHS)}, allowed events "
+    f"{', '.join(ACTIONS_POLICY_ALLOWED_EVENTS)}"
+)
+ACTIONS_POLICY_NOT_CHECKED_NOTE = (
+    "Actions policy not checked with --no-board: run `bootstrap.py github --check` as a "
+    "repository admin"
+)
+
+
+def describe_actions_policy_drift(current, restriction):
+    """What an existing policy differs in, in plain words; [] when it matches. The order of paths
+    and of events is not a difference. `restriction` is its `restrict_action_events` rule or None."""
+    differences = []
+    if current.get("enforcement") != "active":
+        differences.append(f"enforcement {current.get('enforcement')} → active")
+    paths = (current.get("conditions") or {}).get("workflow_path") or {}
+    events = ((restriction or {}).get("parameters") or {}).get("allowed_events") or []
+    for label, items in (
+        ("add workflow", set(ACTIONS_POLICY_WORKFLOW_PATHS) - set(paths.get("include") or [])),
+        ("remove workflow", set(paths.get("include") or []) - set(ACTIONS_POLICY_WORKFLOW_PATHS)),
+        ("stop excluding", set(paths.get("exclude") or [])),
+        ("allow event", set(ACTIONS_POLICY_ALLOWED_EVENTS) - set(events)),
+        ("stop allowing event", set(events) - set(ACTIONS_POLICY_ALLOWED_EVENTS)),
+    ):
+        differences += [f"{label} {item}" for item in sorted(items)]
+    return differences
+
+
+def plan_actions_policy(repo):
+    """Allow `pull_request_target` for the workflows that run only base-branch code.
+
+    For public repositories only (the caller checks): GitHub blocks the event there unless an
+    Actions policy allows it. Only the policy with our name is created or updated, and an update
+    keeps its other rules.
+    """
+    plan = Plan()
+    path = f"repos/{repo}/actions/policies"
+
+    def read(url):
+        return gh_git.run_gh("api", "-H", ACTIONS_POLICY_API_HEADER, url, json=True)
+
+    try:
+        listed = read(f"{path}?has_parents=false&per_page=100")["policies"]
+        found = next((p for p in listed if p.get("name") == ACTIONS_POLICY_NAME), None)
+        current = read(f"{path}/{found['id']}") if found else {}
+    except gh_git.CommandError as error:
+        if is_denied(error):
+            raise ValueError(
+                f"cannot read the Actions policies ({error}); {ACTIONS_POLICY_HINT}") from error
+        raise
+    rules = list(current.get("rules") or [])
+    restriction = next((r for r in rules if r.get("type") == "restrict_action_events"), None)
+    wanted_rule = {"type": "restrict_action_events",
+                   "parameters": {"allowed_events": list(ACTIONS_POLICY_ALLOWED_EVENTS)}}
+    if restriction:
+        rules[rules.index(restriction)] = wanted_rule
+    else:
+        rules.append(wanted_rule)
+    body = {
+        "name": ACTIONS_POLICY_NAME,
+        "enforcement": "active",
+        "conditions": {**(current.get("conditions") or {}), "workflow_path": {
+            "include": list(ACTIONS_POLICY_WORKFLOW_PATHS), "exclude": []}},
+        "rules": rules,
+    }
+    if found:
+        differences = describe_actions_policy_drift(current, restriction)
+        if not differences:
+            return plan
+        text = f'update policy "{ACTIONS_POLICY_NAME}": {"; ".join(differences)}'
+        method, target = "PUT", f"{path}/{found['id']}"
+    else:
+        text = f'create policy "{ACTIONS_POLICY_NAME}"'
+        method, target = "POST", path
+
+    def write():
+        try:
+            send_api_body(method, target, body, headers=(ACTIONS_POLICY_API_HEADER,))
+        except gh_git.CommandError as error:
+            if is_denied(error):
+                raise ValueError(
+                    f"Could not write the Actions policy: {error}; {ACTIONS_POLICY_HINT}"
+                ) from error
+            raise
+
+    plan.add("Actions", text, write)
     return plan
 
 
@@ -918,9 +1033,11 @@ def apply_plan(plan):
 
 
 def plan_settings(repo, context, allow_weaken=False, with_board=True):
-    """Plan labels, board, views, ruleset and fork approval; return (plan, board url). Reads only.
+    """Plan labels, board, views, ruleset, fork approval and, on a public repository, the Actions
+    policy; return (plan, board url). Reads only.
 
-    `with_board=False` (`--check --no-board`) makes no board call; the board url is then None.
+    `with_board=False` means `--check --no-board`, the run CI makes: no board call (the board url
+    is then None) and no Actions policy call, which its token cannot make.
     A context without a `[github_project]` section has no board: no board call either."""
     project_context.validate_repository_owner(context, repo.split("/", 1)[0])
     board = context.get("github_project")
@@ -931,7 +1048,13 @@ def plan_settings(repo, context, allow_weaken=False, with_board=True):
             repo, board["owner"], board["number"], context["project"]["name"])
         plan.extend(board_plan)
     plan.extend(plan_ruleset(repo, project_context.required_approvals(context), allow_weaken))
-    plan.extend(plan_fork_approval(repo))
+    private = read_repository_is_private(repo)
+    plan.extend(plan_fork_approval(repo, private))
+    if not private:
+        if with_board:
+            plan.extend(plan_actions_policy(repo))
+        else:
+            plan.notes.append(ACTIONS_POLICY_NOT_CHECKED_NOTE)
     return plan, board_url
 
 
@@ -998,9 +1121,13 @@ def run_github(args, root, remote_default, out=print, hint=True, plan_out=None):
     for warning in plan.warnings:
         emit(warning)
     if not plan.lines and not plan.warnings:
-        emit("Nothing to change: labels, ruleset and fork PR approval match."
-             if no_board or board_off
-             else "Nothing to change: labels, board, views, ruleset and fork PR approval match.")
+        if no_board:
+            emit("Nothing to change: labels, ruleset and fork PR approval match.")
+        elif board_off:
+            emit("Nothing to change: labels, ruleset, fork PR approval and Actions policy match.")
+        else:
+            emit("Nothing to change: labels, board, views, ruleset, fork PR approval and Actions "
+                 "policy match.")
     for note in plan.notes:
         emit(f"Note: {note}")
     if no_board:

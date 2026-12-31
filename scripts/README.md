@@ -188,6 +188,7 @@ install the fake from `fake_github.py` and never reach GitHub. What it manages:
   `Epics` or `Phases`. The notes and the manual steps are in
   [docs/bootstrap.md](../docs/bootstrap.md#github-settings).
 - **Actions** fork pull request workflow approval (`GET`/`PUT repos/{owner}/{repo}/actions/permissions/fork-pr-contributor-approval`): raised to `all_external_contributors` (preview line `Actions: fork PR approval first_time_contributors → all_external_contributors`). It is never lowered: a policy that is already that, or one this tool does not know, is left alone (an unknown one prints a `Note:`). Private repositories have no such policy (GitHub answers 422); they are skipped with a `Note:`. Reading or writing it needs repository admin rights; a 403 or 404 on a public repository says so.
+- **Actions** event policy, public repositories only (`GET`/`POST`/`PUT repos/{owner}/{repo}/actions/policies`, API version `2026-03-10`): GitHub blocks `pull_request_target` on a public repository unless a policy allows it. The policy `Allow pull_request_target for base-only workflows` is created, or updated when its enforcement, workflow paths or allowed events differ (order does not matter). The paths are `.github/workflows/pr-blast-radius.yml`, `pr-conventions.yml`, `roadmap-gate.yml` and `sync-project-status.yml`; the events `issues`, `pull_request_target`, `push`, `schedule` and `workflow_dispatch`. Other policies, and other rules in this one, are left alone. A 403 or 404 is an error with the manual steps (Settings → Actions → Policies). `--check --no-board` makes no policy call and prints a `Note:`; a private repository gets neither.
 - **Ruleset** `Default branch protection` on the default branch, created when no repository ruleset
   has that name: active, no branch deletion, no force pushes, a pull request with
   `required_approvals` approvals (approval of the last push when that is 1 or more, and dismissal of
@@ -269,7 +270,8 @@ for any board options not explicitly supplied on the command line. A project wit
 `[github_project]` section has no board: the syncs (`sync_roadmap_issues.py`,
 `sync_task_issues.py`, `sync_project_status.py`) print `Board is off; board statuses skipped.` and
 write only the status labels, without `--skip-project`. `bootstrap.py github` with no board prints
-`Board: off`, makes no board call and checks or creates the labels, the ruleset and fork approval.
+`Board: off`, makes no board call and checks or creates the labels, the ruleset, fork approval and,
+on a public repository, the Actions policy.
 `check --json` reports `board: false` and shows the two board steps as `done` "No board" steps.
 
 The `[review]` section sets `required_approvals`, the independent approvals a

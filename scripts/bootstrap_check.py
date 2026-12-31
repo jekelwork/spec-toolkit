@@ -117,7 +117,8 @@ def github_steps(root, remote_default, context):
         settings = Step(FAIL, f"GitHub settings differ ({len(changes)} change(s))",
                         "run `python3 scripts/bootstrap.py github` to preview, then add --apply")
     else:
-        settings = Step(OK, "GitHub settings match (labels, board, views, ruleset, fork approval)")
+        settings = Step(OK, "GitHub settings match (labels, board, views, ruleset, fork approval, "
+                            "Actions policy)")
     reviews_required = project_context.required_approvals(context) >= 1
     return settings, credential_step(lines, reviews_required)
 

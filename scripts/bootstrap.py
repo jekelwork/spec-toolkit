@@ -4,7 +4,8 @@
 Subcommands (no subcommand runs check):
   check   report where you are and what to do next (read-only)
   init    write project-context.toml
-  github  preview (default), --apply or --check the GitHub settings (labels, board, views, ruleset, fork PR approval)
+  github  preview (default), --apply or --check the GitHub settings
+          (labels, board, views, ruleset, fork PR approval, Actions policy)
   start   work through the bootstrap steps, previewing and confirming each one
           (`start --help` lists its options)
 """
@@ -413,7 +414,9 @@ def build_parser():
         "--yes", action="store_true", help="never prompt; use defaults for missing values"
     )
     github_parser = commands.add_parser(
-        "github", help="preview, apply or check labels, board, views, branch ruleset and fork PR approval",
+        "github",
+        help="preview, apply or check labels, board, views, branch ruleset, fork PR approval "
+             "and Actions policy",
         allow_abbrev=False,
     )
     mode = github_parser.add_mutually_exclusive_group()
