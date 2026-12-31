@@ -1539,6 +1539,16 @@ class MidRunAgentConfigTest(RepoTestCase):
         self.assertTrue(harness.check_integrity(run))
 
 
+def import_bootstrap_github():
+    """The toolkit's `scripts/bootstrap_github.py`, whose settings the fixtures must match."""
+    scripts = str(Path(__file__).resolve().parents[2] / "scripts")
+    if scripts not in sys.path:
+        sys.path.append(scripts)
+    import bootstrap_github
+
+    return bootstrap_github
+
+
 class FixtureLabelListTest(unittest.TestCase):
     """A fixture whose repository has every label set up lists exactly the labels bootstrap creates.
 
@@ -1549,12 +1559,8 @@ class FixtureLabelListTest(unittest.TestCase):
     FIXTURES = Path(__file__).resolve().parent / "fixtures"
 
     def bootstrap_labels(self):
-        scripts = str(Path(__file__).resolve().parents[2] / "scripts")
-        if scripts not in sys.path:
-            sys.path.append(scripts)
-        import bootstrap_github
-
-        return {name: (color, description) for name, color, description in bootstrap_github.REPOSITORY_LABELS}
+        labels = import_bootstrap_github().REPOSITORY_LABELS
+        return {name: (color, description) for name, color, description in labels}
 
     def test_a_fixture_with_every_label_set_up_lists_each_bootstrap_label(self):
         expected = self.bootstrap_labels()
@@ -1573,6 +1579,29 @@ class FixtureLabelListTest(unittest.TestCase):
                 checked += 1
                 with self.subTest(fixture=gh_toml.parent.name):
                     self.assertEqual(listed, expected)
+        self.assertGreater(checked, 0)
+
+
+class FixtureActionsPolicyTest(unittest.TestCase):
+    """A fixture whose repository has the Actions policy has the one bootstrap wants, so a new
+    workflow path or event does not leave its scenario at the GitHub settings step."""
+
+    FIXTURES = Path(__file__).resolve().parent / "fixtures"
+
+    def test_a_fixture_with_the_actions_policy_matches_the_bootstrap(self):
+        bootstrap_github = import_bootstrap_github()
+        checked = 0
+        for gh_toml in sorted(self.FIXTURES.glob("*/gh.toml")):
+            calls = harness.tomllib.loads(gh_toml.read_text(encoding="utf-8")).get("call", [])
+            for call in calls:
+                if "/actions/policies/" not in call.get("argv", [""])[-1]:
+                    continue
+                policy = json.loads(call["stdout"])
+                checked += 1
+                with self.subTest(fixture=gh_toml.parent.name):
+                    self.assertEqual(policy["name"], bootstrap_github.ACTIONS_POLICY_NAME)
+                    self.assertEqual(
+                        bootstrap_github.describe_actions_policy_drift(policy, policy["rules"][0]), [])
         self.assertGreater(checked, 0)
 
 
