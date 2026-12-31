@@ -7,6 +7,7 @@ from pathlib import Path
 import re
 import sys
 import unittest
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
@@ -17,13 +18,10 @@ from test_bootstrap_github import GitHubTestCase  # noqa: E402
 WORKFLOWS = Path(__file__).resolve().parent.parent / ".github" / "workflows"
 POLICIES_PATH = f"repos/{SETTINGS_REPO}/actions/policies"
 POLICY_NAME = "Allow pull_request_target for base-only workflows"
-WANTED_PATHS = [
-    ".github/workflows/pr-blast-radius.yml",
-    ".github/workflows/pr-conventions.yml",
-    ".github/workflows/roadmap-gate.yml",
-    ".github/workflows/sync-project-status.yml",
-]
-WANTED_EVENTS = ["issues", "pull_request_target", "push", "schedule", "workflow_dispatch"]
+# The script's own lists: a project that adds a workflow changes only those. The guard tests
+# below compare them with the workflow files.
+WANTED_PATHS = list(bootstrap_github.ACTIONS_POLICY_WORKFLOW_PATHS)
+WANTED_EVENTS = list(bootstrap_github.ACTIONS_POLICY_ALLOWED_EVENTS)
 WANTED_BODY = {
     "name": POLICY_NAME,
     "enforcement": "active",
@@ -107,25 +105,26 @@ class ActionsPolicyPlanTest(GitHubTestCase):
         run = fake_with_applied_settings(self)
         policy = run.actions_policies[0]
         policy["enforcement"] = "disabled"
+        missing_path, *kept_paths = WANTED_PATHS
+        missing_event, *kept_events = WANTED_EVENTS
         policy["conditions"]["workflow_path"] = {
-            "include": WANTED_PATHS[1:] + [".github/workflows/other.yml"],
-            "exclude": [".github/workflows/roadmap-gate.yml"]}
-        policy["rules"][0]["parameters"]["allowed_events"] = [
-            event for event in WANTED_EVENTS if event != "push"] + ["release"]
+            "include": [*kept_paths, ".github/workflows/sample-unwanted.yml"],
+            "exclude": [".github/workflows/sample-excluded.yml"]}
+        policy["rules"][0]["parameters"]["allowed_events"] = [*kept_events, "sample_event"]
 
         code, out, _ = self.github(run, "--check")
 
         self.assertEqual(1, code)
         self.assertIn(
             f'Actions: update policy "{POLICY_NAME}": enforcement disabled → active; '
-            "add workflow .github/workflows/pr-blast-radius.yml; "
-            "remove workflow .github/workflows/other.yml; "
-            "stop excluding .github/workflows/roadmap-gate.yml; "
-            "allow event push; stop allowing event release", out)
+            f"add workflow {missing_path}; "
+            "remove workflow .github/workflows/sample-unwanted.yml; "
+            "stop excluding .github/workflows/sample-excluded.yml; "
+            f"allow event {missing_event}; stop allowing event sample_event", out)
 
     def test_an_update_puts_the_wanted_values_to_the_policy_by_id(self):
         run = fake_with_applied_settings(self)
-        run.actions_policies[0]["conditions"]["workflow_path"]["include"] = WANTED_PATHS[:3]
+        run.actions_policies[0]["conditions"]["workflow_path"]["include"] = []
 
         code, _, err = self.github(run, "--apply")
 
@@ -250,11 +249,14 @@ BASE_ONLY_REFS = (
     "${{ github.event_name == 'pull_request_target' && github.event.pull_request.base.sha "
     "|| github.event.repository.default_branch }}",
 )
+# One value of a command line or URL: an expression, a quoted string or a plain word.
+SHELL_WORD = r"""(?:\$\{\{[^}]*\}\}|"[^"]*"|'[^']*'|\S+)"""
 OTHER_CODE_SOURCES = (
-    r"\bgit\s+fetch\b",
-    r"\bgit\s+checkout\b",
-    r"\bgh\s+pr\s+checkout\b",
+    # `git`, then any options (`-C <dir>`, `-c <name=value>`, `--no-pager`), then the command.
+    rf"\bgit(?:\s+-[Cc]\s+{SHELL_WORD}|\s+-\S+)*\s+(?:fetch|checkout|pull|switch|clone|apply)\b",
+    r"\bgh\s+pr\s+(?:checkout|diff)\b",
     r"refs/pull",
+    rf"\bpull/{SHELL_WORD}/(?:head|merge)\b",
     # The branch name and the head repository's name are read as data; nothing else of the head is.
     r"pull_request\.head\b(?!\.ref\b|\.repo\.full_name\b)",
 )
@@ -339,11 +341,30 @@ def checkout_steps(lines):
         yield lines[start:end]
 
 
+def run_commands(lines):
+    """The text of every `run:` of the workflow, inline or block."""
+    for index, line in enumerate(lines):
+        found = re.match(r"(\s*(?:-\s+)?)run:(.*)$", line)
+        if not found:
+            continue
+        end = index + 1
+        while end < len(lines) and (
+                not lines[end] or len(lines[end]) - len(lines[end].lstrip()) > len(found.group(1))):
+            end += 1
+        yield "\n".join([found.group(2), *lines[index + 1:end]])
+
+
 def pull_request_code_errors(text):
     """What in a `pull_request_target` workflow could run the pull request's own code."""
     lines = lines_without_comments(text)
     errors = []
-    for step in checkout_steps(lines):
+    steps = list(checkout_steps(lines))
+    if len(steps) != sum("actions/checkout@" in line for line in lines):
+        errors.append("a checkout is written in a way this check cannot read")
+    # In `env:` the head branch's name is data; inside a command it is not.
+    errors += ["a `run:` command uses github.head_ref"
+               for command in run_commands(lines) if "github.head_ref" in command]
+    for step in steps:
         body = "\n".join(step)
         refs = re.findall(r"^\s+ref:\s*(.+)$", body, re.M)
         if len(refs) != 1 or refs[0] not in BASE_ONLY_REFS:
@@ -356,9 +377,25 @@ def pull_request_code_errors(text):
     return errors
 
 
+def base_only_errors(texts):
+    """path -> errors, for each workflow of the policy that could run pull request code."""
+    found = {path: pull_request_code_errors(texts[path])
+             for path in bootstrap_github.ACTIONS_POLICY_WORKFLOW_PATHS}
+    return {path: errors for path, errors in found.items() if errors}
+
+
 def read_workflow_texts():
     return {f".github/workflows/{path.name}": path.read_text(encoding="utf-8")
             for pattern in ("*.yml", "*.yaml") for path in sorted(WORKFLOWS.glob(pattern))}
+
+
+# The workflows the toolkit ships, each with a checkout the base-only check must find.
+TOOLKIT_WORKFLOWS_WITH_CHECKOUT = (
+    ".github/workflows/pr-blast-radius.yml",
+    ".github/workflows/pr-conventions.yml",
+    ".github/workflows/roadmap-gate.yml",
+    ".github/workflows/sync-project-status.yml",
+)
 
 
 SAFE_STEP = """\
@@ -412,11 +449,29 @@ class WorkflowPolicyGuardTest(unittest.TestCase):
                           errors[0])
 
     def test_pull_request_target_workflows_run_only_base_branch_code(self):
-        texts = read_workflow_texts()
-        for path in bootstrap_github.ACTIONS_POLICY_WORKFLOW_PATHS:
+        self.assertEqual({}, base_only_errors(read_workflow_texts()))
+
+    def test_the_base_only_check_finds_the_checkouts(self):
+        texts = {**read_workflow_texts(), "SAFE_STEP": SAFE_STEP}
+        for path in (*TOOLKIT_WORKFLOWS_WITH_CHECKOUT, "SAFE_STEP"):
             with self.subTest(path=path):
                 self.assertTrue(list(checkout_steps(lines_without_comments(texts[path]))))
-                self.assertEqual([], pull_request_code_errors(texts[path]))
+
+    def test_a_checkout_written_in_a_way_the_check_cannot_read_is_reported(self):
+        flow_step = "    steps:\n      - {uses: actions/checkout@abc}\n"
+
+        self.assertNotEqual([], pull_request_code_errors(flow_step))
+
+    def test_an_added_workflow_without_a_checkout_passes_once_it_is_listed(self):
+        path = ".github/workflows/sample-labeler.yml"
+        labeler = ("on: pull_request_target\njobs:\n  a:\n    steps:\n"
+                   "      - uses: actions/labeler@abc\n")
+        texts = {**read_workflow_texts(), path: labeler}
+        listed = (*bootstrap_github.ACTIONS_POLICY_WORKFLOW_PATHS, path)
+
+        with mock.patch.object(bootstrap_github, "ACTIONS_POLICY_WORKFLOW_PATHS", listed):
+            self.assertEqual([], policy_drift_errors(texts))
+            self.assertEqual({}, base_only_errors(texts))
 
     def test_each_way_to_get_pull_request_code_is_reported(self):
         self.assertEqual([], pull_request_code_errors(SAFE_STEP))
@@ -431,10 +486,40 @@ class WorkflowPolicyGuardTest(unittest.TestCase):
             ("gh pr checkout", SAFE_STEP + "      - run: gh pr checkout 1\n"),
             ("refs/pull", SAFE_STEP + "      - run: curl refs/pull/1/head\n"),
             ("head repository url",
-             SAFE_STEP + "      - run: git clone ${{ github.event.pull_request.head.repo.clone_url }}\n"),
+             SAFE_STEP + "      - run: echo ${{ github.event.pull_request.head.repo.clone_url }}\n"),
         ):
             with self.subTest(name=name):
                 self.assertNotEqual([], pull_request_code_errors(broken))
+
+    def test_each_command_that_gets_pull_request_code_is_reported(self):
+        for command in (
+            "git pull origin x",
+            "git clone https://example.invalid/a/b",
+            "git switch x",
+            "git apply change.patch",
+            "git -C dir fetch origin x",
+            "git -C dir checkout x",
+            "git -C ${{ github.workspace }} pull",
+            'git -C "$DIR" --no-pager switch x',
+            "gh pr diff 1",
+            "curl https://example.invalid/pull/1/head",
+            "curl https://example.invalid/pull/${{ github.event.number }}/head",
+            'curl "https://example.invalid/pull/$PR_NUMBER/head"',
+            "echo ${{ github.head_ref }}",
+            "|\n          set -e\n          echo ${{ github.head_ref }}",
+        ):
+            with self.subTest(command=command):
+                self.assertNotEqual(
+                    [], pull_request_code_errors(SAFE_STEP + f"      - run: {command}\n"))
+
+    def test_reading_the_head_ref_as_data_is_not_reported(self):
+        for step in (
+            "      - env:\n          HEAD: ${{ github.head_ref }}\n        run: echo \"$HEAD\"\n",
+            "      - run: echo done\n        env:\n          HEAD: ${{ github.head_ref }}\n",
+            '      - run: git update-ref refs/remotes/origin/main "$GITHUB_SHA"\n',
+        ):
+            with self.subTest(step=step):
+                self.assertEqual([], pull_request_code_errors(SAFE_STEP + step))
 
 
 if __name__ == "__main__":
