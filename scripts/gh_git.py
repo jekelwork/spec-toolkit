@@ -281,6 +281,17 @@ def using(gh):
         RUNNER = previous
 
 
+@contextlib.contextmanager
+def running_gh_in(folder):
+    """Inside the block, `gh` calls without `cwd=` run in `folder` instead of this repository."""
+    global ROOT
+    previous, ROOT = ROOT, folder
+    try:
+        yield
+    finally:
+        ROOT = previous
+
+
 def run_gh(*args, **options):
     """Run `gh` through the installed runner and return a `Result`, or parsed JSON with
     `json=True`. A non-zero exit raises `CommandError` unless `check=False`."""

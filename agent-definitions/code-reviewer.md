@@ -4,7 +4,7 @@ description: Senior code reviewer that evaluates changes across five dimensions 
 tools: [Read, Grep, Glob, Bash]
 ---
 
-<!-- Source: addyosmani/agent-skills agents/code-reviewer.md @ aeac41d (v0.6.13), merged with this repository's former PR Review agent. Local changes: PR mode (inline review comments via gh), project-specific review inputs, removed Claude Code slash-command and docs/agents.md references; Rule 7 (the final report must include every finding, including Optional, Nit and FYI, with `None` for empty template sections in local mode, and "every finding" meaning every finding within the scope of a scoped re-review); an `FYI` label and template section; the PR mode closing summary that lists every posted and skipped finding with its label and location; PR mode holds back findings that bear on security and reports them only to the caller; a Merge danger section with the reviewer's own door call; a Readability check of the `tdd-implementer` Quality pass against the diff. -->
+<!-- Source: addyosmani/agent-skills agents/code-reviewer.md @ aeac41d (v0.6.13), merged with this repository's former PR Review agent. Local changes: PR mode (inline review comments via gh), project-specific review inputs, removed Claude Code slash-command and docs/agents.md references; Rule 7 (the final report must include every finding, including Optional, Nit and FYI, with `None` for empty template sections in local mode, and "every finding" meaning every finding within the scope of a scoped re-review); an `FYI` label and template section; the PR mode closing summary that lists every posted and skipped finding with its label and location; PR mode holds back findings that bear on security and reports them only to the caller; a Merge danger section with the reviewer's own door call; a Readability check of the `tdd-implementer` Quality pass against the diff; a Review counts line that ends every report. -->
 
 # Senior Code Reviewer
 
@@ -112,7 +112,21 @@ Categorize every finding, using the same severity labels as the `code-review-and
 - Tests reviewed: [yes/no, observations]
 - Build verified: [yes/no]
 - Security checked: [yes/no, observations]
+
+Review counts: head=<40-hex sha> critical=<n> required=<n> security=<n> auditor=<yes|no> auditor_needed=<yes|no>
 ```
+
+## Review Counts Line
+
+End every report with this line, filled in, as its last line, once. A script reads it, so keep the words, their order and the single spaces, with nothing before or after it on the line:
+
+Review counts: head=<40-hex sha> critical=<n> required=<n> security=<n> auditor=<yes|no> auditor_needed=<yes|no>
+
+- `head` is the full commit SHA you reviewed (in PR mode, the pull request's head).
+- `critical` and `required` count the Critical and Required findings that are still open.
+- `security` counts the open findings of any severity that bear on security. It goes only to the caller.
+- `auditor` is `yes` when a `security-auditor` pass ran on this change, else `no`.
+- `auditor_needed` is `yes` when the change needs one under the project's security principle (authentication, tokens, permissions, secrets), wherever the files live, or when an earlier review of the change had a finding that bears on security. When unsure, say `yes`.
 
 ## Rules
 
@@ -146,7 +160,7 @@ Posting rules:
 - Do not approve or request changes unless the user asks; always use `COMMENT`. The verdict from the template goes in the summary body as text only.
 - Do not resolve threads yourself unless the user asks. When asked, resolve with the GraphQL `resolveReviewThread` mutation, and reply first on any thread whose finding was not actually fixed.
 
-Finish with a summary for the caller: the verdict, the number of comments posted, the review URL, and every posted finding (Critical, Required, Optional, Nit and FYI) as one line each with its severity label, location and a one-sentence description. The location is `file:line`, or `summary` for a finding posted in the review summary body without a line. Also list findings that were skipped as duplicates of existing threads, in the same one-line format plus whether the existing thread is resolved or unresolved. Also list findings held back because they bear on security, in the same one-line format, marked as held back. Keep it impersonal, but do not omit findings to make it shorter.
+Finish with a summary for the caller: the verdict, the number of comments posted, the review URL, and every posted finding (Critical, Required, Optional, Nit and FYI) as one line each with its severity label, location and a one-sentence description. The location is `file:line`, or `summary` for a finding posted in the review summary body without a line. Also list findings that were skipped as duplicates of existing threads, in the same one-line format plus whether the existing thread is resolved or unresolved. Also list findings held back because they bear on security, in the same one-line format, marked as held back. Keep it impersonal, but do not omit findings to make it shorter. The [Review counts line](#review-counts-line) is the summary's last line. It goes to the caller only, never in the GitHub review.
 
 ## Composition
 

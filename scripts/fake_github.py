@@ -33,6 +33,7 @@ os.environ["GH_GIT_TEST"] = "1"
 
 OWNER, REPO = "o", "r"
 API = f"repos/{OWNER}/{REPO}"
+EDITED_AT = "2026-06-01T00:00:00Z"
 
 # Made-up roadmap entry (ID 900) so the tests never depend on the live ROADMAP.md.
 FIXTURE_ROADMAP = """# Roadmap
@@ -181,11 +182,13 @@ class FakeGitHub(FakeRepositorySettings):
         return self.issues[number]
 
     def add_comment(self, number, body, author_association="OWNER", login="reviewer",
-                    created_at="2026-01-01T00:00:00Z"):
-        """A comment with its author and time, as the comments API returns it."""
+                    created_at="2026-01-01T00:00:00Z", updated_at=None):
+        """A comment with its author and times, as the comments API returns it; `updated_at` is
+        `created_at` until the comment is edited."""
         self.comments.setdefault(number, []).append(
             {"body": body, "author_association": author_association,
-             "user": {"login": login}, "created_at": created_at})
+             "user": {"login": login}, "created_at": created_at,
+             "updated_at": updated_at or created_at})
 
     def add_pull_request(self, number, title, body="", head_ref="topic", head_repo=None,
                          author_association="OWNER", author="tester", head_sha=None, files=(),
@@ -508,6 +511,8 @@ class FakeGitHub(FakeRepositorySettings):
         fields = self._fields(args)
         if path == "user":
             return self._emit(args, {"login": self.login})
+        if path == API:
+            return self._emit(args, {"full_name": f"{OWNER}/{REPO}"})
         if path == "rate_limit":
             resources = {name: {"limit": 5000, "remaining": remaining, "used": 5000 - remaining}
                          for name, remaining in self.rate_limit.items()}
@@ -654,7 +659,9 @@ class FakeGitHub(FakeRepositorySettings):
             counted = len([c for c in self.comments.get(pr["number"], []) if c is not None])
             return self._emit(args, {"number": pr["number"], "title": pr["title"],
                                      "comments": pr.get("comments", counted),
-                                     "body": pr["body"], "state": "open", "head": pr["head"],
+                                     "body": pr["body"], "state": pr.get("state", "open"),
+                                     "head": pr["head"], "merged": pr.get("merged", False),
+                                     "merged_at": pr.get("merged_at"),
                                      "base": {"ref": pr.get("base_ref", "main")},
                                      "user": pr["user"],
                                      "author_association": pr["author_association"],
@@ -691,6 +698,7 @@ class FakeGitHub(FakeRepositorySettings):
             if not isinstance(comment, dict):
                 comment = comments[index - 1] = {"body": comment}
             comment["body"] = fields["body"]
+            comment["updated_at"] = EDITED_AT
             return self._emit(args, {"id": int(comment_path.group(1)), "body": fields["body"]})
         match = re.match(rf"{API}/issues/(\d+)(/.*)?$", path)
         if not match:
@@ -728,6 +736,8 @@ class FakeGitHub(FakeRepositorySettings):
         if rest.startswith("/comments") and method == "GET":
             # A deleted comment leaves a None, so the ids of the others stay the same.
             comments = [{"id": number * 1000 + index + 1,
+                         "html_url": f"https://github.com/{OWNER}/{REPO}/issues/{number}"
+                                     f"#issuecomment-{number * 1000 + index + 1}",
                          **(comment if isinstance(comment, dict) else {"body": comment})}
                         for index, comment in enumerate(self.comments.get(number, []))
                         if comment is not None]

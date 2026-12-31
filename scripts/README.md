@@ -317,12 +317,38 @@ script is one file.
 ```bash
 python3 -I scripts/autonomy.py status [--json]
 python3 -I scripts/autonomy.py check <issue|branch|commit|push|pull-request|review-fix|merge> [--json]
+python3 -I scripts/autonomy.py record-review <pr> < report.md
+python3 -I scripts/autonomy.py can-merge <pr> [--json]
+python3 -I scripts/autonomy.py audit [--finished <pr>-<commit>]
 python3 -m unittest scripts.test_autonomy scripts.test_autonomy_hooks scripts.test_autonomy_harmless_calls
+python3 -m unittest scripts.test_autonomy_merge scripts.test_autonomy_merge_gate
 ```
 
 `check` exits `0` allowed, `1` ask, `2` could not decide (callers treat it as ask); `status` exits
 `0`, or `2` when it could not decide. With no setting every answer is ask. When `CODEX_*` variables
 are set, `status` also reminds you to trust the hook file with `/hooks`.
+
+The last three commands belong to [merging in `yolo`](../docs/autonomy-modes.md#merging-in-yolo):
+
+- `record-review` reads a `code-reviewer` report and posts its review proof on the pull request.
+  Exit `0` posted, `1` refused (no usable `Review counts` line, another head commit, or a finding
+  that bears on security), `2` Git or GitHub failed. After such a finding it also deletes the
+  person's earlier proof of the same commit, except one that records a `security-auditor` run.
+- `can-merge` fetches the default branch and answers whether an agent may merge the pull request.
+  It changes nothing on GitHub. Exit `0` allowed, `1` ask, `2` could not decide.
+- `audit` posts the audit comment of merges that ran. The hooks and `status` run it. Exit `0`, or
+  `2` when a merge record could not be handled.
+
+All three live in `autonomy_merge.py`, which is never run from the working copy:
+`autonomy_merge_gate.py` unpacks `scripts/`, `project-context.toml` and `agent-definitions/` of the
+default branch into a temporary folder and runs it there. The merge hook runs `can-merge` the same
+way for the one merge command it can let through, and then writes the verdict to
+`<git common dir>/autonomy/<pr>-<commit>.json`. The after-tool hook runs `audit`, which posts the
+comment from that record and deletes it. It leaves another merge's record alone for ten minutes,
+and then posts only when the pull request was merged within two minutes of the record: a later
+merge was done by a person. Without a record the after-tool hook ends before it starts Python.
+`open_decisions_comment.py` reads the Open decisions comment for both `open_decisions.py` and the
+merge check.
 
 `autonomy_hook_command()` in `autonomy_hook_command.py` builds the command of an agent hook: a
 shell guard that keeps the project's folders off `PATH`, then the loader. The loader runs the copy
@@ -356,7 +382,7 @@ The hooks guard against an agent's honest mistakes and are not a sandbox.
 
 `agent_hook_files.py` holds the three hook files that `agent_setup.py sync` writes and `check`
 compares (`.claude/settings.json`, `.codex/hooks.json`, `.github/hooks/autonomy.json`), each
-running that command for every tool call with a timeout above the loader's deadline.
+running that command before and after every tool call with a timeout above the loader's deadline.
 
 ## gh_git.py
 
@@ -388,7 +414,8 @@ token-shaped strings and credentials in a URL are masked in every message. Optio
   `GitHub rate limit; waiting 60s before retry <n>/5` on stderr.
 - `board=True`: only for `api graphql` and `project` calls; it uses `BOARD_GH_TOKEN` when set.
   Only this module reads that variable.
-- `cwd=` and `timeout=`.
+- `cwd=` and `timeout=`. Without `cwd=`, `gh` runs in the repository root, or in the folder of a
+  surrounding `with gh_git.running_gh_in(folder):` block.
 
 `gh_git.run_git` needs `cwd=` and takes `check`, `input`, `isolated`, `binary` and `errors`
 (`errors="replace"` for output that may not be UTF-8). It sets `GIT_TERMINAL_PROMPT=0`, so `git`
@@ -1432,7 +1459,7 @@ Keeps one copy of each agent skill and sub-agent and one Spec Kit version (see [
 - a lefthook-generated `post-checkout`, `post-merge` or `post-rewrite` hook is left in the Git hooks directory (`core.hooksPath` is respected; other tools' hooks, such as Git LFS, are ignored). `lefthook install` does not delete hooks removed from the config, and a leftover one runs the checked-out branch's `lefthook.yml`, so the error prints `rm -f .git/hooks/post-checkout .git/hooks/post-merge .git/hooks/post-rewrite`. This fails only on a machine that has the files; CI and fresh clones pass. Lefthook also reads the config from the working tree whenever any hook runs, so use `git -c core.hooksPath=/dev/null` for checkouts and commits on untrusted branches;
 - Git tracks any file under `.github/agents/`, `.claude/agents/` or `.codex/agents/` (the three folders are git-ignored as a whole; run `git rm --cached <path>`). It is skipped outside a Git work tree; other Git failures (Git missing, dubious ownership, broken index) are reported.
 
-The generated sub-agent files are git-ignored, so `check` does not look at them. The autonomy hook files are committed: `check` also fails when `.codex/hooks.json`, `.github/hooks/autonomy.json` or the autonomy hook in `.claude/settings.json` differs from what `sync` writes. `sync` writes all three whatever tools are selected, and leaves every other setting and hook in `.claude/settings.json` alone.
+The generated sub-agent files are git-ignored, so `check` does not look at them. The autonomy hook files are committed: `check` also fails when `.codex/hooks.json`, `.github/hooks/autonomy.json` or an autonomy hook in `.claude/settings.json` differs from what `sync` writes. `sync` writes all three whatever tools are selected, and leaves every other setting and hook in `.claude/settings.json` alone.
 
 `sync` generates `.github/agents/<name>.agent.md`, `.claude/agents/<name>.md` and `.codex/agents/<name>.toml` from `agent-definitions/<name>.md` and `agents.toml`, and removes generated files without a source. It is run by `pnpm install` and `pnpm run setup-agents` (the latter after asking which tools you use); no Git hook runs it, because checking out a branch must not run its code, so run `python3 scripts/agent_setup.py sync` after switching branches (`bootstrap.py check` reports out-of-date files). The `agent-setup` pre-commit hook only runs `check`. Files you put in these folders yourself are not versioned and Git may delete them, so keep personal agents in your user-level folder (for example `~/.claude/agents/`). Run it after changing `agent-definitions/`.
 

@@ -6,6 +6,7 @@ the seams `home_dir`, `caller_environment` and `system_config_file`; production 
 them.
 """
 
+import ast
 import contextlib
 import io
 import json
@@ -1383,7 +1384,8 @@ class StatusCommandTest(CommandLineTestCase):
         self.assertIn("No git was found on the trusted PATH", output)
 
 
-MERGE_ASK_NOTE = "merging stays your call; merging in yolo comes in a later version"
+MERGE_ASK_NOTE = "only yolo merges, and only when can-merge passes"
+MERGE_ASK_REASON = "Only yolo merges, and only when can-merge passes."
 AUTO_ALLOWED_ACTIONS = ("issue", "branch", "commit", "push", "pull-request", "review-fix")
 
 
@@ -1434,14 +1436,13 @@ class CheckCommandTest(CommandLineTestCase):
                 self.assertEqual(exit_code, 0)
                 self.assertTrue(output.startswith(f"allowed: {action} (mode yolo)\n"), output)
 
-    def test_yolo_asks_for_merge_because_yolo_merging_comes_later(self):
+    def test_yolo_check_merge_asks_and_names_can_merge(self):
         clone = self.make_clone_with_modes("yolo", "yolo")
 
         exit_code, output = self.run_command(clone, "check", "merge")
 
         self.assertEqual(exit_code, 1)
         self.assertTrue(output.startswith(f"ask: merge (mode yolo: {MERGE_ASK_NOTE})\n"), output)
-        self.assertNotIn("can-merge", output)
 
     def test_removing_the_local_mode_takes_every_answer_back_to_ask(self):
         clone = self.make_clone_with_modes("auto", "auto")
@@ -1483,11 +1484,11 @@ class CheckCommandTest(CommandLineTestCase):
                         "source": "project-context.toml on refs/remotes/origin/main",
                     },
                 },
-                "reasons": ["Merging stays your call; merging in yolo comes in a later version."],
+                "reasons": [MERGE_ASK_REASON],
             },
         )
 
-    def test_check_json_for_yolo_merge_asks_because_yolo_merging_comes_later(self):
+    def test_check_json_for_yolo_merge_asks_and_names_can_merge(self):
         clone = self.make_clone_with_modes("yolo", "yolo")
 
         exit_code, output = self.run_command(clone, "check", "merge", "--json")
@@ -1495,9 +1496,7 @@ class CheckCommandTest(CommandLineTestCase):
         document = json.loads(output)
         self.assertEqual(exit_code, 1)
         self.assertEqual((document["answer"], document["action"]), ("ask", "merge"))
-        self.assertEqual(
-            document["reasons"], ["Merging stays your call; merging in yolo comes in a later version."]
-        )
+        self.assertEqual(document["reasons"], [MERGE_ASK_REASON])
 
     def test_check_json_when_the_ceiling_could_not_be_decided_answers_ask_and_exits_2(self):
         repository = self.make_repository("no-remote")
@@ -1735,8 +1734,42 @@ HOOK_FILES_BESIDE_MODULES = (
 )
 
 
+def scripts_the_guard_runs():
+    """Returns the paths of autonomy.py, the hook modules, autonomy_merge.py and every script of
+    this folder they import, directly or not."""
+    pending, found = ["autonomy", *autonomy.HOOK_MODULES, "autonomy_merge"], set()
+    while pending:
+        module = pending.pop()
+        file = REPOSITORY_FOLDER / "scripts" / f"{module}.py"
+        if module in found or not file.exists():
+            continue
+        found.add(module)
+        for node in ast.walk(ast.parse(file.read_text(encoding="utf-8"))):
+            if isinstance(node, ast.Import):
+                pending += [alias.name for alias in node.names]
+            elif isinstance(node, ast.ImportFrom):
+                pending.append(node.module or "")
+    return sorted(f"scripts/{module}.py" for module in found)
+
+
+def commented_protection_paths(example_text):
+    """Returns the paths of the example's commented `protection-weakened` block."""
+    lines = example_text.splitlines()
+    start = lines.index("# [[blast_radius.irreversible_failures]]")
+    end = lines.index("# ]", start)
+    block = "\n".join(line.removeprefix("#").strip() for line in lines[start : end + 1])
+    (failure,) = tomllib.loads(block)["blast_radius"]["irreversible_failures"]
+    return failure["paths"]
+
+
 class ProtectionWeakenedListsHookFilesTest(unittest.TestCase):
     """Research R7: here a change to any hook file is rated protection-weakened."""
+
+    def test_the_commented_example_lists_every_script_the_guard_runs(self):
+        paths = commented_protection_paths(EXAMPLE_CONTEXT_FILE.read_text(encoding="utf-8"))
+
+        expected = [*scripts_the_guard_runs(), ".claude/settings.json", ".codex/hooks.json"]
+        self.assertEqual([path for path in expected if path not in paths], [])
 
     def test_protection_weakened_lists_every_hook_module_and_hook_file(self):
         context_file = REPOSITORY_FOLDER / "project-context.toml"
@@ -1745,8 +1778,7 @@ class ProtectionWeakenedListsHookFilesTest(unittest.TestCase):
         paths = next((f["paths"] for f in failures if f["name"] == "protection-weakened"), None)
         if paths is None:
             self.skipTest("only this repository rates changes as protection-weakened")
-        expected = [f"scripts/{name}.py" for name in autonomy.HOOK_MODULES]
-        expected += HOOK_FILES_BESIDE_MODULES
+        expected = [*scripts_the_guard_runs(), *HOOK_FILES_BESIDE_MODULES]
         self.assertEqual([path for path in expected if path not in paths], [])
 
 

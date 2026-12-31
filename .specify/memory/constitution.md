@@ -91,8 +91,9 @@ Rationale: whatever is published is copied into every new project.
 - All work MUST happen on an issue-backed branch and reach `main` only through a pull request; the
   `main` ruleset enforces this together with the required status checks.
 - Required independent approvals: **0**. This is a solo project; the maintainer merges after the
-  merge gates pass. This value MUST match `[review] required_approvals` in
-  `project-context.toml`. Raise it to 1 when a second maintainer joins.
+  merge gates pass, or an agent does as the merge rule below allows. This value MUST match
+  `[review] required_approvals` in `project-context.toml`. Raise it to 1 when a second maintainer
+  joins.
 - Every commit, push and pull request MUST be approved by the person working with the agent,
   each time, for a session, or by their autonomy mode: an agent may open issues, create
   branches, commit, push and open pull requests without asking only when the person approved it
@@ -103,8 +104,13 @@ Rationale: whatever is published is copied into every new project.
   `origin` or `origin/HEAD` and never write its remote-tracking refs by hand (a plain
   `git fetch`, `git pull` or `git push` is fine). Work coming from a finding that bears on
   security, a force push and a push to another branch need the person's agreement in every mode.
-  Agents never merge on their own, and sub-agents never commit, push, open pull requests or
-  merge.
+- An agent MUST NOT merge on its own, with one exception: in the `yolo` mode it may run the one
+  merge command that the merge hook lets through, pinned to the head commit for which
+  `scripts/autonomy.py can-merge` has just answered allowed (`docs/autonomy-modes.md`). That merge
+  stands in for the maintainer's. Required approvals and status checks stay with the `main`
+  ruleset; the merge check never replaces or bypasses them. The exception MUST NOT be used by an
+  agent without enforced hooks.
+- Sub-agents MUST NOT commit, push, open pull requests or merge.
 - `main` MUST be pulled before a new branch is created.
 
 Rationale: small, reviewed, traceable changes keep `main` releasable at all times.
@@ -161,6 +167,11 @@ A pull request merges only when all of these hold:
   are fixed, or rejected by the maintainer with the reason in the pull request;
 - the required independent approvals (principle VII) are given.
 
+The maintainer merges. In the `yolo` mode, a merge that `can-merge` allows and the merge hook lets
+through (principle VII) stands in for the maintainer's merge. `can-merge` never allows a pull
+request that has an open Critical or Required finding, needs or had a `security-auditor` pass, or
+has an open decision, so what the maintainer has to decide still waits for the maintainer.
+
 ## Team-Decision Rules
 
 - While the project has a single maintainer, the maintainer makes every decision. Architecture
@@ -188,4 +199,4 @@ A pull request merges only when all of these hold:
 - Every pull request review checks compliance with these principles. Any deviation MUST be
   justified in the pull request.
 
-**Version**: 1.2.2 | **Ratified**: 2026-11-15 | **Last Amended**: 2026-12-27
+**Version**: 1.3.0 | **Ratified**: 2026-11-15 | **Last Amended**: 2026-12-29

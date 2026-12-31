@@ -46,7 +46,25 @@ paths = ["migrations/**"]
 #   "scripts/autonomy_invocations.py",
 #   "scripts/autonomy_command_classes.py",
 #   "scripts/autonomy_tool_classes.py",
+#   "scripts/autonomy_merge_gate.py",
 #   "scripts/autonomy_hooks.py",
+#   "scripts/autonomy_merge.py",
+#   "scripts/blast_radius.py",
+#   "scripts/blast_radius_report.py",
+#   "scripts/blast_radius_section.py",
+#   "scripts/check_roadmap_dependencies.py",
+#   "scripts/display_text.py",
+#   "scripts/file_overlaps.py",
+#   "scripts/gh_git.py",
+#   "scripts/markdown_line_scan.py",
+#   "scripts/open_decisions_comment.py",
+#   "scripts/open_work_items.py",
+#   "scripts/path_globs.py",
+#   "scripts/pr_blast_radius.py",
+#   "scripts/pr_conventions.py",
+#   "scripts/project_context.py",
+#   "scripts/roadmap_issues.py",
+#   "scripts/work_command_errors.py",
 #   "scripts/autonomy_hook_command.py",
 #   "scripts/agent_hook_files.py",
 #   "scripts/agent_setup.py",
@@ -60,6 +78,6 @@ paths = ["migrations/**"]
 # [autonomy]
 # "guarded" (default), "auto" or "yolo".
 # max_mode = "auto"
-# Used from a later version, yolo only:
+# Used in yolo only:
 # the highest blast radius level an agent may merge, "low" (default) or "normal".
 # max_level = "low"

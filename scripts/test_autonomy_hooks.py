@@ -67,6 +67,7 @@ LOADED_MODULES = (
     "autonomy_invocations",
     "autonomy_command_classes",
     "autonomy_tool_classes",
+    "autonomy_merge_gate",
     "autonomy_hooks",
 )
 LISTS_HOOKS_MODULE = 'HOOK_MODULES = ("autonomy_hooks",)\n'
@@ -1215,7 +1216,8 @@ class HookDecisionTableTest(HookDecisionTestCase):
         self.assertEqual(decision, "ask")
         self.assertTrue(reason.startswith("guarded mode: "), reason)
 
-    def test_merge_asks_in_every_mode_until_the_merge_check_exists(self):
+    def test_merge_asks_in_guarded_and_auto_and_in_yolo_without_a_merge_script(self):
+        # The default branch of this clone holds no autonomy_merge.py, so yolo cannot allow one.
         for mode in MODES:
             self.set_mode(mode)
             self.assert_decisions("ask", "claude", MERGE_COMMAND, "gh pr merge 5 --merge")

@@ -16,6 +16,7 @@ import subprocess
 import sys
 import time
 import tomllib
+import types
 
 MODES = ("guarded", "auto", "yolo")
 GUARDED_MODE = "guarded"
@@ -34,11 +35,12 @@ CODEX_TRUST_REMINDER = (
     "and again when the file changes."
 )
 OWN_SCRIPT_PATH = "scripts/autonomy.py"
+MERGE_GATE_PATH = "scripts/autonomy_merge_gate.py"
 # The hook loader runs these after this file, in order, each importing only earlier ones (hooks: hook()).
 HOOK_MODULES = tuple("""autonomy_shell_words autonomy_controls autonomy_harmless_calls
 autonomy_git_classes autonomy_control_writes autonomy_program_writes autonomy_git_writes
 autonomy_shell_variables autonomy_invocations autonomy_command_classes autonomy_tool_classes
-autonomy_hooks""".split())
+autonomy_merge_gate autonomy_hooks""".split())
 # The time.monotonic() by which a hook call must be answered; only the hook loader sets it.
 GIT_DEADLINE_MONOTONIC = None
 
@@ -129,10 +131,8 @@ def trusted_path_entries(path_variable, protected_folders):
     program, so they are dropped.
     """
     entries = [
-        entry
-        for entry in path_variable.split(os.pathsep)
-        if os.path.isabs(entry)
-        and not any(is_inside_folder(entry, folder) for folder in protected_folders)
+        entry for entry in path_variable.split(os.pathsep)
+        if os.path.isabs(entry) and not any(is_inside_folder(entry, f) for f in protected_folders)
     ]
     return os.pathsep.join(entries)
 
@@ -251,11 +251,8 @@ def config_entry_is_from_accepted_file(entry, repository, repository_config_file
 
 def list_mode_entries(repository, environment, extra_arguments=()):
     """Returns (entries, error) for autonomy.mode as Git reads it under `environment`."""
-    result = run_git(
-        repository,
-        ["config", "--null", *extra_arguments, "--show-scope", "--show-origin", "--get-all", MODE_KEY],
-        environment,
-    )
+    arguments = ["config", "--null", *extra_arguments, "--show-scope", "--show-origin", "--get-all"]
+    result = run_git(repository, [*arguments, MODE_KEY], environment)
     if result.returncode == 1 and not result.stdout:
         return [], None
     if result.returncode != 0:
@@ -307,44 +304,34 @@ def read_local_mode(repository, home_dir=None, caller_environment=None, system_c
     """
     home_dir = Path(home_dir) if home_dir else home_dir_from_password_database()
     if home_dir is None:
-        return refused_local_mode(
-            [f"Cannot find your home directory in the password database; {MODE_KEY} counts as guarded."]
-        )
+        cause = "Cannot find your home directory in the password database"
+        return refused_local_mode([f"{cause}; {MODE_KEY} counts as guarded."])
     caller_environment = dict(os.environ if caller_environment is None else caller_environment)
     if system_config_file is not None and not any(
         name in caller_environment for name in ("GIT_CONFIG_SYSTEM", "GIT_CONFIG_NOSYSTEM")
     ):
         caller_environment["GIT_CONFIG_SYSTEM"] = str(system_config_file)
-    clean_environment, top_folder, common_dir, problem = build_git_environment(
-        repository, home_dir, system_config_file
-    )
+    built = build_git_environment(repository, home_dir, system_config_file)
+    clean_environment, top_folder, common_dir, problem = built
     if problem is not None:
         return refused_local_mode([f"{MODE_KEY} counts as guarded: {problem}."])
     if common_dir is None:
-        return refused_local_mode(
-            [f"Cannot find the repository's config file; {MODE_KEY} counts as guarded."]
-        )
+        cause = "Cannot find the repository's config file"
+        return refused_local_mode([f"{cause}; {MODE_KEY} counts as guarded."])
     repository_config_file = common_dir / "config"
     # The caller's run keeps its variables but never its PATH, so no planted git can answer it.
     caller_environment["PATH"] = clean_environment["PATH"]
 
     entries, error = list_mode_entries(repository, clean_environment)
     entries_as_caller_sees, caller_error = list_mode_entries(repository, caller_environment)
-    entries_without_includes, includes_error = list_mode_entries(
-        repository, clean_environment, ["--no-includes"]
-    )
+    no_includes = ["--no-includes"]
+    entries_without_includes, includes_error = list_mode_entries(repository, clean_environment, no_includes)
     errors = [message for message in (error, caller_error, includes_error) if message]
     if errors:
         return refused_local_mode(errors[:1])
 
-    keys = {
-        name: {comparison_key(entry, top_folder) for entry in group}
-        for name, group in (
-            ("clean", entries),
-            ("caller", entries_as_caller_sees),
-            ("without_includes", entries_without_includes),
-        )
-    }
+    groups = {"clean": entries, "caller": entries_as_caller_sees, "without_includes": entries_without_includes}
+    keys = {name: {comparison_key(entry, top_folder) for entry in group} for name, group in groups.items()}
     problems = []
     for entry in entries_as_caller_sees:
         if comparison_key(entry, top_folder) not in keys["clean"]:
@@ -388,10 +375,7 @@ def read_local_mode(repository, home_dir=None, caller_environment=None, system_c
         return LocalMode(GUARDED_MODE, None, None, None, (f"{MODE_KEY} is not set; the default is guarded.",))
     entry = entries[0]
     if entry.value == "yolo" and entry.scope in ("global", "system"):
-        reason = (
-            f"Your mode yolo comes from {entry.scope} config; "
-            "a global or system yolo counts as auto."
-        )
+        reason = f"Your mode yolo comes from {entry.scope} config; a global or system yolo counts as auto."
         return LocalMode("auto", entry.value, entry.scope, entry.origin, (reason,))
     return LocalMode(entry.value, entry.value, entry.scope, entry.origin, ())
 
@@ -450,9 +434,8 @@ def run_git(repository, arguments, environment):
     except OSError:
         return subprocess.CompletedProcess(command, 127, "", NO_GIT_MESSAGE)
     try:
-        return subprocess.CompletedProcess(
-            result.args, result.returncode, result.stdout.decode(), result.stderr.decode()
-        )
+        output, errors = result.stdout.decode(), result.stderr.decode()
+        return subprocess.CompletedProcess(result.args, result.returncode, output, errors)
     except UnicodeDecodeError:
         return subprocess.CompletedProcess(result.args, 128, "", "git output is not valid UTF-8")
 
@@ -498,29 +481,22 @@ def undecided_ceiling(source, message):
 def resolve_ceiling_commit(repository, environment, common_dir):
     """Returns (ref, commit, None) for the fetched default branch, else (None, None, Ceiling)."""
     ref, outside_target = default_branch_ref(repository, environment)
+    source = f"{CONTEXT_FILE} on {ref or outside_target}"
     if ref is None:
-        return None, None, undecided_ceiling(
-            f"{CONTEXT_FILE} on {outside_target}",
-            f"Could not decide: refs/remotes/origin/HEAD points to {outside_target}, outside "
-            f"{REMOTE_REFS_PREFIX}; run `git remote set-head origin --auto`.",
+        problem = (
+            f"refs/remotes/origin/HEAD points to {outside_target}, outside "
+            f"{REMOTE_REFS_PREFIX}; run `git remote set-head origin --auto`."
         )
-    source = f"{CONTEXT_FILE} on {ref}"
-    resolved = run_git(repository, ["show-ref", "--verify", "--hash", ref], environment)
-    if resolved.returncode != 0:
-        return None, None, undecided_ceiling(
-            source,
-            f"Could not decide: {ref} does not exist; "
-            "run `git fetch origin` and `git remote set-head origin --auto`.",
-        )
-    is_symbolic_ref = run_git(repository, ["symbolic-ref", "--quiet", ref], environment).returncode == 0
-    is_symlinked_ref_file = common_dir is not None and os.path.islink(common_dir / ref)
-    if is_symbolic_ref or is_symlinked_ref_file:
-        return None, None, undecided_ceiling(
-            source,
-            f"Could not decide: {ref} is a symbolic ref or a symlink, not a fetched branch; "
-            "run `git fetch origin`.",
-        )
-    return ref, resolved.stdout.strip(), None
+    else:
+        resolved = run_git(repository, ["show-ref", "--verify", "--hash", ref], environment)
+        symbolic = run_git(repository, ["symbolic-ref", "--quiet", ref], environment).returncode == 0
+        if resolved.returncode != 0:
+            problem = f"{ref} does not exist; run `git fetch origin` and `git remote set-head origin --auto`."
+        elif symbolic or (common_dir is not None and os.path.islink(common_dir / ref)):
+            problem = f"{ref} is a symbolic ref or a symlink, not a fetched branch; run `git fetch origin`."
+        else:
+            return ref, resolved.stdout.strip(), None
+    return None, None, undecided_ceiling(source, f"Could not decide: {problem}")
 
 
 def read_ceiling(
@@ -536,13 +512,10 @@ def read_ceiling(
     (production passes none): `home_dir`, `system_config_file` and `script_file`.
     """
     home_dir = Path(home_dir) if home_dir else home_dir_from_password_database()
-    environment, _top_folder, common_dir, problem = build_git_environment(
-        repository, home_dir, system_config_file
-    )
+    built = build_git_environment(repository, home_dir, system_config_file)
+    environment, _top_folder, common_dir, problem = built
     if problem is not None:
-        return undecided_ceiling(
-            f"{CONTEXT_FILE} on {REMOTE_REFS_PREFIX}", f"Could not decide: {problem}."
-        )
+        return undecided_ceiling(f"{CONTEXT_FILE} on {REMOTE_REFS_PREFIX}", f"Could not decide: {problem}.")
     if commit is None:
         ref, commit, undecided = resolve_ceiling_commit(repository, environment, common_dir)
         if undecided is not None:
@@ -550,9 +523,7 @@ def read_ceiling(
     else:
         ref = commit_ref or commit
     source = f"{CONTEXT_FILE} on {ref}"
-    if compare_own_copy and not own_copy_matches_commit(
-        repository, commit, environment, script_file
-    ):
+    if compare_own_copy and not own_copy_matches_commit(repository, commit, environment, script_file):
         message = (
             f"Could not decide: {OWN_SCRIPT_PATH} here differs from the copy on {ref}, "
             f"so every answer is ask. Update this branch (for example "
@@ -574,9 +545,8 @@ def read_ceiling(
         context = tomllib.loads(shown.stdout)
     except tomllib.TOMLDecodeError as error:
         detail = escape_untrusted_text(str(error))
-        return Ceiling(
-            GUARDED_MODE, source, (f"Cannot read {source}: {detail}; it counts as guarded.",), True
-        )
+        message = f"Cannot read {source}: {detail}; it counts as guarded."
+        return Ceiling(GUARDED_MODE, source, (message,), True)
     section = context.get("autonomy")
     value = section.get("max_mode") if isinstance(section, dict) else None
     if value is None:
@@ -668,7 +638,7 @@ def decide_answer(active, action):
         return Answer("ask", action, "could not decide", active)
     if active.mode == GUARDED_MODE:
         return Answer("ask", action, "asks before every action", active)
-    return Answer("ask", action, "merging stays your call; merging in yolo comes in a later version", active)
+    return Answer("ask", action, "only yolo merges, and only when can-merge passes", active)
 
 
 def format_check_text(answer):
@@ -704,24 +674,63 @@ def run_check_command(answer, as_json):
     return 0 if answer.answer == "allowed" else 1
 
 
+def run_default_branch_gate(repository, command_line, as_json, home_dir, system_config_file, script_file):
+    """Runs a command with the default branch's merge gate; a changed own copy or no ref is exit 2."""
+    ceiling = read_ceiling(repository, home_dir, system_config_file, script_file)
+    if not ceiling.decided:
+        action = MERGE_ACTION if command_line[0] == "can-merge" else None
+        return report_could_not_decide(list(ceiling.messages), action, as_json)
+    home_dir = home_dir or home_dir_from_password_database()
+    environment, top_folder, common_dir, _ = build_git_environment(repository, home_dir, system_config_file)
+    ref, commit, _undecided = resolve_ceiling_commit(repository, environment, common_dir)
+    shown = run_git(repository, ["cat-file", "blob", f"{commit}:{MERGE_GATE_PATH}"], environment)
+    if shown.returncode != 0:
+        raise RuntimeError(f"cannot read {MERGE_GATE_PATH} on {ref}; run `git fetch origin`")
+    # The gate imports this file by name; it is the default branch's copy, as checked above.
+    sys.modules.setdefault("autonomy", sys.modules[__name__])
+    gate = types.ModuleType("autonomy_merge_gate")
+    exec(compile(shown.stdout, f"<default branch {MERGE_GATE_PATH}>", "exec"), gate.__dict__)
+    return gate.run_by_hand(top_folder, command_line, commit, ref)
+
+
+def sweep_merge_records(repository, home_dir, system_config_file, script_file):
+    """Runs `audit` for merge records left behind, printing to standard error (FR-025)."""
+    home_dir = home_dir or home_dir_from_password_database()
+    common_dir = build_git_environment(repository, home_dir, system_config_file)[2]
+    if common_dir is None or not any(common_dir.glob("autonomy/*.json")):
+        return
+    with contextlib.redirect_stdout(sys.stderr):
+        try:
+            run_default_branch_gate(repository, ["audit"], False, home_dir, system_config_file, script_file)
+        except Exception as error:
+            print_text_lines([f"The merge audit did not run: {error}"])
+
+
 def build_argument_parser():
-    """Builds the command line: `status [--json]` and `check <action> [--json]`."""
+    """Builds the command line: `status`, `check`, `record-review`, `can-merge` and `audit`."""
     parser = argparse.ArgumentParser(prog="autonomy.py", description=COMMAND_LINE_DESCRIPTION)
     commands = parser.add_subparsers(dest="command", required=True)
-    status_parser = commands.add_parser("status", help="print the active mode, your mode and the ceiling")
-    status_parser.add_argument("--json", action="store_true", help="print the Answer object as JSON")
-    check_parser = commands.add_parser("check", help="answer allowed or ask for one action")
-    check_parser.add_argument("action", help=f"one of {', '.join(ACTIONS)}")
-    check_parser.add_argument("--json", action="store_true", help="print the Answer object as JSON")
+    added = {
+        name: commands.add_parser(name, help=help_text)
+        for name, help_text in (
+            ("status", "print the active mode, your mode and the ceiling"),
+            ("check", "answer allowed or ask for one action"),
+            ("record-review", "post the review proof of a report on standard input"),
+            ("can-merge", "fetch and check the merge rules for a pull request"),
+            ("audit", "post the audit comment of a merged pull request"),
+        )
+    }
+    added["check"].add_argument("action", help=f"one of {', '.join(ACTIONS)}")
+    added["audit"].add_argument("--finished", metavar="<pr>-<sha>", help="the merge just run")
+    for name in ("record-review", "can-merge"):
+        added[name].add_argument("pr", help="the pull request's number")
+    for name in ("status", "check", "can-merge"):
+        added[name].add_argument("--json", action="store_true", help="print the answer as JSON")
     return parser
 
 
 def main(
-    argv=None,
-    repository=None,
-    home_dir=None,
-    caller_environment=None,
-    system_config_file=None,
+    argv=None, repository=None, home_dir=None, caller_environment=None, system_config_file=None,
     script_file=None,
 ):
     """Runs one command and returns its exit code: 0 success, 1 ask, 2 could not decide.
@@ -735,37 +744,47 @@ def main(
             arguments = build_argument_parser().parse_args(argv)
     except SystemExit:
         return 2
+    arguments.command_line = list(sys.argv[1:] if argv is None else argv)
+    seams = (repository, home_dir, caller_environment, system_config_file, script_file)
     try:
-        return run_parsed_command(
-            arguments, repository, home_dir, caller_environment, system_config_file, script_file
-        )
+        return run_parsed_command(arguments, *seams)
     except Exception as error:
         return report_unexpected_error(error, arguments)
 
 
-def run_parsed_command(
-    arguments, repository, home_dir, caller_environment, system_config_file, script_file
-):
-    """Runs `status` or `check` for parsed arguments and returns the exit code."""
+def run_parsed_command(arguments, repository, home_dir, caller_environment, system_config_file, script_file):
+    """Runs one command for parsed arguments and returns the exit code."""
     if arguments.command == "check" and arguments.action not in ACTIONS:
-        return run_unknown_action_command(arguments.action, arguments.json)
+        message = f"Could not decide: unknown action {arguments.action!r}; use one of {', '.join(ACTIONS)}."
+        return report_could_not_decide([message], arguments.action, arguments.json)
     repository = Path.cwd() if repository is None else repository
-    active = read_active_mode(
-        repository, home_dir, caller_environment, system_config_file, script_file
-    )
-    if arguments.command == "status":
-        return run_status_command(active, arguments.json, caller_environment)
-    return run_check_command(decide_answer(active, arguments.action), arguments.json)
+    if arguments.command not in ("status", "check"):
+        as_json = getattr(arguments, "json", False)
+        seams = (home_dir, system_config_file, script_file)
+        return run_default_branch_gate(repository, arguments.command_line, as_json, *seams)
+    active = read_active_mode(repository, home_dir, caller_environment, system_config_file, script_file)
+    if arguments.command == "check":
+        return run_check_command(decide_answer(active, arguments.action), arguments.json)
+    exit_code = run_status_command(active, arguments.json, caller_environment)
+    if active.decided:
+        sweep_merge_records(repository, home_dir, system_config_file, script_file)
+    return exit_code
 
 
 def report_unexpected_error(error, arguments):
     """Prints the error as could-not-decide (an ask answer with --json) and returns exit code 2."""
+    action = {"check": getattr(arguments, "action", None), "can-merge": MERGE_ACTION}
     message = f"Could not decide: {escape_untrusted_text(error)}"
-    if arguments.json:
-        action = arguments.action if arguments.command == "check" else None
-        print_answer_as_json("ask", action, None, [message])
+    as_json = getattr(arguments, "json", False)
+    return report_could_not_decide([message], action.get(arguments.command), as_json)
+
+
+def report_could_not_decide(messages, action, as_json):
+    """Prints why nothing was decided (an ask answer with --json) and returns exit code 2."""
+    if as_json:
+        print_answer_as_json("ask", action, None, messages)
     else:
-        print_text_lines([message])
+        print_text_lines(messages)
     return 2
 
 
@@ -773,16 +792,6 @@ def print_answer_as_json(answer, action, mode, reasons):
     """Prints the Answer object of contracts/cli.md, which `status` and `check` share."""
     document = {"answer": answer, "action": action, "mode": mode, "reasons": reasons}
     print(json.dumps(document, indent=2))
-
-
-def run_unknown_action_command(action, as_json):
-    """Prints that the action is unknown (an ask answer with --json) and returns exit code 2."""
-    message = f"Could not decide: unknown action {action!r}; use one of {', '.join(ACTIONS)}."
-    if as_json:
-        print_answer_as_json("ask", action, None, [message])
-    else:
-        print_text_lines([message])
-    return 2
 
 
 if __name__ == "__main__":

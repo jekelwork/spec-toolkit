@@ -46,6 +46,8 @@ HUNK_HEADER = re.compile(r"@@ -(\d+)(?:,(\d+))? \+\d+(?:,\d+)? @@")
 
 
 class ChangedFile(NamedTuple):
+    """One changed file of a pull request: its path at the head, and before a rename."""
+
     path: str  # the path at the head
     previous_path: str | None  # the path before a rename
     ranges: tuple  # old-side (start, end) line ranges of previous_path or path; () is the whole file
@@ -300,6 +302,11 @@ def rate(files, complete, config, config_error=False, budget_low=False):
         reason = (f"The project has no rating for {shown_path(path)} (it is in no route), "
                   f"so the level is {level}.")
     return Rating(level, profile or IMPLEMENTATION_PROFILE, reason, reach)
+
+
+def rate_changed_files(files, config):
+    """Rates a complete list of changed files, for a reader of Git rather than of the API."""
+    return rate(files, True, config)
 
 
 # -- the comment --------------------------------------------------------------------------------

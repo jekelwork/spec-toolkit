@@ -12,6 +12,7 @@ import os
 from typing import NamedTuple
 
 import autonomy
+import autonomy_merge_gate
 import autonomy_tool_classes
 from autonomy_git_classes import (
     ASK_THE_PERSON,
@@ -140,7 +141,7 @@ def choose_decision(classes, active, is_sub_agent, asks_are_dropped):
     asks_about_harmless = HARMLESS_CLASS in classes and active.mode != autonomy.YOLO_MODE
     if UNCLASSIFIED_CLASS in classes or asks_about_harmless:
         return ASK, "the person's approval is needed for a call the hook cannot tell is safe"
-    # Until the merge check exists, `check` answers ask for every merge.
+    # `check` answers ask for every merge; only the merge check of yolo lets one through.
     asked = [
         ACTION_VERBS[name]
         for name in actions
@@ -151,17 +152,50 @@ def choose_decision(classes, active, is_sub_agent, asks_are_dropped):
     return None
 
 
-def decide_hook_call(agent, input_text, commit):
-    """Decides one hook call by the classes of the tool call; only a call with a class reads the
-    mode."""
-    if agent not in HOOK_AGENTS:
-        raise ValueError(f"Autonomy hook got an unknown agent {agent!r}")
+def parse_hook_call(input_text):
+    """Returns the hook input as a dict; raises ValueError when it is no JSON object."""
     try:
         call = json.loads(input_text)
     except ValueError:
         call = None
     if not isinstance(call, dict):
         raise ValueError("Autonomy hook cannot read the hook input as a JSON object")
+    return call
+
+
+def shell_command_text(agent, call):
+    """Returns the command text of a shell tool call, else None; an MCP tool is no shell."""
+    name = call.get("tool_name") or call.get("toolName") or ""
+    if autonomy_tool_classes.split_mcp_tool_name(agent, name) is not None:
+        return None
+    tool_input = call.get("tool_input", call.get("toolArgs"))
+    if isinstance(tool_input, str):
+        try:
+            tool_input = json.loads(tool_input)
+        except ValueError:
+            return None
+    if not isinstance(tool_input, dict):
+        return None
+    command = tool_input.get(autonomy_tool_classes.SHELL_INPUT_KEYS.get(name, "command"))
+    return command if isinstance(command, str) else None
+
+
+def needs_merge_check(classes, active, is_sub_agent):
+    """True for a call that only merges, by the main agent in yolo, without --admin."""
+    return (
+        classes == {MERGE_CLASS}
+        and active.mode == autonomy.YOLO_MODE
+        and not is_sub_agent
+        and not CALL_NOTES.merges_with_admin
+    )
+
+
+def decide_hook_call(agent, input_text, commit):
+    """Decides one hook call by the classes of the tool call; only a call with a class reads the
+    mode."""
+    if agent not in HOOK_AGENTS:
+        raise ValueError(f"Autonomy hook got an unknown agent {agent!r}")
+    call = parse_hook_call(input_text)
     classes = autonomy_tool_classes.classify_tool_call(agent, call, str(PROJECT_ROOT))
     if not classes:
         return no_decision_hook_reply(agent)
@@ -170,12 +204,14 @@ def decide_hook_call(agent, input_text, commit):
         # The deny prefix already says that it could not decide.
         causes = [m.removeprefix("Could not decide: ") for m in active.ceiling.messages]
         return deny_hook_reply(agent, " ".join(causes))
-    decision = choose_decision(
-        classes,
-        active,
-        SUB_AGENT_FIELDS.get(agent) in call,
-        drops_asks(agent, active.mode),
-    )
+    is_sub_agent = SUB_AGENT_FIELDS.get(agent) in call
+    if needs_merge_check(classes, active, is_sub_agent):
+        command = shell_command_text(agent, call)
+        refusal = autonomy_merge_gate.merge_refusal(str(PROJECT_ROOT), command)
+        rule = f"the person's approval is needed to merge, because {refusal}"
+        decision = None if refusal is None else (ASK, rule)
+    else:
+        decision = choose_decision(classes, active, is_sub_agent, drops_asks(agent, active.mode))
     if decision is None:
         return no_decision_hook_reply(agent)
     permission, rule = decision
@@ -187,6 +223,18 @@ def decide_hook_call(agent, input_text, commit):
         reason = f"Ask the person: {reason}, and they can run the command themselves"
     reason = autonomy.escape_untrusted_text(f"{reason} (python3 scripts/autonomy.py status).")
     return decision_hook_reply(agent, permission, reason)
+
+
+def after_tool_hook(agent, input_text, commit):
+    """Posts the audit comment of a finished merge (FR-025); the loader calls it for the
+    after-tool event only while a merge record waits, and swallows every error."""
+    call = parse_hook_call(input_text)
+    command = shell_command_text(agent, call)
+    tool_input = call.get("tool_input")
+    # A background merge has not run yet, so its record stays for the later sweep.
+    if isinstance(tool_input, dict) and tool_input.get("run_in_background") is True:
+        command = None
+    autonomy_merge_gate.run_audit(str(PROJECT_ROOT), command, commit, DEFAULT_BRANCH_REF)
 
 
 def hook(agent, input_text, commit):

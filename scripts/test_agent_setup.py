@@ -1347,6 +1347,31 @@ class AgentSetupTest(unittest.TestCase):
             (hook["type"], hook["bash"]),
         )
 
+    def test_sync_adds_one_after_tool_hook_to_every_hook_file(self):
+        least = autonomy_hook_command.AUTONOMY_LOADER_DEADLINE_SECONDS + 5
+        for path, agent in ((CLAUDE_SETTINGS, "claude"), (CODEX_HOOKS, "codex")):
+            with self.subTest(path=path):
+                (group,) = self.read_hook_json(path)["hooks"]["PostToolUse"]
+                (hook,) = group["hooks"]
+                command = autonomy_hook_command.autonomy_hook_command(agent, after_tool=True)
+                self.assertEqual(("*", "command", command), (group["matcher"], hook["type"], hook["command"]))
+                self.assertGreaterEqual(hook["timeout"], least)
+        (hook,) = self.read_hook_json(COPILOT_HOOKS)["hooks"]["postToolUse"]
+        command = autonomy_hook_command.autonomy_hook_command("copilot", after_tool=True)
+        self.assertEqual(("command", command), (hook["type"], hook["bash"]))
+        self.assertGreaterEqual(hook["timeoutSec"], least)
+
+    def test_check_reports_a_removed_after_tool_hook_and_ignores_the_order_of_events(self):
+        settings = self.read_hook_json(CLAUDE_SETTINGS)
+        after_tool = settings["hooks"].pop("PostToolUse")
+
+        write_json(self.root, CLAUDE_SETTINGS, settings)
+        self.assert_hook_problem(CLAUDE_SETTINGS)
+
+        reordered = {"hooks": {"PostToolUse": after_tool, **settings["hooks"]}}
+        write_json(self.root, CLAUDE_SETTINGS, reordered)
+        self.assertEqual([], self.problems())
+
     def test_every_hook_timeout_leaves_the_loader_its_deadline(self):
         least = autonomy_hook_command.AUTONOMY_LOADER_DEADLINE_SECONDS + 5
         timeouts = (
@@ -1449,7 +1474,11 @@ class AgentSetupTest(unittest.TestCase):
         self.sync()
 
         hooks = self.read_hook_json(CLAUDE_SETTINGS)["hooks"]
-        self.assertEqual({"PreToolUse": [{**group, "hooks": [own]}, group]}, hooks)
+        self.assertEqual({"PreToolUse": [{**group, "hooks": [own]}, group]}, {
+            "PreToolUse": hooks["PreToolUse"]
+        })
+        self.assertEqual([agent_hook_files.matcher_group("claude", after_tool=True)], hooks["PostToolUse"])
+        self.assertEqual(["PreToolUse", "PostToolUse"], list(hooks))
 
     def test_unreadable_claude_settings_are_reported_and_left_alone(self):
         for label, text in (
