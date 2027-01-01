@@ -5,7 +5,8 @@ A name found in several packages runs once, in one process.
 
     python3 scripts/run_unit_tests.py
 
-`repository_checks.py` runs the unit tests through this. It prints one line per finished file,
+`repository_checks.py` runs the unit tests through this. The largest files start first, after
+`test_fresh_export.py` where it exists. It prints one line per finished file,
 the full output of each failed file, then the totals and the names of the failed files. It exits 1
 when any file fails or there is no test file.
 
@@ -26,6 +27,9 @@ ROOT = Path(__file__).resolve().parent.parent
 # Do not raise this: more files at once slow down the time-limited tests in
 # test_autonomy_hooks.py (four at a time on 2 CPUs broke their limit).
 TEST_FILE_WORKERS = 2
+# Starts before all others, where it exists: it runs the unit tests of an exported copy inside
+# itself, so it takes by far the longest although the file is small.
+FIRST_STARTED_TEST_FILE = "test_fresh_export.py"
 SUMMARY_LINE = re.compile(r"^Ran (\d+) tests? in [\d.]+s$", re.MULTILINE)
 SKIPPED_COUNT = re.compile(r"^(?:OK|FAILED|NO TESTS RAN) \(.*?skipped=(\d+)", re.MULTILINE)
 
@@ -42,18 +46,21 @@ class UnitTestFileResult:
     output: str
 
 
-def unit_test_files_largest_first(root: Path) -> list[Path]:
-    """One path per unit test file name under `root/scripts`, packages included, largest first.
+def unit_test_files_in_start_order(root: Path) -> list[Path]:
+    """One path per unit test file name under `root/scripts`, packages included, in start order.
 
-    One run of a name covers every package's file of that name, so their sizes add up.
+    `FIRST_STARTED_TEST_FILE` comes first, then the rest, largest first. One run of a name covers
+    every package's file of that name, so their sizes add up.
     """
     paths_by_name = {}
     sizes_by_name = Counter()
     for path in sorted((root / "scripts").rglob("test_*.py")):
         paths_by_name.setdefault(path.name, path)
         sizes_by_name[path.name] += path.stat().st_size
-    # Largest first, so the longest run does not start last.
-    return [paths_by_name[name] for name, _ in sizes_by_name.most_common()]
+    # Size stands in for run time, so that a long run does not start last.
+    names = [name for name, _ in sizes_by_name.most_common()]
+    names.sort(key=lambda name: name != FIRST_STARTED_TEST_FILE)  # stable: keeps the size order
+    return [paths_by_name[name] for name in names]
 
 
 def run_unit_test_file(root: Path, name: str) -> UnitTestFileResult:
@@ -84,7 +91,7 @@ def run_unit_test_file(root: Path, name: str) -> UnitTestFileResult:
 
 def run_unit_tests(root: Path = ROOT) -> int:
     """Run all unit test files under `root`; return 1 on any failure or no test file, else 0."""
-    files = unit_test_files_largest_first(root)
+    files = unit_test_files_in_start_order(root)
     if not files:
         print(f"No test file found: {root / 'scripts'}/test_*.py")
         return 1

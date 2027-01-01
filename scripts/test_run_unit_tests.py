@@ -247,10 +247,20 @@ class SchedulingTest(TemporaryRepositoryTest):
         self.write_test_file("test_large.py", "#" * 200)
         self.write_test_file("test_medium.py", "#" * 100)
 
-        files = run_unit_tests.unit_test_files_largest_first(self.root)
+        files = run_unit_tests.unit_test_files_in_start_order(self.root)
 
         self.assertEqual([path.name for path in files],
                          ["test_large.py", "test_medium.py", "test_small.py"])
+
+    def test_the_fresh_export_test_file_starts_before_larger_test_files(self):
+        self.write_test_file("test_large.py", "#" * 200)
+        self.write_test_file("test_fresh_export.py", "#\n")
+        self.write_test_file("test_medium.py", "#" * 100)
+
+        files = run_unit_tests.unit_test_files_in_start_order(self.root)
+
+        self.assertEqual([path.name for path in files],
+                         ["test_fresh_export.py", "test_large.py", "test_medium.py"])
 
 
 if __name__ == "__main__":
