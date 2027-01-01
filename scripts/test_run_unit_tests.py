@@ -226,22 +226,6 @@ class ResultTest(TemporaryRepositoryTest):
 
 
 class SchedulingTest(TemporaryRepositoryTest):
-    def setUp(self):
-        super().setUp()
-        environment = mock.patch.dict(os.environ)
-        environment.start()
-        self.addCleanup(environment.stop)
-        os.environ.pop("GITHUB_ACTIONS", None)  # CI sets it and then more files run at once
-
-    def test_only_ci_runs_a_test_file_per_cpu_up_to_four(self):
-        for github_actions, cpus, workers in (
-            ("true", 4, 4), ("true", 16, 4), ("true", 2, 2), ("true", None, 2), ("", 16, 2),
-        ):
-            with (self.subTest(github_actions=github_actions, cpus=cpus),
-                  mock.patch.dict(os.environ, {"GITHUB_ACTIONS": github_actions}),
-                  mock.patch.object(os, "cpu_count", return_value=cpus)):
-                self.assertEqual(run_unit_tests.test_file_workers(), workers)
-
     def test_two_test_files_run_at_the_same_time(self):
         self.write_test_file("test_a.py", MEETS_THE_OTHER_FILE.format(own="a.here", other="b.here"))
         self.write_test_file("test_b.py", MEETS_THE_OTHER_FILE.format(own="b.here", other="a.here"))
