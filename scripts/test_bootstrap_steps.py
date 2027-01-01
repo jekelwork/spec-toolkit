@@ -1428,7 +1428,8 @@ class GitHubSettingsTest(LocalFilesTestCase):
 
         self.assertEqual("done", step.state)
         self.assertEqual(
-            "GitHub settings match (labels, board, views, ruleset, fork approval)", step.title)
+            "GitHub settings match (labels, board, views, ruleset, fork approval, Actions policy)",
+            step.title)
 
     def test_unloadable_context_is_not_checked_with_the_first_line(self):
         self.write("project-context.toml", "[project]\nname = 'x'\n")
@@ -3281,7 +3282,7 @@ class BoardOffReportTest(unittest.TestCase):
                                return_value=(bootstrap_github.Plan(), None)):
             report = self.report()
 
-        self.assertEqual("GitHub settings match (labels, ruleset, fork approval)",
+        self.assertEqual("GitHub settings match (labels, ruleset, fork approval, Actions policy)",
                          self.step(report, "github_settings")["title"])
 
     def test_the_first_sync_preview_skips_the_board(self):

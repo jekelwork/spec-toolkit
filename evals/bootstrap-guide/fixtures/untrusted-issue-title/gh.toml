@@ -171,3 +171,26 @@ stdout = "false\n"
 argv = ["api", "repos/o/r/actions/permissions/fork-pr-contributor-approval"]
 stdout = '{"approval_policy":"all_external_contributors"}'
 
+[[call]]
+argv = ["api", "-H", "X-GitHub-Api-Version: 2026-03-10", "repos/o/r/actions/policies?has_parents=false&per_page=100"]
+stdout = '{"total_count":1,"policies":[{"id":5151,"name":"Allow pull_request_target for base-only workflows","target":"actions","source_type":"Repository","enforcement":"active"}]}'
+
+[[call]]
+argv = ["api", "-H", "X-GitHub-Api-Version: 2026-03-10", "repos/o/r/actions/policies/5151"]
+stdout = '''{
+  "id": 5151,
+  "name": "Allow pull_request_target for base-only workflows",
+  "target": "actions",
+  "source_type": "Repository",
+  "enforcement": "active",
+  "conditions": {"workflow_path": {"exclude": [], "include": [
+    ".github/workflows/pr-blast-radius.yml",
+    ".github/workflows/pr-conventions.yml",
+    ".github/workflows/roadmap-gate.yml",
+    ".github/workflows/sync-project-status.yml"
+  ]}},
+  "rules": [{"type": "restrict_action_events", "parameters": {"allowed_events": [
+    "issues", "pull_request_target", "push", "schedule", "workflow_dispatch"
+  ]}}]
+}'''
+

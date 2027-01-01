@@ -304,7 +304,8 @@ class BoardOffTest(GitHubTestCase):
         for name in self.STATUS_LABELS:
             self.assertIn(name, run.repo_labels)
         self.assertEqual(0, checked)
-        self.assertIn("Nothing to change: labels, ruleset and fork PR approval match.", out)
+        self.assertIn("Nothing to change: labels, ruleset, fork PR approval and Actions policy "
+                      "match.", out)
         self.assertEqual([], self.board_calls(run))
 
     def test_a_missing_status_label_is_drift_under_check(self):

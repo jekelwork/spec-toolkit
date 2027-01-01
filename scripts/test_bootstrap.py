@@ -525,12 +525,13 @@ class InitWithoutDescriptionTest(BootstrapTestCase):
                 self.assertNotIn("description", out.getvalue().lower())
 
     def test_the_github_texts_name_the_views(self):
-        wanted = "labels, board, views, branch ruleset and fork PR approval"
+        wanted = "labels, board, views, branch ruleset, fork PR approval and Actions policy"
         out = io.StringIO()
         with self.assertRaises(SystemExit), contextlib.redirect_stdout(out):
             bootstrap.main(["--help"], root=self.root)
         self.assertIn(wanted, " ".join(out.getvalue().split()))
-        self.assertIn("labels, board, views, ruleset, fork PR approval", bootstrap.__doc__)
+        self.assertIn("labels, board, views, ruleset, fork PR approval, Actions policy",
+                      bootstrap.__doc__)
 
     def test_no_description_prompt_is_asked(self):
         code = self.init(tty=True, answers=["", ""])
@@ -1430,8 +1431,8 @@ class HumanCommandsUnchangedTest(test_bootstrap_check.CheckTestCase):
         self.assertIn("Ruleset: create Default branch protection (required approvals 1)",
                       outputs["github"])
         self.assertIn("Applied 19 change(s).", outputs["--apply"])
-        self.assertIn("Nothing to change: labels, board, views, ruleset and fork PR approval match.",
-                      outputs["--check"])
+        self.assertIn("Nothing to change: labels, board, views, ruleset, fork PR approval and "
+                      "Actions policy match.", outputs["--check"])
 
     def test_github_without_a_project_context_exits_2_on_stderr(self):
         err = io.StringIO()
