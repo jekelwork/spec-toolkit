@@ -904,8 +904,9 @@ class HookFailureTest(HookLoaderTestCase):
                 self.assert_denied(agent, result, "refs/remotes/origin/main", FETCH_FIX)
 
     def test_loader_denies_when_the_default_branch_lacks_a_hook_module(self):
+        clone = self.make_hooked_clone()
         for module in LOADED_MODULES:
-            clone = self.make_hooked_clone(name=f"without-{module}")
+            original = (clone / "scripts" / f"{module}.py").read_text(encoding="utf-8")
             self.publish_script(clone, None, module=module)
             for agent in AGENTS:
                 with self.subTest(module=module, agent=agent):
@@ -914,16 +915,18 @@ class HookFailureTest(HookLoaderTestCase):
                     self.assert_denied(
                         agent, result, f"cannot read scripts/{module}.py on", "git fetch origin"
                     )
+            self.publish_script(clone, original, module=module)
 
     def test_loader_denies_when_a_hook_module_is_empty_on_the_default_branch(self):
+        clone = self.make_hooked_clone()
         for module in LOADED_MODULES:
+            original = (clone / "scripts" / f"{module}.py").read_text(encoding="utf-8")
+            self.publish_script(clone, "", module=module)
             with self.subTest(module=module):
-                clone = self.make_hooked_clone(name=f"empty-{module}")
-                self.publish_script(clone, "", module=module)
-
                 result = self.run_hook("claude", clone)
 
                 self.assert_denied("claude", result, f"scripts/{module}.py on", "is empty")
+            self.publish_script(clone, original, module=module)
 
     def test_loader_denies_when_the_script_raises(self):
         clone = self.make_hooked_clone(
@@ -1010,9 +1013,10 @@ class HookFailureTest(HookLoaderTestCase):
         )
         pid_file = self.hang_git_on('*"log -1"*')
 
-        result = self.run_hook("claude", clone, deadline_seconds=1)
+        # 5, not 1: the loader's earlier git calls must finish first, or `log -1` never starts.
+        result = self.run_hook("claude", clone, deadline_seconds=5)
 
-        self.assert_denied("claude", result, "no decision within 1 seconds")
+        self.assert_denied("claude", result, "no decision within 5 seconds")
         self.assert_process_ended(pid_file)
 
 
