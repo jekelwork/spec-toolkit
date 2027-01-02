@@ -528,8 +528,10 @@ class SwitchedBranchRiskTest(RiskTestCase):
             '(cd "$FOLDER" && git switch -) ; git switch side && git push origin main',
         )
 
-    def test_after_a_switch_in_a_repository_that_a_variable_names_no_branch_is_known(self):
-        self.assert_risks([], 'git --git-dir="$FOLDER" switch side && git push origin main')
+    def test_a_switch_in_a_repository_that_a_variable_names_keeps_the_current_branch(self):
+        self.assert_risks(
+            [to_branch("main")], 'git --git-dir="$FOLDER" switch side && git push origin main'
+        )
 
     def test_switches_in_other_folders_leave_the_lookups_for_the_push(self):
         folders = [self.make_repository(f"other{number}") for number in range(4)]

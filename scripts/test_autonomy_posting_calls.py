@@ -35,7 +35,9 @@ def graphql(query):
 # (command, its words): `gh` commands that no other rule asks about.
 POSTING_COMMANDS = (
     ("gh issue comment 5 --body x", posts("comment", "gh issue comment")),
-    ("gh issue comment 5 --edit-last -b x", posts("comment", "gh issue comment")),
+    ("gh issue comment 5 --edit-last -b x", changes("comment", "gh issue comment")),
+    ("gh issue comment 5 --delete-last=false -b x", posts("comment", "gh issue comment")),
+    ("gh issue comment 5 --body --help", posts("comment", "gh issue comment")),
     ("gh -R o/n pr comment 5 -F notes.md", posts("comment", "gh pr comment")),
     ("gh pr review 5 --approve", posts("review", "gh pr review")),
     ("gh issue close 5 --comment x", posts("comment", "gh issue close")),
@@ -47,6 +49,7 @@ POSTING_COMMANDS = (
 # Those that `guarded` and `auto` ask about for another reason too.
 POSTING_REQUESTS = (
     ("gh discussion comment 5 --body x", posts("comment", "gh discussion comment")),
+    ("gh discussion comment 5 --edit --body x", changes("comment", "gh discussion comment")),
     (
         "gh api repos/o/n/issues/5/comments -f body=x",
         posts("comment", "gh api POST repos/o/n/issues/5/comments"),
@@ -62,6 +65,18 @@ POSTING_REQUESTS = (
     (
         'gh api "$PULL/comments" -f body=x',
         posts("comment", "gh api POST $PULL/comments"),
+    ),
+    (
+        'gh api "repos/$REPO/issues/5/comments" -f body=x',
+        posts("comment", "gh api POST repos/$REPO/issues/5/comments"),
+    ),
+    (
+        "gh api repos/{owner}/{repo}/commits/abc/comments -f body=x",
+        posts("comment", "gh api POST repos/{owner}/{repo}/commits/abc/comments"),
+    ),
+    (
+        "gh api -X PATCH repos/o/n/comments/7 -f body=x",
+        changes("comment", "gh api PATCH repos/o/n/comments/7"),
     ),
     (
         "gh api repos/o/n/pulls/5/reviews -f event=APPROVE",
@@ -105,6 +120,7 @@ POSTING_TOOLS = tuple(
         ("addIssueComment", "comment", posts),
         ("add_reply_to_pull_request_comment", "comment", posts),
         ("update_issue_comment", "comment", changes),
+        ("edit_issue_comment", "comment", changes),
         ("pull_request_review_write", "review", posts),
         ("create_pull_request_review", "review", posts),
         ("submit_pending_pull_request_review", "review", posts),
@@ -147,6 +163,7 @@ class PostingCommandTest(PostingCallTestCase):
             "gh discussion create --title x",
             "gh issue comment --help",
             "gh pr review -h",
+            "gh issue comment 5 --help",
             "gh issue close 5",
             "gh issue close 5 --reason completed",
             "gh pr close 5 --delete-branch",
@@ -167,6 +184,21 @@ class PostingCommandTest(PostingCallTestCase):
             graphql("mutation { requestReviews { id } }"),
             graphql('query { search(query: "addComment") { issueCount } }'),
         )
+
+    def test_a_change_of_something_named_like_a_post_is_still_a_change_on_github(self):
+        for request in (
+            "PATCH repos/o/reviews",
+            "POST repos/o/reviews/rulesets",
+            "POST repos/o/comments/merges",
+            "PATCH repos/o/n/actions/variables/reviews",
+            "PATCH repos/o/n/labels/comments",
+            "PATCH repos/$REPO/git/refs/heads/comments",
+        ):
+            with self.subTest(request=request):
+                self.assertEqual(
+                    self.posts_of(f"gh api -X {request} -f x=y"),
+                    (hook_tests.KNOWN, [], [f"changes something on GitHub ({request})"]),
+                )
 
     def test_a_request_that_only_deletes_still_changes_something_on_github(self):
         self.assertEqual(
@@ -201,6 +233,17 @@ class PostingCommandTest(PostingCallTestCase):
         )
 
         self.assertEqual(posted, [posts("comment", "gh api POST")])
+
+    def test_a_command_of_the_shell_in_the_path_can_hold_slashes(self):
+        for path in (
+            "repos/$(cat a/b/c)/issues/5/comments",
+            "repos/`cat a/b/c`/issues/5/comments",
+            "repos/o/n/issues/comments/$(cat a/b/c)",
+        ):
+            with self.subTest(path=path):
+                _classes, posted, _risks = self.posts_of(f'gh api "{path}" -f body=x')
+
+                self.assertEqual(posted, [posts("comment", "gh api POST")])
 
     def test_a_post_inside_another_program_is_found(self):
         for command in (
@@ -272,6 +315,9 @@ class UnparsedPostTest(PostingCallTestCase):
             ("gh discussion comment 5 'open", "gh discussion comment"),
             ("gh issue close 5 --comment 'open", "gh issue close"),
             ("gh pr reopen 5 -c 'open", "gh pr reopen"),
+            ("gh issue close 5 \\\n  --comment 'open", "gh issue close"),
+            ("gh -R o/n issue comment 5 --body 'open", "gh issue comment"),
+            ("gh pr --repo=o/n review 5 --body 'open", "gh pr review"),
         ):
             with self.subTest(text=text):
                 classes, posted, risks = self.posts_of(text)
@@ -291,11 +337,20 @@ class UnparsedPostTest(PostingCallTestCase):
         )
 
     def test_a_long_text_is_searched_quickly(self):
-        for part in ("gh issue close ", "gh pr ", "-c "):
+        for part in ("gh issue close ", "gh pr ", "-c ", "gh -R ", "gh  ", "\\\n"):
             with self.subTest(part=part):
                 started = time.monotonic()
 
                 autonomy_posting_calls.posting_commands_in(part * 60_000)
+
+                self.assertLess(time.monotonic() - started, 2)
+
+    def test_a_long_path_is_read_quickly(self):
+        for part in ("$", "$(", "`", "/comments", "/$", "$/"):
+            with self.subTest(part=part):
+                started = time.monotonic()
+
+                autonomy_posting_calls.post_of_api_request("POST", "repos/" + part * 60_000)
 
                 self.assertLess(time.monotonic() - started, 2)
 

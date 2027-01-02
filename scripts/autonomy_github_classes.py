@@ -78,8 +78,6 @@ GH_API_FLAGS = frozenset(
 GH_API_FIELD_OPTIONS = frozenset(("-f", "--raw-field", "-F", "--field"))
 READ_METHODS = frozenset(("GET", "HEAD"))
 WRITE_METHODS = frozenset(("POST", "PUT", "PATCH", "DELETE"))
-# The methods that change a comment or a review that is there already.
-CHANGING_METHODS = frozenset(("PUT", "PATCH"))
 GRAPHQL_MERGE_MUTATIONS = ("mergePullRequest", "enablePullRequestAutoMerge")
 # The mutations that the classes merge, pull request, commit and push describe.
 GRAPHQL_CLASSED_MUTATIONS = frozenset(
@@ -219,9 +217,9 @@ class GithubClassifier:
     def add_class(self, class_name):
         self.classifier.classes.add(class_name)
 
-    def add_post(self, what, way, changes=False):
-        """Gives the call the class of a post of `what`, a comment or a review, and its words."""
-        self.add_class(note_post(autonomy_posting_calls.posting_words(what, way, changes)))
+    def add_post(self, post, way):
+        """Gives the call the class and the words of a `post` made in the `way` named."""
+        self.add_class(note_post(autonomy_posting_calls.posting_words(post, way)))
 
     def classify_gh(self, invocation, arguments):
         words = []
@@ -351,7 +349,7 @@ class GithubClassifier:
             request = f"{method}{'' if has_unknown_option else shown_request_path(path)}"
             post = autonomy_posting_calls.post_of_api_request(method, path)
             if post is not None:
-                self.add_post(post, f"gh api {request}", method in CHANGING_METHODS)
+                self.add_post(post, f"gh api {request}")
             elif not renders_markdown(method, endpoint):
                 note_risk(f"changes something on GitHub ({request})")
 
@@ -393,7 +391,7 @@ class GithubClassifier:
         for name in names:
             post = autonomy_posting_calls.post_of_mutation(name)
             if post is not None:
-                self.add_post(post, f"GraphQL {name}", name.startswith("update"))
+                self.add_post(post, f"GraphQL {name}")
             elif name not in GRAPHQL_CLASSED_MUTATIONS:
                 others.append(name)
         if others or not names:

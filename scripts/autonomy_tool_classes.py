@@ -218,9 +218,7 @@ def classify_mcp_tool(server, tool):
     post = autonomy_posting_calls.post_of_mcp_tool(name)
     if post is not None:
         way = f"the tool {tool} of the MCP server {server}"
-        changes = name.startswith("update")
-        words = autonomy_posting_calls.posting_words(post, way, changes)
-        return classes | {note_post(words)}
+        return classes | {note_post(autonomy_posting_calls.posting_words(post, way))}
     name_words = re.findall("[a-z]+", name)
     only_reads = READING_NAME_WORDS.intersection(name_words[:1] + name_words[-1:])
     if classes == {KNOWN_CLASS} and not only_reads:

@@ -328,7 +328,7 @@ class PushClassifier:
 
     def record_branch(self, target, branch):
         """Records for the risks that HEAD at `target` is on `branch` now, None when unknown."""
-        if target[0] is None or has_dynamic_part(target[1] or ""):
+        if target[0] is None:
             # It can have been any repository.
             self.branch_for_repository.clear()
             self.switched_in_unknown_folder = True
