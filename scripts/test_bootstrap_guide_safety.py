@@ -432,7 +432,7 @@ SKILL_RULES = {
         "describe the next step only after the answer",
         "when the engine first reports it",
         "docs/bootstrap.md#board-credentials", "classic", "PROJECT_BOARD_TOKEN", "`project`",
-        "`repo`", "`public_repo`", "offer to skip it", "PROJECT_BOARD_APP_PRIVATE_KEY",
+        "`repo` only for a private repository", "offer to skip it", "PROJECT_BOARD_APP_PRIVATE_KEY",
         "`PROJECT_STATUS_APP_ID` (an identifier, but still set by the user)",
         "must set every one of these secrets themselves", "web page",
         "with no body option or input redirection",
