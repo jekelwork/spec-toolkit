@@ -191,12 +191,15 @@ class CallWithoutRiskDecisionTest(hook_tests.HookDecisionTestCase):
             self.assertIn("for a command that skips or weakens a check", reason)
 
 
-HOOK_VARIABLE = "turns off or changes Git hooks (LEFTHOOK)"
 HOOKS_PATH = "uses other Git hooks (core.hooksPath)"
 EVERY_BRANCH = "pushes every branch (--all)"
 MIRRORS = "mirrors to the remote (--mirror)"
 PRUNES = "deletes branches on the remote (--prune)"
 MATCHING = "pushes every matching branch (:)"
+
+
+def changes_hooks_by(variable):
+    return f"turns off or changes Git hooks ({variable})"
 
 
 def to_branch(name):
@@ -256,15 +259,15 @@ class SkippedHookRiskTest(RiskTestCase):
         self.assert_command_classes(hook_tests.COMMIT, "git am -n patch")
 
     def test_a_variable_that_turns_off_or_changes_the_hooks(self):
-        self.assert_risks(
-            [HOOK_VARIABLE],
-            "LEFTHOOK=0 git commit -m x",
-            "LEFTHOOK=false make build",
-            "export LEFTHOOK_EXCLUDE=lint",
-            "env LEFTHOOK_CONFIG=other.yml git push",
-            "HUSKY=0 git commit -m x",
-            "SKIP=lint git commit -m x",
-        )
+        for command, variable in (
+            ("LEFTHOOK=0 git commit -m x", "LEFTHOOK"),
+            ("LEFTHOOK=false make build", "LEFTHOOK"),
+            ("export LEFTHOOK_EXCLUDE=lint", "LEFTHOOK_EXCLUDE"),
+            ("env LEFTHOOK_CONFIG=other.yml git push", "LEFTHOOK_CONFIG"),
+            ("HUSKY=0 git commit -m x", "HUSKY"),
+            ("SKIP=lint git commit -m x", "SKIP"),
+        ):
+            self.assert_risks([changes_hooks_by(variable)], command)
 
     def test_a_variable_that_leaves_the_hooks_notes_nothing(self):
         self.assert_risks(
@@ -358,6 +361,26 @@ class PushRiskTest(RiskTestCase):
         )
         self.assert_risks([deletes("topic")], "git push origin :topic")
 
+    def test_a_tag_is_not_called_a_branch(self):
+        self.assert_risks(
+            ["pushes the tag v1"],
+            "git push origin tag v1",
+            "git push origin refs/tags/v1",
+            "git push origin HEAD:refs/tags/v1",
+        )
+        self.assert_risks(
+            ["deletes a tag on the remote (v1)"],
+            "git push origin :refs/tags/v1",
+            "git push --delete origin tag v1",
+        )
+
+    def test_a_refspec_with_a_star_pushes_all_that_match(self):
+        self.assert_risks(
+            ["pushes every branch or tag that matches refs/heads/*"],
+            "git push origin 'refs/heads/*:refs/heads/*'",
+            "git push origin refs/heads/*",
+        )
+
     def test_a_lone_colon_pushes_the_matching_branches(self):
         self.assert_risks([MATCHING], "git push origin :")
 
@@ -381,14 +404,15 @@ class PushRiskTest(RiskTestCase):
 
     def test_a_push_setting_that_sends_another_branch_is_named(self):
         self.make_own_project()
-        for key, value in (
-            ("push.default", "matching"),
-            ("remote.origin.push", "refs/heads/*"),
-            ("remote.origin.mirror", "true"),
+        # A remote's name can hold a login, so the words leave it out.
+        for key, value, shown in (
+            ("push.default", "matching", "push.default"),
+            ("remote.origin.push", "refs/heads/*", "remote.\u2026.push"),
+            ("remote.origin.mirror", "true", "remote.\u2026.mirror"),
         ):
             self.git(self.project, "config", key, value)
 
-            self.assert_risks([through(key)], "git push", "git push origin")
+            self.assert_risks([through(shown)], "git push", "git push origin")
 
             self.git(self.project, "config", "--unset", key)
 
@@ -430,6 +454,27 @@ class SwitchedBranchRiskTest(RiskTestCase):
             self.assert_risks([to_branch("main")], f"{switch} && git push origin main")
             self.assert_risks([], f"{switch} && git push origin topic")
 
+    def test_a_checkout_of_head_keeps_the_current_branch(self):
+        for switch in ("git checkout HEAD", "git checkout -q @"):
+            self.assert_risks([to_branch("main")], f"{switch} && git push origin main")
+            self.assert_risks([], f"{switch} && git push origin topic")
+
+    def test_a_push_after_a_rename_is_compared_with_the_new_name(self):
+        for rename in ("git branch -m topic new", "git branch -M topic new"):
+            self.assert_risks([], f"{rename} && git push origin new")
+            self.assert_risks([to_branch("topic")], f"{rename} && git push origin topic")
+
+    def test_a_rename_or_copy_of_another_branch_keeps_the_current_one(self):
+        for command in ("git branch -m side new", "git branch -c topic new"):
+            self.assert_risks([to_branch("new")], f"{command} && git push origin new")
+            self.assert_risks([], f"{command} && git push origin topic")
+
+    def test_the_class_of_a_push_after_a_rename_stays_weakening(self):
+        self.assert_command_classes(
+            hook_tests.PUSH | hook_tests.WEAKENING,
+            "git branch -m topic new && git push origin new",
+        )
+
     def test_after_another_switch_the_branch_is_unknown(self):
         for switch in (
             "git checkout -",
@@ -468,7 +513,7 @@ class CheckRiskDecisionTest(hook_tests.HookDecisionTestCase):
     CASES = (
         ("git commit --no-verify -m x", SKIPS_HOOKS),
         ("git am -n patch", SKIPS_HOOKS),
-        ("LEFTHOOK=0 git commit -m x", HOOK_VARIABLE),
+        ("LEFTHOOK=0 git commit -m x", changes_hooks_by("LEFTHOOK")),
         ("git -c core.hooksPath=/dev/null commit -m x", HOOKS_PATH),
         ("git push --force", FORCE_PUSHES),
         ("git push origin side", to_branch("side")),

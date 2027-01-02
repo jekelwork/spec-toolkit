@@ -106,7 +106,6 @@ PASSIVE_VARIABLE_VALUES = {
     "VISUAL": PASSIVE_EDITORS,
     "GIT_EDITOR": PASSIVE_EDITORS,
 }
-HOOK_VARIABLE_RISK = "turns off or changes Git hooks (LEFTHOOK)"
 SHELL_NAMES = frozenset(("sh", "bash", "zsh", "dash", "ksh", "ash", "mksh", "csh", "tcsh", "fish"))
 SHELL_OPTIONS_WITH_VALUE = frozenset(("-o", "+o", "-O", "+O", "--rcfile", "--init-file"))
 FISH_CODE_OPTIONS = frozenset(("-c", "-C", "--command", "--init-command"))
@@ -300,7 +299,7 @@ class _ShellClassifier:
             or (name == "HUSKY" and value == "0")
             or (name == "SKIP" and value and invocation.script_mentions_git)
         ):
-            note_risk(HOOK_VARIABLE_RISK)
+            note_risk(f"turns off or changes Git hooks ({name})")
         elif name.startswith("GIT_CONFIG_") and "core.hookspath" in value.lower():
             note_risk(HOOKS_PATH_RISK)
 
@@ -370,6 +369,7 @@ class _ShellClassifier:
         input_texts = [*invocation.command.input_texts, *invocation.piped_texts]
         if self.writes.writes_unseen_names(invocation, name, arguments):
             self.ask_as_unclassified()
+            self.writes.note_whole_listing(invocation, name, arguments)
         self.classes |= self.writes.unseen_interpreter_code(invocation, name, arguments)
         for written in written_arguments(invocation, arguments):
             self.classes |= self.writes.program(

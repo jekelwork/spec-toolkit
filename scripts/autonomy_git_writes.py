@@ -107,7 +107,7 @@ def output_targets(subcommand, arguments):
 
 
 # The pathspecs that take in every file of the working copy.
-WHOLE_TREE_PATHSPEC = re.compile(r":/|:\(top\)(?:\.?/?)")
+WHOLE_TREE_PATHSPEC = re.compile(r"(?::/|:\(top\))\.?/?")
 
 
 class GitWrites(ProgramWrites):

@@ -2,6 +2,7 @@
 
 from pathlib import Path
 import sys
+import time
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -120,6 +121,19 @@ class GraphqlRiskTest(risk_tests.RiskTestCase):
             'gh api graphql -fquery="mutation { closeIssue(input: {issueId: \\"$ID\\"}) { id } }"',
         )
 
+    def test_a_mutation_in_a_heredoc_that_cat_prints_is_named(self):
+        for opening in ("<<'EOF'", "<<EOF", "<<-'EOF'"):
+            self.assert_risks(
+                [on_github("GraphQL closeIssue")],
+                f'gh api graphql -f query="$(cat {opening}\nmutation {{ closeIssue {{ id }} }}\n'
+                'EOF\n)"',
+            )
+        self.assert_risks(
+            [],
+            "gh api graphql -f query=\"$(cat <<'EOF'\nquery { viewer { login } }\nEOF\n)\"",
+            "gh api graphql -f query=\"$(tr a b <<'EOF'\nmutation { closeIssue { id } }\nEOF\n)\"",
+        )
+
     def test_a_mutation_without_a_plain_name_is_still_a_change(self):
         self.assert_risks(
             [on_github("GraphQL")],
@@ -153,6 +167,14 @@ class GraphqlRiskTest(risk_tests.RiskTestCase):
 
         self.assertEqual(names, ["closeIssue"])
 
+    def test_a_long_query_whose_quotes_never_close_is_read_quickly(self):
+        for text in ('"""' + '"a""' * 50_000, '"' + "\\\"" * 100_000, '"\\\n' * 50_000):
+            started = time.monotonic()
+
+            autonomy_github_classes.mutation_field_names("mutation { closeIssue " + text)
+
+            self.assertLess(time.monotonic() - started, 1)
+
 
 class GithubRequestRiskTest(risk_tests.RiskTestCase):
     def test_curl_that_holds_the_token_sends_it(self):
@@ -179,6 +201,31 @@ class GithubRequestRiskTest(risk_tests.RiskTestCase):
             "curl -X POST -d x https://api.github.com/repos/o/n/issues",
             'curl -H "Authorization: Bearer $T" https://example.com',
             "curl --user-agent x https://github.com",
+            "curl -ojson https://api.github.com/repos/o/n",
+            "curl -H 'X-Note: authorization' https://api.github.com/repos/o/n",
+            "curl -s 'https://api.github.com/search/code?q=authorization'",
+            'curl -H "Authorization: Bearer $T" -d https://github.com/o/n https://example.com',
+            'curl -H "Authorization: Bearer $T" -d \'{"u":"https://github.com/o"}\' https://example.com',
+        )
+
+    def test_a_request_keeps_its_class_when_it_does_not_log_in(self):
+        self.assert_command_classes(
+            hook_tests.KNOWN,
+            "curl -ojson https://api.github.com/repos/o/n",
+            "curl -H 'X-Note: authorization' https://api.github.com/repos/o/n",
+        )
+
+    def test_every_way_to_write_the_address_or_the_header_is_read(self):
+        self.assert_risks(
+            [logs_in("curl")],
+            'curl -sH "authorization: Bearer $T" api.github.com/user',
+            'curl "--header=Authorization: Bearer $T" --url https://GITHUB.com/o/n',
+            'curl -H"Authorization: Bearer $T" --url=https://github.com:443/o/n',
+            "curl -u me https://me@github.com",
+            'curl -H "Authorization: Bearer $T" "https://api.github.com/repos/$REPO"',
+        )
+        self.assert_risks(
+            [logs_in("http")], 'http https://api.github.com/user "Authorization:Bearer $T"'
         )
 
 

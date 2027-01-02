@@ -66,6 +66,7 @@ HARMLESS_PUSH_DEFAULTS = CURRENT_BRANCH_PUSH_DEFAULTS | {"nothing"}
 # The places of a push that is a risk by where it runs.
 TEMPORARY_REPOSITORY = "a repository in a temporary folder"
 NO_REPOSITORY = "a folder without a repository"
+TAG_REFS = "refs/tags/"
 REMOTE_ADDRESS_PATTERN = r"^remote\..*\.(pushurl|url)$"
 # What the words say of a remote that the hooks cannot read.
 UNREADABLE_ADDRESS = "another repository"
@@ -126,8 +127,12 @@ def shown_address(address):
         return UNREADABLE_ADDRESS
     if not is_a_url(address):
         return address
-    scheme, separator, rest = address.rpartition("://")
-    return f"{scheme}{separator}{re.split('[?#]', rest)[0].rpartition('@')[2]}"
+    scheme, separator, rest = address.partition("://") if "://" in address else ("", "", address)
+    location = re.split("[?#]", rest)[0]
+    host, slash, path = location.partition("/")
+    shown = f"{scheme}{separator}{host.rpartition('@')[2]}{slash}{path}"
+    # Another `@` can end a login that holds a `/`, `?` or `#`.
+    return UNREADABLE_ADDRESS if "@" in shown + rest[len(location) :] else shown
 
 
 def is_a_temporary_address(address, directory):
@@ -154,9 +159,14 @@ def shown_branch(name):
 
 
 def other_branch_risk(name):
+    """Returns the words of a push to `name`, which is not the current branch."""
     branch = shown_branch(name)
     if branch is None:
         return "pushes to a branch that is not the current one"
+    if "*" in branch:
+        return f"pushes every branch or tag that matches {name}"
+    if branch.startswith(TAG_REFS):
+        return f"pushes the tag {branch.removeprefix(TAG_REFS)}"
     return f"pushes to {branch}, which is not the current branch"
 
 
@@ -164,11 +174,26 @@ def deletion_risk(name):
     branch = shown_branch(name)
     if branch is None:
         return "deletes a branch on the remote"
+    if branch.startswith(TAG_REFS):
+        return f"deletes a tag on the remote ({branch.removeprefix(TAG_REFS)})"
     return f"deletes a branch on the remote ({branch})"
 
 
 def setting_risk(key):
-    return f"can push another branch through the Git setting {key}"
+    """Returns the words of a push setting. The middle of a key is a remote's name, which can hold
+    a login, so it is not shown."""
+    first, *middle, last = key.split(".")
+    return f"can push another branch through the Git setting {first}.{'….' if middle else ''}{last}"
+
+
+def sends_nothing(options):
+    """True when `git push` with these `options`, as push_words reads them, is only tried out."""
+    return bool(options & {"-n", "--dry-run"}) and "--no-dry-run" not in options
+
+
+def only_tries_out_a_push(subcommand, arguments):
+    """True when `git <subcommand> <arguments>` is a push that sends nothing (`--dry-run`)."""
+    return subcommand == "push" and sends_nothing(push_words(arguments)[0])
 
 
 class PushClassifier:
@@ -289,6 +314,8 @@ class PushClassifier:
         branch = None
         if len(operands) == 1 and not detaches and directory is not None:
             name = operands[0]
+            if name in ("HEAD", "@"):
+                return
             found = name != "." and self.is_a_branch(name, directory, git_dir)
             if found:
                 branch = name
@@ -317,6 +344,13 @@ class PushClassifier:
             for ref in result.stdout.splitlines()
         )
 
+    def note_branch_rename(self, old_name, new_name, target):
+        """Records for the risks that `git branch -m` renamed a branch, which can be the current
+        one."""
+        known, current = self.branch_for_risks(*target)
+        if known and current == old_name:
+            self.risk_switch = (target, None if has_dynamic_part(new_name) else new_name)
+
     def forget_branch(self):
         """Records that a command moved HEAD to where the hooks cannot follow."""
         self.switched_branch = "unknown"
@@ -343,7 +377,7 @@ class PushClassifier:
 
     def note_push_risks(self, arguments, directory, git_dir, place):
         options, operands, repository = push_words(arguments)
-        if options & {"-n", "--dry-run"} and "--no-dry-run" not in options:
+        if sends_nothing(options):
             return
         if options & (PUSH_FORCE_OPTIONS | {"-f"}):
             note_risk(FORCE_RISK)
@@ -359,7 +393,11 @@ class PushClassifier:
         # As the classes read them: with `--repo` each operand can be a refspec.
         refspecs = operands if "--repo" in options else operands[1:]
         deletes = bool(options & {"--delete", "-d"})
-        for refspec in refspecs:
+        words = iter(refspecs)
+        for refspec in words:
+            if refspec == "tag":
+                # `tag <name>` is git's short way to write the tag's ref.
+                refspec = f"{TAG_REFS}{next(words, '')}"
             self.note_refspec_risks(refspec, deletes, directory, git_dir)
         if not refspecs and not options & OPTIONS_THAT_NAME_WHAT_IS_PUSHED:
             self.note_setting_risks(remote, directory, git_dir)

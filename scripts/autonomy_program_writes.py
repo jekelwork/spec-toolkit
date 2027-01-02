@@ -16,6 +16,7 @@ from autonomy_control_writes import (
     ControlWrites,
     has_substitution,
     names_a_control,
+    note_many_files,
     prints_names_of_no_control,
     split_options,
     values_of,
@@ -75,6 +76,12 @@ READING_COMPRESSOR_OPTIONS = frozenset(
 INPUT_WRITERS = COPYING_PROGRAMS | TAR_PROGRAMS | frozenset(("dd",))
 # Stands for a word `xargs` adds, to ask targets() whether the program would write it.
 UNSEEN_NAME = "<unseen>"
+# The tests of `find` that pick files by their name or path.
+FIND_NAME_TESTS = frozenset(
+    ("-name", "-iname", "-path", "-ipath", "-wholename", "-iwholename", "-regex", "-iregex")
+)
+# The options with which `git ls-files` still lists every tracked file.
+LS_FILES_OPTIONS_FOR_ALL = frozenset(("-z", "-c", "--cached", "--full-name"))
 # The `awk -i` libraries gawk ships that write no file of the script's choosing.
 HARMLESS_AWK_LIBRARIES = frozenset(
     """assert bits2str cliff_rand ctime getopt gettime join ord quicksort readable readfile
@@ -216,6 +223,30 @@ def find_cannot_list_a_control(arguments, controls, directory):
         )
         for pattern, ignores_case in patterns[:MAX_FIND_TESTS]
     )
+
+
+def find_start_folders(arguments):
+    """Returns the folders that `find` with these `arguments` starts from, as they are written."""
+    starts = []
+    for word in arguments:
+        if word.startswith("-") or word in ("(", "!"):
+            break
+        starts.append(word)
+    return starts or ["."]
+
+
+def folders_listed_whole(command):
+    """Returns the folders below which the `command` words list every file, as they are written:
+    those of a `find` or `git ls-files` that picks no files by name."""
+    if command[:1] == ["find"]:
+        picks_by_name = any(
+            word in FIND_NAME_TESTS and previous not in ("!", "-not")
+            for previous, word in zip(command, command[1:])
+        )
+        return [] if picks_by_name else find_start_folders(command[1:])
+    if command[:2] == ["git", "ls-files"] and LS_FILES_OPTIONS_FOR_ALL.issuperset(command[2:]):
+        return ["."]
+    return []
 
 
 def producer_lists_no_control(invocation, controls):
@@ -386,6 +417,26 @@ class ProgramWrites(ControlWrites):
         if not texts:
             return not producer_lists_no_control(invocation, self.controls)
         return any("$" in text or "`" in text for text in texts)
+
+    def note_whole_listing(self, invocation, program, arguments):
+        """Notes that `xargs` has `program` write every file of a working copy or the home folder,
+        when a listing of them all is piped into it."""
+        if invocation.piped_from is None or not invocation.command.reads_pipe:
+            return
+        token = invocation.replace_token
+        run_with = [*arguments, "{}"]
+        if token is not None:
+            run_with = [word.replace(token, "{}") for word in arguments]
+        # An archive only reads the files it is given.
+        if program in TAR_PROGRAMS or not self.writes_the_match(program, run_with):
+            return
+        words = [
+            word for word in invocation.piped_from.words if not ASSIGNMENT_WORD.fullmatch(word)
+        ]
+        for folder in folders_listed_whole(words):
+            for path in self.paths_of(invocation.directory_after, folder)[0]:
+                if self.controls.is_a_top_folder(path):
+                    note_many_files(path)
 
     def unseen_code_of(self, invocation, scripts):
         """Returns the classes of shell `scripts` the command runs on files it cannot see."""
@@ -658,18 +709,13 @@ class ProgramWrites(ControlWrites):
         """Returns the classes of a `find` that deletes or changes what it finds."""
         if not self.find_changes_matches(arguments):
             return set()
-        starts = []
-        for word in arguments:
-            if word.startswith("-") or word in ("(", "!"):
-                break
-            starts.append(word)
         names = [
             pattern
             for option, pattern in zip(arguments, arguments[1:])
             if option in ("-name", "-iname")
         ]
         found = set()
-        for start in starts or ["."]:
+        for start in find_start_folders(arguments):
             paths, unknown = self.paths_of(directory, start)
             # Each start matches every name again.
             if not self.within_pattern_limit(len(names)):

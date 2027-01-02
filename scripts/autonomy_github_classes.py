@@ -19,7 +19,12 @@ from autonomy_call_notes import (
     local_control,
     note_risk,
 )
-from autonomy_shell_words import has_dynamic_part, is_expanded_word
+from autonomy_shell_words import (
+    UnparsedShellText,
+    has_dynamic_part,
+    is_expanded_word,
+    split_shell_commands,
+)
 
 GH_COMMANDS = frozenset(
     """agent-task alias api attestation auth browse cache codespace completion config copilot
@@ -76,8 +81,10 @@ GRAPHQL_MERGE_MUTATIONS = ("mergePullRequest", "enablePullRequestAutoMerge")
 GRAPHQL_CLASSED_MUTATIONS = frozenset(
     (*GRAPHQL_MERGE_MUTATIONS, "createPullRequest", "createCommitOnBranch")
 )
+# A string that never closes counts to its end, or looking for the quote again and again would take
+# quadratic time.
 GRAPHQL_STRING_OR_COMMENT = re.compile(
-    r'"""(?:[^"\\]|\\.|"(?!""))*"""|"(?:[^"\\\n]|\\.)*"|#[^\n]*', re.DOTALL
+    r'"""(?:[^"\\]|\\.|"(?!""))*(?:""")?|"(?:[^"\\\n]|\\.)*"?|#[^\n]*', re.DOTALL
 )
 GRAPHQL_TOKEN = re.compile(r"\.\.\.|[A-Za-z_][A-Za-z0-9_]*|[(){}\[\]:@$]")
 GRAPHQL_OPERATIONS = ("query", "mutation", "subscription", "fragment")
@@ -89,6 +96,21 @@ CURL_CONFIG_FLAG = re.compile(r"-[A-Za-z]*K.*")
 # A login given to curl as a short option, possibly after plain flags.
 CURL_LOGIN_FLAG = re.compile(r"-[sSfLkvinNgqOIJ]*u.*", re.DOTALL)
 HTTP_LOGIN_OPTION = re.compile(r"--(?:user|oauth2-bearer)(?:=.*)?", re.DOTALL)
+# What a request logs in to GitHub with, read more strictly than its class: `-n` only after plain
+# flags, because the rest of `-ojson` is a file's name, and a header only by its own name.
+CURL_NETRC_LOGIN_FLAG = re.compile(r"-[sSfLkviNgqOIJ]*n.*", re.DOTALL)
+AUTHORIZATION_HEADER = re.compile(
+    r"(?:--header=|-[A-Za-z]*H)?\s*(?i:authorization)\s*:.*", re.DOTALL
+)
+GITHUB_ADDRESS = re.compile(
+    r"(?:--url=)?(?:https?://)?(?:[^/?#@]*@)?(?:[a-z0-9-]+\.)*github\.com(?:[:/?#].*)?",
+    re.DOTALL | re.IGNORECASE,
+)
+# After these an address is data and not where the request goes.
+HTTP_DATA_OPTIONS = frozenset(
+    ("-d", "--data", "--data-raw", "--data-binary", "--data-ascii", "--data-urlencode", "--json",
+     "-F", "--form", "-e", "--referer", "-A", "--user-agent", "-o", "--output")
+)
 # `http` and `xh` send a `name=value` argument in the body of a POST.
 ITEM_HTTP_CLIENTS = frozenset(("http", "https", "xh"))
 HTTP_CLIENTS = frozenset(("curl", "wget")) | ITEM_HTTP_CLIENTS
@@ -133,6 +155,27 @@ def mutation_field_names(query):
                 names.append(token)
         previous = token
     return list(dict.fromkeys(names))
+
+
+def heredocs_printed_into(word):
+    """Returns the texts of the heredocs that a `$(cat <<EOF …)` prints into the shell `word`."""
+    texts = []
+    for script in getattr(word, "substitutions", ()):
+        try:
+            commands = split_shell_commands(script)
+        except UnparsedShellText:
+            continue
+        if len(commands) == 1 and commands[0].words == ["cat"]:
+            texts.extend(commands[0].input_texts)
+    return texts
+
+
+def goes_to_github(arguments):
+    """True when one of the `arguments` of an HTTP client is an address at github.com."""
+    return any(
+        GITHUB_ADDRESS.fullmatch(word) and previous not in HTTP_DATA_OPTIONS
+        for previous, word in zip(["", *arguments], arguments)
+    )
 
 
 def shown_request_path(path):
@@ -256,7 +299,9 @@ class GithubClassifier:
                 method = value.upper()
                 method_is_unreadable = has_dynamic_part(value) or is_expanded_word(value)
             elif option in GH_API_FIELD_OPTIONS:
-                fields.append((option, value, getattr(source_word, "literal_text", value)))
+                literal_text = getattr(source_word, "literal_text", value)
+                readable_text = "".join([literal_text, *heredocs_printed_into(source_word)])
+                fields.append((option, value, readable_text))
             elif option == "--input":
                 reads_input = True
         if invocation.has_unknown_arguments:
@@ -286,19 +331,19 @@ class GithubClassifier:
                 note_risk(f"changes something on GitHub ({method}{shown_path})")
 
     def classify_graphql(self, fields, reads_input):
-        query, literal_query = None, ""
-        for option, field_text, literal_text in fields:
+        query, readable_query = None, ""
+        for option, field_text, readable_text in fields:
             name, _equals, value = field_text.partition("=")
             if name == "query":
                 # `-F query=@file` reads a file, which the hook does not.
                 from_file = option in ("-F", "--field") and value.startswith("@")
                 query = None if from_file else value
-                # Without what a command of the shell prints into it.
-                literal_query = literal_text.partition("query=")[2]
+                # Without what a command of the shell prints into it, except a heredoc.
+                readable_query = readable_text.partition("query=")[2]
         if query is None or reads_input:
             self.ask_as_unclassified()
             return
-        self.note_mutation_risk(literal_query)
+        self.note_mutation_risk(readable_query)
         found = set()
         if any(mutation in query for mutation in GRAPHQL_MERGE_MUTATIONS):
             found.add(MERGE_CLASS)
@@ -334,9 +379,9 @@ class GithubClassifier:
         if sends_token:
             self.add_class(KNOWN_CLASS)
             note_risk("sends the person's GitHub token with a request (curl)")
-        logs_in = to_github and "authorization" in sent.lower()
-        if logs_in:
+        if to_github and "authorization" in sent.lower():
             self.add_class(KNOWN_CLASS)
+        logs_in = any(map(AUTHORIZATION_HEADER.fullmatch, arguments))
         for previous, word in zip(["", *arguments], arguments):
             if is_curl and (word.startswith("--config") or CURL_CONFIG_FLAG.fullmatch(word)):
                 self.ask_as_unclassified()
@@ -350,8 +395,12 @@ class GithubClassifier:
                     header = word.removeprefix("--header=").removeprefix("-H")
                 if word.startswith("--netrc") or CURL_NETRC_FLAG.fullmatch(word):
                     self.add_class(KNOWN_CLASS)
-                    logs_in = True
-                logs_in = logs_in or CURL_LOGIN_FLAG.fullmatch(word) is not None
+                logs_in = (
+                    logs_in
+                    or word.startswith("--netrc")
+                    or CURL_NETRC_LOGIN_FLAG.fullmatch(word) is not None
+                    or CURL_LOGIN_FLAG.fullmatch(word) is not None
+                )
                 if header and (header.startswith("@") or has_dynamic_part(header)):
                     self.ask_as_unclassified()
             logs_in = logs_in or HTTP_LOGIN_OPTION.fullmatch(word) is not None
@@ -372,5 +421,5 @@ class GithubClassifier:
                     self.ask_as_unclassified()
                 else:
                     self.add_class(KNOWN_CLASS)
-        if logs_in and not sends_token:
+        if logs_in and not sends_token and goes_to_github(arguments):
             note_risk(f"logs in to GitHub with a request ({name})")

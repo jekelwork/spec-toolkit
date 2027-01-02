@@ -128,6 +128,10 @@ class NamedControlRiskTest(risk_tests.RiskTestCase):
         self.assert_risks(
             [names_control("$FOLDER/.git")], 'rm -rf "$FOLDER/.git"', 'mv "$FOLDER/.git" /tmp/x'
         )
+        # A variable's value can hold a login, so the words show the variable.
+        self.assert_risks(
+            [names_control("$FOLDER/.git")], 'cd "$X"; FOLDER=token-value; rm -rf "$FOLDER/.git"'
+        )
         self.assert_risks([], 'ls "$FOLDER/.git"')
 
     def test_a_file_tool_whose_path_cannot_be_read(self):
@@ -153,8 +157,35 @@ class ManyFilesRiskTest(risk_tests.RiskTestCase):
             "git checkout main -- .",
             "git checkout main -- :/",
             "git restore --source=main ':(top)'",
+            "git checkout main -- :/.",
         )
         self.assert_risks([many_files(self.home.resolve())], f"cp -r /tmp/x/. {self.home}")
+
+    def test_every_file_that_a_listing_pipes_into_xargs(self):
+        self.assert_risks(
+            [many_files(self.top)],
+            "find . -type f | xargs rm",
+            "find . -type f -print0 | xargs -0 rm -f",
+            "find . -type f -not -path './build/*' | xargs rm",
+            f"find {self.top} ! -name keep | xargs -I{{}} mv {{}} /tmp/x",
+            "git ls-files | xargs rm",
+            "git ls-files -z | xargs -0 sed -i s/a/b/",
+        )
+
+    def test_some_files_that_a_listing_pipes_into_xargs_note_nothing(self):
+        self.assert_risks(
+            [],
+            "find . -name '*.pyc' | xargs rm",
+            "find . -path './build/*' | xargs rm",
+            "find build -type f | xargs rm",
+            "find . -type f | xargs cat",
+            "find . -type f | xargs cp -t /tmp/x",
+            "find . -type f | xargs -I{} cp {} /tmp/x",
+            "git ls-files -z | xargs -0 tar -cf /tmp/x.tar",
+            "find . -type f; echo x | xargs rm",
+            "git ls-files '*.py' | xargs sed -i s/a/b/",
+            "git ls-files --others | xargs rm",
+        )
 
     def test_files_in_a_folder_below_or_elsewhere_note_nothing(self):
         self.assert_risks(

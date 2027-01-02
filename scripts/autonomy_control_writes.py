@@ -591,6 +591,10 @@ class ControlWrites:
             found.add(UNCLASSIFIED_CLASS)
         for reading in readings:
             found |= self.write_reading(directory, reading, names_control, many, creates)
+            is_git_folder = os.path.basename(reading) == ".git"
+            if is_git_folder and self.resolve(directory, reading) is None:
+                # As it is written, because the value of a variable in it can hold a login.
+                note_named_control(word)
         return found
 
     def write_reading(self, directory, word, names_control, many, creates):
@@ -599,8 +603,6 @@ class ControlWrites:
             # A relative target in a folder that cannot be known can be anything.
             in_unknown_folder = directory is None and not os.path.isabs(word)
             asks = in_unknown_folder or names_control or CONTROL_NAME.search(word)
-            if os.path.basename(word) == ".git":
-                note_named_control(word)
             return {UNCLASSIFIED_CLASS} if asks else set()
         if autonomy_controls.GLOB_CHARACTERS.search(path) or autonomy_controls.BRACE_GROUP.search(
             path

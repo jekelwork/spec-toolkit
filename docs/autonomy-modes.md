@@ -251,8 +251,8 @@ These are the risks:
 
 1. **A merge** that the [merge check](#merging-in-yolo) does not let through.
 2. **A skipped or weakened check**: `--no-verify`, a variable that turns Git hooks off (such as
-   `LEFTHOOK=0`), other hooks through `core.hooksPath`, a force push, a push to another branch or
-   of every branch or tag, deleting a branch on the remote, a `git config` write and
+   `LEFTHOOK=0`), other hooks through `core.hooksPath`, a force push, a push to another branch, of
+   a tag or of every branch, deleting a branch or tag on the remote, a `git config` write and
    `git update-ref`.
 3. **A change in another repository**: a Git command there that does more than read, fetch or
    clone. A repository in a temporary folder (`/tmp`, `/var/tmp`, `/var/folders`) does not count,

@@ -77,6 +77,11 @@ class AnotherRepositoryRiskTest(RepositoryRiskTestCase):
             f"git -C {self.other} archive --output=x.tar HEAD",
         )
 
+    def test_a_push_that_is_only_tried_out_changes_no_other_repository(self):
+        self.assert_risks(
+            [], f"git -C {self.other} push -n", f"git -C {self.other} push --dry-run --force"
+        )
+
     def test_the_project_its_worktrees_and_a_temporary_repository_note_nothing(self):
         self.make_own_project()
         worktree = self.root / "worktree"
@@ -155,6 +160,20 @@ class TemporaryPushRiskTest(RepositoryRiskTestCase):
             f"git -C {self.scratch} push --repo={TOKEN_URL}",
             f"git -C {self.scratch} push --repo origin",
         )
+
+    def test_no_part_of_a_login_is_shown_from_an_unusual_address(self):
+        for address, shown in (
+            (f"https://user:{TOKEN}@example.com/a/https/b.git", "https://example.com/a/https/b.git"),
+            (f"https://user:{TOKEN}@example.com/https://x.test/b", "https://example.com/https://x.test/b"),
+            (f"https://example.com/https://user:{TOKEN}@x.test/b", "another repository"),
+            (f"https://user:{TOKEN}?rest@example.com/b", "another repository"),
+            (f"https://user:{TOKEN}#rest@example.com/b", "another repository"),
+            (f"https://user:{TOKEN}/rest@example.com/b", "another repository"),
+            ("https://example.com/b?user=me@example.com", "another repository"),
+        ):
+            self.assert_risks(
+                [pushes_from_temporary(shown)], f"git -C {self.scratch} push '{address}' main"
+            )
 
     def test_an_ssh_address_is_shown_without_its_user(self):
         self.add_remote("origin", "git@example.com:owner/name.git")

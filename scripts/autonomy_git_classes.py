@@ -39,6 +39,7 @@ from autonomy_push_classes import (
     NO_REPOSITORY,
     TEMPORARY_REPOSITORY,
     PushClassifier,
+    only_tries_out_a_push,
 )
 from autonomy_shell_words import has_dynamic_part, is_expanded_word
 
@@ -404,7 +405,9 @@ class GitClassifier:
             place, folder = self.find_repository_place(directory, git_dir, work_tree)
         if subcommand in GIT_BUILTIN_SUBCOMMANDS:
             self.classify_subcommand(invocation, subcommand, rest, directory, git_dir, place)
-            only_reads = git_reads_only(subcommand, rest)
+            only_reads = git_reads_only(subcommand, rest) or only_tries_out_a_push(
+                subcommand, rest
+            )
         else:
             # An alias is judged by what it expands to, which classify reads again.
             only_reads = self.classify_alias(
@@ -546,6 +549,8 @@ class GitClassifier:
             names = [word for word in arguments if not word.startswith("-")]
             if len(names) < 2 and BRANCH_MOVING_OPTIONS & set(arguments):
                 self.push.forget_branch()
+            elif len(names) == 2 and {"-m", "-M", "--move"} & set(arguments):
+                self.push.note_branch_rename(*names, (directory, git_dir))
         elif subcommand == "symbolic-ref":
             names = [word for word in arguments if not word.startswith("-")]
             if len(names) > 1 and names[0] == "HEAD":
