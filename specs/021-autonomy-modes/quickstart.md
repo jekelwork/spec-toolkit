@@ -56,4 +56,5 @@ read from there). Restore your mode afterwards with `git config --unset autonomy
    `--auto`, `-R` to another repository or another SHA asks; afterwards the audit comment appears.
 4. Post a proof-looking comment from a second account: `can-merge` ignores it.
 5. Pipe a report with `security=1` to `record-review`: nothing is posted and `can-merge` answers
-   ask. A report with `auditor_needed=yes` fails rule 5.
+   ask. A report with `auditor_needed=yes` fails rule 5, also after a later report with
+   `auditor_needed=no`.

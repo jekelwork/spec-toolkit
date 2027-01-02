@@ -394,7 +394,9 @@ caller) when `security` is above 0, and otherwise posts the comment, without the
 count, described in
 [contracts/review-proof.md](contracts/review-proof.md). `can-merge` takes the newest comment by the login `gh api user` returns that carries the marker;
 if that comment was edited or does not match the template exactly, the answer is ask (an older
-clean proof never stands in for it).
+clean proof never stands in for it). `auditor=yes` and `auditor_needed=yes` count from every marked
+comment of that login, edited ones too, because they only ever block. `record-review` never deletes
+a comment that holds one of them.
 
 **Rationale**: Clarify Q3 chose a marked comment. Parsing the reviewer's own line means the counts
 are copied, not typed (FR-019, security review M1); the author and edit checks close the outsider
@@ -407,13 +409,17 @@ security findings would reveal that one is open, so it never leaves the caller (
 ## R6. Rule 5 without judgment
 
 **Decision**: Rule 5 fails when any changed file matches a critical-review route (a route whose
-profile is `critical-review`), or the proof says `auditor=yes` or `auditor_needed=yes`.
-`.github/**` is a control file, so rule 7 already covers it.
+profile is `critical-review`), or any of the person's review proofs on the pull request says
+`auditor=yes` or `auditor_needed=yes`. `.github/**` is a control file, so rule 7 already covers it.
 
 **Rationale**: Security review M2: rule 5 must be a check, not the merging agent's opinion. The
 routes do not catch every change principle V gives to `security-auditor` (`scripts/**` uses the
 implementation profile), so `code-reviewer` states `auditor_needed` in the counts line, which
-`record-review` copies; `yes` only ever blocks (FR-023).
+`record-review` copies; `yes` only ever blocks (FR-023). The person answers such a request, not a
+later review (Clarify 2027-01-02). Reviews also run before the pull request is open, so the
+open-pull-request skill hands the earlier `Review counts` line to the next review, and
+`code-reviewer` repeats a `yes` it finds there. The cost: after a mistaken `yes`, the person merges
+that pull request.
 
 ## R7. Control files and the import closure
 
@@ -429,19 +435,30 @@ stays a small command-line script:
   `~/.codex/hooks.json`, `lefthook-local.yml`, gh's `config.yml`, Git's ref store
   (`<git common dir>/refs/`, `<git common dir>/packed-refs` and `<git common dir>/reftable/`,
   written only through Git commands), and `<git common dir>/autonomy/`.
-- `CONTROL_FILES` and `CONTROL_GLOBS`, the FR-022 list, used only by rule 7. A test walks the
-  imports of `autonomy.py`, the hook modules, `autonomy_merge.py` and `pr_blast_radius.py` and fails
-  when an imported module is missing from the list, as 017's `LEVEL_FILES` test does.
+- `CONTROL_FILES` and `CONTROL_GLOBS`, the FR-022 list, used only by rule 7. Folders and file names
+  are globs (`scripts/**`, `.claude/**`, `**/CLAUDE.md`), so a new script or agent file needs no new
+  entry. `lefthook.yml`, its local variants and `.lefthook/**` stay on it. The toolkit's documents
+  are listed one by one; a test fails when a file in this repository's `docs/` is missing. It lives
+  in `test_export_toolkit.py`, which projects do not get, so a project's own documents never fail
+  it.
 
 Only `scripts/autonomy.py`, the hook modules, `autonomy_merge.py`, their imports and the generated
 hook files are added to the `protection-weakened` failure in this repository's
-`project-context.toml`, and the example file gets them in a commented block.
+`project-context.toml`, and the example file gets them in a commented block. The test in
+`test_autonomy.py` that walks their imports keeps both complete. The same walk over `CONTROL_FILES`
+in `test_autonomy_hooks.py` goes, because `scripts/**` covers every script.
 
 **Rationale**: Blocking every FR-022 file would stop normal work on `AGENTS.md`, skills and
 `.github/` in every mode, and add nothing: settings and code come from the default branch, so
 editing them in the working copy cannot raise the mode, and rule 7 keeps them from merging on
 their own. Copying the whole list into `protection-weakened` would rate every skill or
-`AGENTS.md` change high (final review, 2026-12-16).
+`AGENTS.md` change high (final review, 2026-12-16). Whole folders keep the list short (Clarify
+2027-01-02). The costs: a project's own files in `scripts/` also wait for a person, and so does
+every document in this repository's `docs/`.
+
+**Alternatives considered**: One entry per script: every new module needs another one. All of
+`docs/`: a project's own documents could no longer merge in `yolo`, which is its main use at the
+default `max_level`.
 
 ## R8. Codex trust and Copilot surfaces
 

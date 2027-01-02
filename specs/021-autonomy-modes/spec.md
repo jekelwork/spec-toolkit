@@ -23,7 +23,8 @@ setting that a script reads, not a grant the user retypes in every session."
 - Q: What counts as proof of a clean `code-reviewer` review of the exact head? → A: A pull
   request comment posted by a script, with a fixed marker, the head commit and the counts of open
   Critical and Required findings; the merge check reads only the latest such comment and needs its
-  commit to match the head.
+  commit to match the head. (Amended 2027-01-02: a request for `security-auditor` in an earlier one
+  counts too.)
 - Q: Where does each person's own mode live? → A: In the Git config key `autonomy.mode`
   (`git config autonomy.mode auto`), shared by every worktree of the clone, like
   `agent-setup.tools`.
@@ -106,6 +107,14 @@ setting that a script reads, not a grant the user retypes in every session."
   `[autonomy]`. Without the setting it is on.
 - Q: Does a post from a bot account need the ask? → A: No, but the hooks do not work out which
   account a command uses. A project whose agents post from a bot account turns the setting off.
+
+### Session 2027-01-02
+
+- Q: Which files does a person always merge? → A: The files agents load or follow as rules, and
+  everything in `scripts/`. `ROADMAP.md` too, because merging it can change issues on GitHub. A
+  project's own documents in `docs/` can still merge without a person.
+- Q: What if one review says a change needs `security-auditor` and a later one does not? → A: The
+  request stays, and a person merges that pull request.
 
 ## User Scenarios & Testing *(mandatory)*
 
@@ -419,8 +428,8 @@ breaks none; the merge check refuses each of the first set, naming the rule, and
   4. the `Door:` line says two-way;
   5. no changed file is in a path that needs `security-auditor` (`.github/**` and the paths of a
      critical-review route, a route whose profile is `critical-review` in `project-context.toml`),
-     the review proof says `auditor_needed=no`, and no `security-auditor` run is recorded on the
-     pull request;
+     no review proof on the pull request says `auditor_needed=yes`, and no `security-auditor` run
+     is recorded on it;
   6. the issue's Open decisions comment has no open items;
   7. no changed file is a control file (FR-022), and no file under `specs/`, so spec-and-plan pull
      requests never merge themselves;
@@ -431,22 +440,25 @@ breaks none; the merge check refuses each of the first set, naming the rule, and
   Required findings and `auditor_needed=yes|no`, and no finding text and no count of findings that
   bear on security. When the reviewer reports any finding that bears on security, the script MUST
   post nothing and tell only the caller, so the merge check finds no proof. The merge check MUST
-  read only unedited comments by the person whose credential the agent uses, take the latest, and
-  answer ask unless its commit is the checked commit, both counts are 0 and `auditor_needed` is
-  `no`. The proof guards against mistakes;
-  it does not prove a review ran.
+  read only comments by the person whose credential the agent uses. It MUST answer ask unless the
+  latest one is unedited, its commit is the checked commit and both counts are 0. It MUST also
+  answer ask when any of them says `auditor_needed=yes`. The proof guards against mistakes; it does
+  not prove a review ran.
 - **FR-020**: The merge check MUST return the commit it checked, and rules 3 to 8 MUST NOT be
   configurable.
 - **FR-021**: The merge check MUST read its settings and its own code from the default branch,
   never from the pull request, read as FR-002 reads `max_mode`.
-- **FR-022**: One list in the default branch's code MUST name the control files merge rule 7 uses,
-  kept complete by a test: `project-context.toml`, the constitution, the autonomy script, its hook
-  and merge modules and every module they import, `agent_setup.py`, the generated hook and agent
-  settings files, the agent definitions and `.agents/skills/`, `AGENTS.md`,
-  `docs/review-and-approvals.md`, `docs/autonomy-modes.md`, `.specify/`, the Git hook and
-  secret-scanner configuration, and `.github/`. The hooks do not use this list (FR-014). Only the
-  autonomy script, its hook and merge modules, the modules they import and the generated hook files
-  MUST be added to the `protection-weakened` failure, so 017 rates a change to them high.
+- **FR-022**: One list in the default branch's code MUST name the control files merge rule 7 uses:
+  - `AGENTS.md`, `CLAUDE.md` and `CODEOWNERS` in any folder;
+  - `project-context.toml`, `project-brief.md`, `ROADMAP.md`, `.mcp.json`, and the Git hook and
+    secret-scanner configuration;
+  - everything in `scripts/`, `agent-definitions/`, `.agents/`, `.claude/`, `.codex/`, `.specify/`
+    and `.github/`;
+  - the toolkit's own documents in `docs/`. A test MUST keep these complete.
+
+  The hooks do not use this list (FR-014). Only the autonomy script, its hook and merge modules,
+  the modules they import and the generated hook files MUST be added to the `protection-weakened`
+  failure, so 017 rates a change to them high.
 - **FR-023**: Inputs written by the agent that wants to merge (the `Door:` line, the review proof,
   the Open decisions comment) MUST only ever block a merge on their own; a missing or unreadable
   input MUST block it.
