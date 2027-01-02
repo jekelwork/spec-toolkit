@@ -1,7 +1,7 @@
 """Says what the programs of a shell command write, other than through redirections.
 
 The hook loader runs it from the default branch's Git blob (autonomy.HOOK_MODULES), so it imports
-only the standard library, autonomy_controls, autonomy_harmless_calls, autonomy_git_classes and
+only the standard library, autonomy_call_notes, autonomy_controls, autonomy_harmless_calls and
 autonomy_control_writes.
 """
 
@@ -9,6 +9,7 @@ import os
 import re
 
 import autonomy_controls
+from autonomy_call_notes import LOCAL_CONTROL_CLASS, UNCLASSIFIED_CLASS, local_control
 from autonomy_controls import MAX_PATH_LENGTH
 from autonomy_control_writes import (
     ASSIGNMENT_WORD,
@@ -20,7 +21,6 @@ from autonomy_control_writes import (
     split_options,
     values_of,
 )
-from autonomy_git_classes import LOCAL_CONTROL_CLASS, UNCLASSIFIED_CLASS, local_control
 from autonomy_harmless_calls import AWK_NAMES, HARMLESS_CLASS, STANDARD_INPUT_SCRIPTS
 
 # A control's path inside an interpreter's code, narrower than CONTROL_NAME: code often holds

@@ -364,8 +364,11 @@ modules listed before it, and starts Git only through `autonomy.run_git`.
 pull request, merge, weakening, unclassified, harmless; 021 research R4).
 `autonomy_harmless_calls.py` says which calls the hooks cannot call safe are harmless: such a call
 asks in `guarded` and `auto` and gets no decision in `yolo`. `autonomy_command_classes.py` does
-it for shell command text, which `autonomy_shell_words.py` splits into commands, and
-`autonomy_git_classes.py` for `git` commands, reading the person's aliases and push settings.
+it for shell command text, which `autonomy_shell_words.py` splits into commands,
+`autonomy_git_classes.py` for `git` commands, reading the person's aliases,
+`autonomy_push_classes.py` for `git push`, reading the push settings, and
+`autonomy_github_classes.py` for `gh` commands and requests to GitHub.
+`autonomy_call_notes.py` names the classes and holds what a reason says about the call.
 `autonomy_invocations.py` holds one command as it is read and the programs that only wrap another.
 A program other than `git` and `gh` that gets no class but is given a git or gh command in text
 is unclassified. Exempt are the plain words of `echo`, `printf` and of programs that only read or

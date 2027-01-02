@@ -2,22 +2,18 @@
 `refs/remotes/`, and files.
 
 The hook loader runs it from the default branch's Git blob (autonomy.HOOK_MODULES), so it imports
-only the standard library, autonomy_controls, autonomy_harmless_calls, autonomy_git_classes,
-autonomy_control_writes and autonomy_program_writes.
+only the standard library and the modules listed before it there.
 """
 
 import re
 
 import autonomy_controls
+from autonomy_call_notes import UNCLASSIFIED_CLASS, local_control
 from autonomy_control_writes import CONTROL_NAME, split_options, values_of
-from autonomy_git_classes import (
-    PUSH_LONG_OPTIONS_WITH_VALUE,
-    UNCLASSIFIED_CLASS,
-    local_control,
-    writes_remote_refs,
-)
+from autonomy_git_classes import writes_remote_refs
 from autonomy_harmless_calls import shortens_an_output_option
 from autonomy_program_writes import ProgramWrites
+from autonomy_push_classes import PUSH_LONG_OPTIONS_WITH_VALUE
 
 STASH_ENTRY = re.compile(r"stash@\{[0-9]+\}")
 # The options of `git checkout`, `restore`, `apply` and `checkout-index` that take the next word.

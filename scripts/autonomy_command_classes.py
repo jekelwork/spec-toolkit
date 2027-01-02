@@ -10,12 +10,13 @@ The hook loader runs it from the default branch's Git blob (autonomy.HOOK_MODULE
 only the standard library and the modules listed before it there.
 """
 
-import json
 import os
 import re
 
 import autonomy_git_classes
+import autonomy_github_classes
 import autonomy_shell_words
+from autonomy_call_notes import UNCLASSIFIED_CLASS, WEAKENING_CLASS
 from autonomy_control_writes import (
     CONTROL_NAME,
     has_substitution,
@@ -47,26 +48,17 @@ from autonomy_shell_variables import (
     takes_only_data,
 )
 from autonomy_git_classes import (
-    CALL_NOTES,
-    COMMIT_CLASS,
     GIT_BUILTIN_SUBCOMMANDS,
     MAX_SCRIPT_NESTING,
-    MERGE_CLASS,
-    PULL_REQUEST_CLASS,
-    PUSH_CLASS,
-    UNCLASSIFIED_CLASS,
-    WEAKENING_CLASS,
     change_directory,
-    has_dynamic_part,
-    local_control,
-    is_expanded_word,
 )
+from autonomy_github_classes import HTTP_CLIENTS
 from autonomy_harmless_calls import (
     HARMLESS_CLASS,
     git_mention_is_harmless,
     outputs_that_could_run,
-    renders_markdown,
 )
+from autonomy_shell_words import has_dynamic_part, is_expanded_word
 
 # Longer text is not read at all, so the hook stays far inside its deadline.
 MAX_SHELL_TEXT_LENGTH = 1_000_000
@@ -105,65 +97,6 @@ PROGRAMS_THAT_RUN_NO_ARGUMENT = (
 # git and gh read their configuration, with its aliases and hooks, from under these.
 HOME_VARIABLES = frozenset(("HOME", "XDG_CONFIG_HOME"))
 
-GH_COMMANDS = frozenset(
-    """agent-task alias api attestation auth browse cache codespace completion config copilot
-    extension gist gpg-key help issue label org pr preview project release repo ruleset run
-    search secret ssh-key status variable version workflow""".split()
-)
-# `gh` commands that write its own settings, a local control.
-GH_SETTINGS_COMMANDS = frozenset(
-    (
-        ("alias", "delete"),
-        ("alias", "import"),
-        ("alias", "set"),
-        ("auth", "login"),
-        ("auth", "logout"),
-        ("auth", "refresh"),
-        ("auth", "setup-git"),
-        ("auth", "switch"),
-        ("config", "set"),
-    )
-)
-# `gh` commands that change something on GitHub in a way no class describes, or show a secret.
-GH_UNCLASSIFIED_COMMANDS = frozenset(
-    (
-        ("agent-task", "create"),
-        ("auth", "token"),
-        ("pr", "update-branch"),
-        ("release", "create"),
-        ("release", "new"),
-        ("repo", "sync"),
-    )
-)
-GH_ASSIGNEE_OPTIONS = ("-a", "--assignee", "--add-assignee")
-GH_API_OPTIONS_WITH_VALUE = frozenset(
-    ("-X", "--method", "-f", "--raw-field", "-F", "--field", "--input", "-H", "--header", "-q",
-     "--jq", "-t", "--template", "--hostname", "-p", "--preview", "--cache")
-)
-GH_API_FLAGS = frozenset(
-    ("-i", "--include", "--paginate", "--silent", "--slurp", "--verbose")
-)
-GH_API_FIELD_OPTIONS = frozenset(("-f", "--raw-field", "-F", "--field"))
-READ_METHODS = frozenset(("GET", "HEAD"))
-WRITE_METHODS = frozenset(("POST", "PUT", "PATCH", "DELETE"))
-GRAPHQL_MERGE_MUTATIONS = ("mergePullRequest", "enablePullRequestAutoMerge")
-GITHUB_TOKEN_MARKS = ("GH_TOKEN", "GITHUB_TOKEN", "ghp_", "gho_", "ghu_", "ghs_", "github_pat_",
-                      "gh auth token")
-# Short curl options, possibly bundled: `-n` reads .netrc, `-K` a file of options.
-CURL_NETRC_FLAG = re.compile(r"-[A-Za-z]*n[A-Za-z]*")
-CURL_CONFIG_FLAG = re.compile(r"-[A-Za-z]*K.*")
-# `http` and `xh` send a `name=value` argument in the body of a POST.
-ITEM_HTTP_CLIENTS = frozenset(("http", "https", "xh"))
-HTTP_CLIENTS = frozenset(("curl", "wget")) | ITEM_HTTP_CLIENTS
-HTTP_BODY_ITEM = re.compile(r"[A-Za-z_][A-Za-z0-9_.-]*:?=.*", re.DOTALL)
-# Options that send a body or a login, short ones also bundled after plain flags.
-HTTP_WRITE_OPTION = re.compile(
-    r"--(?:data|json|form|upload-file|post-data|post-file|body-data|body-file|oauth2-bearer).*"
-    r"|--user(?:=.*)?"
-    r"|-[sSfLkvinNgqOIJ]*(?:X(?!GET|HEAD).+|[duFT].*)",
-    re.DOTALL,
-)
-
 
 def classify_shell_text(text, directory, project_root):
     """Returns the set of classes of the shell command `text` run in `directory`."""
@@ -186,19 +119,11 @@ def piped_texts_of(command, previous_command, previous_texts):
     return previous_texts if words and words[0] in READER_COMMANDS else []
 
 
-def changes_remotes(command, subcommand, arguments):
-    """True for a `gh repo` command that changes the clone's remotes or which one gh uses."""
-    if command != "repo":
-        return False
-    if subcommand == "set-default":
-        return not {"-v", "--view"} & set(arguments)
-    return subcommand == "fork" and bool({"--remote", "--remote=true"} & set(arguments))
-
-
 class _ShellClassifier:
     def __init__(self, project_root):
         self.classes = set()
         self.git = autonomy_git_classes.GitClassifier(self, project_root)
+        self.github = autonomy_github_classes.GithubClassifier(self)
         self.variables = GitTextVariables()
         self.writes = GitWrites(project_root)
 
@@ -384,7 +309,7 @@ class _ShellClassifier:
         if name == "git":
             self.git.classify(invocation, arguments, directory)
         elif name == "gh":
-            self.classify_gh(invocation, arguments)
+            self.github.classify_gh(invocation, arguments)
         elif name.startswith("git-"):
             subcommand = name.removeprefix("git-")
             if subcommand in GIT_BUILTIN_SUBCOMMANDS:
@@ -438,7 +363,7 @@ class _ShellClassifier:
 
     def classify_other_program(self, name, invocation, arguments, directory):
         if name in HTTP_CLIENTS:
-            self.classify_http_request(invocation, name, arguments)
+            self.github.classify_http_request(invocation, name, arguments)
         elif name in ("cd", "pushd", "popd"):
             targets = [word for word in arguments if word == "-" or not word.startswith("-")]
             if name == "popd":
@@ -631,169 +556,3 @@ class _ShellClassifier:
                 inner.found_by = (arguments, directory)
             self.classify_command(inner)
             index = end + 1
-
-    def classify_gh(self, invocation, arguments):
-        words = []
-        index = 0
-        # The command words, past `-R owner/name` wherever it stands before them.
-        while index < len(arguments) and len(words) < 2:
-            word = arguments[index]
-            index += 1
-            if word in ("-R", "--repo"):
-                index += 1
-            elif not word.startswith("-"):
-                words.append(word)
-                if word == "api":
-                    self.classify_gh_api(invocation, arguments[index:])
-                    return
-        command, subcommand = (words + ["", ""])[:2]
-        rest = arguments[index:]
-        # `xargs gh`: the command comes from elsewhere.
-        if invocation.has_unknown_arguments and len(words) < 2:
-            self.ask_as_unclassified()
-        if has_dynamic_part(command) or has_dynamic_part(subcommand):
-            self.ask_as_unclassified()
-        elif command and command not in GH_COMMANDS:
-            # An alias or an extension, which can run anything.
-            self.ask_as_unclassified()
-        elif command == "pr" and subcommand in ("create", "new"):
-            self.classes.add(PULL_REQUEST_CLASS)
-        elif command == "pr" and subcommand == "merge":
-            self.classes.add(MERGE_CLASS)
-            if {"--admin", "--admin=true"} & set(arguments):
-                CALL_NOTES.merges_with_admin = True
-        elif command == "pr" and subcommand == "checkout":
-            self.git.switched_branch = "unknown"
-        elif (command, subcommand) in GH_SETTINGS_COMMANDS or changes_remotes(
-            command, subcommand, rest
-        ):
-            self.classes.add(
-                local_control(f"the repository's settings or remotes (gh {command} {subcommand})")
-            )
-        elif (command, subcommand) in GH_UNCLASSIFIED_COMMANDS:
-            self.ask_as_unclassified()
-        elif (command, subcommand) == ("repo", "create") and "--push" in rest:
-            self.ask_as_unclassified()
-        elif (command, subcommand) == ("auth", "status") and {"-t", "--show-token"} & set(rest):
-            self.ask_as_unclassified()
-        if command in ("issue", "pr"):
-            self.classify_gh_assignees(rest)
-
-    def classify_gh_assignees(self, arguments):
-        """Assigning Copilot starts an agent that commits on GitHub."""
-        for previous, word in zip(["", *arguments], arguments):
-            option, has_equals, attached = word.partition("=")
-            is_assignee = previous in GH_ASSIGNEE_OPTIONS
-            if has_equals and option in GH_ASSIGNEE_OPTIONS:
-                is_assignee, word = True, attached
-            if is_assignee and "copilot" in word.lower():
-                self.ask_as_unclassified()
-
-    def classify_gh_api(self, invocation, arguments):
-        method, endpoint, fields, reads_input = None, "", [], False
-        index = 0
-        while index < len(arguments):
-            word = arguments[index]
-            index += 1
-            if not word.startswith("-"):
-                endpoint = endpoint or word
-                continue
-            # A flag can carry further options: `-iXPUT`.
-            while len(word) > 2 and word[:2] in GH_API_FLAGS:
-                word = "-" + word[2:]
-            option, has_equals, value = word.partition("=")
-            if not word.startswith("--") and len(word) > 2:
-                option, has_equals, value = word[:2], True, word[2:].removeprefix("=")
-            if option in GH_API_FLAGS:
-                continue
-            if option not in GH_API_OPTIONS_WITH_VALUE:
-                self.ask_as_unclassified()
-                continue
-            if not has_equals:
-                value = arguments[index] if index < len(arguments) else ""
-                index += 1
-            if option in ("-X", "--method"):
-                method = value.upper()
-            elif option in GH_API_FIELD_OPTIONS:
-                fields.append((option, value))
-            elif option == "--input":
-                reads_input = True
-        if invocation.has_unknown_arguments:
-            self.ask_as_unclassified()
-        path = endpoint.split("?")[0]
-        if "://" in path:
-            path = path.split("://", 1)[1].partition("/")[2]
-        path = path.strip("/")
-        if path == "graphql":
-            self.classify_graphql(fields, reads_input)
-            return
-        if (method or ("POST" if fields or reads_input else "GET")) in READ_METHODS:
-            return
-        segments = path.split("/")
-        if len(segments) >= 3 and segments[-1] == "merge" and segments[-3] == "pulls":
-            self.classes.add(MERGE_CLASS)
-        elif len(segments) == 4 and segments[0] == "repos" and segments[3] == "pulls":
-            self.classes.add(PULL_REQUEST_CLASS)
-        elif renders_markdown(method or "POST", endpoint):
-            self.classes.add(HARMLESS_CLASS)
-        else:
-            self.ask_as_unclassified()
-
-    def classify_graphql(self, fields, reads_input):
-        query = None
-        for option, field_text in fields:
-            name, _equals, value = field_text.partition("=")
-            if name == "query":
-                # `-F query=@file` reads a file, which the hook does not.
-                from_file = option in ("-F", "--field") and value.startswith("@")
-                query = None if from_file else value
-        if query is None or reads_input:
-            self.ask_as_unclassified()
-            return
-        found = set()
-        if any(mutation in query for mutation in GRAPHQL_MERGE_MUTATIONS):
-            found.add(MERGE_CLASS)
-        if "createPullRequest" in query:
-            found.add(PULL_REQUEST_CLASS)
-        if "createCommitOnBranch" in query:
-            found |= {COMMIT_CLASS, PUSH_CLASS}
-        # A variable in the text can put any mutation into it.
-        if has_dynamic_part(query) or (not found and "mutation" in query):
-            found.add(UNCLASSIFIED_CLASS)
-        self.classes |= found
-
-    def classify_http_request(self, invocation, name, arguments):
-        """Asks for a request to github.com that can change something or logs in, and for one
-        of curl that carries a GitHub token or reads options the hook cannot see."""
-        sent = json.dumps([*arguments, *invocation.command.input_texts])
-        is_curl = name == "curl"
-        to_github = "github.com" in sent.lower()
-        if is_curl and any(mark in sent for mark in GITHUB_TOKEN_MARKS):
-            self.ask_as_unclassified()
-        if to_github and "authorization" in sent.lower():
-            self.ask_as_unclassified()
-        for previous, word in zip(["", *arguments], arguments):
-            if is_curl and (word.startswith("--config") or CURL_CONFIG_FLAG.fullmatch(word)):
-                self.ask_as_unclassified()
-            if not to_github:
-                continue
-            if is_curl:
-                header = None
-                if previous in ("-H", "--header"):
-                    header = word
-                elif word.startswith(("-H", "--header=")):
-                    header = word.removeprefix("--header=").removeprefix("-H")
-                uses_netrc = word.startswith("--netrc") or CURL_NETRC_FLAG.fullmatch(word)
-                if uses_netrc or (header and (header.startswith("@") or has_dynamic_part(header))):
-                    self.ask_as_unclassified()
-            option, has_equals, attached = word.partition("=")
-            method = word if previous in ("-X", "--request", "--method") else None
-            if has_equals and option in ("--request", "--method"):
-                method = attached
-            if (
-                (method is not None and method.upper() not in READ_METHODS)
-                or HTTP_WRITE_OPTION.fullmatch(word)
-                or word.upper() in WRITE_METHODS
-                or (name in ITEM_HTTP_CLIENTS and HTTP_BODY_ITEM.fullmatch(word))
-            ):
-                self.ask_as_unclassified()

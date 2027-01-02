@@ -5,7 +5,7 @@ their name. A tool that edits files, by its name, is checked for the controls it
 Every other tool gets none.
 
 The hook loader runs it from the default branch's Git blob (autonomy.HOOK_MODULES), so it imports
-only the standard library, autonomy_git_classes, autonomy_command_classes and
+only the standard library, autonomy_call_notes, autonomy_command_classes and
 autonomy_control_writes.
 """
 
@@ -16,8 +16,8 @@ import shlex
 
 import autonomy_command_classes
 import autonomy_control_writes
-from autonomy_git_classes import CALL_NOTES
-from autonomy_command_classes import (
+from autonomy_call_notes import (
+    CALL_NOTES,
     COMMIT_CLASS,
     MERGE_CLASS,
     PULL_REQUEST_CLASS,
@@ -80,7 +80,7 @@ COMMIT_AND_PUSH_MCP_TOOLS = frozenset(
 def classify_tool_call(agent, call, project_root):
     """Returns the set of classes of one hook input `call`, already parsed from JSON.
 
-    Also leaves in autonomy_git_classes.CALL_NOTES what a reason about this call says.
+    Also leaves in autonomy_call_notes.CALL_NOTES what a reason about this call says.
     """
     CALL_NOTES.reset()
     name = call.get("tool_name") or call.get("toolName") or ""

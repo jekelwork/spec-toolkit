@@ -1,0 +1,48 @@
+"""Names the classes of the autonomy hooks and holds what a reason says about the one call being
+classified.
+
+The hook loader runs it from the default branch's Git blob (autonomy.HOOK_MODULES), so it uses
+only the standard library.
+"""
+
+from dataclasses import dataclass, field
+from typing import NamedTuple
+
+COMMIT_CLASS = "commit"
+PUSH_CLASS = "push"
+PULL_REQUEST_CLASS = "pull-request"
+MERGE_CLASS = "merge"
+WEAKENING_CLASS = "weakening"
+LOCAL_CONTROL_CLASS = "local-control"
+UNCLASSIFIED_CLASS = "unclassified"
+
+ASK_THE_PERSON = "ask the person to make that change themselves"
+
+
+class ControlChange(NamedTuple):
+    """One local-control change of a call: what it changes and what to do instead, in words."""
+
+    what: str
+    instead: str
+
+
+@dataclass
+class CallNotes:
+    """What the hook's reason says about the one call being classified, which the classes leave
+    out. classify_tool_call resets it, so it holds the last call's notes only."""
+
+    control_changes: list = field(default_factory=list)
+    merges_with_admin: bool = False
+
+    def reset(self):
+        self.control_changes.clear()
+        self.merges_with_admin = False
+
+
+CALL_NOTES = CallNotes()
+
+
+def local_control(what, instead=ASK_THE_PERSON):
+    """Returns LOCAL_CONTROL_CLASS after noting `what` the call changes, for the deny reason."""
+    CALL_NOTES.control_changes.append(ControlChange(what, instead))
+    return LOCAL_CONTROL_CLASS

@@ -5,8 +5,8 @@ that names a control, asks, and so does writing many files into a working copy's
 folder. autonomy_program_writes and autonomy_git_writes say what programs and git write.
 
 The hook loader runs it from the default branch's Git blob (autonomy.HOOK_MODULES), so it imports
-only the standard library, autonomy_shell_words, autonomy_controls, autonomy_harmless_calls and
-autonomy_git_classes.
+only the standard library, autonomy_shell_words, autonomy_call_notes, autonomy_controls and
+autonomy_harmless_calls.
 """
 
 import os
@@ -14,8 +14,8 @@ import re
 
 import autonomy_controls
 import autonomy_shell_words
+from autonomy_call_notes import UNCLASSIFIED_CLASS, local_control
 from autonomy_controls import MAX_PATH_LENGTH
-from autonomy_git_classes import UNCLASSIFIED_CLASS, local_control
 from autonomy_harmless_calls import control_parts_of, leads_to_a_control, parts_name_a_control
 
 # A word or script that names a control, for the targets that cannot be worked out.

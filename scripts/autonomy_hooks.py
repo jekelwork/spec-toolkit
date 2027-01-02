@@ -14,7 +14,7 @@ from typing import NamedTuple
 import autonomy
 import autonomy_merge_gate
 import autonomy_tool_classes
-from autonomy_git_classes import (
+from autonomy_call_notes import (
     ASK_THE_PERSON,
     CALL_NOTES,
     COMMIT_CLASS,

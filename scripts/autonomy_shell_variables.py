@@ -8,14 +8,14 @@ program besides git and gh in it is given words or input that name git or gh, or
 such a variable.
 
 The hook loader runs it from the default branch's Git blob (autonomy.HOOK_MODULES), so it imports
-only the standard library, autonomy_shell_words and autonomy_git_classes.
+only the standard library and autonomy_shell_words.
 """
 
 import os
 import re
 
 import autonomy_shell_words
-from autonomy_git_classes import has_dynamic_part
+from autonomy_shell_words import has_dynamic_part
 
 GIT_MENTION = re.compile(r"(?<![a-z0-9_])(?:git|gh)(?![a-z0-9_])", re.IGNORECASE)
 # `git`, `git-<name>` or `gh` as a word of its own in some text, such as an argument of a program;

@@ -100,6 +100,16 @@ class ShellCommand:
     defines_function: bool = False
 
 
+def has_dynamic_part(word):
+    """True when the word holds a variable or a substitution."""
+    return "$" in word or "`" in word
+
+
+def is_expanded_word(word):
+    """True when the shell replaces the word, as with a glob or braces."""
+    return getattr(word, "expands", False)
+
+
 def split_shell_commands(text):
     """Returns every ShellCommand in `text`, a substituted one before the command using it."""
     splitter = _ShellSplitter(text, [], (), 0)
