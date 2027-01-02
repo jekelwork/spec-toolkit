@@ -811,9 +811,17 @@ class ManifestFromRefTest(ExportCase):
         )
 
     def test_explicit_manifest_overrides(self):
-        self.standard()
+        self.write("README.md", "readme")
+        self.write("docs/guide.md", "g")
+        self.write(export_toolkit.DEFAULT_MANIFEST,
+                   'include = ["docs/guide.md"]\nexclude = ["README.md", "scripts/**"]\n')
+        self.commit()
+        self.set_manifest(["README.md"], exclude=["docs/**", "scripts/**"])
+
         r = self.run_script("--list")
+
         self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(r.stdout.splitlines(), ["README.md"])
 
     def test_missing_manifest_at_ref_fails(self):
         self.write("README.md", "r")
