@@ -63,8 +63,6 @@ class CommandInvocation:
         self.piped_texts = []
         # Set when the script the program runs was classified.
         self.script_was_read = False
-        # Set when what the command prints can reach a program that could run it.
-        self.output_may_run = False
 
     def run_inside(self, command, directory):
         """Returns the invocation of a command this one runs with words of its own."""
@@ -74,5 +72,4 @@ class CommandInvocation:
         inner.script_mentions_man = self.script_mentions_man
         inner.names_control = self.names_control
         inner.found_by = self.found_by
-        inner.output_may_run = self.output_may_run
         return inner

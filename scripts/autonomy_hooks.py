@@ -14,10 +14,11 @@ from typing import NamedTuple
 import autonomy
 import autonomy_merge_gate
 import autonomy_tool_classes
-from autonomy_git_classes import (
+from autonomy_call_notes import (
     ASK_THE_PERSON,
     CALL_NOTES,
     COMMIT_CLASS,
+    KNOWN_CLASS,
     LOCAL_CONTROL_CLASS,
     MERGE_CLASS,
     PULL_REQUEST_CLASS,
@@ -26,7 +27,6 @@ from autonomy_git_classes import (
     WEAKENING_CLASS,
     ControlChange,
 )
-from autonomy_harmless_calls import HARMLESS_CLASS
 
 HOOK_AGENTS = ("claude", "codex", "copilot")
 HOOK_DENY_PREFIX = "Autonomy hook could not decide: "
@@ -121,7 +121,9 @@ def drops_asks(agent, mode):
 
 def choose_decision(classes, active, is_sub_agent, asks_are_dropped):
     """Returns (ASK or DENY, the rule in words) for a call with `classes`, or None for no
-    decision. A deny wins over an ask."""
+    decision. A deny wins over an ask.
+
+    In yolo a class asks only through `check`, so a noted risk is what asks about a call."""
     if LOCAL_CONTROL_CLASS in classes:
         noted = CALL_NOTES.control_changes or [ControlChange("a local control", ASK_THE_PERSON)]
         return DENY, f"agents may not change {noted[0].what}; {noted[0].instead}"
@@ -135,21 +137,44 @@ def choose_decision(classes, active, is_sub_agent, asks_are_dropped):
         if MERGE_CLASS in classes:
             return DENY, "agents do not merge; the person merges"
         return None
-    if WEAKENING_CLASS in classes:
-        return ASK, "the person's approval is needed for a command that skips or weakens a check"
-    # A harmless call asks as an unclassified one does, except in yolo, where it adds nothing.
-    asks_about_harmless = HARMLESS_CLASS in classes and active.mode != autonomy.YOLO_MODE
-    if UNCLASSIFIED_CLASS in classes or asks_about_harmless:
-        return ASK, "the person's approval is needed for a call the hook cannot tell is safe"
     # `check` answers ask for every merge; only the merge check of yolo lets one through.
     asked = [
         ACTION_VERBS[name]
         for name in actions
         if autonomy.decide_answer(active, name).answer != "allowed"
     ]
-    if asked:
-        return ASK, f"the person's approval is needed to {' and '.join(asked)}"
-    return None
+    risks = list(CALL_NOTES.risks)
+    if active.mode == autonomy.YOLO_MODE:
+        asking_classes = frozenset()
+        asks = bool(risks or asked)
+    else:
+        asking_classes = classes & {WEAKENING_CLASS, KNOWN_CLASS, UNCLASSIFIED_CLASS}
+        asks = bool(asking_classes or asked)
+    if not asks:
+        return None
+    return ASK, ask_rule(asking_classes, asked, risks)
+
+
+def ask_rule(asking_classes, asked, risks):
+    """Returns the words of an ask: the noted `risks` with the `asked` actions, else the one
+    reason of the `asking_classes` or the actions."""
+    if risks:
+        because = f"this call {join_risks(risks)}"
+        if asked:
+            to_do = " and ".join(asked)
+            return f"the person's approval is needed to {to_do}, and because {because}"
+        return f"the person's approval is needed, because {because}"
+    if WEAKENING_CLASS in asking_classes:
+        return "the person's approval is needed for a command that skips or weakens a check"
+    if asking_classes:
+        return "the person's approval is needed for a call the hook cannot tell is safe"
+    return f"the person's approval is needed to {' and '.join(asked)}"
+
+
+def join_risks(risks):
+    """Returns the words of the noted `risks` as one list: `a`, `a and b` or `a, b and c`."""
+    *earlier, last = risks
+    return f"{', '.join(earlier)} and {last}" if earlier else last
 
 
 def parse_hook_call(input_text):
@@ -181,12 +206,14 @@ def shell_command_text(agent, call):
 
 
 def needs_merge_check(classes, active, is_sub_agent):
-    """True for a call that only merges, by the main agent in yolo, without --admin."""
+    """True for a call that only merges, by the main agent in yolo, without --admin and without
+    a noted risk."""
     return (
         classes == {MERGE_CLASS}
         and active.mode == autonomy.YOLO_MODE
         and not is_sub_agent
         and not CALL_NOTES.merges_with_admin
+        and not CALL_NOTES.risks
     )
 
 

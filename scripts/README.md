@@ -322,8 +322,7 @@ python3 -I scripts/autonomy.py check <issue|branch|commit|push|pull-request|revi
 python3 -I scripts/autonomy.py record-review <pr> < report.md
 python3 -I scripts/autonomy.py can-merge <pr> [--json]
 python3 -I scripts/autonomy.py audit [--finished <pr>-<commit>]
-python3 -m unittest scripts.test_autonomy scripts.test_autonomy_hooks scripts.test_autonomy_harmless_calls
-python3 -m unittest scripts.test_autonomy_merge scripts.test_autonomy_merge_gate
+python3 -m unittest discover -s scripts -p 'test_autonomy*.py'
 ```
 
 `check` exits `0` allowed, `1` ask, `2` could not decide (callers treat it as ask); `status` exits
@@ -361,11 +360,17 @@ covers the whole call. A hook module can import only the standard library, `auto
 modules listed before it, and starts Git only through `autonomy.run_git`.
 
 `classify_tool_call()` in `autonomy_tool_classes.py` gives a tool call its classes (commit, push,
-pull request, merge, weakening, unclassified, harmless; 021 research R4).
-`autonomy_harmless_calls.py` says which calls the hooks cannot call safe are harmless: such a call
-asks in `guarded` and `auto` and gets no decision in `yolo`. `autonomy_command_classes.py` does
-it for shell command text, which `autonomy_shell_words.py` splits into commands, and
-`autonomy_git_classes.py` for `git` commands, reading the person's aliases and push settings.
+pull request, merge, weakening, known, unclassified; 021 research R4).
+Weakening, known (the hooks can read the call, and it asks only because FR-013 says so) and
+unclassified ask in `guarded` and `auto`; in `yolo` only a noted risk asks.
+`autonomy_command_classes.py` does it for shell command text, which `autonomy_shell_words.py`
+splits into commands, `autonomy_git_classes.py` for `git` commands, reading the person's aliases,
+`autonomy_push_classes.py` for `git push`, reading the push settings, and
+`autonomy_github_classes.py` for `gh` commands and requests to GitHub.
+`autonomy_call_notes.py` names the classes and holds what a reason says about the call: a rule that
+knows a risk gives its class and notes the risk in words with `note_risk()`. A query that only
+serves those words goes through `risk_query()`, which has a limit of its own and never adds a class.
+`autonomy_git_reading.py` says which Git commands only read and which folders are temporary.
 `autonomy_invocations.py` holds one command as it is read and the programs that only wrap another.
 A program other than `git` and `gh` that gets no class but is given a git or gh command in text
 is unclassified. Exempt are the plain words of `echo`, `printf` and of programs that only read or

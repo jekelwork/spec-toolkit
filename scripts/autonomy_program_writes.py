@@ -1,36 +1,27 @@
 """Says what the programs of a shell command write, other than through redirections.
 
 The hook loader runs it from the default branch's Git blob (autonomy.HOOK_MODULES), so it imports
-only the standard library, autonomy_controls, autonomy_harmless_calls, autonomy_git_classes and
-autonomy_control_writes.
+only the standard library, autonomy_call_notes, autonomy_controls and autonomy_control_writes.
 """
 
 import os
 import re
 
 import autonomy_controls
-from autonomy_controls import MAX_PATH_LENGTH
+from autonomy_call_notes import LOCAL_CONTROL_CLASS, UNCLASSIFIED_CLASS, local_control
+from autonomy_controls import CONTROL_PATH_IN_CODE, MAX_PATH_LENGTH
 from autonomy_control_writes import (
     ASSIGNMENT_WORD,
     CONTROL_NAME,
     ControlWrites,
     has_substitution,
     names_a_control,
+    note_many_files,
     prints_names_of_no_control,
     split_options,
     values_of,
 )
-from autonomy_git_classes import LOCAL_CONTROL_CLASS, UNCLASSIFIED_CLASS, local_control
-from autonomy_harmless_calls import AWK_NAMES, HARMLESS_CLASS, STANDARD_INPUT_SCRIPTS
 
-# A control's path inside an interpreter's code, narrower than CONTROL_NAME: code often holds
-# `.git` for other reasons.
-CONTROL_PATH_IN_CODE = re.compile(
-    r"\.git/(?:config|refs|packed-refs|reftable|autonomy|worktrees|hooks|HEAD)|packed-refs"
-    r"|gitconfig|lefthook-local|\.claude/settings|\.codex/(?:hooks|config|rules)|gh/config\.yml"
-    r"|hooks/autonomy\.json|['\"]\.(?:git|claude|codex)['\"]\s*[,/+]",
-    re.IGNORECASE,
-)
 CODE_THAT_WRITES = re.compile(
     r"write|truncate|unlink|remove|rmtree|rmdir|rmSync|rename|replace|copy|move|chmod|symlink"
     r"|appendFile|createWriteStream|cpSync|>{1,2}\s*['\"]|['\"]\s*>{1,2}"
@@ -48,6 +39,9 @@ WRITING_WORDS = re.compile(
 )
 # Redirections that write no file.
 HARMLESS_REDIRECTION = re.compile(r"[0-9&]?>{1,2}\s*(?:&[0-9-]|/dev/null(?![\w/.-]))")
+AWK_NAMES = frozenset(("awk", "gawk", "mawk", "nawk"))
+# The names of standard input that an interpreter takes as the script to read.
+STANDARD_INPUT_SCRIPTS = frozenset(("-", "/dev/stdin", "/dev/fd/0"))
 INTERPRETER_NAMES = AWK_NAMES | frozenset(("python", "node", "ruby", "perl", "php", "deno", "bun"))
 XARGS_OPTIONS_WITH_VALUE = ("-a", "-d", "-E", "-I", "-J", "-L", "-n", "-P", "-R", "-S", "-s")
 # The word after one of these is code; a short bundle such as `-Ic` or `-we` ends in one.
@@ -82,6 +76,12 @@ READING_COMPRESSOR_OPTIONS = frozenset(
 INPUT_WRITERS = COPYING_PROGRAMS | TAR_PROGRAMS | frozenset(("dd",))
 # Stands for a word `xargs` adds, to ask targets() whether the program would write it.
 UNSEEN_NAME = "<unseen>"
+# The tests of `find` that pick files by their name or path.
+FIND_NAME_TESTS = frozenset(
+    ("-name", "-iname", "-path", "-ipath", "-wholename", "-iwholename", "-regex", "-iregex")
+)
+# The options with which `git ls-files` still lists every tracked file.
+LS_FILES_OPTIONS_FOR_ALL = frozenset(("-z", "-c", "--cached", "--full-name"))
 # The `awk -i` libraries gawk ships that write no file of the script's choosing.
 HARMLESS_AWK_LIBRARIES = frozenset(
     """assert bits2str cliff_rand ctime getopt gettime join ord quicksort readable readfile
@@ -223,6 +223,32 @@ def find_cannot_list_a_control(arguments, controls, directory):
         )
         for pattern, ignores_case in patterns[:MAX_FIND_TESTS]
     )
+
+
+def find_start_folders(arguments):
+    """Returns the folders that `find` with these `arguments` starts from, as they are written."""
+    starts = []
+    for word in arguments:
+        if word.startswith("-") or word in ("(", "!"):
+            break
+        starts.append(word)
+    return starts or ["."]
+
+
+def folders_listed_whole(command):
+    """Returns the folders below which the `command` words list every file, as they are written:
+    those of a `find` or `git ls-files` that picks no files by name."""
+    program, arguments = "".join(command[:1]), command[1:]
+    if program == "find":
+        picks_by_name = any(
+            word in FIND_NAME_TESTS and previous not in ("!", "-not")
+            for previous, word in zip(command, arguments)
+        )
+        return [] if picks_by_name else find_start_folders(arguments)
+    lists_tracked_files = program == "git" and arguments[:1] == ["ls-files"]
+    if lists_tracked_files and LS_FILES_OPTIONS_FOR_ALL.issuperset(arguments[1:]):
+        return ["."]
+    return []
 
 
 def producer_lists_no_control(invocation, controls):
@@ -394,6 +420,26 @@ class ProgramWrites(ControlWrites):
             return not producer_lists_no_control(invocation, self.controls)
         return any("$" in text or "`" in text for text in texts)
 
+    def note_whole_listing(self, invocation, program, arguments):
+        """Notes that `xargs` has `program` write every file of a working copy or the home folder,
+        when a listing of them all is piped into it."""
+        if invocation.piped_from is None or not invocation.command.reads_pipe:
+            return
+        token = invocation.replace_token
+        run_with = [*arguments, "{}"]
+        if token is not None:
+            run_with = [word.replace(token, "{}") for word in arguments]
+        # An archive only reads the files it is given.
+        if program in TAR_PROGRAMS or not self.writes_the_match(program, run_with):
+            return
+        words = [
+            word for word in invocation.piped_from.words if not ASSIGNMENT_WORD.fullmatch(word)
+        ]
+        for folder in folders_listed_whole(words):
+            for path in self.paths_of(invocation.directory_after, folder)[0]:
+                if self.controls.is_a_top_folder(path):
+                    note_many_files(path)
+
     def unseen_code_of(self, invocation, scripts):
         """Returns the classes of shell `scripts` the command runs on files it cannot see."""
         names = words_naming_unseen_files(invocation, self.controls)
@@ -418,22 +464,18 @@ class ProgramWrites(ControlWrites):
     def code_arguments(self, directory, texts, words, redirects):
         """Returns the classes of the `words` passed to the code `texts`, each checked as a
         write when the code could write: it can reach them in too many ways to follow. A word
-        with a variable is harmless when all its values are fixed and no control is named."""
+        with a variable is unclassified, whatever its values are."""
         if not words or not any(code_could_write(text, redirects) for text in texts):
             return set()
         words = expand_braces(words)
         found = {UNCLASSIFIED_CLASS} if len(words) > MAX_CODE_ARGUMENTS else set()
-        beside_a_control = None
         for word in words[:MAX_CODE_ARGUMENTS]:
             # `find` and `xargs -I` put unseen names at `{}`, which have their own rule.
             if "{}" in word:
                 continue
             found |= self.write(directory, word, False)
             if "$" in word or "`" in word:
-                if beside_a_control is None:
-                    beside_a_control = self.runs_beside_a_control(directory, texts)
-                harmless = not beside_a_control and self.passes_only_fixed_values(word)
-                found.add(HARMLESS_CLASS if harmless else UNCLASSIFIED_CLASS)
+                found.add(UNCLASSIFIED_CLASS)
         return found
 
     def find_changes_matches(self, arguments):
@@ -669,18 +711,13 @@ class ProgramWrites(ControlWrites):
         """Returns the classes of a `find` that deletes or changes what it finds."""
         if not self.find_changes_matches(arguments):
             return set()
-        starts = []
-        for word in arguments:
-            if word.startswith("-") or word in ("(", "!"):
-                break
-            starts.append(word)
         names = [
             pattern
             for option, pattern in zip(arguments, arguments[1:])
             if option in ("-name", "-iname")
         ]
         found = set()
-        for start in starts or ["."]:
+        for start in find_start_folders(arguments):
             paths, unknown = self.paths_of(directory, start)
             # Each start matches every name again.
             if not self.within_pattern_limit(len(names)):

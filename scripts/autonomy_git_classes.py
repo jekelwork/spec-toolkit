@@ -1,75 +1,54 @@
-"""Gives a `git` command its classes for the autonomy hooks (research R4).
+"""Gives a `git` command its classes and notes its risks for the autonomy hooks (research R4).
 
-It reads the person's aliases and push settings, so a short alias or a configured push gets the
-class of what it does; what cannot be read is unclassified, which asks. It also names the classes
-and holds what the other classifier modules share.
+It reads the person's aliases, so a short alias gets the class of what it does; what cannot be
+read is unclassified. It also holds what reading Git commands needs elsewhere;
+autonomy_push_classes reads the push settings.
 
 The hook loader runs it from the default branch's Git blob (autonomy.HOOK_MODULES), so it imports
-only the standard library, autonomy, autonomy_shell_words, autonomy_controls and
-autonomy_harmless_calls, and starts Git only through autonomy.run_git.
+only the standard library, autonomy and the modules listed before it there, and starts Git only
+through autonomy.run_git.
 """
 
 import os
 import re
 import shlex
-from dataclasses import dataclass, field
-from typing import NamedTuple
 
 import autonomy
 import autonomy_shell_words
+from autonomy_call_notes import (
+    COMMIT_CLASS,
+    HOOKS_PATH_RISK,
+    KNOWN_CLASS,
+    NO_VERIFY_RISK,
+    PUSH_CLASS,
+    WEAKENING_CLASS,
+    local_control,
+    note_risk,
+)
 from autonomy_controls import MAX_PATH_LENGTH
-from autonomy_harmless_calls import (
+from autonomy_git_reading import (
+    CONFIG_FLAGS,
     CONFIG_OPTIONS_WITH_VALUE,
     CONFIG_READ_OPTIONS,
-    HARMLESS_CLASS,
-    ask_unless_harmless,
-    only_reads,
+    git_reads_only,
+    is_in_a_temporary_folder,
 )
-
-COMMIT_CLASS = "commit"
-PUSH_CLASS = "push"
-PULL_REQUEST_CLASS = "pull-request"
-MERGE_CLASS = "merge"
-WEAKENING_CLASS = "weakening"
-LOCAL_CONTROL_CLASS = "local-control"
-UNCLASSIFIED_CLASS = "unclassified"
-
-ASK_THE_PERSON = "ask the person to make that change themselves"
-
-
-class ControlChange(NamedTuple):
-    """One local-control change of a call: what it changes and what to do instead, in words."""
-
-    what: str
-    instead: str
-
-
-@dataclass
-class CallNotes:
-    """What the hook's reason says about the one call being classified, which the classes leave
-    out. classify_tool_call resets it, so it holds the last call's notes only."""
-
-    control_changes: list = field(default_factory=list)
-    merges_with_admin: bool = False
-
-    def reset(self):
-        self.control_changes.clear()
-        self.merges_with_admin = False
-
-
-CALL_NOTES = CallNotes()
-
-
-def local_control(what, instead=ASK_THE_PERSON):
-    """Returns LOCAL_CONTROL_CLASS after noting `what` the call changes, for the deny reason."""
-    CALL_NOTES.control_changes.append(ControlChange(what, instead))
-    return LOCAL_CONTROL_CLASS
-
+from autonomy_push_classes import (
+    BRANCH_CREATING_OPTIONS,
+    BRANCH_MOVING_OPTIONS,
+    NO_REPOSITORY,
+    TEMPORARY_REPOSITORY,
+    PushClassifier,
+    only_tries_out_a_push,
+)
+from autonomy_shell_words import has_dynamic_part, is_expanded_word
 
 # `eval`, `sh -c` and alias texts nested deeper than this are not followed.
 MAX_SCRIPT_NESTING = 8
 # A call that needs more different Git queries than this asks instead of running them.
 MAX_GIT_QUERIES = 16
+# The queries only a risk's words need; past this, the risk goes unnoted.
+MAX_RISK_LOOKUPS = 8
 
 GIT_COMMIT_SUBCOMMANDS = frozenset(
     ("commit", "commit-tree", "merge", "rebase", "cherry-pick", "am", "revert", "pull")
@@ -116,8 +95,6 @@ COMMAND_RUNNING_OPTIONS = {
 }
 # The shortest shortened long option taken for one of the above.
 SHORTEST_SHORTENED_OPTION = 5
-# `git branch`'s options that move or copy a branch: with one name it is the current one.
-BRANCH_MOVING_OPTIONS = frozenset(("-m", "-M", "-c", "-C", "--move", "--copy"))
 ALIAS_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9-]*")
 
 GIT_GLOBAL_FLAGS = frozenset(
@@ -141,17 +118,6 @@ COMMIT_LONG_OPTIONS = COMMIT_LONG_OPTIONS_WITH_VALUE | frozenset(
      "--include", "--only", "--pathspec-file-nul", "--untracked-files", "--verbose", "--quiet",
      "--dry-run", "--status", "--no-status", "--gpg-sign", "--no-gpg-sign", "--interactive")
 )
-PUSH_LONG_OPTIONS_WITH_VALUE = frozenset(("--repo", "--push-option"))
-PUSH_FORCE_OPTIONS = frozenset(("--force", "--force-with-lease"))
-PUSH_LONG_OPTIONS = PUSH_LONG_OPTIONS_WITH_VALUE | PUSH_FORCE_OPTIONS | frozenset(
-    ("--dry-run", "--porcelain", "--follow-tags", "--no-follow-tags", "--atomic", "--no-atomic",
-     "--signed", "--no-signed", "--set-upstream", "--thin", "--no-thin", "--quiet", "--verbose",
-     "--progress", "--ipv4", "--ipv6", "--verify", "--no-verify", "--force-if-includes",
-     "--recurse-submodules", "--no-recurse-submodules")
-)
-# With these values of push.default a push without a refspec sends only the current branch.
-CURRENT_BRANCH_PUSH_DEFAULTS = frozenset(("simple", "current"))
-PUSH_CONFIG_PATTERN = r"^(push\.default|remote\..*\.(push|mirror))$"
 REMOTE_CONFIG_PATTERN = r"^remote\..*\.(fetch|mirror)$"
 PATH_OR_URL = re.compile(r"[/:]|^\.")
 ORIGIN_REFS = "refs/remotes/origin/"
@@ -181,6 +147,17 @@ CONFIG_WRITE_OPTIONS = frozenset(
     ("--add", "--unset", "--unset-all", "--replace-all", "--rename-section", "--remove-section",
      "--edit", "-e")
 )
+# The `git config` options that take no value from the next word.
+CONFIG_KNOWN_OPTIONS = (
+    CONFIG_FLAGS | CONFIG_READ_OPTIONS | CONFIG_WRITE_OPTIONS | CONFIG_OPTIONS_WITH_VALUE
+    | {"--append", "--all", "--fixed-value"}
+)
+SETTING_NAME = re.compile(r"[A-Za-z][A-Za-z0-9-]*")
+# Where a Git command works, next to the places autonomy_push_classes names.
+PROJECT_REPOSITORY = "the project"
+ANOTHER_REPOSITORY = "another repository"
+UNKNOWN_PLACE = "a folder the hooks cannot work out"
+
 
 def writes_remote_refs(destination):
     """True when the fetch destination is, or as a pattern covers, refs under `refs/remotes/`."""
@@ -244,20 +221,53 @@ def runs_option_values(subcommand, arguments):
     return values
 
 
-# Subcommand -> its options that create a branch and switch to it.
-BRANCH_CREATING_OPTIONS = {
-    "checkout": ("-b", "-B"),
-    "switch": ("-c", "-C", "--create", "--force-create"),
-}
+def has_short_flag(arguments, flag, with_value):
+    """True when the bundle of a short option holds `flag`; a letter of `with_value` takes the
+    rest of its word."""
+    for word in arguments:
+        if word == "--":
+            break
+        if word.startswith("-") and not word.startswith("--"):
+            for letter in word[1:]:
+                if letter == flag:
+                    return True
+                if letter in with_value:
+                    break
+    return False
 
-def has_dynamic_part(word):
-    """True when the word holds a variable or a substitution."""
-    return "$" in word or "`" in word
+
+def sets_for_every_repository(option):
+    """True for `git config`'s `--global` or `--system`, which git also takes shortened."""
+    return (option.startswith("--gl") and "--global".startswith(option)) or (
+        option.startswith("--sy") and "--system".startswith(option)
+    )
 
 
-def is_expanded_word(word):
-    """True when the shell replaces the word, as with a glob or braces."""
-    return getattr(word, "expands", False)
+def setting_change_risk(keys, options, names_a_section):
+    """Returns the words of a `git config` write. A key's middle part can hold a login, and after
+    an option the hooks do not know the key can be a value, so neither is shown."""
+    first, *middle = keys[0].split(".") if keys else [""]
+    last = middle.pop() if middle else ""
+    unknown = {option for option in options if not sets_for_every_repository(option)}
+    if unknown - CONFIG_KNOWN_OPTIONS or not SETTING_NAME.fullmatch(first):
+        return "changes a Git setting"
+    if names_a_section:
+        return f"changes the Git setting {first}.…"
+    if not SETTING_NAME.fullmatch(last):
+        return "changes a Git setting"
+    return f"changes the Git setting {first}.{'….' if middle else ''}{last}"
+
+
+def rewritten_ref_risk(arguments):
+    """Returns the words of a `git update-ref`, with the ref when it stands there as text."""
+    words = iter(arguments)
+    for word in words:
+        if word == "-m":
+            next(words, None)
+        elif not word.startswith("-"):
+            readable = not has_dynamic_part(word) and not is_expanded_word(word)
+            return f"rewrites a Git ref ({word})" if readable else "rewrites a Git ref"
+    return "rewrites a Git ref"
 
 
 def change_directory(directory, target):
@@ -314,9 +324,8 @@ class GitClassifier:
         self.project_root = project_root
         # (folder, arguments) -> the finished Git process.
         self.query_results = {}
-        # None until a command switches branches; then ((folder, git_dir), branch) for a branch
-        # created in the call, or "unknown".
-        self.switched_branch = None
+        self.risk_results = {}
+        self.push = PushClassifier(self)
         self.environment = autonomy.clean_git_environment(
             autonomy.home_dir_from_password_database(), protected_folders=[project_root]
         )
@@ -336,6 +345,18 @@ class GitClassifier:
                 return None
             self.query_results[key] = autonomy.run_git(directory, arguments, self.environment)
         return self.query_results[key]
+
+    def risk_query(self, directory, arguments):
+        """Like query, for the words of a risk: with a limit of its own, so that it never adds a
+        class. An answer that query already holds costs nothing."""
+        key = (directory, tuple(arguments))
+        if key in self.query_results:
+            return self.query_results[key]
+        if key not in self.risk_results:
+            if len(self.risk_results) >= MAX_RISK_LOOKUPS:
+                return None
+            self.risk_results[key] = autonomy.run_git(directory, arguments, self.environment)
+        return self.risk_results[key]
 
     def query_text(self, directory, arguments):
         result = self.query(directory, arguments)
@@ -377,38 +398,39 @@ class GitClassifier:
             self.ask_as_unclassified()
             return
         elsewhere = not self.targets_project(directory, git_dir, work_tree)
+        place, folder = PROJECT_REPOSITORY, None
+        # Another repository, or a folder the hooks cannot work out.
+        if elsewhere:
+            self.add_class(KNOWN_CLASS)
+            place, folder = self.find_repository_place(directory, git_dir, work_tree)
         if subcommand in GIT_BUILTIN_SUBCOMMANDS:
-            if elsewhere:
-                self.classify_elsewhere(invocation, subcommand, rest)
-            self.classify_subcommand(invocation, subcommand, rest, directory, git_dir)
+            self.classify_subcommand(invocation, subcommand, rest, directory, git_dir, place)
+            only_reads = git_reads_only(subcommand, rest) or only_tries_out_a_push(
+                subcommand, rest
+            )
         else:
             # An alias is judged by what it expands to, which classify reads again.
-            with ask_unless_harmless(self.classifier, elsewhere):
-                self.classify_alias(
-                    invocation, subcommand, rest, directory, git_dir, work_tree, elsewhere
-                )
-
-    def classify_elsewhere(self, invocation, subcommand, arguments):
-        """Marks a `git` command aimed at another repository or an unknown folder: harmless when
-        it only reads, else unclassified."""
-        reads = only_reads(subcommand, arguments, invocation.has_unknown_arguments)
-        if reads and not runs_option_values(subcommand, arguments):
-            self.add_class(HARMLESS_CLASS)
-        else:
-            self.ask_as_unclassified()
+            only_reads = self.classify_alias(
+                invocation, subcommand, rest, directory, git_dir, work_tree, elsewhere
+            )
+        if place == ANOTHER_REPOSITORY and not only_reads:
+            note_risk(f"changes another repository ({folder})")
 
     def classify_config_override(self, assignment):
         key = assignment.partition("=")[0].lower()
         if key == "core.hookspath":
             self.add_class(WEAKENING_CLASS)
+            note_risk(HOOKS_PATH_RISK)
         elif key not in SAFE_OVERRIDE_KEYS and not key.startswith(SAFE_OVERRIDE_PREFIXES):
             self.ask_as_unclassified()
 
-    def common_git_dir(self, directory, git_dir=None):
+    def common_git_dir(self, directory, git_dir=None, for_risk=False):
         selection = [] if git_dir is None else [f"--git-dir={git_dir}"]
-        return self.query_text(
-            directory, [*selection, "rev-parse", "--path-format=absolute", "--git-common-dir"]
-        )
+        arguments = [*selection, "rev-parse", "--path-format=absolute", "--git-common-dir"]
+        result = (self.risk_query if for_risk else self.query)(directory, arguments)
+        if result is None or result.returncode != 0:
+            return None
+        return result.stdout.strip()
 
     def targets_project(self, directory, git_dir, work_tree):
         """True when the folders git would use share the project's common Git folder."""
@@ -423,36 +445,58 @@ class GitClassifier:
             for target in targets
         )
 
+    def find_repository_place(self, directory, git_dir, work_tree):
+        """Returns (place, folder) for the risks of a command that targets_project did not find
+        in the project; `folder` is what the words show of another repository."""
+        if directory is None or any(has_dynamic_part(part or "") for part in (git_dir, work_tree)):
+            return UNKNOWN_PLACE, None
+        found = [self.common_git_dir(directory, git_dir, for_risk=True)]
+        if work_tree is not None:
+            work_folder = change_directory(directory, work_tree) or directory
+            found.append(self.common_git_dir(work_folder, for_risk=True))
+        found = [os.path.realpath(common) for common in found if common]
+        project = self.common_git_dir(self.project_root, for_risk=True)
+        outside = [common for common in found if common != os.path.realpath(project or "")]
+        for common in outside:
+            if not is_in_a_temporary_folder(common):
+                is_plain = os.path.basename(common) == ".git"
+                return ANOTHER_REPOSITORY, os.path.dirname(common) if is_plain else common
+        if outside:
+            return TEMPORARY_REPOSITORY, None
+        return (PROJECT_REPOSITORY if found else NO_REPOSITORY), None
+
     def classify_alias(self, invocation, name, arguments, directory, git_dir, work_tree, elsewhere):
         """Classifies what the alias `name` runs; a name that is no readable alias asks, and so
-        does a shell command `elsewhere`, which does not count as reading."""
+        does a shell command `elsewhere`, which the hooks cannot judge. Returns False for a name
+        that is no alias, which can change something; what an alias runs notes its own risks."""
         value = None
         if directory is not None and ALIAS_NAME.fullmatch(name):
             selection = [] if git_dir is None else [f"--git-dir={git_dir}"]
             value = self.query_text(directory, [*selection, "config", "--get", f"alias.{name}"])
         if not value or invocation.nesting >= MAX_SCRIPT_NESTING:
             self.ask_as_unclassified()
-            return
+            return bool(value)
         if value.startswith("!"):
             if elsewhere:
                 self.ask_as_unclassified()
             script = f"{value[1:]} {shlex.join(arguments)}"
             self.classifier.classify_script(script, directory, invocation.nesting + 1, True)
-            return
+            return True
         try:
             commands = autonomy_shell_words.split_shell_commands(value)
         except autonomy_shell_words.UnparsedShellText:
             commands = []
         if len(commands) != 1:
             self.ask_as_unclassified()
-            return
+            return True
         invocation.nesting += 1
         self.classify(
             invocation, [*commands[0].words, *arguments], directory, git_dir, work_tree
         )
         invocation.nesting -= 1
+        return True
 
-    def classify_subcommand(self, invocation, subcommand, arguments, directory, git_dir):
+    def classify_subcommand(self, invocation, subcommand, arguments, directory, git_dir, place):
         for script in runs_option_values(subcommand, arguments):
             self.classifier.classify_script(script, directory, invocation.nesting + 1, True)
             if subcommand == "grep":
@@ -481,30 +525,36 @@ class GitClassifier:
             if subcommand == "commit":
                 self.classify_commit_options(arguments)
             else:
-                self.classify_history_options(arguments)
+                self.classify_history_options(subcommand, arguments)
         elif subcommand == "push":
             self.add_class(PUSH_CLASS)
             if invocation.has_unknown_arguments:
                 self.ask_as_unclassified()
-            self.classify_push(arguments, directory, git_dir)
+            self.push.classify_push(arguments, directory, git_dir, place)
+        elif subcommand == "clone":
+            self.push.note_clone(arguments, directory)
         elif subcommand == "update-ref":
             self.add_class(WEAKENING_CLASS)
+            if place in (PROJECT_REPOSITORY, ANOTHER_REPOSITORY):
+                note_risk(rewritten_ref_risk(arguments))
         elif subcommand == "config":
-            self.classify_config_command(arguments, directory, invocation.names_control)
+            self.classify_config_command(arguments, directory, invocation.names_control, place)
         elif subcommand in GIT_UNCLASSIFIED_SUBCOMMANDS:
             self.ask_as_unclassified()
         elif subcommand in BRANCH_CREATING_OPTIONS:
-            self.note_branch_switch(subcommand, arguments, (directory, git_dir))
+            self.push.note_branch_switch(subcommand, arguments, (directory, git_dir))
         elif subcommand in ("submodule", "bisect"):
             self.classify_run_command(invocation, subcommand, arguments, directory)
         elif subcommand == "branch":
             names = [word for word in arguments if not word.startswith("-")]
             if len(names) < 2 and BRANCH_MOVING_OPTIONS & set(arguments):
-                self.switched_branch = "unknown"
+                self.push.forget_branch((directory, git_dir))
+            elif len(names) == 2 and {"-m", "-M", "--move"} & set(arguments):
+                self.push.note_branch_rename(*names, (directory, git_dir))
         elif subcommand == "symbolic-ref":
             names = [word for word in arguments if not word.startswith("-")]
             if len(names) > 1 and names[0] == "HEAD":
-                self.switched_branch = "unknown"
+                self.push.forget_branch((directory, git_dir))
 
     def default_branch_name(self):
         """Returns the name of origin's default branch, or None when origin/HEAD is unusable."""
@@ -589,12 +639,16 @@ class GitClassifier:
         elif os.path.isdir(target) and self.common_git_dir(target) is not None:
             self.add_class(local_control("the hooks or Git folder of an existing repository"))
 
-    def classify_history_options(self, arguments):
+    def classify_history_options(self, subcommand, arguments):
         """Reads a skipped check of a command that creates commits."""
         for word in arguments:
             # Git accepts a shortened long option.
             if word.startswith("--no-veri") and "--no-verify".startswith(word):
                 self.add_class(WEAKENING_CLASS)
+                note_risk(NO_VERIFY_RISK)
+        # `git am -n` skips the hooks too; its class stays commit.
+        if subcommand == "am" and has_short_flag(arguments, "n", with_value="CpS"):
+            note_risk(NO_VERIFY_RISK)
 
     def classify_run_command(self, invocation, subcommand, arguments, directory):
         """Reads the command of `submodule foreach` and `bisect run`."""
@@ -655,6 +709,12 @@ class GitClassifier:
         )
         if options & {"--no-verify", "-n"}:
             self.add_class(WEAKENING_CLASS)
+        # A shortened option too: at `--no-ver` git cannot tell it from `--no-verbose`.
+        if "-n" in options or any(
+            option.startswith("--no-veri") and "--no-verify".startswith(option)
+            for option in options
+        ):
+            note_risk(NO_VERIFY_RISK)
         # A word standing where an option could: a variable or braces there can add one.
         before_paths = arguments[: arguments.index("--")] if "--" in arguments else arguments
         for previous, word in zip(["", *before_paths], before_paths):
@@ -663,96 +723,7 @@ class GitClassifier:
             if (adds_words and not is_option_value) or (is_expanded_word(word) and "{" in word):
                 self.ask_as_unclassified()
 
-    def classify_push(self, arguments, directory, git_dir):
-        options, positionals = self.read_options(
-            arguments, PUSH_LONG_OPTIONS, PUSH_LONG_OPTIONS_WITH_VALUE,
-            short_flags="vqnfu46", short_with_value="o",
-        )
-        if options & (PUSH_FORCE_OPTIONS | {"-f", "--no-verify", "-n"}):
-            self.add_class(WEAKENING_CLASS)
-        if any(has_dynamic_part(word) or is_expanded_word(word) for word in arguments):
-            self.ask_as_unclassified()
-        if directory is None:
-            return
-        selection = [] if git_dir is None else [f"--git-dir={git_dir}"]
-        if self.switched_branch is None:
-            current = self.query_text(
-                directory, [*selection, "symbolic-ref", "--quiet", "--short", "HEAD"]
-            )
-        elif self.switched_branch != "unknown" and self.switched_branch[0] == (directory, git_dir):
-            current = self.switched_branch[1]
-        else:
-            self.ask_as_unclassified()
-            return
-        # With `--repo` no operand has to name the remote, so each can be a refspec.
-        refspecs = positionals if "--repo" in options else positionals[1:]
-        if not refspecs:
-            self.check_push_config(directory, selection)
-        for refspec in refspecs:
-            self.classify_refspec(refspec, current)
-
-    def check_push_config(self, directory, selection):
-        """Asks when the settings can make a push without a refspec send another branch."""
-        result = self.query(
-            directory, [*selection, "config", "--get-regexp", PUSH_CONFIG_PATTERN]
-        )
-        # Exit code 1 means neither setting exists.
-        if result is None or result.returncode not in (0, 1):
-            self.ask_as_unclassified()
-            return
-        push_default = "simple"
-        for line in result.stdout.splitlines():
-            key, _separator, value = line.partition(" ")
-            if key == "push.default":
-                push_default = value
-            else:
-                self.ask_as_unclassified()
-        if push_default not in CURRENT_BRANCH_PUSH_DEFAULTS:
-            self.ask_as_unclassified()
-
-    def classify_refspec(self, refspec, current):
-        if refspec.startswith("+"):
-            self.add_class(WEAKENING_CLASS)
-        source, has_colon, destination = refspec.removeprefix("+").partition(":")
-        if not has_colon:
-            destination = source
-        elif not source:
-            # It deletes the destination.
-            self.ask_as_unclassified()
-        if has_dynamic_part(destination) or "{}" in destination:
-            self.ask_as_unclassified()
-            return
-        if destination in ("HEAD", "@"):
-            destination = current
-        if destination is None or destination.removeprefix("refs/heads/") != current:
-            self.add_class(WEAKENING_CLASS)
-
-    def note_branch_switch(self, subcommand, arguments, target):
-        """Records the branch a later push goes from after `git checkout` or `git switch`."""
-        creating = BRANCH_CREATING_OPTIONS[subcommand]
-        branch = None
-        for index, word in enumerate(arguments):
-            if word == "--":
-                break
-            option, has_equals, value = word.partition("=")
-            if word in creating:
-                branch = " ".join(arguments[index + 1 : index + 2])
-            elif has_equals and option in creating:
-                branch = value
-            elif word[:2] in creating and len(word) > 2 and not word.startswith("--"):
-                branch = word[2:]
-        # `checkout -- <paths>` restores files and leaves the branch.
-        if branch is None and subcommand == "checkout" and "--" in arguments[:-1]:
-            return
-        known_target = self.switched_branch is None or (
-            self.switched_branch != "unknown" and self.switched_branch[0] == target
-        )
-        if branch and known_target and not has_dynamic_part(branch):
-            self.switched_branch = (target, branch)
-        else:
-            self.switched_branch = "unknown"
-
-    def classify_config_command(self, arguments, directory, beside_control):
+    def classify_config_command(self, arguments, directory, beside_control, place):
         options, positionals, files = set(), [], []
         index = 0
         while index < len(arguments):
@@ -796,3 +767,9 @@ class GitClassifier:
             self.add_class(local_control("the Git config file"))
         else:
             self.add_class(WEAKENING_CLASS)
+            in_a_kept_repository = place in (PROJECT_REPOSITORY, ANOTHER_REPOSITORY)
+            if in_a_kept_repository or any(map(sets_for_every_repository, options)):
+                names_a_section = (
+                    renames or "--remove-section" in options or verb == "remove-section"
+                )
+                note_risk(setting_change_risk(keys, options, names_a_section))

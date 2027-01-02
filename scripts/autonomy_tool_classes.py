@@ -5,8 +5,8 @@ their name. A tool that edits files, by its name, is checked for the controls it
 Every other tool gets none.
 
 The hook loader runs it from the default branch's Git blob (autonomy.HOOK_MODULES), so it imports
-only the standard library, autonomy_git_classes, autonomy_command_classes and
-autonomy_control_writes.
+only the standard library, autonomy_call_notes, autonomy_command_classes, autonomy_control_writes
+and autonomy_controls.
 """
 
 import json
@@ -16,13 +16,17 @@ import shlex
 
 import autonomy_command_classes
 import autonomy_control_writes
-from autonomy_git_classes import CALL_NOTES
-from autonomy_command_classes import (
+import autonomy_controls
+from autonomy_call_notes import (
+    CALL_NOTES,
     COMMIT_CLASS,
+    KNOWN_CLASS,
     MERGE_CLASS,
     PULL_REQUEST_CLASS,
     PUSH_CLASS,
     UNCLASSIFIED_CLASS,
+    note_named_control,
+    note_risk,
 )
 
 # Their input can hold a patch or file text, which is not a command.
@@ -36,8 +40,8 @@ EDITING_NAME_PARTS = (
     "write", "edit", "create", "replace", "insert", "copy", "save", "put", "append", "patch",
     *TAKING_AWAY_NAME_PARTS,
 )
-# A tool whose name starts with one of these only reads.
-READ_ONLY_NAME_STARTS = frozenset(("get", "list", "read", "search", "find", "view", "show"))
+# A tool whose name starts with one of these only reads; an MCP tool's can also end with it.
+READING_NAME_WORDS = frozenset(("get", "list", "read", "search", "find", "view", "show"))
 # Input keys that hold text or a command and no path.
 TEXT_INPUT_KEYS = frozenset(
     ("content", "text", "old_string", "new_string", "old_str", "new_str", "file_text",
@@ -80,7 +84,7 @@ COMMIT_AND_PUSH_MCP_TOOLS = frozenset(
 def classify_tool_call(agent, call, project_root):
     """Returns the set of classes of one hook input `call`, already parsed from JSON.
 
-    Also leaves in autonomy_git_classes.CALL_NOTES what a reason about this call says.
+    Also leaves in autonomy_call_notes.CALL_NOTES what a reason about this call says.
     """
     CALL_NOTES.reset()
     name = call.get("tool_name") or call.get("toolName") or ""
@@ -127,7 +131,7 @@ def classify_file_edit(name, tool_input, raw_input, directory, project_root):
     """Returns the classes of the files the tool `name` edits: only a local control has one."""
     lowered = name.lower()
     is_file_tool = name in FILE_EDIT_TOOLS
-    only_reads = re.split(r"[^a-z]+", lowered)[0] in READ_ONLY_NAME_STARTS
+    only_reads = re.split(r"[^a-z]+", lowered)[0] in READING_NAME_WORDS
     named_like_an_edit = any(part in lowered for part in EDITING_NAME_PARTS) and not only_reads
     if not (is_file_tool or named_like_an_edit) or name in SHELL_INPUT_KEYS:
         return frozenset()
@@ -140,6 +144,7 @@ def classify_file_edit(name, tool_input, raw_input, directory, project_root):
         texts = (raw_input, *(tool_input.get(key) for key in ("command", "patch", "input")))
         patches += [text for text in texts if isinstance(text, str) and text not in patches]
     if len(paths) > MAX_EDITED_PATHS or sum(map(len, patches)) > MAX_PATCH_LENGTH:
+        note_control_among(paths)
         return frozenset((UNCLASSIFIED_CLASS,))
     writes = autonomy_control_writes.ControlWrites(project_root)
     # Moving or deleting a whole working copy or home folder asks, as in a shell command.
@@ -149,7 +154,16 @@ def classify_file_edit(name, tool_input, raw_input, directory, project_root):
         found |= writes.write(directory, path, "", many=takes_away)
     for text in patches:
         found |= writes.patch(directory, text)
+    if UNCLASSIFIED_CLASS in found:
+        note_control_among([*paths, *patches])
     return frozenset(found)
+
+
+def note_control_among(texts):
+    """Notes the first local control that one of the `texts` of an unreadable file edit names."""
+    path = autonomy_controls.first_control_path_named("\n".join(texts))
+    if path is not None:
+        note_named_control(path)
 
 
 def input_strings(tool_input):
@@ -206,4 +220,9 @@ def classify_mcp_tool(server, tool):
         return frozenset()
     if tool in COMMIT_AND_PUSH_MCP_TOOLS or words & {"commit", "push"}:
         return frozenset((COMMIT_CLASS, PUSH_CLASS))
-    return frozenset((UNCLASSIFIED_CLASS,))
+    name_words = re.findall("[a-z]+", name)
+    if not READING_NAME_WORDS.intersection(name_words[:1] + name_words[-1:]):
+        note_risk(
+            f"uses the tool {tool} of the MCP server {server}, which can change something"
+        )
+    return frozenset((KNOWN_CLASS,))
