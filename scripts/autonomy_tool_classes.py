@@ -24,6 +24,7 @@ from autonomy_call_notes import (
     PULL_REQUEST_CLASS,
     PUSH_CLASS,
     UNCLASSIFIED_CLASS,
+    note_risk,
 )
 
 # Their input can hold a patch or file text, which is not a command.
@@ -37,8 +38,8 @@ EDITING_NAME_PARTS = (
     "write", "edit", "create", "replace", "insert", "copy", "save", "put", "append", "patch",
     *TAKING_AWAY_NAME_PARTS,
 )
-# A tool whose name starts with one of these only reads.
-READ_ONLY_NAME_STARTS = frozenset(("get", "list", "read", "search", "find", "view", "show"))
+# A tool whose name starts with one of these only reads; an MCP tool's can also end with it.
+READING_NAME_WORDS = frozenset(("get", "list", "read", "search", "find", "view", "show"))
 # Input keys that hold text or a command and no path.
 TEXT_INPUT_KEYS = frozenset(
     ("content", "text", "old_string", "new_string", "old_str", "new_str", "file_text",
@@ -128,7 +129,7 @@ def classify_file_edit(name, tool_input, raw_input, directory, project_root):
     """Returns the classes of the files the tool `name` edits: only a local control has one."""
     lowered = name.lower()
     is_file_tool = name in FILE_EDIT_TOOLS
-    only_reads = re.split(r"[^a-z]+", lowered)[0] in READ_ONLY_NAME_STARTS
+    only_reads = re.split(r"[^a-z]+", lowered)[0] in READING_NAME_WORDS
     named_like_an_edit = any(part in lowered for part in EDITING_NAME_PARTS) and not only_reads
     if not (is_file_tool or named_like_an_edit) or name in SHELL_INPUT_KEYS:
         return frozenset()
@@ -207,4 +208,9 @@ def classify_mcp_tool(server, tool):
         return frozenset()
     if tool in COMMIT_AND_PUSH_MCP_TOOLS or words & {"commit", "push"}:
         return frozenset((COMMIT_CLASS, PUSH_CLASS))
+    name_words = re.findall("[a-z]+", name)
+    if not READING_NAME_WORDS.intersection(name_words[:1] + name_words[-1:]):
+        note_risk(
+            f"uses the tool {tool} of the MCP server {server}, which can change something"
+        )
     return frozenset((KNOWN_CLASS,))
