@@ -200,6 +200,7 @@ classified:
   whose name contains `merge` and `pull`;
 - **post** (ask in every mode unless the project turns it off, FR-029): a call that posts a
   comment or review, listed in R12;
+- **human-only label** (blocked, FR-031): a call that adds one of the two labels, described in R13;
 - **weakening** (ask, FR-013; in `yolo` by "Named risks" below): `--no-verify` or `-n` on commit or
   push, `LEFTHOOK=0`, `LEFTHOOK=false` or `LEFTHOOK_EXCLUDE`, `-c core.hooksPath=…`, a `git config`
   write to any other key, other `git update-ref` calls, a force push (`-f`, `--force`,
@@ -344,6 +345,8 @@ These are the risks and when each is noted. The numbers are those of FR-028.
    - a write, move or delete of many files that reaches the working copy's root or the home folder:
      (b) above, and the same for files that Git takes from another version.
 7. **Posts a comment or review in the person's name**: the class post (R12).
+8. **One of the calls of FR-030**, listed in R13. Each also gets the class known, so `guarded` and
+   `auto` ask too.
 
 When the splitter cannot parse a text, no command in it gets its class. The hooks then look in the
 text itself for `gh pr merge`, a `pulls/<n>/merge` path, the two merge mutations, `--admin`,
@@ -562,3 +565,74 @@ each call, a token in the command can change the answer, and a mistake would pos
 name. A setting for each person, in Git config: the spec makes it a rule of the project, and a
 local one could be turned off without a review. An autonomy action of its own (`check post`): the
 hooks decide without one, and the spec asks for no command.
+
+## R13. Deletions, settings, other places and the human-only labels (FR-030, FR-031)
+
+**Decision**: These calls note a risk and get the class known. The numbers are those of FR-030. A
+call that only prints help (`--help`, `-h`) notes nothing.
+
+1. **Deletes something on GitHub**: a `gh` command with the word `delete` as a whole part of its
+   second word (`delete`, `delete-asset`, `item-delete`) or with `remove` as that word, except under
+   `gh cache`, `gh extension` (a local program) and `gh alias` (denied as a local control);
+   `gh repo deploy-key delete`, `gh repo autolink delete` and `gh issue artifact delete`; a `comment`
+   command with `--delete-last` or `--delete`; and `gh pr close` with `--delete-branch` or `-d`, also
+   bundled (`-dc`), but not with `=false`.
+2. **Changes settings on GitHub**: `gh repo edit`, `archive`, `unarchive` and `rename`;
+   `gh repo deploy-key add` and `gh repo autolink create`; `gh secret set` and `gh variable set`;
+   `gh workflow disable`; `gh release edit`, which can publish a draft, and `gh release upload`;
+   `gh issue transfer`; `gh ssh-key add` and `gh gpg-key add`.
+3. **Pushes to the default branch**: a push from the project to `origin` whose destination is
+   `origin`'s default branch, read as for `max_mode` (`origin/HEAD`, or `main` without it). `origin`
+   is the remote when the push names it, its address or no remote. A destination that is written out
+   counts whatever the current branch is (`git push origin topic:main`, also after
+   `gh pr checkout 5`). Without a refspec, and with `HEAD` or `@`, it is the current branch that the
+   risks of R4 follow, so `git switch main && git push` counts, and when that branch is unknown
+   nothing is noted. `gh issue develop` with `--checkout` or `-c` makes it unknown, as
+   `gh pr checkout` does. A push that R4 already names as one to another branch keeps only those
+   words.
+4. **Pushes to another remote**: a push from the project whose remote, the first operand or
+   `--repo`, can be read and is neither `origin` nor its address. Nothing is noted when every address
+   of that remote is a folder in a temporary one. The words show an address as R4 says, without login
+   and query.
+5. **Opens an issue or pull request in another repository**: `gh issue create` and `new`,
+   `gh pr create` and `new`, and `gh api` with a write method on `repos/<owner>/<name>/pulls`. The
+   repository is the one that `-R`, `--repo` or the path names (`OWNER/NAME`, `HOST/OWNER/NAME` or a
+   URL). Without a name, or with gh's own placeholder (`{owner}`), it is the one in the address of
+   `origin` in the folder where `gh` runs, in a temporary folder too. A name or folder the hooks
+   cannot read notes nothing. An issue through `gh api` already asks as a change on GitHub.
+
+Items 3 to 5 compare a repository with `origin`'s address in the project by owner and name, without
+`.git` and without regard to letter case. The host does not count, because an SSH alias can stand in
+its place (`git@github-work:o/r.git`). When `origin`'s address cannot be read, item 5 notes nothing.
+
+A push that is only tried out notes nothing, as in R4. Items 3 and 4 hold for the project only: a
+push from another repository asks by risk 3, and one from a temporary folder by where it goes.
+
+**Human-only labels** (FR-031) have a class of their own, which is denied in every mode, also where
+the asks are dropped and when the call merges or posts too. These calls get it: `--label` or `-l` of
+`gh issue` and `gh pr` `create` and `new`, and `--add-label` of `edit`, with one of the two names in
+the comma-separated value; and `gh api` with a write method other than `DELETE` and a field `labels`
+or `labels[]` with one of the names. Letter case does not count, as on GitHub. Creating the label
+itself with `gh label create`, as the bootstrap does, is not a use of it. The names stand in the hook
+module of the GitHub rules, because that module may import only hook modules. A test compares them
+with the ones that `roadmap_gate.py` and `check_spec_pr_phases.py` read.
+
+**Rationale**: `gh api -X DELETE repos/<owner>/<name>` asked, and the shorter `gh repo delete` did
+not. Each of these calls is rare, can be named in plain words, and is hard to take back or visible
+to other people. `yolo` counts on the `main` ruleset, but not every project has one. The rule about
+the labels was only a written one. It is a deny and not an ask, because the person adds the label
+with one click, and the point of the label is that a person did.
+
+What the hooks still miss: a repository that `GH_REPO` or a fork's own `gh` settings choose, a label
+or repository in a variable, a label in a file (`--input`) or a GraphQL mutation (both ask as a
+change on GitHub when they can be read), the remote that the Git settings choose for a push without
+one, `gh pr revert`, and every one of these calls in a text that cannot be parsed. An MCP tool that
+opens a pull request in another repository is not seen either, and one that adds a label asks instead
+of being denied. These go into the known limits in `docs/autonomy-modes.md`.
+
+**Alternatives considered**: Asking about every `gh` command that is not on a reading list: agents
+close issues, edit pull requests and move board cards all day, and the person could only approve
+them unread. Leaving the default branch to the ruleset: a project on a free plan can have a private
+repository without one. Letting `ask_before_posting` decide about other repositories: this setting is
+for projects whose agents post there with their own account, and another repository is outside that
+choice.

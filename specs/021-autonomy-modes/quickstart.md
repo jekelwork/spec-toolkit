@@ -43,6 +43,9 @@ read from there). Restore your mode afterwards with `git config --unset autonomy
 7. After the FR-029 change: without `ask_before_posting`, `gh issue comment <n> --body test` asks in
    every mode; answer no. With `ask_before_posting = false` merged to the scratch repository's
    `main` and fetched, the hook does not stop it.
+8. After the FR-030 and FR-031 change, in `yolo`, on the scratch repository's `main`: `git push`
+   asks and names the default branch; `gh repo delete <scratch repository>` asks; answer no to both.
+   `gh pr edit <n> --add-label prerequisites-acknowledged` is blocked.
 
 ## Phase 3: `yolo`
 

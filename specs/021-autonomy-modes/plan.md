@@ -16,9 +16,12 @@ every tool call: they block changes to the local controls the agent loads, ask b
 that weaken the checks, and apply the mode to commits, pushes, pull requests and merges (in
 `guarded`, the Codex and Copilot cloud-agent hooks only block). Phase 3 adds `can-merge`, which fetches the default branch and runs 017's level
 code and eight fixed rules from its tip, a review proof comment parsed from `code-reviewer`'s
-report, a pinned merge command and an audit comment. Two later changes make `yolo` ask only about a
+report, a pinned merge command and an audit comment. Later changes make `yolo` ask only about a
 risk the hooks can name (FR-028), and make every mode ask before a comment or review is posted in
-the person's name, unless the project turns that off (FR-029). Details: [research.md](research.md).
+the person's name, unless the project turns that off (FR-029). A last one makes every mode ask before
+deletions and settings on GitHub, pushes to the default branch or another remote, and issues and pull
+requests in another repository (FR-030), and blocks the two labels only a person may add (FR-031).
+Details: [research.md](research.md).
 
 ## Technical Context
 
@@ -56,9 +59,9 @@ the pull request; no secrets; no finding text in comments; bootstrap untouched
 | --- | --- |
 | I. Toolkit scope | Pass: a published script and generated hooks every adopter gets; `guarded` by default, the other modes documented only. |
 | II. Spec-driven | Pass: planned roadmap entry 021; spec and plan merge before tasks. |
-| III. Traceable work | Pass: Phases come from `tasks.md` on the Phase 1 branch (#322). FR-028 and FR-029 change hook code of Phase 2, which has merged, so each uses a typed issue and no new Phase. So does the change to the control files and the request for an audit, in merged Phase 3 code. |
+| III. Traceable work | Pass: Phases come from `tasks.md` on the Phase 1 branch (#322). FR-028 and FR-029 change hook code of Phase 2, which has merged, so each uses a typed issue and no new Phase. So do the change to the control files and the request for an audit, in merged Phase 3 code, and FR-030 with FR-031. |
 | IV. Test-first | Pass: every rule, source check and hook decision gets a failing test first; guard tests for the control list and for "never widen on bad input" are shown failing with the rule removed. |
-| V. Security | Pass: fail closed (the loader denies on any failure), default-branch code only, no secrets, author and edit checks on the proof, no count of security findings in the public proof, the reviewer's `auditor_needed` blocks a merge, pinned merge call, `--admin` never. `security-auditor` reviewed the spec and this plan; each Phase pull request gets its own pass, since each changes who may commit or merge. FR-028 loosens `yolo` only: every named risk gets tests that it still asks, and the tests of `guarded` and `auto` keep their decisions. FR-029 only adds an ask; any value but `false` leaves it on. A reason never holds a value that can be a secret. |
+| V. Security | Pass: fail closed (the loader denies on any failure), default-branch code only, no secrets, author and edit checks on the proof, no count of security findings in the public proof, the reviewer's `auditor_needed` blocks a merge, pinned merge call, `--admin` never. `security-auditor` reviewed the spec and this plan; each Phase pull request gets its own pass, since each changes who may commit or merge. FR-028 loosens `yolo` only: every named risk gets tests that it still asks, and the tests of `guarded` and `auto` keep their decisions. FR-029 only adds an ask; any value but `false` leaves it on. FR-030 only adds asks and FR-031 a deny. A reason never holds a value that can be a secret. |
 | VI. Neutrality | Pass: no names of this repository in published files; this repository's ceiling and control paths stay in its unpublished `project-context.toml`. |
 | VII. Git workflow | Amendment needed (Complexity Tracking): agents committing, pushing and opening pull requests without per-change approval (Phase 1) and merging (Phase 3). |
 | VIII. Automated enforcement | Pass: `autonomy.py` is the enforcer and the three agents' hooks only call it, so enforcement does not depend on one agent; the approval rule moves from prose to the script; the one instruction-only part (agents without hooks never merge) is justified in research R9. |
@@ -208,18 +211,38 @@ pull request and `security-auditor` pass.
   rule 5 reads `auditor_needed` from every proof; `record-review` keeps a proof that says `yes`;
   the test of the document list fails with an entry removed.
 
+**Last, in a typed issue of its own**: the calls of FR-030 and the labels of FR-031 (SC-008),
+research R13, with its own pull request and `security-auditor` pass. It adds no hook module.
+
+- It changes the `gh` rules in `autonomy_github_classes.py`, the push rules in
+  `autonomy_push_classes.py`, the folder that `autonomy_command_classes.py` passes to the `gh` rules,
+  the class and note for the labels in `autonomy_call_notes.py` and their deny in
+  `autonomy_hooks.py`. In `docs/autonomy-modes.md` it changes the decision table and the line below
+  it that says issues have no hook, the named risks, the list of denies and dropped asks in `guarded`
+  for Codex and the cloud agent, and the known limits. In `docs/rule-map.md` it changes the rows about
+  the labels.
+- Tests first: each call of FR-030, in every form R13 lists, in all three modes with the words of its
+  reason, also with `ask_before_posting = false`. Next to each, a call that gets no new ask:
+  `gh cache delete`, `gh pr close`, `gh pr close --delete-branch=false`, an issue in the project,
+  also with `--repo` and an `origin` over HTTPS, SSH and an SSH alias, `git push` on a work branch, a
+  push from `main` to a folder in a temporary one, a push to `origin`'s own address, and
+  `gh issue develop --checkout` with a push after it.
+- Tests of the labels: each way to add either one is denied in all three modes, in other letter case,
+  together with a merge, and for Codex and the Copilot cloud agent in `guarded`; removing one and
+  creating the label are not denied. No reason shows a login from a URL.
+
 ## Blast radius
 
 Irreversible failure in reach: protection-weakened — a real repository's rulesets, required checks, approvals or board are weakened without notice, so changes merge unreviewed.
 
 Irreversible failure in reach: leak-to-template — a published file names this repository, its maintainers or its issues, or carries a secret, and every new project copies it.
 - Escalated: shared contract changes; needs a `critical-review` review of this plan before the branch starts.
-- Files: `scripts/autonomy.py`, `scripts/test_autonomy.py`, `scripts/autonomy_controls.py`, `scripts/autonomy_git_classes.py`, `scripts/autonomy_control_writes.py`, `scripts/autonomy_program_writes.py`, `scripts/autonomy_git_writes.py`, `scripts/autonomy_command_classes.py`, `scripts/autonomy_tool_classes.py`, `scripts/autonomy_harmless_calls.py`, `scripts/test_autonomy_harmless_calls.py`, `scripts/autonomy_hooks.py`, `scripts/test_autonomy_hooks.py`, `scripts/agent_setup.py`, `scripts/test_agent_setup.py`, `scripts/project_context.py`, `scripts/test_project_context.py`, `scripts/fake_github.py`, `scripts/README.md`, `scripts/export_toolkit.py`, `scripts/toolkit-export.toml`, `scripts/test_export_toolkit.py`, `.claude/settings.json`, `agent-definitions/code-reviewer.md`, `./AGENTS.md`, `.agents/skills/start-work/SKILL.md`, `.agents/skills/open-pull-request/SKILL.md`, `.specify/memory/constitution.md`, `docs/rule-map.md`, `docs/autonomy-modes.md`, `./project-context.toml`, `./project-context.example.toml`, `scripts/agent_hook_files.py`, `scripts/autonomy_merge.py`, `scripts/test_autonomy_merge.py`
+- Files: `scripts/autonomy.py`, `scripts/test_autonomy.py`, `scripts/autonomy_controls.py`, `scripts/autonomy_git_classes.py`, `scripts/autonomy_control_writes.py`, `scripts/autonomy_program_writes.py`, `scripts/autonomy_git_writes.py`, `scripts/autonomy_command_classes.py`, `scripts/autonomy_tool_classes.py`, `scripts/autonomy_hooks.py`, `scripts/test_autonomy_hooks.py`, `scripts/agent_setup.py`, `scripts/test_agent_setup.py`, `scripts/project_context.py`, `scripts/test_project_context.py`, `scripts/fake_github.py`, `scripts/README.md`, `scripts/export_toolkit.py`, `scripts/toolkit-export.toml`, `scripts/test_export_toolkit.py`, `.claude/settings.json`, `agent-definitions/code-reviewer.md`, `./AGENTS.md`, `.agents/skills/start-work/SKILL.md`, `.agents/skills/open-pull-request/SKILL.md`, `.specify/memory/constitution.md`, `docs/rule-map.md`, `docs/autonomy-modes.md`, `./project-context.toml`, `./project-context.example.toml`, `scripts/agent_hook_files.py`, `scripts/autonomy_merge.py`, `scripts/test_autonomy_merge.py`, `scripts/autonomy_call_notes.py`, `scripts/autonomy_github_classes.py`, `scripts/autonomy_push_classes.py`, `scripts/autonomy_git_reading.py`, `scripts/autonomy_posting_calls.py`, `scripts/test_autonomy_github_risks.py`, `scripts/test_autonomy_named_risks.py`, `scripts/test_autonomy_repository_risks.py`
 - Route: github-write · profile: critical-review
-- Overlaps: #45 changes the same file `scripts/README.md`: fine in parallel, expect merge conflicts; #440 changes the same file `scripts/autonomy.py`: fine in parallel, expect merge conflicts; #441 changes the same file `scripts/autonomy.py`: fine in parallel, expect merge conflicts
-- Compared: 11 issues and 4 features in progress (8 name no files; skipped 0 from outside contributors)
+- Overlaps: #45 changes the same file `scripts/README.md`: fine in parallel, expect merge conflicts; #450 changes the same file `.agents/skills/open-pull-request/SKILL.md`: fine in parallel, expect merge conflicts
+- Compared: 10 issues and 4 features in progress (8 name no files; skipped 0 from outside contributors)
 
-<!-- blast-radius: route=github-write profile=critical-review compared=15 -->
+<!-- blast-radius: route=github-write profile=critical-review compared=14 -->
 
 ## Complexity Tracking
 

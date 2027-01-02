@@ -33,15 +33,17 @@ and decides:
 | Call | Decision |
 | --- | --- |
 | changes a local control (FR-014) | deny, every mode |
+| adds a human-only label (FR-031; [research.md R13](../research.md#r13-deletions-settings-other-places-and-the-human-only-labels-fr-030-fr-031)) | deny, every mode |
 | weakens checks, or cannot be classified as safe (FR-013; the asks of [research.md R4](../research.md#r4-which-commands-the-hooks-recognise), including GitHub and Git-capable MCP tools off the read-only list) | `guarded` and `auto`: ask. `yolo`: ask only when the call holds a named risk (FR-028; "Named risks" in R4); otherwise this row adds nothing and the call's other rows decide |
 | posts a comment or review (FR-029; [research.md R12](../research.md#r12-posting-in-the-persons-name-fr-029)) | ask, every mode; with `ask_before_posting = false` this row adds nothing |
+| is one of the calls of FR-030 (research.md R13) | ask, every mode |
 | commit or push | `check commit` / `check push` |
 | open a pull request | `check pull-request` |
 | merge | allowed only if `can-merge` passes now and the call is exactly `gh pr merge <n> --repo <owner>/<name> --merge --match-head-commit <checked sha>`, alone and without prefixes; else ask; `--admin` is always deny |
 | anything else | no decision (the agent's own permission rules apply) |
 
-In `guarded` mode the Codex hook and the Copilot cloud-agent hook keep every deny (the first row,
-every merge and `--admin`, with the reason that agents do not merge in `guarded`) and drop every
+In `guarded` mode the Codex hook and the Copilot cloud-agent hook keep every deny (the first two
+rows, every merge and `--admin`, with the reason that agents do not merge in `guarded`) and drop every
 ask: commit, push, pull request, post, weakening, known and unclassified calls get no decision and
 asking stays an instruction, because there an ask becomes a refusal (FR-011). The cloud agent is
 Copilot with `GITHUB_ACTIONS=true` in the hook's own environment, since no hook input field tells

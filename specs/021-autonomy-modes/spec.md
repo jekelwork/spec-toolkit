@@ -115,6 +115,16 @@ setting that a script reads, not a grant the user retypes in every session."
   project's own documents in `docs/` can still merge without a person.
 - Q: What if one review says a change needs `security-auditor` and a later one does not? → A: The
   request stays, and a person merges that pull request.
+- Q: Which `gh` commands that change something on GitHub ask, besides those FR-028 already lists?
+  → A: The ones that delete something, and those that change the settings of a repository or of the
+  person's account (FR-030).
+- Q: Which pushes ask, besides a force push and a push to another branch? → A: A push to `origin`'s
+  default branch, also from that branch, and a push to another remote than `origin`.
+- Q: Should the hooks ask before an agent opens an issue or pull request in another repository?
+  → A: Yes, in every mode, whatever `ask_before_posting` says, because it appears there in the
+  person's name.
+- Q: Should the hooks stop an agent from adding the labels only a person may add? → A: Yes, they
+  block it in every mode (FR-031).
 
 ## User Scenarios & Testing *(mandatory)*
 
@@ -124,8 +134,9 @@ A person who creates a project from the template and never touches autonomy gets
 answers: the agent asks before every issue, branch, commit, push and pull request, relays review
 findings instead of fixing them on its own (outside an explicit delegation), and never merges.
 Bootstrap asks nothing about autonomy. The only new stops are that the hooks keep the agent from
-changing the local controls (FR-014) and ask before it posts a comment or review in the person's
-name (FR-029); every other file stays as editable as today.
+changing the local controls (FR-014) and from adding the labels only a person may add (FR-031), and
+ask before it posts a comment or review in the person's name (FR-029) or makes one of the changes of
+FR-030; every other file stays as editable as today.
 
 **Why this priority**: The template's safe default must not move. Every other story builds on a
 mode answer that is `guarded` when nothing is set.
@@ -215,6 +226,13 @@ still stopped.
    `gh`, **Then** the hooks ask the person, in every mode.
 9. **Given** `ask_before_posting = false` on the default branch, **When** the agent posts the same
    comment, **Then** the hooks do not stop it.
+10. **Given** any mode, **When** the agent runs `gh repo delete`, or `git push` while it is on the
+    default branch, **Then** the hooks ask the person and name what it would do.
+11. **Given** any mode, **When** the agent opens an issue with `gh` in a repository that is not the
+    project, **Then** the hooks ask the person; in `auto` and `yolo` an issue in the project gets no
+    ask.
+12. **Given** any mode, **When** the agent adds the label `prerequisites-acknowledged` to a pull
+    request with `gh`, **Then** the hooks block the call.
 
 ---
 
@@ -345,9 +363,9 @@ breaks none; the merge check refuses each of the first set, naming the rule, and
   `git commit`, `git push`, opening a pull request and any pull request merge, and ask the person or
   block when the answer is ask. In `guarded` mode the Codex hooks and the Copilot cloud-agent hooks
   (Copilot running inside GitHub Actions, `GITHUB_ACTIONS=true` in the hook's environment) MUST drop
-  only the asks (commit, push, opening a pull request, FR-013, FR-029), leaving them to the
+  only the asks (commit, push, opening a pull request, FR-013, FR-029, FR-030), leaving them to the
   instructions, because there an ask becomes a refusal; they still block changes to the local
-  controls (FR-014), every merge and any administrator override.
+  controls (FR-014), the labels of FR-031, every merge and any administrator override.
 - **FR-012**: The hooks MUST treat as a merge every way to merge a pull request they can recognise
   (`gh pr merge`, `gh api` calls to the merge endpoint, the GraphQL merge and auto-merge
   mutations, GitHub MCP merge tools). In `yolo` the only merge the hooks let through without asking
@@ -398,7 +416,8 @@ breaks none; the merge check refuses each of the first set, naming the rule, and
   5. a command that shows the person's GitHub token or sends it with a request;
   6. code or a write that the hooks cannot read, in a call that names a local control (FR-014), and
      a write, move or delete of many files that reaches the working copy's root or the home folder;
-  7. a comment or review in the person's name (FR-029).
+  7. a comment or review in the person's name (FR-029);
+  8. one of the calls that FR-030 lists.
 
   So in `yolo` these run without an ask: inline code the hooks cannot read, a variable whose value
   they do not know, a push whose branch they cannot read, and a Git change in a temporary folder or
@@ -413,6 +432,23 @@ breaks none; the merge check refuses each of the first set, naming the rule, and
   as FR-013 says. The hooks do not work out which account a command posts from. Comments that the
   toolkit's own scripts post, such as the review proof (FR-019) and the audit comment (FR-025), get
   no ask.
+- **FR-030**: In every mode, except as FR-011 allows, the hooks MUST ask before these calls, when
+  they can read them:
+  1. a `gh` command that deletes something on GitHub, except a cache, which GitHub makes again;
+  2. a `gh` command that changes the settings, secrets, variables or keys of a repository, switches
+     a workflow off, changes a release, moves an issue to another repository, or adds a key to the
+     person's account;
+  3. a push from the project to `origin`'s default branch, also when that is the current branch;
+  4. a push from the project to another remote than `origin`, by its name or address. One to a
+     folder in the system's temporary folders does not count, and neither does a push that names no
+     remote, because the person's Git settings then choose it;
+  5. opening an issue or pull request with `gh` or `gh api` in another repository: one the command
+     names, or else the one in whose folder it runs.
+
+  `ask_before_posting` does not change these asks.
+- **FR-031**: In every mode, the hooks MUST block a `gh` or `gh api` call that adds one of the labels
+  only a person may add (`prerequisites-acknowledged` and `combined-spec-pr-approved`), when they can
+  read the label. Removing one is not blocked.
 
 **The merge check (`yolo`)**
 
@@ -514,6 +550,9 @@ breaks none; the merge check refuses each of the first set, naming the rule, and
 - **SC-007**: Tests cover each way to post that FR-029 names, in all three modes: the hooks ask when
   `ask_before_posting` is absent, `true` or invalid, and do not ask because of the post when it is
   `false`.
+- **SC-008**: Tests cover each call FR-030 lists, in all three modes, and for each one a similar call
+  that gets no new ask, such as an issue opened in the project. Tests show that adding either label
+  of FR-031 is blocked in all three modes.
 
 ## Assumptions
 

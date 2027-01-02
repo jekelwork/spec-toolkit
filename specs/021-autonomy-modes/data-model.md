@@ -58,7 +58,13 @@ the call, next to the class it gives; the notes are cleared before the next call
 words, for example `force-pushes`, and they never hold anything that can be a secret. In `yolo` a
 call of the classes weakening, known or unclassified asks only when a risk was noted; the ask lists
 every risk once. The risks are in
-[research.md R4](research.md#r4-which-commands-the-hooks-recognise).
+[research.md R4](research.md#r4-which-commands-the-hooks-recognise) and R13.
+
+## Human-only label
+
+One of `prerequisites-acknowledged` and `combined-spec-pr-approved` (FR-031). A call that adds one
+gets a class of its own, which is denied in every mode, and a note with the label's name for the
+reason, as a change to a local control does. It is no named risk.
 
 ## Merge verdict (`can-merge`)
 
