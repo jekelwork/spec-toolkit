@@ -268,28 +268,33 @@ These are the risks and when each is noted. The numbers are those of FR-028.
 
 1. **Merge.** Nothing is noted: the merge class asks unless the merge check lets the call through,
    and only a call with no other class and no noted risk goes to that check.
-2. **Skips or weakens a check.** Every call of the class weakening notes a risk, except the `git
-   config` and `update-ref` cases named here:
-   - wherever the command runs: `--no-verify` or `-n` on a push or on any command of the class
-     commit that takes it; `LEFTHOOK=0`, `LEFTHOOK=false`, `LEFTHOOK_EXCLUDE`, `LEFTHOOK_CONFIG` and
-     `HUSKY=0`; `SKIP=…` in a script that mentions `git`; `core.hooksPath` given with `-c`,
-     `--config-env` or a `GIT_CONFIG_*` variable; a force push; a push to a readable branch that is
-     not the current one; `--all`, `--branches`, `--mirror`, `--tags`, `--prune` and `--delete` or
-     `-d` on a push; a refspec with an empty source; a push without a refspec when the settings
-     `push.default` or `remote.<name>.push` and `.mirror` can make it send another branch. A
-     shortened long option counts as the option it starts;
+2. **Skips or weakens a check.** Every call of the class weakening notes a risk, except a push that
+   is only tried out (`-n`) and the `git config` and `update-ref` cases named here:
+   - wherever the command runs: `--no-verify` on a push or on any command of the class commit that
+     takes it, and `-n` on `git commit` and `git am`; `LEFTHOOK=0`, `LEFTHOOK=false`,
+     `LEFTHOOK_EXCLUDE`, `LEFTHOOK_CONFIG` and `HUSKY=0`; `SKIP=…` in a script that mentions `git`;
+     `core.hooksPath` given with `-c`, `--config-env` or a `GIT_CONFIG_*` variable; a force push; a
+     push to a readable branch that is not the current one; `--all`, `--branches`, `--mirror`,
+     `--tags`, `--prune` and `--delete` or `-d` on a push; a refspec with an empty source; a push
+     without a refspec when the settings `push.default` or `remote.<name>.push` and `.mirror` can
+     make it send another branch. A shortened long option counts as the option it starts;
    - `git update-ref`, and a `git config` write to a key that is not denied, in the project or in
      another repository that risk 3 would count; a `git config` write with `--global` or `--system`
      wherever it runs;
    - a write into a tracked folder that `core.hooksPath` names.
 
    A `+` or an empty source in a refspec is read first, also when the folder or the current branch
-   is unknown. After `git checkout <name>` or `git switch <name>` with a readable name, a later push
-   in the call is compared with `<name>`, for the risk only: the class stays as today. When the
-   current branch is still unknown, this comparison notes nothing.
+   is unknown. After `git checkout <name>` or `git switch <name>`, where `<name>` is the only
+   operand and a local branch or a branch of a remote has that name, a later push in the same folder
+   is compared with `<name>`, for the risk only: the class stays as today. When the only operand is
+   `.` or an existing file and no branch has that name, the current branch stays as it was. After
+   any other one, such as `git checkout -`, the current branch is unknown, and this comparison notes
+   nothing.
 3. **Changes another repository**: a Git command whose repository the hooks can find, by its common
    Git folder, that is neither the project nor in a temporary folder. A push from a repository in a
-   temporary folder counts too, unless its remote is a folder in one. These commands do not count:
+   temporary folder counts too, unless its remote is a folder in one. So does a push from a folder
+   that has no repository yet, when the call itself clones one from outside the temporary folders.
+   These commands do not count:
    - one of `annotate`, `archive`, `blame`, `bugreport`, `cat-file`, `check-attr`, `check-ignore`,
      `check-mailmap`, `check-ref-format`, `cherry`, `clone`, `count-objects`, `describe`,
      `diagnose`, `diff`, `diff-files`, `diff-index`, `diff-tree`, `difftool`, `fast-export`,
@@ -328,8 +333,9 @@ These are the risks and when each is noted. The numbers are those of FR-028.
      - what `CONTROL_PATH_IN_CODE` finds, and `.config/git`, `.config/gh` and `.github/hooks`;
      - `.git/`, `.claude/`, `.codex/`, `.github/`, `.config/` and the variables `CLAUDE_CONFIG_DIR`,
        `CODEX_HOME` and `GH_CONFIG_DIR`, each before a part the hooks cannot read, and these
-       variables also before a file's name;
-     - a path that ends in `.git`, when a write, move or delete names it;
+       variables also before a file's name; `XDG_CONFIG_HOME` before `/git` or `/gh`; and the home
+       folder's `.codex/` before any part;
+     - a path whose last part is `.git`, when a write, move or delete names it;
      - `core.hooksPath`, `autonomy.mode`, `include.path` and `--git-path`, and `--git-dir` or
        `--git-common-dir` in a call that also holds `/config`, `/hooks`, `/refs` or `/packed-refs`.
 
@@ -340,8 +346,10 @@ These are the risks and when each is noted. The numbers are those of FR-028.
 7. **Posts a comment or review in the person's name**: the class post (R12).
 
 When the splitter cannot parse a text, no command in it gets its class. The hooks then look in the
-text itself for `gh pr merge`, a `pulls/<n>/merge` path, `--admin`, `--no-verify` and `git push`
-with a force option or a `+`, and note what they find as named in a command they cannot parse.
+text itself for `gh pr merge`, a `pulls/<n>/merge` path, the two merge mutations, `--admin`,
+`--no-verify`, the hook variables of risk 2, `git push` with a force option or a `+`,
+`gh auth token` and the `gh` commands that post (R12). They note what they find as named in a
+command they cannot parse.
 
 The words name what the person needs in order to decide: the option, the Git setting's key, the
 branch, the folder of the other repository, the method and path of the GitHub request, the MCP tool,
@@ -506,9 +514,9 @@ stop on unclassified files.
   `addComment`, `updateIssueComment`, `addDiscussionComment`, `updateDiscussionComment`,
   `submitPullRequestReview`, or a name that starts with `addPullRequestReview` or
   `updatePullRequestReview`;
-- a tool of a GitHub or Git-capable MCP server whose name holds `comment`, `reply` or `review` and
-  no word for reading, deleting, dismissing, resolving or requesting. The `request` in
-  `pull_request` does not count as one.
+- a tool of a GitHub or Git-capable MCP server whose name holds the word `comment`, `reply` or
+  `review`, also in the plural, and no word for reading, deleting, dismissing, resolving or
+  requesting. The `request` in `pull_request` does not count as one.
 
 Posts through `gh api`, an MCP tool or `gh discussion`, which ask today for another reason, get the
 class known as well. So with the ask turned off, `guarded` and `auto` answer them as
