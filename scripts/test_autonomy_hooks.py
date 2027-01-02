@@ -23,8 +23,8 @@ SCRIPTS_FOLDER = Path(__file__).resolve().parent
 sys.path.insert(0, str(SCRIPTS_FOLDER))
 
 import autonomy  # noqa: E402
+import autonomy_call_notes  # noqa: E402
 import autonomy_controls  # noqa: E402
-import autonomy_git_classes  # noqa: E402
 import autonomy_hook_command  # noqa: E402
 import autonomy_hooks  # noqa: E402
 import autonomy_shell_words  # noqa: E402
@@ -59,7 +59,7 @@ LOADED_MODULES = (
     "autonomy_shell_words",
     "autonomy_call_notes",
     "autonomy_controls",
-    "autonomy_harmless_calls",
+    "autonomy_git_reading",
     "autonomy_push_classes",
     "autonomy_git_classes",
     "autonomy_control_writes",
@@ -1200,10 +1200,15 @@ class HookDecisionTableTest(HookDecisionTestCase):
             for agent in AGENTS:
                 self.assert_decisions("deny", agent, LOCAL_CONTROL_COMMAND)
 
-    def test_weakening_and_unclassified_calls_ask_in_every_mode(self):
+    def test_a_weakening_call_asks_in_every_mode(self):
         for mode in MODES:
             self.set_mode(mode)
-            self.assert_decisions("ask", "claude", *ASKING_COMMANDS)
+            self.assert_decisions("ask", "claude", ASKING_COMMANDS[0])
+
+    def test_an_unclassified_call_asks_in_guarded_and_auto_only(self):
+        for mode, expected in (("guarded", "ask"), ("auto", "ask"), ("yolo", "allow")):
+            self.set_mode(mode)
+            self.assert_decisions(expected, "claude", ASKING_COMMANDS[1])
 
     def test_commit_push_and_pull_request_follow_check(self):
         for mode, expected in (("guarded", "ask"), ("auto", "allow"), ("yolo", "allow")):
@@ -1318,7 +1323,7 @@ class HookLocalControlReasonTest(HookDecisionTestCase):
             autonomy_tool_classes,
             "classify_tool_call",
             return_value=frozenset({"local-control"}),
-        ), mock.patch.object(autonomy_git_classes.CALL_NOTES, "control_changes", []):
+        ), mock.patch.object(autonomy_call_notes.CALL_NOTES, "control_changes", []):
             decision, reason = self.decision("claude", "git status")
 
         self.assertEqual(decision, "deny")
@@ -1513,7 +1518,7 @@ PULL_REQUEST = frozenset({"pull-request"})
 MERGE = frozenset({"merge"})
 WEAKENING = frozenset({"weakening"})
 UNCLASSIFIED = frozenset({"unclassified"})
-HARMLESS = frozenset({"harmless"})
+KNOWN = frozenset({"known"})
 NO_CLASS = frozenset()
 LOCAL_CONTROL = frozenset({"local-control"})
 
@@ -1686,8 +1691,8 @@ class ClassifierWrapperTest(ClassifierTestCase):
         self.assert_command_classes(COMMIT | UNCLASSIFIED, "xargs -I{} git commit -m {}")
         self.assert_command_classes(PUSH | UNCLASSIFIED, "find . -exec git push origin {} +")
 
-    def test_code_that_holds_git_or_gh_only_as_text_is_harmless(self):
-        self.assert_command_classes(HARMLESS, "python3 -I -c 'run([\"gh\", \"pr\", \"merge\"])'")
+    def test_code_that_holds_git_or_gh_only_as_text_is_unclassified(self):
+        self.assert_command_classes(UNCLASSIFIED, "python3 -I -c 'run([\"gh\", \"pr\", \"merge\"])'")
 
     def test_text_the_hook_cannot_follow_asks_when_it_mentions_git_or_gh(self):
         self.assert_command_classes(
@@ -1894,12 +1899,12 @@ class ClassifierRepositoryTest(ClassifierTestCase):
         )
         self.assert_command_classes(PUSH | WEAKENING, f"git -C {sibling} push origin topic")
 
-    def test_a_reading_git_command_on_another_repository_is_harmless(self):
+    def test_a_reading_git_command_on_another_repository_is_known(self):
         other = self.root / "other"
         self.git(self.root, "init", "--quiet", str(other))
 
         self.assert_command_classes(
-            HARMLESS,
+            KNOWN,
             f"git -C {other} status",
             f"git --git-dir={other}/.git log",
             f"git --work-tree={other} status",
@@ -1958,26 +1963,32 @@ class ClassifierGhTest(ClassifierTestCase):
 
     def test_gh_writes_and_tokens_ask(self):
         self.assert_command_classes(
-            UNCLASSIFIED,
+            KNOWN,
             "gh api repos/owner/name/issues -f title=x",
             "gh api -X DELETE repos/owner/name/git/refs/heads/x",
             "gh api repos/owner/name/pulls/5/comments -f body=x",
             "gh api repos/owner/name/issues --input body.json",
             "gh api graphql -f query='mutation { closeIssue { id } }'",
+            "gh auth token",
+            "gh auth status --show-token",
+        )
+        self.assert_command_classes(
+            UNCLASSIFIED,
             "gh api graphql -F query=@query.graphql",
             'gh api graphql -f query="$QUERY"',
             "gh api --made-up repos/owner/name",
-            "gh auth token",
-            "gh auth status --show-token",
         )
 
     def test_curl_with_a_github_token_asks(self):
         self.assert_command_classes(
-            UNCLASSIFIED,
+            KNOWN,
             'curl -H "Authorization: Bearer $GH_TOKEN" https://example.com',
-            'curl -H "Authorization: token $T" https://api.github.com/repos/o/n/merges',
             'curl -u "x:$GITHUB_TOKEN" https://example.com',
             'curl -H "Authorization: Bearer $(gh auth token)" https://example.com',
+        )
+        self.assert_command_classes(
+            KNOWN | UNCLASSIFIED,
+            'curl -H "Authorization: token $T" https://api.github.com/repos/o/n/merges',
         )
         self.assert_command_classes(NO_CLASS, "curl https://api.github.com/repos/owner/name")
 
@@ -2011,13 +2022,13 @@ class ClassifierToolTest(ClassifierTestCase):
 
     def test_github_and_git_mcp_tools_off_the_read_only_list_ask(self):
         self.assert_tool_classes(
-            UNCLASSIFIED,
+            KNOWN,
             "mcp__github__create_issue",
             "mcp__plugin_github_github__add_issue_comment",
             "mcp__git__git_reset",
             "mcp__gitkraken__anything",
         )
-        self.assert_tool_classes(UNCLASSIFIED, "github-create_issue", agent="copilot")
+        self.assert_tool_classes(KNOWN, "github-create_issue", agent="copilot")
 
     def test_read_only_mcp_tools_and_other_servers_get_no_decision(self):
         self.assert_tool_classes(
@@ -2089,7 +2100,7 @@ class ClassifierToolTest(ClassifierTestCase):
             "exec_command", {"command": "git status", "workdir": "/"}, "codex"
         )
 
-        self.assertEqual(result, HARMLESS)
+        self.assertEqual(result, KNOWN)
 
 
 class ClassifierBypassTest(ClassifierTestCase):
@@ -2251,7 +2262,7 @@ class ClassifierBypassTest(ClassifierTestCase):
 
     def test_only_the_exact_tool_name_opens_a_pull_request(self):
         for name, expected in (
-            ("mcp__github__create_pull_request_review", UNCLASSIFIED),
+            ("mcp__github__create_pull_request_review", KNOWN),
             ("mcp__other__create_pull_request_review", NO_CLASS),
             ("mcp__other__create_pull_request", PULL_REQUEST),
         ):
@@ -2266,8 +2277,8 @@ class ClassifierMoreChecksTest(ClassifierTestCase):
             (
                 "many folders",
                 "".join(f"git -C d{i} status;" for i in range(5_000)),
-                # The folders asked about are harmless; past the query limit a call asks.
-                UNCLASSIFIED | HARMLESS,
+                # The folders asked about are known; past the query limit a call is unclassified.
+                UNCLASSIFIED | KNOWN,
             ),
             ("many aliases", "".join(f"git a{i};" for i in range(5_000)), UNCLASSIFIED),
         ):
@@ -2301,11 +2312,11 @@ class ClassifierMoreChecksTest(ClassifierTestCase):
     def test_server_names_starting_with_git_or_gh_are_git_capable(self):
         for name in ("mcp__githubenterprise__reset", "mcp__gitea__reset", "mcp__gh__reset"):
             with self.subTest(tool=name):
-                self.assertEqual(self.classify_tool(name, {}), UNCLASSIFIED)
+                self.assertEqual(self.classify_tool(name, {}), KNOWN)
 
     def test_gh_commands_that_push_ask(self):
         self.assert_command_classes(
-            UNCLASSIFIED,
+            KNOWN,
             "gh repo sync",
             "gh pr update-branch 5",
             "gh repo create name --private --source . --push",
@@ -2337,10 +2348,13 @@ class ClassifierMoreChecksTest(ClassifierTestCase):
             UNCLASSIFIED,
             'curl -H "X-Token: $T" https://api.github.com/repos/o/n',
             "curl -H @headers.txt https://api.github.com/repos/o/n",
-            "curl --netrc https://api.github.com/repos/o/n",
-            "curl -n https://api.github.com/repos/o/n",
             "curl -K options.txt",
             "curl --config=options.txt",
+        )
+        self.assert_command_classes(
+            KNOWN,
+            "curl --netrc https://api.github.com/repos/o/n",
+            "curl -n https://api.github.com/repos/o/n",
         )
         self.assert_command_classes(
             NO_CLASS,
@@ -2548,7 +2562,7 @@ class ClassifierBackstopTest(ClassifierTestCase):
 
     def test_an_http_client_that_can_write_to_github_asks(self):
         self.assert_command_classes(
-            UNCLASSIFIED,
+            KNOWN,
             "curl -X PUT https://api.github.com/repos/o/n/pulls/1/merge",
             "curl -sXPOST https://api.github.com/repos/o/n/pulls",
             "curl --request=DELETE https://api.github.com/repos/o/n",
@@ -2577,7 +2591,7 @@ class ClassifierBackstopTest(ClassifierTestCase):
 
     def test_gh_commands_that_act_on_github_by_themselves_ask(self):
         self.assert_command_classes(
-            UNCLASSIFIED,
+            KNOWN,
             "gh agent-task create 'fix it'",
             "gh issue edit 5 --add-assignee @copilot",
             "gh issue edit 5 --add-assignee=me,@copilot",
@@ -2751,7 +2765,7 @@ class ClassifierVariableArgumentTest(ClassifierTestCase):
         )
         # The variable is plain here too; only git in a folder that cannot be known gets a class.
         self.assert_command_classes(
-            HARMLESS, "ROOT=\"$(cd \"$(dirname \"$0\")\" && git rev-parse --show-toplevel)\""
+            KNOWN, "ROOT=\"$(cd \"$(dirname \"$0\")\" && git rev-parse --show-toplevel)\""
         )
         self.assert_command_classes(
             NO_CLASS,
@@ -3460,7 +3474,7 @@ class LocalControlRoundTwoTestCase(LocalControlTestCase):
         for command in commands:
             with self.subTest(command=command):
                 classes = self.classify_tool("Bash", {"command": command})
-                self.assertFalse(classes & {"local-control", "unclassified", "harmless"}, classes)
+                self.assertFalse(classes & {"local-control", "unclassified", "known"}, classes)
 
 
 class LocalControlTargetTest(LocalControlRoundTwoTestCase):
@@ -4109,7 +4123,7 @@ class ClassifierMcpPatternTest(ClassifierTestCase):
             "mcp__forgejo__create_or_update_file",
             "mcp__gitlab__commit_files",
         )
-        self.assert_tool_classes_by_name(UNCLASSIFIED, "mcp__bitbucket__delete_repository")
+        self.assert_tool_classes_by_name(KNOWN, "mcp__bitbucket__delete_repository")
 
 
 class LocalControlRoundFourTest(LocalControlRoundTwoTestCase):
@@ -4498,7 +4512,7 @@ class ClassifierSpeedTest(ClassifierTestCase):
             ("many subshells", "( " * 100_000 + "git push", UNCLASSIFIED),
             ("unknown options", "sudo " + "--x " * 200_000 + "true", NO_CLASS),
             ("many pipes to a shell", "x|sh;" * 150_000, NO_CLASS),
-            ("many changes of folder", "cd a;" * 190_000 + "git status", HARMLESS),
+            ("many changes of folder", "cd a;" * 190_000 + "git status", KNOWN),
             ("over the size limit", "echo " + "a" * 2_000_000, UNCLASSIFIED),
         ):
             with self.subTest(name=name):

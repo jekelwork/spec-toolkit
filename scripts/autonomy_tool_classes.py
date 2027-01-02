@@ -19,6 +19,7 @@ import autonomy_control_writes
 from autonomy_call_notes import (
     CALL_NOTES,
     COMMIT_CLASS,
+    KNOWN_CLASS,
     MERGE_CLASS,
     PULL_REQUEST_CLASS,
     PUSH_CLASS,
@@ -206,4 +207,4 @@ def classify_mcp_tool(server, tool):
         return frozenset()
     if tool in COMMIT_AND_PUSH_MCP_TOOLS or words & {"commit", "push"}:
         return frozenset((COMMIT_CLASS, PUSH_CLASS))
-    return frozenset((UNCLASSIFIED_CLASS,))
+    return frozenset((KNOWN_CLASS,))

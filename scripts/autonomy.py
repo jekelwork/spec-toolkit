@@ -38,7 +38,7 @@ OWN_SCRIPT_PATH = "scripts/autonomy.py"
 MERGE_GATE_PATH = "scripts/autonomy_merge_gate.py"
 # The hook loader runs these after this file, in order, each importing only earlier ones (hooks: hook()).
 HOOK_MODULES = tuple("""autonomy_shell_words autonomy_call_notes autonomy_controls
-autonomy_harmless_calls autonomy_push_classes autonomy_git_classes autonomy_control_writes
+autonomy_git_reading autonomy_push_classes autonomy_git_classes autonomy_control_writes
 autonomy_program_writes autonomy_git_writes autonomy_shell_variables autonomy_invocations
 autonomy_github_classes autonomy_command_classes autonomy_tool_classes autonomy_merge_gate
 autonomy_hooks""".split())

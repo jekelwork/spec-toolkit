@@ -15,22 +15,15 @@ import shlex
 
 import autonomy
 import autonomy_shell_words
-# CALL_NOTES is not used here: the tests reach it through this module.
 from autonomy_call_notes import (
-    CALL_NOTES,
     COMMIT_CLASS,
+    KNOWN_CLASS,
     PUSH_CLASS,
     WEAKENING_CLASS,
     local_control,
 )
 from autonomy_controls import MAX_PATH_LENGTH
-from autonomy_harmless_calls import (
-    CONFIG_OPTIONS_WITH_VALUE,
-    CONFIG_READ_OPTIONS,
-    HARMLESS_CLASS,
-    ask_unless_harmless,
-    only_reads,
-)
+from autonomy_git_reading import CONFIG_OPTIONS_WITH_VALUE, CONFIG_READ_OPTIONS
 from autonomy_push_classes import (
     BRANCH_CREATING_OPTIONS,
     BRANCH_MOVING_OPTIONS,
@@ -318,25 +311,16 @@ class GitClassifier:
             self.ask_as_unclassified()
             return
         elsewhere = not self.targets_project(directory, git_dir, work_tree)
+        # Another repository, or a folder the hooks cannot work out.
+        if elsewhere:
+            self.add_class(KNOWN_CLASS)
         if subcommand in GIT_BUILTIN_SUBCOMMANDS:
-            if elsewhere:
-                self.classify_elsewhere(invocation, subcommand, rest)
             self.classify_subcommand(invocation, subcommand, rest, directory, git_dir)
         else:
             # An alias is judged by what it expands to, which classify reads again.
-            with ask_unless_harmless(self.classifier, elsewhere):
-                self.classify_alias(
-                    invocation, subcommand, rest, directory, git_dir, work_tree, elsewhere
-                )
-
-    def classify_elsewhere(self, invocation, subcommand, arguments):
-        """Marks a `git` command aimed at another repository or an unknown folder: harmless when
-        it only reads, else unclassified."""
-        reads = only_reads(subcommand, arguments, invocation.has_unknown_arguments)
-        if reads and not runs_option_values(subcommand, arguments):
-            self.add_class(HARMLESS_CLASS)
-        else:
-            self.ask_as_unclassified()
+            self.classify_alias(
+                invocation, subcommand, rest, directory, git_dir, work_tree, elsewhere
+            )
 
     def classify_config_override(self, assignment):
         key = assignment.partition("=")[0].lower()
@@ -366,7 +350,7 @@ class GitClassifier:
 
     def classify_alias(self, invocation, name, arguments, directory, git_dir, work_tree, elsewhere):
         """Classifies what the alias `name` runs; a name that is no readable alias asks, and so
-        does a shell command `elsewhere`, which does not count as reading."""
+        does a shell command `elsewhere`, which the hooks cannot judge."""
         value = None
         if directory is not None and ALIAS_NAME.fullmatch(name):
             selection = [] if git_dir is None else [f"--git-dir={git_dir}"]

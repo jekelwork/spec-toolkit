@@ -322,8 +322,7 @@ python3 -I scripts/autonomy.py check <issue|branch|commit|push|pull-request|revi
 python3 -I scripts/autonomy.py record-review <pr> < report.md
 python3 -I scripts/autonomy.py can-merge <pr> [--json]
 python3 -I scripts/autonomy.py audit [--finished <pr>-<commit>]
-python3 -m unittest scripts.test_autonomy scripts.test_autonomy_hooks scripts.test_autonomy_harmless_calls
-python3 -m unittest scripts.test_autonomy_merge scripts.test_autonomy_merge_gate
+python3 -m unittest discover -s scripts -p 'test_autonomy*.py'
 ```
 
 `check` exits `0` allowed, `1` ask, `2` could not decide (callers treat it as ask); `status` exits
@@ -361,9 +360,10 @@ covers the whole call. A hook module can import only the standard library, `auto
 modules listed before it, and starts Git only through `autonomy.run_git`.
 
 `classify_tool_call()` in `autonomy_tool_classes.py` gives a tool call its classes (commit, push,
-pull request, merge, weakening, unclassified, harmless; 021 research R4).
-`autonomy_harmless_calls.py` says which calls the hooks cannot call safe are harmless: such a call
-asks in `guarded` and `auto` and gets no decision in `yolo`. `autonomy_command_classes.py` does
+pull request, merge, weakening, known, unclassified; 021 research R4).
+Weakening, known (the hooks can read the call, and it asks only because FR-013 says so) and
+unclassified ask in `guarded` and `auto`; in `yolo` only a noted risk asks.
+`autonomy_git_reading.py` says which Git commands only read. `autonomy_command_classes.py` does
 it for shell command text, which `autonomy_shell_words.py` splits into commands,
 `autonomy_git_classes.py` for `git` commands, reading the person's aliases,
 `autonomy_push_classes.py` for `git push`, reading the push settings, and

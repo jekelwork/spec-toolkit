@@ -95,9 +95,9 @@ CONTROL_FILES = (
     "scripts/autonomy_control_writes.py",
     "scripts/autonomy_controls.py",
     "scripts/autonomy_git_classes.py",
+    "scripts/autonomy_git_reading.py",
     "scripts/autonomy_git_writes.py",
     "scripts/autonomy_github_classes.py",
-    "scripts/autonomy_harmless_calls.py",
     "scripts/autonomy_hook_command.py",
     "scripts/autonomy_hooks.py",
     "scripts/autonomy_invocations.py",
@@ -524,6 +524,11 @@ class LocalControls:
     def reaches(self, path):
         """True when writing, moving or deleting `path` changes a local control."""
         return self.holds(path) or self.key(path) in self.leading
+
+    def leads_to_a_control(self, folder):
+        """True when `folder` is a local control, lies inside one or is a folder that leads to
+        one. A working copy's root and the home folder do not count."""
+        return self.reaches(folder) and not self.is_a_top_folder(folder)
 
     def is_a_top_folder(self, path):
         """True when `path` is a working copy's root or the home folder, or lies around one."""

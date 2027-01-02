@@ -15,6 +15,8 @@ MERGE_CLASS = "merge"
 WEAKENING_CLASS = "weakening"
 LOCAL_CONTROL_CLASS = "local-control"
 UNCLASSIFIED_CLASS = "unclassified"
+# The hooks can read the call, and it asks only because FR-013 says so.
+KNOWN_CLASS = "known"
 
 ASK_THE_PERSON = "ask the person to make that change themselves"
 
@@ -33,13 +35,22 @@ class CallNotes:
 
     control_changes: list = field(default_factory=list)
     merges_with_admin: bool = False
+    # The words of the noted risks as keys: in the order noted, each once, and quick to add to.
+    risks: dict = field(default_factory=dict)
 
     def reset(self):
         self.control_changes.clear()
         self.merges_with_admin = False
+        self.risks.clear()
 
 
 CALL_NOTES = CallNotes()
+
+
+def note_risk(words):
+    """Notes a risk of the call for the reason of an ask: a verb phrase that follows "this call",
+    such as "force-pushes"."""
+    CALL_NOTES.risks[words] = None
 
 
 def local_control(what, instead=ASK_THE_PERSON):

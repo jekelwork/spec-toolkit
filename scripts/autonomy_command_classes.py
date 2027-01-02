@@ -1,8 +1,8 @@
 """Gives shell command text its classes for the autonomy hooks (research R4).
 
-The classes are commit, push, pull request, merge, weakening, unclassified and harmless; a text
-can have several, and one with none is left to the agent's own permission rules. Wrapper commands are
-unwrapped, and whatever cannot be followed safely is unclassified, which asks the person. As a
+The classes are commit, push, pull request, merge, weakening, known and unclassified; a text can
+have several, and one with none is left to the agent's own permission rules. Wrapper commands are
+unwrapped, and whatever cannot be followed safely is unclassified. As a
 backstop, a program other than git and gh that gets no class but is given a git or gh command in
 text asks too.
 
@@ -16,7 +16,7 @@ import re
 import autonomy_git_classes
 import autonomy_github_classes
 import autonomy_shell_words
-from autonomy_call_notes import UNCLASSIFIED_CLASS, WEAKENING_CLASS
+from autonomy_call_notes import KNOWN_CLASS, UNCLASSIFIED_CLASS, WEAKENING_CLASS
 from autonomy_control_writes import (
     CONTROL_NAME,
     has_substitution,
@@ -53,11 +53,6 @@ from autonomy_git_classes import (
     change_directory,
 )
 from autonomy_github_classes import HTTP_CLIENTS
-from autonomy_harmless_calls import (
-    HARMLESS_CLASS,
-    git_mention_is_harmless,
-    outputs_that_could_run,
-)
 from autonomy_shell_words import has_dynamic_part, is_expanded_word
 
 # Longer text is not read at all, so the hook stays far inside its deadline.
@@ -101,7 +96,6 @@ HOME_VARIABLES = frozenset(("HOME", "XDG_CONFIG_HOME"))
 def classify_shell_text(text, directory, project_root):
     """Returns the set of classes of the shell command `text` run in `directory`."""
     classifier = _ShellClassifier(project_root)
-    classifier.writes.read_call_text(text)
     classifier.classify_script(text, directory, 0)
     return frozenset(classifier.classes)
 
@@ -130,9 +124,8 @@ class _ShellClassifier:
     def ask_as_unclassified(self):
         self.classes.add(UNCLASSIFIED_CLASS)
 
-    def classify_script(self, text, directory, nesting, outer_mentions_git=False, output_runs=False):
-        """Classifies the commands of `text`; a script inside another keeps the outer mention,
-        and `output_runs` says that what it prints can reach a program that could run it."""
+    def classify_script(self, text, directory, nesting, outer_mentions_git=False):
+        """Classifies the commands of `text`; a script inside another keeps the outer mention."""
         if len(text) > MAX_SHELL_TEXT_LENGTH:
             self.ask_as_unclassified()
             return
@@ -160,11 +153,7 @@ class _ShellClassifier:
         names_control = CONTROL_NAME.search(text) is not None
         # Scope -> its last command and what that one read from a pipe.
         previous_commands = {}
-        could_run = outputs_that_could_run(
-            commands, text, SHELL_NAMES | POWERSHELL_NAMES, WRAPPER_OPTIONS
-        )
-        outer_record = self.writes.begin_script()
-        for index, command in enumerate(commands):
+        for command in commands:
             scope = command.scope
             known = len(scope)
             while scope[:known] not in directories:
@@ -178,18 +167,13 @@ class _ShellClassifier:
             invocation.piped_from = previous[0]
             invocation.piped_texts = piped_texts_of(command, *previous)
             previous_commands[scope] = (command, invocation.piped_texts)
-            invocation.output_may_run = output_runs or could_run[index]
-            self.writes.call_scope = scope
             self.classify_command(invocation)
-            self.writes.note_fixed_values(command)
             directories[scope] = invocation.directory_after
-        self.writes.end_script(outer_record)
 
     def classify_nested(self, invocation, text, directory):
         """Classifies a script that the command of `invocation` runs."""
         self.classify_script(
-            text, directory, invocation.nesting + 1, invocation.script_mentions_git,
-            invocation.output_may_run,
+            text, directory, invocation.nesting + 1, invocation.script_mentions_git
         )
 
     def classify_command(self, invocation):
@@ -321,22 +305,26 @@ class _ShellClassifier:
             self.classify_other_program(name, invocation, arguments, directory)
             if self.variables.reaches_the_environment(name, arguments, invocation.assignments):
                 self.ask_as_unclassified()
-            # A command with only the harmless class is one without a class here.
-            elif not self.classes - {HARMLESS_CLASS} and not invocation.script_was_read:
+            # A script the program is given can hold known commands and still not be followed.
+            elif not self.classes - {KNOWN_CLASS} and not invocation.script_was_read:
                 if self.may_run_a_variable(invocation, name, arguments):
                     self.ask_as_unclassified()
                 elif self.is_given_a_git_command(invocation, name, arguments):
-                    kind = self.class_of_git_mention(invocation, name, arguments, directory)
-                    self.classes.add(kind)
+                    self.classes.add(self.class_of_git_mention(invocation, name, arguments))
             self.classes |= outer_classes
 
-    def class_of_git_mention(self, invocation, name, arguments, directory):
+    def class_of_git_mention(self, invocation, name, arguments):
         """Returns the class of a command whose only reason to ask is that it mentions git or
-        gh: harmless or unclassified."""
-        harmless = git_mention_is_harmless(
-            self.writes, invocation, name, arguments, directory, GIT_WORD_IN_TEXT
-        )
-        return HARMLESS_CLASS if harmless else UNCLASSIFIED_CLASS
+        gh: known for a `cd` or `pushd` into a folder that no local control is near, else
+        unclassified."""
+        if name not in ("cd", "pushd"):
+            return UNCLASSIFIED_CLASS
+        folder = invocation.directory_after
+        if folder is None:
+            near_a_control = self.writes.names_a_control_path(arguments)
+        else:
+            near_a_control = self.writes.controls.leads_to_a_control(folder)
+        return UNCLASSIFIED_CLASS if near_a_control else KNOWN_CLASS
 
     def is_given_a_git_command(self, invocation, name, arguments):
         """True when text the program gets, as words or input, holds a git or gh command."""

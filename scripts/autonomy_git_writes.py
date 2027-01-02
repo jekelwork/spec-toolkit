@@ -11,7 +11,7 @@ import autonomy_controls
 from autonomy_call_notes import UNCLASSIFIED_CLASS, local_control
 from autonomy_control_writes import CONTROL_NAME, split_options, values_of
 from autonomy_git_classes import writes_remote_refs
-from autonomy_harmless_calls import shortens_an_output_option
+from autonomy_git_reading import shortens_an_output_option
 from autonomy_program_writes import ProgramWrites
 from autonomy_push_classes import PUSH_LONG_OPTIONS_WITH_VALUE
 

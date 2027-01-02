@@ -1,7 +1,7 @@
 """Gives `gh` commands and requests to GitHub their classes for the autonomy hooks (research R4).
 
 The hook loader runs it from the default branch's Git blob (autonomy.HOOK_MODULES), so it imports
-only the standard library, autonomy_shell_words, autonomy_call_notes and autonomy_harmless_calls.
+only the standard library, autonomy_shell_words and autonomy_call_notes.
 """
 
 import json
@@ -10,14 +10,14 @@ import re
 from autonomy_call_notes import (
     CALL_NOTES,
     COMMIT_CLASS,
+    KNOWN_CLASS,
     MERGE_CLASS,
     PULL_REQUEST_CLASS,
     PUSH_CLASS,
     UNCLASSIFIED_CLASS,
     local_control,
 )
-from autonomy_harmless_calls import HARMLESS_CLASS, renders_markdown
-from autonomy_shell_words import has_dynamic_part
+from autonomy_shell_words import has_dynamic_part, is_expanded_word
 
 GH_COMMANDS = frozenset(
     """agent-task alias api attestation auth browse cache codespace completion config copilot
@@ -39,7 +39,7 @@ GH_SETTINGS_COMMANDS = frozenset(
     )
 )
 # `gh` commands that change something on GitHub in a way no class describes, or show a secret.
-GH_UNCLASSIFIED_COMMANDS = frozenset(
+GH_ASKING_COMMANDS = frozenset(
     (
         ("agent-task", "create"),
         ("auth", "token"),
@@ -77,6 +77,14 @@ HTTP_WRITE_OPTION = re.compile(
     r"|-[sSfLkvinNgqOIJ]*(?:X(?!GET|HEAD).+|[duFT].*)",
     re.DOTALL,
 )
+# A short option that gives the method in the same word, from a variable or substitution.
+HTTP_ATTACHED_UNREADABLE_METHOD = re.compile(r"-[sSfLkvinNgqOIJ]*X.*[$`].*", re.DOTALL)
+
+
+def renders_markdown(method, endpoint):
+    """True when a `gh api` request only renders Markdown: a POST to one of the two Markdown
+    paths, written as such or with one leading slash."""
+    return method == "POST" and endpoint.removeprefix("/") in ("markdown", "markdown/raw")
 
 
 def changes_remotes(command, subcommand, arguments):
@@ -139,12 +147,12 @@ class GithubClassifier:
             self.add_class(
                 local_control(f"the repository's settings or remotes (gh {command} {subcommand})")
             )
-        elif (command, subcommand) in GH_UNCLASSIFIED_COMMANDS:
-            self.ask_as_unclassified()
+        elif (command, subcommand) in GH_ASKING_COMMANDS:
+            self.add_class(KNOWN_CLASS)
         elif (command, subcommand) == ("repo", "create") and "--push" in rest:
-            self.ask_as_unclassified()
+            self.add_class(KNOWN_CLASS)
         elif (command, subcommand) == ("auth", "status") and {"-t", "--show-token"} & set(rest):
-            self.ask_as_unclassified()
+            self.add_class(KNOWN_CLASS)
         if command in ("issue", "pr"):
             self.classify_gh_assignees(rest)
 
@@ -156,10 +164,11 @@ class GithubClassifier:
             if has_equals and option in GH_ASSIGNEE_OPTIONS:
                 is_assignee, word = True, attached
             if is_assignee and "copilot" in word.lower():
-                self.ask_as_unclassified()
+                self.add_class(KNOWN_CLASS)
 
     def classify_gh_api(self, invocation, arguments):
         method, endpoint, fields, reads_input = None, "", [], False
+        method_is_unreadable = False
         index = 0
         while index < len(arguments):
             word = arguments[index]
@@ -183,6 +192,7 @@ class GithubClassifier:
                 index += 1
             if option in ("-X", "--method"):
                 method = value.upper()
+                method_is_unreadable = has_dynamic_part(value) or is_expanded_word(value)
             elif option in GH_API_FIELD_OPTIONS:
                 fields.append((option, value))
             elif option == "--input":
@@ -203,10 +213,10 @@ class GithubClassifier:
             self.add_class(MERGE_CLASS)
         elif len(segments) == 4 and segments[0] == "repos" and segments[3] == "pulls":
             self.add_class(PULL_REQUEST_CLASS)
-        elif renders_markdown(method or "POST", endpoint):
-            self.add_class(HARMLESS_CLASS)
-        else:
+        elif method_is_unreadable:
             self.ask_as_unclassified()
+        else:
+            self.add_class(KNOWN_CLASS)
 
     def classify_graphql(self, fields, reads_input):
         query = None
@@ -227,20 +237,23 @@ class GithubClassifier:
         if "createCommitOnBranch" in query:
             found |= {COMMIT_CLASS, PUSH_CLASS}
         # A variable in the text can put any mutation into it.
-        if has_dynamic_part(query) or (not found and "mutation" in query):
+        if has_dynamic_part(query):
             found.add(UNCLASSIFIED_CLASS)
+        elif not found and "mutation" in query:
+            found.add(KNOWN_CLASS)
         self.classifier.classes |= found
 
     def classify_http_request(self, invocation, name, arguments):
         """Asks for a request to github.com that can change something or logs in, and for one
-        of curl that carries a GitHub token or reads options the hook cannot see."""
+        of curl that carries a GitHub token or reads options the hook cannot see. A request the
+        hook can read is known."""
         sent = json.dumps([*arguments, *invocation.command.input_texts])
         is_curl = name == "curl"
         to_github = "github.com" in sent.lower()
         if is_curl and any(mark in sent for mark in GITHUB_TOKEN_MARKS):
-            self.ask_as_unclassified()
+            self.add_class(KNOWN_CLASS)
         if to_github and "authorization" in sent.lower():
-            self.ask_as_unclassified()
+            self.add_class(KNOWN_CLASS)
         for previous, word in zip(["", *arguments], arguments):
             if is_curl and (word.startswith("--config") or CURL_CONFIG_FLAG.fullmatch(word)):
                 self.ask_as_unclassified()
@@ -252,8 +265,9 @@ class GithubClassifier:
                     header = word
                 elif word.startswith(("-H", "--header=")):
                     header = word.removeprefix("--header=").removeprefix("-H")
-                uses_netrc = word.startswith("--netrc") or CURL_NETRC_FLAG.fullmatch(word)
-                if uses_netrc or (header and (header.startswith("@") or has_dynamic_part(header))):
+                if word.startswith("--netrc") or CURL_NETRC_FLAG.fullmatch(word):
+                    self.add_class(KNOWN_CLASS)
+                if header and (header.startswith("@") or has_dynamic_part(header)):
                     self.ask_as_unclassified()
             option, has_equals, attached = word.partition("=")
             method = word if previous in ("-X", "--request", "--method") else None
@@ -265,4 +279,10 @@ class GithubClassifier:
                 or word.upper() in WRITE_METHODS
                 or (name in ITEM_HTTP_CLIENTS and HTTP_BODY_ITEM.fullmatch(word))
             ):
-                self.ask_as_unclassified()
+                unreadable_method = method is not None and (
+                    has_dynamic_part(method) or is_expanded_word(method)
+                )
+                if unreadable_method or HTTP_ATTACHED_UNREADABLE_METHOD.fullmatch(word):
+                    self.ask_as_unclassified()
+                else:
+                    self.add_class(KNOWN_CLASS)
