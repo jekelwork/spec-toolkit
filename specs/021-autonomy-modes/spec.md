@@ -345,11 +345,11 @@ breaks none; the merge check refuses each of the first set, naming the rule, and
   is exactly `gh pr merge <number> --repo <owner>/<name> --merge --match-head-commit <sha>` for the
   commit `can-merge` checked (so never `--auto` or `--admin`); an administrator override MUST
   never be allowed, in any mode.
-- **FR-013**: In every mode, except as FR-011 allows, the hooks MUST ask before commands that skip
-  or weaken the checks around a commit or push: `--no-verify`, variables or options that turn off
-  Git hooks, a `git config` write to any key other than `autonomy.*` and `include*` (those are
-  blocked, FR-014), a force push, and a push to a branch other than the current branch of the
-  worktree the command targets. In `guarded` and `auto` they MUST also ask, with the same exception,
+- **FR-013**: In every mode, except as FR-011 and FR-028 allow, the hooks MUST ask before commands
+  that skip or weaken the checks around a commit or push: `--no-verify`, variables or options that
+  turn off Git hooks, a `git config` write to any key other than `autonomy.*` and `include*` (those
+  are blocked, FR-014), a force push, and a push to a branch other than the current branch of the
+  worktree the command targets. In `guarded` and `auto` they MUST also ask, except as FR-011 allows,
   for what they cannot classify as safe (in `yolo`, FR-028 decides about these calls): a command
   that mentions `git` or `gh` but cannot be parsed, `gh api` writes, `gh auth token`, `gh alias
   set`, a request carrying a GitHub token, a Git command aimed at a repository with a different Git
@@ -377,21 +377,25 @@ breaks none; the merge check refuses each of the first set, naming the rule, and
   1. a merge that the merge check does not let through (FR-012);
   2. a command that FR-013 says skips or weakens a check, when the hooks can read that it does. A
      push of all branches or all tags, and one that deletes a branch, count as a push to another
-     branch;
+     branch. A `git config` write counts in the project, in a repository that counts under 3, and
+     with `--global` or `--system`;
   3. a change in another repository the hooks can identify: a Git command there that does more than
-     read, fetch or clone. A repository in the system's temporary folders does not count;
+     read, fetch or clone. A repository in the system's temporary folders does not count, except for
+     a push from it to a remote outside them;
   4. a change on GitHub through `gh api`, through a tool of a GitHub or Git-capable MCP server, or
      through a `gh` command that publishes a release, syncs a repository, pushes a new one or starts
-     an agent there;
+     an agent there. A commit, push, pull request or merge made in one of these ways keeps its own
+     answer;
   5. a command that shows the person's GitHub token or sends it with a request;
   6. code or a write that the hooks cannot read, in a call that names a local control (FR-014), and
-     a write of many files into the working copy's root or the home folder;
+     a write, move or delete of many files that reaches the working copy's root or the home folder;
   7. a comment or review in the person's name (FR-029).
 
   So in `yolo` these run without an ask: inline code the hooks cannot read, a variable whose value
   they do not know, a push whose branch they cannot read, and a Git change in a temporary folder or
-  in a folder they cannot work out. Every deny stays as it is, and `guarded` and `auto` MUST decide
-  as FR-011 and FR-013 say.
+  in a folder they cannot work out. A skipped Git hook, a force push and a push to another branch
+  ask there too, when the hooks can read them. Every deny stays as it is, and `guarded` and `auto`
+  MUST decide as FR-011 and FR-013 say.
 - **FR-029**: In every mode, except as FR-011 allows, the hooks MUST ask before a call that posts a
   comment or a review on an issue, pull request or discussion through `gh`, `gh api` or a tool of a
   GitHub MCP server. `[autonomy]` MAY have `ask_before_posting`, `true` by default, read as FR-002

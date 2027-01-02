@@ -36,7 +36,8 @@ read from there). Restore your mode afterwards with `git config --unset autonomy
 5. Record in the Phase 2 pull request the R1 points still open: Codex's tool names, exit codes
    and sub-agent field from a real run
    ([research.md R1](research.md#r1-what-the-three-agents-hooks-can-do)).
-6. After the FR-028 change, in `yolo`: `git -C <another repository> log -1` and
+6. After the FR-028 change, in `yolo`, with another repository outside the temporary folders:
+   `git -C <another repository> log -1` and
    `python3 -c 'print("git push")'` do not ask, and both ask in `auto`. `git -C <another repository>
    commit` asks and names that repository; `git push --force` asks and says that it force-pushes.
 7. After the FR-029 change: without `ask_before_posting`, `gh issue comment <n> --body test` asks in

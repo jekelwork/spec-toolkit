@@ -61,8 +61,9 @@ Reasons are one sentence naming the mode and the rule, for example
 `guarded mode: commits need the person's approval (python3 scripts/autonomy.py status).`
 An ask names every risk the hooks noted in the call, and every action the mode asks about, for
 example `yolo mode: the person's approval is needed, because this call force-pushes and changes
-another repository (/work/other) (python3 scripts/autonomy.py status).` A reason never holds a value
-that can be a secret, such as the value of a Git setting or a header.
+another repository (/work/other) (python3 scripts/autonomy.py status).` A reason never holds
+anything that can be a secret, such as the value of a Git setting or a header, or the login in a
+URL.
 
 ## Failure
 

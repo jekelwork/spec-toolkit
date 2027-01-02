@@ -170,21 +170,25 @@ repository; generated hook files sit where each agent looks for them.
    - First a commit that only moves code, because `autonomy_git_classes.py` and
      `autonomy_command_classes.py` are at the 800-line limit: the class names and call notes, the
      push rules and the GitHub rules each get a module of their own. Every existing test passes
-     unchanged.
+     unchanged, except the one that lists the loaded modules.
    - Then the risks: the notes, the classes known and unclassified in place of harmless, the
      decision step that asks in `yolo` only about a noted risk, and the reasons that list every
-     risk. `autonomy_harmless_calls.py` and its tests go. What is still needed from it, the Git
-     commands that only read and the folders that lead to a control, moves to
-     `autonomy_git_reading.py`.
+     risk. Until the second issue adds the class post, a post through `gh api` or an MCP tool counts
+     as a change on GitHub.
+   - `autonomy_harmless_calls.py` and its tests go. The Git commands that only read and the
+     `git config` option lists move to `autonomy_git_reading.py`, `renders_markdown` to
+     `autonomy_github_classes.py` and `leads_to_a_control` to `autonomy_controls.py`. What served
+     only the harmless kinds is deleted, such as the tracking of fixed values in
+     `autonomy_control_writes.py`.
    - Tests first: each risk in `yolo` with the words of its reason; one call with two risks names
      both; each kind of call FR-028 lets run, in all three modes; a call that names a control and
-     holds only readable commands does not ask; no reason holds a value. The tests of `guarded` and
-     `auto` keep the decisions they check today.
+     holds only readable commands does not ask; no reason holds a value, also with a token in a
+     setting's key or a URL. The tests of `guarded` and `auto` keep the decisions they check today.
 2. **Ask before posting (FR-029, SC-007)**, research R12: the class post, `ask_before_posting` in
    the `[autonomy]` check, its reader, the commented key in `project-context.example.toml`, and
    `false` for this repository. Tests first: each way to post in all three modes, with the setting
-   absent, `true`, `false` and invalid; a post next to another risk names both; deleting a comment
-   stays a change on GitHub.
+   absent, `true`, `false` and invalid (`0` too); a post next to another risk names both; deleting
+   a comment through `gh api` stays a change on GitHub.
 
 Both update `HOOK_MODULES`, the control lists, the `protection-weakened` paths,
 `scripts/README.md` and `docs/autonomy-modes.md`: the decision table, a section on named risks in
