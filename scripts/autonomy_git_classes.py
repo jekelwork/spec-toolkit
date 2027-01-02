@@ -17,10 +17,13 @@ import autonomy
 import autonomy_shell_words
 from autonomy_call_notes import (
     COMMIT_CLASS,
+    HOOKS_PATH_RISK,
     KNOWN_CLASS,
+    NO_VERIFY_RISK,
     PUSH_CLASS,
     WEAKENING_CLASS,
     local_control,
+    note_risk,
 )
 from autonomy_controls import MAX_PATH_LENGTH
 from autonomy_git_reading import CONFIG_OPTIONS_WITH_VALUE, CONFIG_READ_OPTIONS
@@ -35,6 +38,8 @@ from autonomy_shell_words import has_dynamic_part, is_expanded_word
 MAX_SCRIPT_NESTING = 8
 # A call that needs more different Git queries than this asks instead of running them.
 MAX_GIT_QUERIES = 16
+# The queries only a risk's words need; past this, the risk goes unnoted.
+MAX_RISK_LOOKUPS = 8
 
 GIT_COMMIT_SUBCOMMANDS = frozenset(
     ("commit", "commit-tree", "merge", "rebase", "cherry-pick", "am", "revert", "pull")
@@ -196,6 +201,21 @@ def runs_option_values(subcommand, arguments):
     return values
 
 
+def has_short_flag(arguments, flag, with_value):
+    """True when the bundle of a short option holds `flag`; a letter of `with_value` takes the
+    rest of its word."""
+    for word in arguments:
+        if word == "--":
+            break
+        if word.startswith("-") and not word.startswith("--"):
+            for letter in word[1:]:
+                if letter == flag:
+                    return True
+                if letter in with_value:
+                    break
+    return False
+
+
 def change_directory(directory, target):
     """Returns the folder `target` names from `directory`, or None when it cannot be known."""
     if target.startswith("~"):
@@ -250,6 +270,7 @@ class GitClassifier:
         self.project_root = project_root
         # (folder, arguments) -> the finished Git process.
         self.query_results = {}
+        self.risk_results = {}
         self.push = PushClassifier(self)
         self.environment = autonomy.clean_git_environment(
             autonomy.home_dir_from_password_database(), protected_folders=[project_root]
@@ -270,6 +291,18 @@ class GitClassifier:
                 return None
             self.query_results[key] = autonomy.run_git(directory, arguments, self.environment)
         return self.query_results[key]
+
+    def risk_query(self, directory, arguments):
+        """Like query, for the words of a risk: with a limit of its own, so that it never adds a
+        class. An answer that query already holds costs nothing."""
+        key = (directory, tuple(arguments))
+        if key in self.query_results:
+            return self.query_results[key]
+        if key not in self.risk_results:
+            if len(self.risk_results) >= MAX_RISK_LOOKUPS:
+                return None
+            self.risk_results[key] = autonomy.run_git(directory, arguments, self.environment)
+        return self.risk_results[key]
 
     def query_text(self, directory, arguments):
         result = self.query(directory, arguments)
@@ -326,6 +359,7 @@ class GitClassifier:
         key = assignment.partition("=")[0].lower()
         if key == "core.hookspath":
             self.add_class(WEAKENING_CLASS)
+            note_risk(HOOKS_PATH_RISK)
         elif key not in SAFE_OVERRIDE_KEYS and not key.startswith(SAFE_OVERRIDE_PREFIXES):
             self.ask_as_unclassified()
 
@@ -406,7 +440,7 @@ class GitClassifier:
             if subcommand == "commit":
                 self.classify_commit_options(arguments)
             else:
-                self.classify_history_options(arguments)
+                self.classify_history_options(subcommand, arguments)
         elif subcommand == "push":
             self.add_class(PUSH_CLASS)
             if invocation.has_unknown_arguments:
@@ -425,11 +459,11 @@ class GitClassifier:
         elif subcommand == "branch":
             names = [word for word in arguments if not word.startswith("-")]
             if len(names) < 2 and BRANCH_MOVING_OPTIONS & set(arguments):
-                self.push.switched_branch = "unknown"
+                self.push.forget_branch()
         elif subcommand == "symbolic-ref":
             names = [word for word in arguments if not word.startswith("-")]
             if len(names) > 1 and names[0] == "HEAD":
-                self.push.switched_branch = "unknown"
+                self.push.forget_branch()
 
     def default_branch_name(self):
         """Returns the name of origin's default branch, or None when origin/HEAD is unusable."""
@@ -514,12 +548,16 @@ class GitClassifier:
         elif os.path.isdir(target) and self.common_git_dir(target) is not None:
             self.add_class(local_control("the hooks or Git folder of an existing repository"))
 
-    def classify_history_options(self, arguments):
+    def classify_history_options(self, subcommand, arguments):
         """Reads a skipped check of a command that creates commits."""
         for word in arguments:
             # Git accepts a shortened long option.
             if word.startswith("--no-veri") and "--no-verify".startswith(word):
                 self.add_class(WEAKENING_CLASS)
+                note_risk(NO_VERIFY_RISK)
+        # `git am -n` skips the hooks too; its class stays commit.
+        if subcommand == "am" and has_short_flag(arguments, "n", with_value="CpS"):
+            note_risk(NO_VERIFY_RISK)
 
     def classify_run_command(self, invocation, subcommand, arguments, directory):
         """Reads the command of `submodule foreach` and `bisect run`."""
@@ -580,6 +618,12 @@ class GitClassifier:
         )
         if options & {"--no-verify", "-n"}:
             self.add_class(WEAKENING_CLASS)
+        # A shortened option too: at `--no-ver` git cannot tell it from `--no-verbose`.
+        if "-n" in options or any(
+            option.startswith("--no-veri") and "--no-verify".startswith(option)
+            for option in options
+        ):
+            note_risk(NO_VERIFY_RISK)
         # A word standing where an option could: a variable or braces there can add one.
         before_paths = arguments[: arguments.index("--")] if "--" in arguments else arguments
         for previous, word in zip(["", *before_paths], before_paths):

@@ -1263,7 +1263,7 @@ class HookDecisionTableTest(HookDecisionTestCase):
         for command, rule in (
             *ACTION_COMMANDS,
             (MERGE_COMMAND, "to merge"),
-            (ASKING_COMMANDS[0], "skips or weakens a check"),
+            (ASKING_COMMANDS[0], "skips the Git hooks (--no-verify)"),
             (ASKING_COMMANDS[1], "cannot tell is safe"),
         ):
             with self.subTest(command=command):

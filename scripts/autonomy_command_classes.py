@@ -16,7 +16,13 @@ import re
 import autonomy_git_classes
 import autonomy_github_classes
 import autonomy_shell_words
-from autonomy_call_notes import KNOWN_CLASS, UNCLASSIFIED_CLASS, WEAKENING_CLASS
+from autonomy_call_notes import (
+    HOOKS_PATH_RISK,
+    KNOWN_CLASS,
+    UNCLASSIFIED_CLASS,
+    WEAKENING_CLASS,
+    note_risk,
+)
 from autonomy_control_writes import (
     CONTROL_NAME,
     has_substitution,
@@ -76,6 +82,7 @@ PASSIVE_VARIABLE_VALUES = {
     "VISUAL": PASSIVE_EDITORS,
     "GIT_EDITOR": PASSIVE_EDITORS,
 }
+HOOK_VARIABLE_RISK = "turns off or changes Git hooks (LEFTHOOK)"
 SHELL_NAMES = frozenset(("sh", "bash", "zsh", "dash", "ksh", "ash", "mksh", "csh", "tcsh", "fish"))
 SHELL_OPTIONS_WITH_VALUE = frozenset(("-o", "+o", "-O", "+O", "--rcfile", "--init-file"))
 FISH_CODE_OPTIONS = frozenset(("-c", "-C", "--command", "--init-command"))
@@ -220,7 +227,20 @@ class _ShellClassifier:
             index += 1
         return index
 
+    def note_variable_risk(self, invocation, name, value):
+        """Notes a variable that skips or changes the Git hooks, whatever class it gets."""
+        if (
+            name in ("LEFTHOOK_EXCLUDE", "LEFTHOOK_CONFIG")
+            or (name == "LEFTHOOK" and value in ("0", "false"))
+            or (name == "HUSKY" and value == "0")
+            or (name == "SKIP" and value and invocation.script_mentions_git)
+        ):
+            note_risk(HOOK_VARIABLE_RISK)
+        elif name.startswith("GIT_CONFIG_") and "core.hookspath" in value.lower():
+            note_risk(HOOKS_PATH_RISK)
+
     def classify_variable(self, invocation, name, value):
+        self.note_variable_risk(invocation, name, value)
         if name == "LEFTHOOK_EXCLUDE" or (name == "LEFTHOOK" and value in ("0", "false")):
             self.classes.add(WEAKENING_CLASS)
         elif value in PASSIVE_VARIABLE_VALUES.get(name, ()):

@@ -8,7 +8,9 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+import autonomy  # noqa: E402
 import autonomy_call_notes  # noqa: E402
+import autonomy_git_classes  # noqa: E402
 import autonomy_merge_gate  # noqa: E402
 import autonomy_tool_classes  # noqa: E402
 
@@ -187,6 +189,313 @@ class CallWithoutRiskDecisionTest(hook_tests.HookDecisionTestCase):
 
             self.assertEqual(decision, "ask")
             self.assertIn("for a command that skips or weakens a check", reason)
+
+
+HOOK_VARIABLE = "turns off or changes Git hooks (LEFTHOOK)"
+HOOKS_PATH = "uses other Git hooks (core.hooksPath)"
+EVERY_BRANCH = "pushes every branch (--all)"
+MIRRORS = "mirrors to the remote (--mirror)"
+PRUNES = "deletes branches on the remote (--prune)"
+MATCHING = "pushes every matching branch (:)"
+
+
+def to_branch(name):
+    return f"pushes to {name}, which is not the current branch"
+
+
+def deletes(name):
+    return f"deletes a branch on the remote ({name})"
+
+
+def through(key):
+    return f"can push another branch through the Git setting {key}"
+
+
+class RiskTestCase(hook_tests.ClassifierTestCase):
+    """Reads the noted risks of a command run in a project whose current branch is `topic`."""
+
+    def risks_of(self, command):
+        self.classify_tool("Bash", {"command": command})
+        return list(autonomy_call_notes.CALL_NOTES.risks)
+
+    def assert_risks(self, risks, *commands):
+        for command in commands:
+            with self.subTest(command=command):
+                self.assertEqual(self.risks_of(command), list(risks))
+
+
+class SkippedHookRiskTest(RiskTestCase):
+    def test_no_verify_and_n_skip_the_git_hooks(self):
+        self.assert_risks(
+            [SKIPS_HOOKS],
+            "git commit --no-verify -m x",
+            "git commit --no-veri -m x",
+            "git commit -n -m x",
+            "git commit -anm x",
+            "git merge --no-verify side",
+            "git rebase --no-verify main",
+            "git am -n patch",
+            "git am -3n patch",
+            "git push --no-verify",
+            "git push --no-verif origin topic",
+            "git -C /no/such/folder commit -n -m x",
+        )
+
+    def test_n_of_other_commands_and_an_ambiguous_option_note_nothing(self):
+        self.assert_risks(
+            [],
+            "git commit -m -n",
+            "git commit --no-ver -m x",
+            "git merge -n side",
+            "git am -C3 patch",
+            "git am -- -n",
+            "git push --no-ver",
+        )
+
+    def test_git_am_n_stays_a_commit(self):
+        self.assert_command_classes(hook_tests.COMMIT, "git am -n patch")
+
+    def test_a_variable_that_turns_off_or_changes_the_hooks(self):
+        self.assert_risks(
+            [HOOK_VARIABLE],
+            "LEFTHOOK=0 git commit -m x",
+            "LEFTHOOK=false make build",
+            "export LEFTHOOK_EXCLUDE=lint",
+            "env LEFTHOOK_CONFIG=other.yml git push",
+            "HUSKY=0 git commit -m x",
+            "SKIP=lint git commit -m x",
+        )
+
+    def test_a_variable_that_leaves_the_hooks_notes_nothing(self):
+        self.assert_risks(
+            [],
+            "LEFTHOOK=1 git commit -m x",
+            "HUSKY=1 git commit -m x",
+            "SKIP= git commit -m x",
+            "SKIP=lint make build",
+        )
+
+    def test_other_git_hooks_through_an_override(self):
+        self.assert_risks(
+            [HOOKS_PATH],
+            "git -c core.hooksPath=/dev/null log",
+            "git --config-env=core.hooksPath=HOOKS log",
+            "GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.hooksPath GIT_CONFIG_VALUE_0=x git log",
+            "GIT_CONFIG_PARAMETERS=\"'core.hooksPath'='x'\" git log",
+        )
+        self.assert_risks([], "git -c color.ui=never log", "GIT_CONFIG_KEY_0=user.name git log")
+
+
+class PushRiskTest(RiskTestCase):
+    def test_options_of_a_push(self):
+        for risk, options in (
+            (FORCE_PUSHES, ("-f", "-qf", "--force", "--force-with-lease=topic", "--force-w")),
+            (EVERY_BRANCH, ("--all", "--al", "--branches")),
+            (PUSHES_TAGS, ("--tags", "--ta")),
+            (MIRRORS, ("--mirror", "--mir")),
+            (PRUNES, ("--prune", "--pru")),
+        ):
+            self.assert_risks([risk], *(f"git push {option}" for option in options))
+
+    def test_an_ambiguous_or_unknown_option_notes_nothing(self):
+        self.assert_risks([], "git push --forc", "git push --pr", "git push --frob")
+
+    def test_every_short_letter_of_a_bundle_is_read(self):
+        self.assert_risks([FORCE_PUSHES, deletes("side")], "git push -df origin side")
+
+    def test_a_push_that_is_only_tried_out_notes_nothing(self):
+        self.assert_risks(
+            [],
+            "git push -n --force origin +main",
+            "git push --dry-run --all --no-verify",
+            "git push -nf origin :main",
+            "git push --dry --mirror",
+        )
+
+    def test_a_push_to_the_current_branch_notes_nothing(self):
+        self.assert_risks(
+            [],
+            "git push",
+            "git push origin topic",
+            "git push origin HEAD",
+            "git push -u origin HEAD:refs/heads/topic",
+            "git push --push-opt main origin topic",
+            "git push --recurse-submodules check origin topic",
+        )
+
+    def test_a_push_to_another_branch_names_it(self):
+        self.assert_risks(
+            [to_branch("main")],
+            "git push origin main",
+            "git push origin HEAD:refs/heads/main",
+            "git -C . push origin main",
+        )
+        self.assert_risks([to_branch("main"), to_branch("side")], "git push origin main side")
+
+    def test_a_plus_and_an_empty_source_are_read_in_an_unknown_folder(self):
+        self.assert_risks([FORCE_PUSHES], 'cd "$FOLDER" && git push origin +topic')
+        self.assert_risks([deletes("main")], 'cd "$FOLDER" && git push origin :main')
+        self.assert_risks([], 'cd "$FOLDER" && git push origin main')
+
+    def test_a_plus_to_another_branch_notes_both_risks(self):
+        self.assert_risks([FORCE_PUSHES, to_branch("main")], "git push origin +main")
+
+    def test_a_deleted_branch_is_named(self):
+        self.assert_risks(
+            [deletes("main")],
+            "git push origin :main",
+            "git push origin :refs/heads/main",
+            "git push --delete origin main",
+            "git push -d origin main",
+            "git push --del origin main",
+        )
+        self.assert_risks([deletes("topic")], "git push origin :topic")
+
+    def test_a_lone_colon_pushes_the_matching_branches(self):
+        self.assert_risks([MATCHING], "git push origin :")
+
+    def test_the_words_hold_no_url_and_no_variable(self):
+        secret = "https://user:token-value@example.com/r.git"
+
+        risks = self.risks_of(f"git push --repo=origin {secret}")
+
+        self.assertNotIn("token-value", " ".join(risks))
+        self.assert_risks([], "git push origin $BRANCH")
+        self.assert_risks([FORCE_PUSHES], "git push origin +$BRANCH")
+
+    def test_a_repository_that_is_not_there_yet_has_no_current_branch(self):
+        self.assert_risks([], "cd / && git push origin main")
+
+    def test_a_detached_head_is_on_no_branch(self):
+        self.make_own_project()
+        self.git(self.project, "switch", "--quiet", "--detach")
+
+        self.assert_risks([to_branch("topic")], "git push origin topic")
+
+    def test_a_push_setting_that_sends_another_branch_is_named(self):
+        self.make_own_project()
+        for key, value in (
+            ("push.default", "matching"),
+            ("remote.origin.push", "refs/heads/*"),
+            ("remote.origin.mirror", "true"),
+        ):
+            self.git(self.project, "config", key, value)
+
+            self.assert_risks([through(key)], "git push", "git push origin")
+
+            self.git(self.project, "config", "--unset", key)
+
+    def test_a_push_setting_that_cannot_send_another_branch_notes_nothing(self):
+        self.make_own_project()
+        self.git(self.project, "config", "push.default", "nothing")
+        self.git(self.project, "config", "remote.origin.mirror", "false")
+        self.git(self.project, "config", "remote.other.push", "refs/heads/*")
+
+        self.assert_risks([], "git push origin")
+
+    def test_the_settings_count_after_a_switch_the_hooks_cannot_follow(self):
+        self.make_own_project()
+        self.git(self.project, "config", "push.default", "matching")
+
+        self.assert_risks([through("push.default")], "git checkout - && git push")
+
+
+class SwitchedBranchRiskTest(RiskTestCase):
+    def setUp(self):
+        super().setUp()
+        self.make_own_project()
+        self.git(self.project, "branch", "side")
+        self.git(self.project, "update-ref", "refs/remotes/origin/theirs", "HEAD")
+
+    def test_a_later_push_is_compared_with_the_branch_switched_to(self):
+        for switch in ("git checkout side", "git switch -q side", "git switch -c side"):
+            self.assert_risks([], f"{switch} && git push origin side")
+            self.assert_risks([to_branch("topic")], f"{switch} && git push origin topic")
+
+    def test_a_branch_of_a_remote_can_be_switched_to(self):
+        self.assert_risks([], "git switch theirs && git push origin theirs")
+        self.assert_risks([to_branch("topic")], "git switch theirs && git push origin topic")
+
+    def test_a_restored_path_keeps_the_current_branch(self):
+        (self.project / "notes.txt").write_text("x", encoding="utf-8")
+
+        for switch in ("git checkout .", "git checkout notes.txt", "git checkout -- side"):
+            self.assert_risks([to_branch("main")], f"{switch} && git push origin main")
+            self.assert_risks([], f"{switch} && git push origin topic")
+
+    def test_after_another_switch_the_branch_is_unknown(self):
+        for switch in (
+            "git checkout -",
+            "git checkout --detach side",
+            "git checkout no-such-name",
+            "git checkout side notes.txt",
+            "git checkout $BRANCH",
+            "git branch -m other",
+        ):
+            self.assert_risks([], f"{switch} && git push origin main")
+
+    def test_the_class_of_a_push_after_a_switch_stays_unclassified(self):
+        self.assertEqual(
+            self.classify_tool("Bash", {"command": "git checkout side && git push origin main"}),
+            hook_tests.PUSH | hook_tests.UNCLASSIFIED,
+        )
+
+    def test_risk_lookups_have_a_limit_and_add_no_class(self):
+        switches = " && ".join(f"git checkout n{number}" for number in range(40))
+
+        self.assert_command_classes(set(), switches)
+        self.assertLessEqual(
+            len(self.switch_lookups(switches)), autonomy_git_classes.MAX_RISK_LOOKUPS
+        )
+
+    def switch_lookups(self, command):
+        """Returns the arguments of the `for-each-ref` queries that classifying `command` runs."""
+        with mock.patch.object(autonomy, "run_git", wraps=autonomy.run_git) as run_git:
+            self.classify_tool("Bash", {"command": command})
+        return [call.args[1] for call in run_git.call_args_list if "for-each-ref" in call.args[1]]
+
+
+class CheckRiskDecisionTest(hook_tests.HookDecisionTestCase):
+    """The project of these tests is on branch `main`."""
+
+    CASES = (
+        ("git commit --no-verify -m x", SKIPS_HOOKS),
+        ("git am -n patch", SKIPS_HOOKS),
+        ("LEFTHOOK=0 git commit -m x", HOOK_VARIABLE),
+        ("git -c core.hooksPath=/dev/null commit -m x", HOOKS_PATH),
+        ("git push --force", FORCE_PUSHES),
+        ("git push origin side", to_branch("side")),
+        ("git push --all", EVERY_BRANCH),
+        ("git push --tags", PUSHES_TAGS),
+        ("git push --mirror", MIRRORS),
+        ("git push --prune", PRUNES),
+        ("git push origin :side", deletes("side")),
+        ("git push origin :", MATCHING),
+    )
+
+    def test_yolo_asks_for_each_risk_in_its_words(self):
+        self.set_mode("yolo")
+
+        for command, words in self.CASES:
+            with self.subTest(command=command):
+                self.assertEqual(
+                    self.decision("claude", command),
+                    (
+                        "ask",
+                        f"yolo mode: the person's approval is needed, because this call {words}"
+                        + STATUS,
+                    ),
+                )
+
+    def test_auto_still_lets_git_am_n_run(self):
+        self.set_mode("auto")
+
+        self.assert_decisions("allow", "claude", "git am -n patch")
+
+    def test_yolo_lets_a_push_of_the_current_branch_run(self):
+        self.set_mode("yolo")
+
+        self.assert_decisions("allow", "claude", "git push origin main", "git push -n --force")
 
 
 if __name__ == "__main__":

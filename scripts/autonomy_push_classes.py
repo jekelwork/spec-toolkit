@@ -1,14 +1,17 @@
-"""Gives a `git push` command its classes for the autonomy hooks (research R4).
+"""Gives a `git push` command its classes and notes its risks for the autonomy hooks (research R4).
 
 It reads the push settings and follows the branch switches of the call, so a push is judged by the
-branch it can send.
+branch it can send. The classes and the risks are read apart: where the class is unclassified, the
+words of the command can still name a risk.
 
 The hook loader runs it from the default branch's Git blob (autonomy.HOOK_MODULES), so it imports
 only the standard library, autonomy_shell_words and autonomy_call_notes. Git runs through the
 GitClassifier it works for.
 """
 
-from autonomy_call_notes import WEAKENING_CLASS
+import os
+
+from autonomy_call_notes import NO_VERIFY_RISK, WEAKENING_CLASS, note_risk
 from autonomy_shell_words import has_dynamic_part, is_expanded_word
 
 PUSH_LONG_OPTIONS_WITH_VALUE = frozenset(("--repo", "--push-option"))
@@ -31,6 +34,101 @@ BRANCH_CREATING_OPTIONS = {
 # `git branch`'s options that move or copy a branch: with one name it is the current one.
 BRANCH_MOVING_OPTIONS = frozenset(("-m", "-M", "-c", "-C", "--move", "--copy"))
 
+# Every long option of `git push` that a shortened one can mean, as far as the risks need: a
+# prefix stands for an option only when it starts no other one.
+PUSH_ALL_LONG_OPTIONS = PUSH_LONG_OPTIONS | frozenset(
+    ("--all", "--branches", "--mirror", "--tags", "--delete", "--prune", "--receive-pack",
+     "--exec", "--no-verbose", "--no-dry-run")
+)
+# Those whose value can be the next word.
+PUSH_OPTIONS_TAKING_A_WORD = PUSH_LONG_OPTIONS_WITH_VALUE | frozenset(
+    ("--receive-pack", "--exec", "--recurse-submodules")
+)
+FORCE_RISK = "force-pushes"
+# Option -> the risk it is by itself.
+PUSH_OPTION_RISKS = {
+    "--no-verify": NO_VERIFY_RISK,
+    "--all": "pushes every branch (--all)",
+    "--branches": "pushes every branch (--all)",
+    "--tags": "pushes every tag (--tags)",
+    "--mirror": "mirrors to the remote (--mirror)",
+    "--prune": "deletes branches on the remote (--prune)",
+}
+MATCHING_RISK = "pushes every matching branch (:)"
+# With these a push without a refspec does not follow the push settings.
+OPTIONS_THAT_NAME_WHAT_IS_PUSHED = frozenset(
+    ("--all", "--branches", "--mirror", "--tags", "--delete", "-d")
+)
+# With these values of push.default a push without a refspec sends no other branch.
+HARMLESS_PUSH_DEFAULTS = CURRENT_BRANCH_PUSH_DEFAULTS | {"nothing"}
+
+
+def full_option(name, options):
+    """Returns the one of `options` that git reads the long option `name` as, else None."""
+    if name in options:
+        return name
+    matches = [option for option in options if option.startswith(name)]
+    return matches[0] if len(matches) == 1 else None
+
+
+def push_words(arguments):
+    """Returns (options, operands) of `git push`, a shortened long option written out."""
+    options, operands = set(), []
+    words = iter(arguments)
+    for word in words:
+        if word == "--":
+            operands.extend(words)
+        elif word.startswith("--"):
+            name, has_equals, _value = word.partition("=")
+            option = full_option(name, PUSH_ALL_LONG_OPTIONS)
+            options.add(option)
+            if option in PUSH_OPTIONS_TAKING_A_WORD and not has_equals:
+                next(words, None)
+        elif word.startswith("-") and len(word) > 1:
+            for position, letter in enumerate(word[1:], start=1):
+                if letter == "o":
+                    # Its value is the rest of the word, else the next word.
+                    if position == len(word) - 1:
+                        next(words, None)
+                    break
+                options.add(f"-{letter}")
+        else:
+            operands.append(word)
+    return options, operands
+
+
+def split_refspec(refspec):
+    """Returns (forced, source, destination); a refspec without a colon names both."""
+    plain = refspec.removeprefix("+")
+    source, has_colon, destination = plain.partition(":")
+    return plain != refspec, source, destination if has_colon else source
+
+
+def shown_branch(name):
+    """Returns the branch `name` as the words of a risk show it, else None: a URL can hold a
+    login, and a variable names no branch."""
+    if not name or ":" in name or "//" in name or has_dynamic_part(name):
+        return None
+    return name.removeprefix("refs/heads/")
+
+
+def other_branch_risk(name):
+    branch = shown_branch(name)
+    if branch is None:
+        return "pushes to a branch that is not the current one"
+    return f"pushes to {branch}, which is not the current branch"
+
+
+def deletion_risk(name):
+    branch = shown_branch(name)
+    if branch is None:
+        return "deletes a branch on the remote"
+    return f"deletes a branch on the remote ({branch})"
+
+
+def setting_risk(key):
+    return f"can push another branch through the Git setting {key}"
+
 
 class PushClassifier:
     """Classifies the `git push` commands of one tool call for `git`, its GitClassifier."""
@@ -40,8 +138,16 @@ class PushClassifier:
         # None until a command switches branches; then ((folder, git_dir), branch) for a branch
         # created in the call, or "unknown".
         self.switched_branch = None
+        # The same for the risks, which follow more switches: None, or ((folder, git_dir),
+        # branch) after one, the branch being None when unknown.
+        self.risk_switch = None
 
     def classify_push(self, arguments, directory, git_dir):
+        self.classify_push_command(arguments, directory, git_dir)
+        # After the classes, so that it reuses their Git queries.
+        self.note_push_risks(arguments, directory, git_dir)
+
+    def classify_push_command(self, arguments, directory, git_dir):
         options, positionals = self.git.read_options(
             arguments, PUSH_LONG_OPTIONS, PUSH_LONG_OPTIONS_WITH_VALUE,
             short_flags="vqnfu46", short_with_value="o",
@@ -89,12 +195,10 @@ class PushClassifier:
             self.git.ask_as_unclassified()
 
     def classify_refspec(self, refspec, current):
-        if refspec.startswith("+"):
+        forced, source, destination = split_refspec(refspec)
+        if forced:
             self.git.add_class(WEAKENING_CLASS)
-        source, has_colon, destination = refspec.removeprefix("+").partition(":")
-        if not has_colon:
-            destination = source
-        elif not source:
+        if not source and ":" in refspec:
             # It deletes the destination.
             self.git.ask_as_unclassified()
         if has_dynamic_part(destination) or "{}" in destination:
@@ -129,3 +233,124 @@ class PushClassifier:
             self.switched_branch = (target, branch)
         else:
             self.switched_branch = "unknown"
+        if branch is None:
+            self.note_switch_to_operand(arguments, target)
+        else:
+            self.risk_switch = (target, None if has_dynamic_part(branch) else branch)
+
+    def note_switch_to_operand(self, arguments, target):
+        """Records for the risks where `git checkout <name>` or `git switch <name>` leaves HEAD."""
+        operands = [word for word in arguments if not word.startswith("-")]
+        detaches = any(word == "-d" or word.startswith("--det") for word in arguments)
+        directory, git_dir = target
+        branch = None
+        if len(operands) == 1 and not detaches and directory is not None:
+            name = operands[0]
+            found = name != "." and self.is_a_branch(name, directory, git_dir)
+            if found:
+                branch = name
+            elif found is not None and os.path.exists(os.path.join(directory, name)):
+                # It restores that path and leaves the branch.
+                return
+        self.risk_switch = (target, branch)
+
+    def is_a_branch(self, name, directory, git_dir):
+        """True when a local branch or a branch of a remote is called `name`; None when the
+        hooks cannot tell."""
+        if has_dynamic_part(name) or is_expanded_word(name) or set(name) & set("*?["):
+            return None
+        selection = [] if git_dir is None else [f"--git-dir={git_dir}"]
+        result = self.git.risk_query(
+            directory,
+            [*selection, "for-each-ref", "--format=%(refname)", f"refs/heads/{name}",
+             f"refs/remotes/*/{name}"],
+        )
+        if result is None or result.returncode != 0:
+            return None
+        # A pattern also lists the refs below it.
+        return any(
+            ref == f"refs/heads/{name}"
+            or (ref.startswith("refs/remotes/") and ref.split("/", 3)[3:] == [name])
+            for ref in result.stdout.splitlines()
+        )
+
+    def forget_branch(self):
+        """Records that a command moved HEAD to where the hooks cannot follow."""
+        self.switched_branch = "unknown"
+        self.risk_switch = (None, None)
+
+    def note_push_risks(self, arguments, directory, git_dir):
+        options, operands = push_words(arguments)
+        if options & {"-n", "--dry-run"} and "--no-dry-run" not in options:
+            return
+        if options & (PUSH_FORCE_OPTIONS | {"-f"}):
+            note_risk(FORCE_RISK)
+        for option, risk in PUSH_OPTION_RISKS.items():
+            if option in options:
+                note_risk(risk)
+        # As the classes read them: with `--repo` each operand can be a refspec.
+        refspecs = operands if "--repo" in options else operands[1:]
+        deletes = bool(options & {"--delete", "-d"})
+        for refspec in refspecs:
+            self.note_refspec_risks(refspec, deletes, directory, git_dir)
+        if not refspecs and not options & OPTIONS_THAT_NAME_WHAT_IS_PUSHED:
+            remote = None if "--repo" in options or not operands else operands[0]
+            self.note_setting_risks(remote, directory, git_dir)
+
+    def note_refspec_risks(self, refspec, deletes, directory, git_dir):
+        forced, source, destination = split_refspec(refspec)
+        if forced:
+            note_risk(FORCE_RISK)
+        empty_source = not source and ":" in refspec
+        if empty_source and not destination:
+            note_risk(MATCHING_RISK)
+        elif empty_source or deletes:
+            note_risk(deletion_risk(destination))
+        elif not (
+            has_dynamic_part(destination) or "{}" in destination or is_expanded_word(destination)
+        ):
+            known, current = self.branch_for_risks(directory, git_dir)
+            if destination in ("HEAD", "@"):
+                destination = current
+            if known and (
+                destination is None or destination.removeprefix("refs/heads/") != current
+            ):
+                note_risk(other_branch_risk(destination))
+
+    def branch_for_risks(self, directory, git_dir):
+        """Returns (known, branch) for HEAD in `directory`; a known None is a detached HEAD."""
+        if directory is None:
+            return False, None
+        if self.risk_switch is not None:
+            target, branch = self.risk_switch
+            return branch is not None and target == (directory, git_dir), branch
+        selection = [] if git_dir is None else [f"--git-dir={git_dir}"]
+        result = self.git.risk_query(
+            directory, [*selection, "symbolic-ref", "--quiet", "--short", "HEAD"]
+        )
+        # Exit code 1: HEAD is on no branch. Any other failure: no repository is there.
+        if result is None or result.returncode not in (0, 1):
+            return False, None
+        return True, result.stdout.strip() if result.returncode == 0 else None
+
+    def note_setting_risks(self, remote, directory, git_dir):
+        """Notes the settings that make a push without a refspec send another branch."""
+        if directory is None:
+            return
+        selection = [] if git_dir is None else [f"--git-dir={git_dir}"]
+        result = self.git.risk_query(
+            directory, [*selection, "config", "--get-regexp", PUSH_CONFIG_PATTERN]
+        )
+        if result is None or result.returncode != 0:
+            return
+        push_default = "simple"
+        for line in result.stdout.splitlines():
+            key, _separator, value = line.partition(" ")
+            if key == "push.default":
+                push_default = value
+                continue
+            name, _dot, setting = key.removeprefix("remote.").rpartition(".")
+            if remote in (None, name) and (setting, value) != ("mirror", "false"):
+                note_risk(setting_risk(key))
+        if push_default not in HARMLESS_PUSH_DEFAULTS:
+            note_risk(setting_risk("push.default"))

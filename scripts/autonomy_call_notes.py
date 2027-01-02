@@ -20,6 +20,10 @@ KNOWN_CLASS = "known"
 
 ASK_THE_PERSON = "ask the person to make that change themselves"
 
+# The words of the risks that more than one hook module notes.
+NO_VERIFY_RISK = "skips the Git hooks (--no-verify)"
+HOOKS_PATH_RISK = "uses other Git hooks (core.hooksPath)"
+
 
 class ControlChange(NamedTuple):
     """One local-control change of a call: what it changes and what to do instead, in words."""
