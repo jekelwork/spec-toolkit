@@ -23,8 +23,10 @@ the files live.
 
 No finding text and no count of findings that bear on security, ever: when `security` is above 0,
 `record-review` posts nothing and tells only the caller, so `can-merge` finds no proof for that
-head and answers ask. `can-merge` parses only the backticked line of the newest comment that has
-the marker, is authored by the `gh` user, and has `updated_at == created_at`.
+head and answers ask. For rule 3, `can-merge` parses only the backticked line of the newest comment
+that has the marker, is authored by the `gh` user, and has `updated_at == created_at`. For rule 5 it
+reads that line in every comment of that user with the marker, edited ones too: one `auditor=yes` or
+`auditor_needed=yes` is enough to answer ask. `record-review` never deletes such a comment.
 
 ## Audit comment (written by `audit` after a merge)
 

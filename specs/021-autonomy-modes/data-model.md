@@ -72,7 +72,8 @@ A pull request comment (format in [contracts/review-proof.md](contracts/review-p
 recorded, `yes`/`no`) and `auditor_needed` (`yes`/`no`). It never carries a count of findings that
 bear on security: `record-review` posts nothing when there is one. Valid only when it carries the
 marker, is authored by the `gh` user and was never edited. Only the newest marked comment by that
-user counts; if it is edited or malformed, the answer is ask.
+user can allow a merge; if it is edited or malformed, the answer is ask. A `yes` in any marked
+comment by that user, for `auditor` or `auditor_needed`, makes the answer ask.
 
 ## Local controls
 
@@ -86,10 +87,9 @@ block changes to them in every mode.
 ## Control files
 
 `CONTROL_FILES` (exact paths) and `CONTROL_GLOBS` in `scripts/autonomy_controls.py`, the FR-022
-list, kept complete by a test over the import closure of `autonomy.py`, the hook modules,
-`autonomy_merge.py` and `pr_blast_radius.py`. Used only by rule 7 (no self-merge). Only
-`autonomy.py`, the hook modules, `autonomy_merge.py`, their imports and the hook files are mirrored
-in the `protection-weakened` failure.
+list. Used only by rule 7 (no self-merge). A test keeps the toolkit's documents on it complete.
+Only `autonomy.py`, the hook modules, `autonomy_merge.py`, their imports and the hook files are
+mirrored in the `protection-weakened` failure; a test over their imports keeps that complete.
 
 ## Merge record
 
