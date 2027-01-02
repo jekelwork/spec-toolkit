@@ -238,13 +238,15 @@ def find_start_folders(arguments):
 def folders_listed_whole(command):
     """Returns the folders below which the `command` words list every file, as they are written:
     those of a `find` or `git ls-files` that picks no files by name."""
-    if command[:1] == ["find"]:
+    program, arguments = "".join(command[:1]), command[1:]
+    if program == "find":
         picks_by_name = any(
             word in FIND_NAME_TESTS and previous not in ("!", "-not")
-            for previous, word in zip(command, command[1:])
+            for previous, word in zip(command, arguments)
         )
-        return [] if picks_by_name else find_start_folders(command[1:])
-    if command[:2] == ["git", "ls-files"] and LS_FILES_OPTIONS_FOR_ALL.issuperset(command[2:]):
+        return [] if picks_by_name else find_start_folders(arguments)
+    lists_tracked_files = program == "git" and arguments[:1] == ["ls-files"]
+    if lists_tracked_files and LS_FILES_OPTIONS_FOR_ALL.issuperset(arguments[1:]):
         return ["."]
     return []
 

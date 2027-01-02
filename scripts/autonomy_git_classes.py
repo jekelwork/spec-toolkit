@@ -548,13 +548,13 @@ class GitClassifier:
         elif subcommand == "branch":
             names = [word for word in arguments if not word.startswith("-")]
             if len(names) < 2 and BRANCH_MOVING_OPTIONS & set(arguments):
-                self.push.forget_branch()
+                self.push.forget_branch((directory, git_dir))
             elif len(names) == 2 and {"-m", "-M", "--move"} & set(arguments):
                 self.push.note_branch_rename(*names, (directory, git_dir))
         elif subcommand == "symbolic-ref":
             names = [word for word in arguments if not word.startswith("-")]
             if len(names) > 1 and names[0] == "HEAD":
-                self.push.forget_branch()
+                self.push.forget_branch((directory, git_dir))
 
     def default_branch_name(self):
         """Returns the name of origin's default branch, or None when origin/HEAD is unusable."""

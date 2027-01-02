@@ -369,6 +369,14 @@ class PushRiskTest(RiskTestCase):
             "git push origin HEAD:refs/tags/v1",
         )
         self.assert_risks(
+            ["pushes a tag"],
+            'git push origin tag "v$VERSION"',
+            "git push origin tag v$(cat VERSION)",
+            'git push origin "refs/tags/v$VERSION"',
+            "git push origin tag",
+        )
+        self.assert_risks(["pushes the tag v1"], 'cd "$FOLDER" && git push origin tag v1')
+        self.assert_risks(
             ["deletes a tag on the remote (v1)"],
             "git push origin :refs/tags/v1",
             "git push --delete origin tag v1",
@@ -485,6 +493,38 @@ class SwitchedBranchRiskTest(RiskTestCase):
             "git branch -m other",
         ):
             self.assert_risks([], f"{switch} && git push origin main")
+
+    def test_a_switch_in_another_repository_keeps_the_current_branch(self):
+        other = self.make_repository("other")
+        self.git(other, "commit", "--quiet", "--allow-empty", "-m", "First")
+
+        for switch in (
+            f"git -C {other} checkout -q -b new",
+            f"git -C {other} checkout -",
+            f"git -C {other} branch -m main new",
+            f"git -C {other} branch -m new",
+            f"cd {other} && git switch -c new && cd {self.project}",
+        ):
+            with self.subTest(switch=switch):
+                self.assertIn(to_branch("main"), self.risks_of(f"{switch} && git push origin main"))
+                self.assertNotIn(
+                    to_branch("topic"), self.risks_of(f"{switch} && git push origin topic")
+                )
+
+    def test_a_switch_counts_in_every_folder_of_the_working_copy(self):
+        (self.project / "docs").mkdir()
+
+        self.assert_risks([], "git switch -c new && cd docs && git push origin new")
+        self.assert_risks(
+            [to_branch("topic")], "git -C docs switch -c new && git push origin topic"
+        )
+
+    def test_after_a_switch_in_an_unknown_folder_no_branch_is_known(self):
+        self.assert_risks([], '(cd "$FOLDER" && git switch side) && git push origin main')
+        self.assert_risks(
+            [to_branch("main")],
+            '(cd "$FOLDER" && git switch -) ; git switch side && git push origin main',
+        )
 
     def test_the_class_of_a_push_after_a_switch_stays_unclassified(self):
         self.assertEqual(

@@ -106,8 +106,12 @@ GITHUB_ADDRESS = re.compile(
     r"(?:--url=)?(?:https?://)?(?:[^/?#@]*@)?(?:[a-z0-9-]+\.)*github\.com(?:[:/?#].*)?",
     re.DOTALL | re.IGNORECASE,
 )
-# After these an address is data and not where the request goes.
-HTTP_DATA_OPTIONS = frozenset(
+# An address whose host holds a variable or braces, and that names GitHub somewhere.
+VARIABLE_GITHUB_ADDRESS = re.compile(
+    r"(?:--url=)?(?:\$|https?://[^/?#${]*[${]).*github\.com.*", re.DOTALL | re.IGNORECASE
+)
+# After these `curl` options an address is data and not where the request goes.
+CURL_DATA_OPTIONS = frozenset(
     ("-d", "--data", "--data-raw", "--data-binary", "--data-ascii", "--data-urlencode", "--json",
      "-F", "--form", "-e", "--referer", "-A", "--user-agent", "-o", "--output")
 )
@@ -170,10 +174,13 @@ def heredocs_printed_into(word):
     return texts
 
 
-def goes_to_github(arguments):
-    """True when one of the `arguments` of an HTTP client is an address at github.com."""
+def goes_to_github(client, arguments):
+    """True when one of the `arguments` of the HTTP `client` is an address at github.com."""
+    # For the other clients `-d` and `--json` are flags.
+    data_options = CURL_DATA_OPTIONS if client == "curl" else ()
     return any(
-        GITHUB_ADDRESS.fullmatch(word) and previous not in HTTP_DATA_OPTIONS
+        previous not in data_options
+        and (GITHUB_ADDRESS.fullmatch(word) or VARIABLE_GITHUB_ADDRESS.fullmatch(word))
         for previous, word in zip(["", *arguments], arguments)
     )
 
@@ -421,5 +428,5 @@ class GithubClassifier:
                     self.ask_as_unclassified()
                 else:
                     self.add_class(KNOWN_CLASS)
-        if logs_in and not sends_token and goes_to_github(arguments):
+        if logs_in and not sends_token and goes_to_github(name, arguments):
             note_risk(f"logs in to GitHub with a request ({name})")

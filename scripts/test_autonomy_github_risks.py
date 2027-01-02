@@ -225,7 +225,26 @@ class GithubRequestRiskTest(risk_tests.RiskTestCase):
             'curl -H "Authorization: Bearer $T" "https://api.github.com/repos/$REPO"',
         )
         self.assert_risks(
-            [logs_in("http")], 'http https://api.github.com/user "Authorization:Bearer $T"'
+            [logs_in("http")],
+            'http https://api.github.com/user "Authorization:Bearer $T"',
+            'http --json https://api.github.com/user "Authorization:Bearer $T"',
+            'http -F https://api.github.com/user "Authorization:Bearer $T"',
+        )
+        self.assert_risks(
+            [logs_in("wget")], 'wget --header="Authorization: $T" -d https://api.github.com/user'
+        )
+
+    def test_an_address_with_a_variable_that_names_github_counts(self):
+        self.assert_risks(
+            [logs_in("curl")],
+            'curl -u me "${API:-https://api.github.com}/user"',
+            'curl -u me "https://${API_HOST:-api.github.com}/user"',
+            "curl -u me https://{api,uploads}.github.com/user",
+        )
+        self.assert_risks(
+            [],
+            'curl -u me "$API/user" -d github.com',
+            'curl -u me "https://example.com/$PAGE?from=github.com"',
         )
 
 

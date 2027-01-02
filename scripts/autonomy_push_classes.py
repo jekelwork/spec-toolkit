@@ -165,9 +165,15 @@ def other_branch_risk(name):
         return "pushes to a branch that is not the current one"
     if "*" in branch:
         return f"pushes every branch or tag that matches {name}"
-    if branch.startswith(TAG_REFS):
-        return f"pushes the tag {branch.removeprefix(TAG_REFS)}"
     return f"pushes to {branch}, which is not the current branch"
+
+
+def pushed_tag_risk(name):
+    """Returns the words of a push to `name`, a ref below `refs/tags/`."""
+    tag = (shown_branch(name) or "").removeprefix(TAG_REFS)
+    if "*" in tag:
+        return other_branch_risk(name)
+    return f"pushes the tag {tag}" if tag else "pushes a tag"
 
 
 def deletion_risk(name):
@@ -204,9 +210,11 @@ class PushClassifier:
         # None until a command switches branches; then ((folder, git_dir), branch) for a branch
         # created in the call, or "unknown".
         self.switched_branch = None
-        # The same for the risks, which follow more switches: None, or ((folder, git_dir),
-        # branch) after one, the branch being None when unknown.
-        self.risk_switch = None
+        # The same for the risks, which follow more switches and each repository apart: its key ->
+        # the branch HEAD is on now, None when unknown.
+        self.branch_for_repository = {}
+        # True once a command switched branches in a folder the hooks cannot work out.
+        self.switched_in_unknown_folder = False
         # True once the call clones a repository from outside the temporary folders.
         self.clones_from_outside = False
 
@@ -304,7 +312,26 @@ class PushClassifier:
         if branch is None:
             self.note_switch_to_operand(arguments, target)
         else:
-            self.risk_switch = (target, None if has_dynamic_part(branch) else branch)
+            self.record_branch(target, None if has_dynamic_part(branch) else branch)
+
+    def repository_key(self, directory, git_dir):
+        """Returns what stands for the working copy at `directory`: its Git folder, or the folder
+        itself when no repository is there yet."""
+        selection = [] if git_dir is None else [f"--git-dir={git_dir}"]
+        result = self.git.risk_query(
+            directory, [*selection, "rev-parse", "--absolute-git-dir"]
+        )
+        found = result is not None and result.returncode == 0
+        return result.stdout.strip() if found else (directory, git_dir)
+
+    def record_branch(self, target, branch):
+        """Records for the risks that HEAD at `target` is on `branch` now, None when unknown."""
+        if target[0] is None:
+            # It can have been any repository.
+            self.branch_for_repository.clear()
+            self.switched_in_unknown_folder = True
+        else:
+            self.branch_for_repository[self.repository_key(*target)] = branch
 
     def note_switch_to_operand(self, arguments, target):
         """Records for the risks where `git checkout <name>` or `git switch <name>` leaves HEAD."""
@@ -322,7 +349,7 @@ class PushClassifier:
             elif found is not None and os.path.exists(os.path.join(directory, name)):
                 # It restores that path and leaves the branch.
                 return
-        self.risk_switch = (target, branch)
+        self.record_branch(target, branch)
 
     def is_a_branch(self, name, directory, git_dir):
         """True when a local branch or a branch of a remote is called `name`; None when the
@@ -349,12 +376,12 @@ class PushClassifier:
         one."""
         known, current = self.branch_for_risks(*target)
         if known and current == old_name:
-            self.risk_switch = (target, None if has_dynamic_part(new_name) else new_name)
+            self.record_branch(target, None if has_dynamic_part(new_name) else new_name)
 
-    def forget_branch(self):
-        """Records that a command moved HEAD to where the hooks cannot follow."""
+    def forget_branch(self, target=(None, None)):
+        """Records that a command moved HEAD at `target` to where the hooks cannot follow."""
         self.switched_branch = "unknown"
-        self.risk_switch = (None, None)
+        self.record_branch(target, None)
 
     def note_clone(self, arguments, directory):
         """Records a `git clone` from outside the temporary folders; a source that the hooks
@@ -448,6 +475,8 @@ class PushClassifier:
             note_risk(MATCHING_RISK)
         elif empty_source or deletes:
             note_risk(deletion_risk(destination))
+        elif destination.startswith(TAG_REFS):
+            note_risk(pushed_tag_risk(destination))
         elif not (
             has_dynamic_part(destination) or "{}" in destination or is_expanded_word(destination)
         ):
@@ -463,9 +492,13 @@ class PushClassifier:
         """Returns (known, branch) for HEAD in `directory`; a known None is a detached HEAD."""
         if directory is None:
             return False, None
-        if self.risk_switch is not None:
-            target, branch = self.risk_switch
-            return branch is not None and target == (directory, git_dir), branch
+        if self.branch_for_repository:
+            key = self.repository_key(directory, git_dir)
+            if key in self.branch_for_repository:
+                branch = self.branch_for_repository[key]
+                return branch is not None, branch
+        if self.switched_in_unknown_folder:
+            return False, None
         selection = [] if git_dir is None else [f"--git-dir={git_dir}"]
         result = self.git.risk_query(
             directory, [*selection, "symbolic-ref", "--quiet", "--short", "HEAD"]
