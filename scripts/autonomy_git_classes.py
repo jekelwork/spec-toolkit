@@ -47,7 +47,7 @@ from autonomy_shell_words import has_dynamic_part, is_expanded_word
 MAX_SCRIPT_NESTING = 8
 # A call that needs more different Git queries than this asks instead of running them.
 MAX_GIT_QUERIES = 16
-# The queries only a risk's words need; past this, the risk goes unnoted.
+# The queries of one kind that only a risk's words need; past this, the risk goes unnoted.
 MAX_RISK_LOOKUPS = 8
 
 GIT_COMMIT_SUBCOMMANDS = frozenset(
@@ -346,17 +346,19 @@ class GitClassifier:
             self.query_results[key] = autonomy.run_git(directory, arguments, self.environment)
         return self.query_results[key]
 
-    def risk_query(self, directory, arguments):
+    def risk_query(self, directory, arguments, results=None):
         """Like query, for the words of a risk: with a limit of its own, so that it never adds a
-        class. An answer that query already holds costs nothing."""
+        class. An answer that query already holds costs nothing. The limit counts the `results`
+        given, where a kind of query keeps its own, else those of all the other kinds."""
+        results = self.risk_results if results is None else results
         key = (directory, tuple(arguments))
         if key in self.query_results:
             return self.query_results[key]
-        if key not in self.risk_results:
-            if len(self.risk_results) >= MAX_RISK_LOOKUPS:
+        if key not in results:
+            if len(results) >= MAX_RISK_LOOKUPS:
                 return None
-            self.risk_results[key] = autonomy.run_git(directory, arguments, self.environment)
-        return self.risk_results[key]
+            results[key] = autonomy.run_git(directory, arguments, self.environment)
+        return results[key]
 
     def query_text(self, directory, arguments):
         result = self.query(directory, arguments)

@@ -240,11 +240,16 @@ class GithubRequestRiskTest(risk_tests.RiskTestCase):
             'curl -u me "${API:-https://api.github.com}/user"',
             'curl -u me "https://${API_HOST:-api.github.com}/user"',
             "curl -u me https://{api,uploads}.github.com/user",
+            "curl -u me {api,uploads}.github.com/user",
+            "curl -u me api.$REGION.github.com/user",
+            "curl -u me https://`echo api`.github.com/user",
+            'curl "https://$LOGIN@api.github.com/user" -u me',
         )
         self.assert_risks(
             [],
             'curl -u me "$API/user" -d github.com',
             'curl -u me "https://example.com/$PAGE?from=github.com"',
+            'curl -u me "$JENKINS_URL/job/x?repo=https://github.com/o/n"',
         )
 
 

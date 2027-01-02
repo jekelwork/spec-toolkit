@@ -110,9 +110,11 @@ GITHUB_ADDRESS = re.compile(
     r"(?:--url=)?(?:https?://)?(?:[^/?#@]*@)?(?:[a-z0-9-]+\.)*github\.com(?:[:/?#].*)?",
     re.DOTALL | re.IGNORECASE,
 )
-# An address whose host holds a variable or braces, and that names GitHub somewhere.
+# An address whose host holds a variable, braces or a command of the shell, and that names GitHub
+# before its query.
 VARIABLE_GITHUB_ADDRESS = re.compile(
-    r"(?:--url=)?(?:\$|https?://[^/?#${]*[${]).*github\.com.*", re.DOTALL | re.IGNORECASE
+    r"(?:--url=)?(?:https?://(?:[^/?#@]*@)?)?[a-z0-9.-]*[${`][^?]*github\.com.*",
+    re.DOTALL | re.IGNORECASE,
 )
 # After these `curl` options an address is data and not where the request goes.
 CURL_DATA_OPTIONS = frozenset(

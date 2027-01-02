@@ -374,6 +374,8 @@ class PushRiskTest(RiskTestCase):
             "git push origin tag v$(cat VERSION)",
             'git push origin "refs/tags/v$VERSION"',
             "git push origin tag",
+            "git push origin tag {v1,v2}",
+            "git tag | xargs -I{} git push origin tag {}",
         )
         self.assert_risks(["pushes the tag v1"], 'cd "$FOLDER" && git push origin tag v1')
         self.assert_risks(
@@ -526,6 +528,22 @@ class SwitchedBranchRiskTest(RiskTestCase):
             '(cd "$FOLDER" && git switch -) ; git switch side && git push origin main',
         )
 
+    def test_after_a_switch_in_a_repository_that_a_variable_names_no_branch_is_known(self):
+        self.assert_risks([], 'git --git-dir="$FOLDER" switch side && git push origin main')
+
+    def test_switches_in_other_folders_leave_the_lookups_for_the_push(self):
+        folders = [self.make_repository(f"other{number}") for number in range(4)]
+        switches = " && ".join(f"git -C {folder} switch main" for folder in folders)
+
+        self.assertIn(to_branch("main"), self.risks_of(f"{switches} && git push origin main"))
+
+    def test_the_lookups_of_repositories_have_a_limit_of_their_own(self):
+        switches = " && ".join(f"git -C d{number} switch -c new" for number in range(40))
+
+        lookups = self.lookups_of(switches, "--absolute-git-dir")
+
+        self.assertLessEqual(len(lookups), autonomy_git_classes.MAX_RISK_LOOKUPS)
+
     def test_the_class_of_a_push_after_a_switch_stays_unclassified(self):
         self.assertEqual(
             self.classify_tool("Bash", {"command": "git checkout side && git push origin main"}),
@@ -537,14 +555,14 @@ class SwitchedBranchRiskTest(RiskTestCase):
 
         self.assert_command_classes(set(), switches)
         self.assertLessEqual(
-            len(self.switch_lookups(switches)), autonomy_git_classes.MAX_RISK_LOOKUPS
+            len(self.lookups_of(switches, "for-each-ref")), autonomy_git_classes.MAX_RISK_LOOKUPS
         )
 
-    def switch_lookups(self, command):
-        """Returns the arguments of the `for-each-ref` queries that classifying `command` runs."""
+    def lookups_of(self, command, word):
+        """Returns the arguments of the Git queries with `word` that classifying `command` runs."""
         with mock.patch.object(autonomy, "run_git", wraps=autonomy.run_git) as run_git:
             self.classify_tool("Bash", {"command": command})
-        return [call.args[1] for call in run_git.call_args_list if "for-each-ref" in call.args[1]]
+        return [call.args[1] for call in run_git.call_args_list if word in call.args[1]]
 
 
 class CheckRiskDecisionTest(hook_tests.HookDecisionTestCase):
