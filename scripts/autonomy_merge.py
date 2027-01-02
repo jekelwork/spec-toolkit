@@ -177,11 +177,11 @@ def proof_values(comment):
 
 def is_removable_proof(comment, head):
     """True for a proof of `head` and nothing more: a longer note that quotes one stays, and so
-    does the only record of a `security-auditor` run, which rule 5 needs."""
+    does a record of a `security-auditor` run or request, which rule 5 needs."""
     values = proof_values(comment)
     return (comment["body"].startswith(PROOF_MARKER)
             and any(found["head"] == head for found in values)
-            and not any(found["auditor"] == "yes" for found in values))
+            and not any("yes" in (found["auditor"], found["auditor_needed"]) for found in values))
 
 
 def remove_proofs_of(repository, number, head):
@@ -374,12 +374,14 @@ class MergeCheck:
         audited = matching(self.paths, [AUDITED_GLOB, *critical])
         if audited:
             return f"{pr_blast_radius.names_text(audited)} needs security-auditor"
-        # Any of the person's proofs records a run; an older one can only block.
-        if any(values["auditor"] == "yes"
-               for comment in self.own_proofs for values in proof_values(comment)):
+        # Any of the person's proofs records a run or a request; an older one can only block.
+        recorded = [values for comment in self.own_proofs for values in proof_values(comment)]
+        if any(values["auditor"] == "yes" for values in recorded):
             return "a review proof on the pull request says security-auditor ran"
-        if self.newest_proof[0].auditor_needed == "yes":
-            return "the review proof says the change needs security-auditor"
+        if any(values["auditor_needed"] == "yes" for values in recorded):
+            return "a review proof on the pull request says the change needs security-auditor"
+        # A missing, edited or malformed newest proof could hide a request: reading it raises.
+        _proof, _address = self.newest_proof
         return None
 
     def check_open_decisions(self):

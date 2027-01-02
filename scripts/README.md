@@ -334,7 +334,8 @@ The last three commands belong to [merging in `yolo`](../docs/autonomy-modes.md#
 - `record-review` reads a `code-reviewer` report and posts its review proof on the pull request.
   Exit `0` posted, `1` refused (no usable `Review counts` line, another head commit, or a finding
   that bears on security), `2` Git or GitHub failed. After such a finding it also deletes the
-  person's earlier proof of the same commit, except one that records a `security-auditor` run.
+  person's earlier proof of the same commit, except one that says a `security-auditor` review ran
+  or is needed.
 - `can-merge` fetches the default branch and answers whether an agent may merge the pull request.
   It changes nothing on GitHub. Exit `0` allowed, `1` ask, `2` could not decide.
 - `audit` posts the audit comment of merges that ran. The hooks and `status` run it. Exit `0`, or

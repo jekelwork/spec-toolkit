@@ -155,15 +155,17 @@ Both comments are posted from your GitHub account.
 | 2 level | The [review level](ci-and-conventions.md#pr-blast-radius-report) of the changed files is at most `max_level`. |
 | 3 review | Your newest review proof is for the head commit, was not edited, and has no open Critical or Required finding. |
 | 4 door | The pull request body says `Door: two-way`. |
-| 5 auditor | The change needs no `security-auditor` review and had none: no file in `.github/` or on a `critical-review` route, and the proofs say so too. |
+| 5 auditor | No changed file is in `.github/` or on a `critical-review` route, and none of your review proofs on the pull request says that `security-auditor` ran or is needed. A later review cannot take that back. |
 | 6 open decisions | Your Open decisions comment on the issue has no open item. |
-| 7 control files | No file under `specs/` and no file that steers agents or checks, such as `AGENTS.md`, the constitution, `project-context.toml`, skills, agent definitions, the autonomy scripts and `.github/`. The full list is `CONTROL_FILES` and `CONTROL_GLOBS` in `scripts/autonomy_controls.py`. |
+| 7 control files | No file under `specs/` and no control file: `AGENTS.md`, `CLAUDE.md` or `CODEOWNERS` in any folder; `project-context.toml`, `project-brief.md`, `ROADMAP.md`, `.mcp.json` and the Git hook settings; anything in `scripts/`, `agent-definitions/`, `.agents/`, `.claude/`, `.codex/`, `.specify/` and `.github/`; the toolkit's own documents in `docs/`. The full list is `CONTROL_FILES` and `CONTROL_GLOBS` in `scripts/autonomy_controls.py`. |
 | 8 origin | You opened the pull request, it is still open, and it goes from a branch in this repository into the default branch. |
 
 Something that cannot be read fails its rule. The rules and the settings come from the default
 branch, never from the pull request, so a pull request cannot loosen the check that decides about
 it. Required status checks and approvals stay with your branch ruleset: GitHub still refuses the
-merge until they pass.
+merge until they pass. Add your own test jobs to the ruleset's
+[required checks](bootstrap.md#your-applications-ci) before you turn on `yolo`: other failing
+checks do not stop a merge.
 
 `max_level` is the only rule you can set. It is `low` by default, and `normal` at most:
 
