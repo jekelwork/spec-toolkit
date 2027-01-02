@@ -50,8 +50,13 @@ class EvalsWorkflowTest(unittest.TestCase):
         self.code = "\n".join(re.sub(r"\s#.*$", "", line) for line in self.text.splitlines())
 
     def test_triggers_on_pull_requests_only_without_path_filters(self):
-        self.assertRegex(self.text, r"(?m)^on:\n  pull_request:\n(?!    )")
-        self.assertEqual(re.findall(r"(?m)^on:\n((?:  .*\n)+)", self.text), ["  pull_request:\n"])
+        # GitHub sends `edited` when a pull request gets another target branch.
+        triggers = re.findall(r"(?m)^on:\n((?:  .*\n)+)", self.code)
+        self.assertEqual(len(triggers), 1)
+        self.assertEqual(
+            [line for line in triggers[0].splitlines() if line.strip()],
+            ["  pull_request:", "    types: [opened, reopened, synchronize, edited]"],
+        )
         self.assertNotRegex(self.code, r"(?m)^\s*push:")
         self.assertNotRegex(self.code, r"\bpaths(-ignore)?:")
 

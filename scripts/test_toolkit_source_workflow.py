@@ -107,7 +107,13 @@ class ToolkitSourceWorkflowTest(unittest.TestCase):
         self.assertEqual([line for line in run_lines if "${{" in line], [])
 
     def test_runs_only_on_pull_requests_with_only_contents_read(self):
-        self.assertEqual(re.findall(r"(?m)^on:\n((?:  .*\n)+)", self.text), ["  pull_request:\n"])
+        # GitHub sends `edited` when a pull request gets another target branch.
+        triggers = re.findall(r"(?m)^on:\n((?:  .*\n)+)", self.text)
+        self.assertEqual(len(triggers), 1)
+        self.assertEqual(
+            [line for line in triggers[0].splitlines() if not line.lstrip().startswith("#")],
+            ["  pull_request:", "    types: [opened, reopened, synchronize, edited]"],
+        )
         self.assertEqual(re.findall(r"(?m)^permissions:\n((?:  .*\n)+)", self.text), ["  contents: read\n"])
 
 

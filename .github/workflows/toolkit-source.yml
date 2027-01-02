@@ -4,6 +4,8 @@ name: Toolkit source
 
 on:
   pull_request:
+    # `edited` runs the checks again when the pull request gets another target branch.
+    types: [opened, reopened, synchronize, edited]
 
 permissions:
   contents: read
