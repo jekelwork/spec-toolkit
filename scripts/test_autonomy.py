@@ -1705,6 +1705,7 @@ class ExampleContextAutonomyGuardTest(unittest.TestCase):
         self.assertIn("# [autonomy]", example)
         self.assertIn('# max_mode = "auto"', example)
         self.assertIn('# max_level = "low"', example)
+        self.assertIn("# ask_before_posting = true", example)
         self.assertIn("docs/autonomy-modes.md", example)
 
     def test_example_does_not_set_the_autonomy_section(self):

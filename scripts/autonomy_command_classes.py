@@ -1,7 +1,7 @@
 """Gives shell command text its classes for the autonomy hooks (research R4).
 
-The classes are commit, push, pull request, merge, weakening, known and unclassified; a text can
-have several, and one with none is left to the agent's own permission rules. Wrapper commands are
+The classes are commit, push, pull request, merge, weakening, known, post and unclassified; a text
+can have several, and one with none is left to the agent's own permission rules. Wrapper commands are
 unwrapped, and whatever cannot be followed safely is unclassified. As a backstop, so is a program
 other than git and gh that gets no class but is given a git or gh command in text. What a text that
 cannot be followed or parsed names is noted as a risk.
@@ -16,13 +16,16 @@ import re
 import autonomy_controls
 import autonomy_git_classes
 import autonomy_github_classes
+import autonomy_posting_calls
 import autonomy_shell_words
 from autonomy_call_notes import (
     HOOKS_PATH_RISK,
     KNOWN_CLASS,
+    POST_CLASS,
     UNCLASSIFIED_CLASS,
     WEAKENING_CLASS,
     note_named_control,
+    note_post,
     note_risk,
 )
 from autonomy_control_writes import (
@@ -83,6 +86,7 @@ UNPARSED_TEXT_RISKS = tuple(
         (r"\bgh\s+auth\s+token\b", "gh auth token"),
     )
 )
+UNPARSED_TEXT_NAMES = "names {} in a command the hook cannot parse"
 # The parts of a forced `git push`, each looked for after the one before.
 FORCED_PUSH_PARTS = tuple(
     map(re.compile, (r"\bgit\b", r"\spush(?=\s)", r"\s(?:--force|-[A-Za-z]*f|\+\S)"))
@@ -144,13 +148,18 @@ def names_a_forced_push(line):
     return True
 
 
-def note_unparsed_risks(text):
-    """Notes the risks that `text`, which the splitter cannot parse, names."""
+def classes_named_in_unparsed(text):
+    """Notes the risks and the posts that `text`, which the splitter cannot parse, names, and
+    returns the class of the posts, if any."""
     named = [what for pattern, what in UNPARSED_TEXT_RISKS if pattern.search(text)]
     if any(map(names_a_forced_push, re.split(r"[;&|\n]", text))):
         named.append("a forced git push")
     for what in named:
-        note_risk(f"names {what} in a command the hook cannot parse")
+        note_risk(UNPARSED_TEXT_NAMES.format(what))
+    return {
+        note_post(UNPARSED_TEXT_NAMES.format(command))
+        for command in autonomy_posting_calls.posting_commands_in(text)
+    }
 
 
 def piped_texts_of(command, previous_command, previous_texts):
@@ -204,7 +213,7 @@ class _ShellClassifier:
         except autonomy_shell_words.UnparsedShellText:
             if outer_mentions_git or mentions_git_or_gh(text):
                 self.ask_as_unclassified()
-                note_unparsed_risks(text)
+                self.classes |= classes_named_in_unparsed(text)
             return
         # Before any command: a loop can use a variable above the line that sets it.
         self.variables.read_script(commands)
@@ -390,8 +399,9 @@ class _ShellClassifier:
             self.classify_other_program(name, invocation, arguments, directory)
             if self.variables.reaches_the_environment(name, arguments, invocation.assignments):
                 self.ask_as_unclassified()
-            # A script the program is given can hold known commands and still not be followed.
-            elif not self.classes - {KNOWN_CLASS} and not invocation.script_was_read:
+            # A script the program is given can hold commands the hooks can read, and posts, and
+            # still not be followed.
+            elif self.classes <= {KNOWN_CLASS, POST_CLASS} and not invocation.script_was_read:
                 if self.may_run_a_variable(invocation, name, arguments):
                     self.ask_as_unclassified()
                 elif self.is_given_a_git_command(invocation, name, arguments):

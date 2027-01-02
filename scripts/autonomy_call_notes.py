@@ -17,6 +17,8 @@ LOCAL_CONTROL_CLASS = "local-control"
 UNCLASSIFIED_CLASS = "unclassified"
 # The hooks can read the call, and it asks only because FR-013 says so.
 KNOWN_CLASS = "known"
+# Posts a comment or a review. It is added to a call's other classes and never replaces one.
+POST_CLASS = "post"
 
 ASK_THE_PERSON = "ask the person to make that change themselves"
 
@@ -42,12 +44,15 @@ class CallNotes:
     names_a_control: bool = False
     # The words of the noted risks as keys: in the order noted, each once, and quick to add to.
     risks: dict = field(default_factory=dict)
+    # The words of the posts, kept apart because a setting of the project can turn their ask off.
+    posts: dict = field(default_factory=dict)
 
     def reset(self):
         self.control_changes.clear()
         self.merges_with_admin = False
         self.names_a_control = False
         self.risks.clear()
+        self.posts.clear()
 
 
 CALL_NOTES = CallNotes()
@@ -57,6 +62,13 @@ def note_risk(words):
     """Notes a risk of the call for the reason of an ask: a verb phrase that follows "this call",
     such as "force-pushes"."""
     CALL_NOTES.risks[words] = None
+
+
+def note_post(words):
+    """Returns POST_CLASS after noting the `words` of a comment or review that the call posts: a
+    verb phrase like the one of note_risk."""
+    CALL_NOTES.posts[words] = None
+    return POST_CLASS
 
 
 def note_named_control(path):

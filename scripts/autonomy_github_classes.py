@@ -2,12 +2,13 @@
 autonomy hooks (research R4).
 
 The hook loader runs it from the default branch's Git blob (autonomy.HOOK_MODULES), so it imports
-only the standard library, autonomy_shell_words and autonomy_call_notes.
+only the standard library, autonomy_shell_words, autonomy_call_notes and autonomy_posting_calls.
 """
 
 import json
 import re
 
+import autonomy_posting_calls
 from autonomy_call_notes import (
     CALL_NOTES,
     COMMIT_CLASS,
@@ -17,6 +18,7 @@ from autonomy_call_notes import (
     PUSH_CLASS,
     UNCLASSIFIED_CLASS,
     local_control,
+    note_post,
     note_risk,
 )
 from autonomy_shell_words import (
@@ -106,9 +108,11 @@ GITHUB_ADDRESS = re.compile(
     r"(?:--url=)?(?:https?://)?(?:[^/?#@]*@)?(?:[a-z0-9-]+\.)*github\.com(?:[:/?#].*)?",
     re.DOTALL | re.IGNORECASE,
 )
-# An address whose host holds a variable or braces, and that names GitHub somewhere.
+# An address whose host holds a variable, braces or a command of the shell, and that names GitHub
+# before its query.
 VARIABLE_GITHUB_ADDRESS = re.compile(
-    r"(?:--url=)?(?:\$|https?://[^/?#${]*[${]).*github\.com.*", re.DOTALL | re.IGNORECASE
+    r"(?:--url=)?(?:https?://(?:[^/?#@]*@)?)?[a-z0-9.-]*[${`][^?]*github\.com.*",
+    re.DOTALL | re.IGNORECASE,
 )
 # After these `curl` options an address is data and not where the request goes.
 CURL_DATA_OPTIONS = frozenset(
@@ -213,6 +217,10 @@ class GithubClassifier:
     def add_class(self, class_name):
         self.classifier.classes.add(class_name)
 
+    def add_post(self, post, way):
+        """Gives the call the class and the words of a `post` made in the `way` named."""
+        self.add_class(note_post(autonomy_posting_calls.posting_words(post, way)))
+
     def classify_gh(self, invocation, arguments):
         words = []
         index = 0
@@ -229,11 +237,16 @@ class GithubClassifier:
                     return
         command, subcommand = (words + ["", ""])[:2]
         rest = arguments[index:]
+        post = autonomy_posting_calls.post_of_gh_command(command, subcommand, rest)
+        if post is not None:
+            self.add_post(post, f"gh {command} {subcommand}")
         # `xargs gh`: the command comes from elsewhere.
         if invocation.has_unknown_arguments and len(words) < 2:
             self.ask_as_unclassified()
         if has_dynamic_part(command) or has_dynamic_part(subcommand):
             self.ask_as_unclassified()
+        elif command == "discussion" and post is not None:
+            self.add_class(KNOWN_CLASS)
         elif command and command not in GH_COMMANDS:
             # An alias or an extension, which can run anything.
             self.ask_as_unclassified()
@@ -332,10 +345,13 @@ class GithubClassifier:
             self.ask_as_unclassified()
         else:
             self.add_class(KNOWN_CLASS)
-            if not renders_markdown(method, endpoint):
-                # After an option the hooks do not know, the path can be its value.
-                shown_path = "" if has_unknown_option else shown_request_path(path)
-                note_risk(f"changes something on GitHub ({method}{shown_path})")
+            # After an option the hooks do not know, the path can be its value.
+            request = f"{method}{'' if has_unknown_option else shown_request_path(path)}"
+            post = autonomy_posting_calls.post_of_api_request(method, path)
+            if post is not None:
+                self.add_post(post, f"gh api {request}")
+            elif not renders_markdown(method, endpoint):
+                note_risk(f"changes something on GitHub ({request})")
 
     def classify_graphql(self, fields, reads_input):
         query, readable_query = None, ""
@@ -350,7 +366,7 @@ class GithubClassifier:
         if query is None or reads_input:
             self.ask_as_unclassified()
             return
-        self.note_mutation_risk(readable_query)
+        self.note_mutations(readable_query)
         found = set()
         if any(mutation in query for mutation in GRAPHQL_MERGE_MUTATIONS):
             found.add(MERGE_CLASS)
@@ -365,12 +381,19 @@ class GithubClassifier:
             found.add(KNOWN_CLASS)
         self.classifier.classes |= found
 
-    def note_mutation_risk(self, query):
-        """Notes a mutation that no class describes, by the names of its fields."""
+    def note_mutations(self, query):
+        """Notes the mutations that post and those that no class describes, by the names of their
+        fields."""
         if not re.search(r"\bmutation\b", GRAPHQL_STRING_OR_COMMENT.sub(" ", query)):
             return
         names = mutation_field_names(query)
-        others = [name for name in names if name not in GRAPHQL_CLASSED_MUTATIONS]
+        others = []
+        for name in names:
+            post = autonomy_posting_calls.post_of_mutation(name)
+            if post is not None:
+                self.add_post(post, f"GraphQL {name}")
+            elif name not in GRAPHQL_CLASSED_MUTATIONS:
+                others.append(name)
         if others or not names:
             shown_names = f" {', '.join(others)}" if others else ""
             note_risk(f"changes something on GitHub (GraphQL{shown_names})")

@@ -152,8 +152,8 @@ def split_refspec(refspec):
 
 def shown_branch(name):
     """Returns the branch `name` as the words of a risk show it, else None: a URL can hold a
-    login, and a variable names no branch."""
-    if not name or ":" in name or "//" in name or has_dynamic_part(name):
+    login, and a variable, braces or the `{}` of `xargs` name no branch."""
+    if not name or ":" in name or "//" in name or "{" in name or has_dynamic_part(name):
         return None
     return name.removeprefix("refs/heads/")
 
@@ -213,6 +213,8 @@ class PushClassifier:
         # The same for the risks, which follow more switches and each repository apart: its key ->
         # the branch HEAD is on now, None when unknown.
         self.branch_for_repository = {}
+        # The lookups of those keys, so that they leave the other risks theirs.
+        self.repository_lookups = {}
         # True once a command switched branches in a folder the hooks cannot work out.
         self.switched_in_unknown_folder = False
         # True once the call clones a repository from outside the temporary folders.
@@ -319,7 +321,7 @@ class PushClassifier:
         itself when no repository is there yet."""
         selection = [] if git_dir is None else [f"--git-dir={git_dir}"]
         result = self.git.risk_query(
-            directory, [*selection, "rev-parse", "--absolute-git-dir"]
+            directory, [*selection, "rev-parse", "--absolute-git-dir"], self.repository_lookups
         )
         found = result is not None and result.returncode == 0
         return result.stdout.strip() if found else (directory, git_dir)

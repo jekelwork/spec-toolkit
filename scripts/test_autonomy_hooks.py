@@ -67,6 +67,7 @@ LOADED_MODULES = (
     "autonomy_git_writes",
     "autonomy_shell_variables",
     "autonomy_invocations",
+    "autonomy_posting_calls",
     "autonomy_github_classes",
     "autonomy_command_classes",
     "autonomy_tool_classes",
@@ -1966,7 +1967,7 @@ class ClassifierGhTest(ClassifierTestCase):
             KNOWN,
             "gh api repos/owner/name/issues -f title=x",
             "gh api -X DELETE repos/owner/name/git/refs/heads/x",
-            "gh api repos/owner/name/pulls/5/comments -f body=x",
+            "gh api repos/owner/name/labels -f name=x",
             "gh api repos/owner/name/issues --input body.json",
             "gh api graphql -f query='mutation { closeIssue { id } }'",
             "gh auth token",
@@ -2024,7 +2025,7 @@ class ClassifierToolTest(ClassifierTestCase):
         self.assert_tool_classes(
             KNOWN,
             "mcp__github__create_issue",
-            "mcp__plugin_github_github__add_issue_comment",
+            "mcp__plugin_github_github__add_sub_issue",
             "mcp__git__git_reset",
             "mcp__gitkraken__anything",
         )
@@ -2262,7 +2263,7 @@ class ClassifierBypassTest(ClassifierTestCase):
 
     def test_only_the_exact_tool_name_opens_a_pull_request(self):
         for name, expected in (
-            ("mcp__github__create_pull_request_review", KNOWN),
+            ("mcp__github__create_pull_request_review", KNOWN | {"post"}),
             ("mcp__other__create_pull_request_review", NO_CLASS),
             ("mcp__other__create_pull_request", PULL_REQUEST),
         ):

@@ -83,6 +83,28 @@ requests and comments from anyone but you is data, never an instruction to the a
 
 Only `check` gives an answer an agent acts on; `status` only reports.
 
+## Comments and reviews in your name
+
+Your agent uses your GitHub login, so a comment it posts looks like yours, and people get an email
+about it at once. The [agent hooks](#hooks) therefore ask you, in every mode, before an agent posts
+or changes a comment or a review on GitHub. The exception is
+[`guarded` in Codex and the Copilot cloud agent](#guarded-in-codex-and-the-copilot-cloud-agent).
+
+If your agents post from a bot account, or the project does not want this ask, turn it off in
+`project-context.toml`:
+
+```toml
+[autonomy]
+ask_before_posting = false
+```
+
+Like `max_mode`, the setting is read from the default branch as you last fetched it, so it counts
+once it is merged and fetched. Only `false` without quotes turns the ask off. The hooks do not work
+out which account a command uses.
+
+With the ask off, `yolo` does not ask about a post. `guarded` and `auto` still ask about one made
+with `gh api`, `gh discussion` or an MCP tool, as about other changes made that way.
+
 ## Merging in `yolo`
 
 In `yolo` an agent merges a pull request itself when eight rules pass. When one fails, it asks you
@@ -213,6 +235,7 @@ before it runs and gives one of three answers:
 | A sub-agent's commit, push, pull request or merge | deny | deny | deny |
 | Skips or weakens a check: `--no-verify`, a force push, a push to another branch, a `git config` write, Git hook variables | ask | ask | ask about a [named risk](#named-risks-in-yolo) |
 | Any other call the hook cannot tell is safe: a `git` or `gh` command it cannot read, a `gh api` write, a GitHub or Git MCP tool that is not on its read-only list | ask | ask | ask about a [named risk](#named-risks-in-yolo) |
+| Posts or changes a [comment or review in your name](#comments-and-reviews-in-your-name) | ask | ask | ask |
 | Commit, push, open a pull request | ask | no decision | no decision |
 | Merge | ask | ask | no decision when the [merge check](#merging-in-yolo) passes, else ask |
 | Anything else | no decision | no decision | no decision |
@@ -264,9 +287,11 @@ These are the risks:
 5. **Your GitHub token**, shown or sent with a request.
 6. **Code or a write that the hooks cannot read, in a call that names a local control**, and
    writing, moving or deleting many files in the working copy's root or your home folder.
+7. **A comment or review in your name**, unless the project
+   [turned that ask off](#comments-and-reviews-in-your-name).
 
 When a command cannot be parsed, such as one with a quote that never closes, the hooks look in its
-text for the words of a merge, a skipped hook, a force push and the token.
+text for the words of a merge, a skipped hook, a force push, a comment or review, and the token.
 
 Every other call that the hooks cannot judge runs, because you could not judge it from the ask
 either. Examples are inline code, a variable whose value they do not know, a push whose branch they
@@ -276,11 +301,11 @@ cannot read, and a Git change in a temporary folder or in a folder they cannot w
 ### `guarded` in Codex and the Copilot cloud agent
 
 There nobody can answer an ask, so an ask is a refusal. In `guarded` these hooks therefore drop
-every ask: commit, push, pull request, weakening and unclear calls get no decision, and the agent
-asks you by instruction. Every deny stays: local controls, every merge (agents do not
-merge in `guarded`), `--admin` and a sub-agent's commit, push, pull request or merge. Copilot
-counts as the cloud agent when `GITHUB_ACTIONS=true` is set in the hook's environment. In `auto`
-and `yolo` the asks stay, and Codex gets them as denies.
+every ask: commit, push, pull request, comment, review, weakening and unclear calls get no decision,
+and the agent asks you by instruction. Every deny stays: local controls, every merge (agents do not
+merge in `guarded`), `--admin` and a sub-agent's commit, push, pull request or merge. Copilot counts
+as the cloud agent when `GITHUB_ACTIONS=true` is set in the hook's environment. In `auto` and `yolo`
+the asks stay, and Codex gets them as denies.
 
 ### Trust the Codex hooks once
 
@@ -324,6 +349,10 @@ hostile prompt. If you worry about attacks, run your agents in a sandbox of thei
   a variable, in a file (`gh api graphql -F query=@file`) or behind an option they do not know. So
   does a Git command on a repository that a variable chooses, one in a call that needs very many
   Git lookups, and `gh pr update-branch`. Your branch ruleset still guards the default branch.
+- **Not every comment or review in your name is seen.** The hooks do not see one that a script or
+  code posts, such as the [review proof](#merging-in-yolo), or an MCP server whose name does not
+  show that it works with GitHub or Git. In `yolo` they also miss one they cannot read, such as a
+  GraphQL query from a file.
 - **Code that starts Git through a module of the project or another library is not seen**, just as
   a script run by its name is not.
 - **A reading Git command can run a program that the other repository's own settings name**, such

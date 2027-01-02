@@ -360,9 +360,12 @@ covers the whole call. A hook module can import only the standard library, `auto
 modules listed before it, and starts Git only through `autonomy.run_git`.
 
 `classify_tool_call()` in `autonomy_tool_classes.py` gives a tool call its classes (commit, push,
-pull request, merge, weakening, known, unclassified; 021 research R4).
+pull request, merge, weakening, known, post, unclassified; 021 research R4 and R12).
 Weakening, known (the hooks can read the call, and it asks only because FR-013 says so) and
-unclassified ask in `guarded` and `auto`; in `yolo` only a noted risk asks.
+unclassified ask in `guarded` and `auto`; in `yolo` only a noted risk asks. Post, a comment or
+review in the person's name, asks in every mode unless the project sets
+`ask_before_posting = false`; `autonomy_posting_calls.py` reads that setting and says which calls
+post.
 `autonomy_command_classes.py` does it for shell command text, which `autonomy_shell_words.py`
 splits into commands, `autonomy_git_classes.py` for `git` commands, reading the person's aliases,
 `autonomy_push_classes.py` for `git push`, reading the push settings, and
