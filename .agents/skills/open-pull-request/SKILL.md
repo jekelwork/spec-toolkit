@@ -75,8 +75,8 @@ never replaces that approval.
   Markdown file, put `?plain=1` before the `#`.
 - **Fill the Rule change line when the pull request changes a rule.** A change to `AGENTS.md`, an
   agent definition, a skill, a workflow or action in `.github/`, a script that a required check
-  starts, `docs/rule-map.md` or a file the rule map names writes `none` when no rule changes,
-  `check - <enforcer>` for a rule a script, CI job, hook or ruleset now enforces, or
+  starts, `docs/rule-map.md` or a file the rule map names writes `none` when no rule or check
+  changes, `check - <enforcer>` for a rule a script, CI job, hook or ruleset now enforces, or
   `prose - <why no check can>`. CI checks that the line is filled in; whether a check could enforce
   the rule is judgment.
 - **Move decided items out of the issue and into the pull request body.** When the pull request is
