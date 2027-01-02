@@ -71,6 +71,10 @@ POSTING_REQUESTS = (
         posts("comment", "gh api POST repos/$REPO/issues/5/comments"),
     ),
     (
+        'gh api "repos/$OWNER/$REPO/pulls/5/reviews" -f event=APPROVE',
+        posts("review", "gh api POST repos/$OWNER/$REPO/pulls/5/reviews"),
+    ),
+    (
         "gh api repos/{owner}/{repo}/commits/abc/comments -f body=x",
         posts("comment", "gh api POST repos/{owner}/{repo}/commits/abc/comments"),
     ),
@@ -193,6 +197,9 @@ class PostingCommandTest(PostingCallTestCase):
             "PATCH repos/o/n/actions/variables/reviews",
             "PATCH repos/o/n/labels/comments",
             "PATCH repos/$REPO/git/refs/heads/comments",
+            "PUT repos/$OWNER/$REPO/contents/src/comments/foo.md",
+            "PUT repos/$REPO/contents/$FOLDER/comments/foo.md",
+            "PATCH repos/$OWNER/$REPO/git/refs/heads/comments",
         ):
             with self.subTest(request=request):
                 self.assertEqual(

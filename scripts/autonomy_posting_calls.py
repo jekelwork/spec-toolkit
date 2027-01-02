@@ -26,11 +26,10 @@ CLOSING_COMMENT_OPTION = re.compile(r"--comment(?:=.*)?|-d?c.*", re.DOTALL)
 COMMENTS_PATH = re.compile(r"(?:.*/)?comments(?:/[^/]+(?:/replies)?)?")
 REVIEWS_PATH = re.compile(r"(?:.*/)?reviews(?:/[^/]+(?:/events)?)?")
 # A path below `repos/<owner>/<name>/` that can hold comments and reviews. Elsewhere, such as in a
-# file, a ref or a setting, they are only names. One variable can hold the owner and the name.
+# file, a ref or a setting, they are only names, and so they are after a part that a variable
+# holds. One variable can hold the owner and the name.
 PATH_WITH_POSTS = re.compile(
-    r"repos/(?:[^/]+/[^/]+|[^/$]*\$[^/]*)/"
-    r"(?:issues|pulls|commits|comments|[^/$]*\$[^/]*)(?:/.*)?",
-    re.DOTALL,
+    r"repos/(?:[^/]+/[^/]+|[^/$]*\$[^/]*)/(?:issues|pulls|commits|comments)(?:/.*)?", re.DOTALL
 )
 COMMAND_IN_PATH = re.compile(r"\$\([^()]*\)|`[^`]*`")
 CHANGING_METHODS = ("PUT", "PATCH")
