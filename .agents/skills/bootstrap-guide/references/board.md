@@ -88,8 +88,8 @@ for a personal account, where a GitHub App cannot work.
   `token` and App secrets are listed), show the delete command from `action.command` first and say
   that board sync fails until the App secrets are deleted.
 - The classic token (the secret `PROJECT_BOARD_TOKEN`) is the fallback, and the only option on a
-  personal account. It needs the scopes `project`, plus `repo` for a
-  private repository or `public_repo` for a public one, and a set expiry.
+  personal account. It needs the scope `project`, plus `repo` only for a
+  private repository, and a set expiry.
 - The user creates the credential and must set every one of these secrets themselves, in a separate
   terminal window or on the repository's Settings → Secrets and variables → Actions page (or the
   organization's secrets page) on GitHub's web page.

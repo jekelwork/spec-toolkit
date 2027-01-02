@@ -455,7 +455,7 @@ All credentials the toolkit can use:
 | Secret                                                              | Used by                        | Credential and scopes                                                       |
 | ------------------------------------------------------------------- | ------------------------------ | --------------------------------------------------------------------------- |
 | `PROJECT_STATUS_APP_ID`, `PROJECT_BOARD_APP_PRIVATE_KEY` (optional) | The three board sync workflows | GitHub App: Issues read, organization Projects write                        |
-| `PROJECT_BOARD_TOKEN` (optional)                                    | The three board sync workflows | Classic PAT: `project`, plus `repo` (`public_repo` for a public repository) |
+| `PROJECT_BOARD_TOKEN` (optional)                                    | The three board sync workflows | Classic PAT: `project`, plus `repo` only for a private repository           |
 | `RULESET_CHECK_TOKEN` (optional)                                    | The `Ruleset check` workflow   | Fine-grained PAT, see below                                                 |
 
 #### GitHub App or classic token
@@ -517,8 +517,8 @@ token for every repository of the installation.
 gh secret set PROJECT_BOARD_TOKEN   # paste the token when prompted
 ```
 
-Create your own classic PAT with `project`, plus `repo` (private repository) or `public_repo`
-(public one), and set an expiry. The board stays owned by the repository owner, because the code
+Create your own classic PAT with `project`, plus `repo` only when the repository is private, and set
+an expiry. The board stays owned by the repository owner, because the code
 requires `github_project.owner` to be the repository owner. A classic PAT is not limited to one
 repository: `repo` gives read and write on every repository you can access, private ones included,
 with your own rights. Rotate the token before it lapses. The PAT is never printed and is passed to
@@ -528,10 +528,10 @@ scripts only through the environment. Teams relying on required reviews should r
 GitHub Apps and fine-grained PATs cannot write to Projects owned by a personal account (which the
 board sync workflows need) or read a private one (per GitHub's documentation; not tested live). A
 fine-grained PAT read a public one in testing. A personal-account board therefore needs a classic
-PAT with the `project` scope and read access to the repository's issues and pull requests: `repo`
-for a private repository, `public_repo` for a public one. Classic scopes cannot be limited to
-reading: `repo` grants read and write, and `public_repo` grants write to public repositories. The classic PAT needs no other scope: `read:org` is not
-required for a personal-account board.
+PAT with the `project` scope, plus `repo` when the repository is private: the sync must read its
+issues, and a classic scope cannot be limited to reading. A public repository needs `project` alone
+(tested live). The classic PAT needs no other scope: `read:org` is not required for a
+personal-account board.
 A fine-grained PAT with the organization's Projects permission also works for an organization
 board, but the App is preferred. If a personal-account repository has the App secrets set, they
 take precedence over the token and cannot reach the board, so board sync fails; `check` warns, and
@@ -627,14 +627,12 @@ with read access to the repository (none for a public one).
 
 What each credential can do if it leaks:
 
-- **`PROJECT_BOARD_TOKEN`:** read and write on every Project its account can reach, and read and
-  write on every repository that account can access, with the account's own rights. A classic `repo`
-  scope covers all of them, private ones included: pushing code, changing issues and pull requests,
-  and changing settings where the account is an admin. A `public_repo` scope covers the public ones.
-  The workflows only read the repository, but a classic scope cannot be limited to that. A personal
-  token can also act as you elsewhere, including submitting reviews; a machine
-  account without write access to the repository cannot push, and its reviews do not count for the
-  ruleset.
+- **`PROJECT_BOARD_TOKEN`:** read and write on every Project its account can reach. With the `repo`
+  scope (private repository) also read and write on every repository that account can access, with
+  the account's own rights: pushing code, changing issues and pull requests, submitting reviews, and
+  changing settings where the account is an admin. The workflows only read the repository, but a
+  classic scope cannot be limited to that. A machine account without write access to the repository
+  cannot push, and its reviews do not count for the ruleset.
 - **The App's private key** (`PROJECT_BOARD_APP_PRIVATE_KEY`): whoever holds it can make
   installation tokens with the App's two permissions (Issues: read on every repository the App is
   installed on, Projects: write on every Project of the organization) until the key is deleted.
@@ -653,7 +651,7 @@ personal access token (`ghp_` or `github_pat_`):
    Fine-grained tokens for a `github_pat_` token), then delete the token (for a machine account,
    sign in as that account).
 2. If the leaked token was the board token, create a new one of the same kind with the same access
-   (a classic token: `project`, plus `repo` or `public_repo`; a fine-grained token: the
+   (a classic token: `project`, plus `repo` for a private repository; a fine-grained token: the
    organization's Projects permission) and an expiry. Otherwise replace it wherever it was used; it
    does not go into a board secret.
 3. For the board token, set it again in a separate terminal window (not the agent's shell or `!`;
