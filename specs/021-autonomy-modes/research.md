@@ -7,8 +7,8 @@ All open points from the spec and the Technical Context are settled here.
 **Decision**: The hooks **block** (deny) agent changes to the local controls in all three agents
 (FR-014). An "ask" answer for a commit, push, pull request or merge maps per agent as below,
 except that in `guarded` mode the Codex hook and the Copilot cloud-agent hook drop the asks
-(commit, push, pull request, weakening, unclassified) and leave them to the instructions: there an ask becomes a refusal, which
-would make `guarded` stricter than today (spec, Session 2026-12-16). They keep every deny: the
+and leave them to the instructions: there an ask becomes a refusal, which would make `guarded`
+stricter than today (spec, Session 2026-12-16). They keep every deny: the
 local-control block, every merge and `--admin`; agents never merge today, so that is not
 stricter.
 
@@ -198,11 +198,13 @@ classified:
 - **merge**: `gh pr merge`, `gh api` with a write method on a `pulls/<n>/merge` path, `gh api
   graphql` whose query names `mergePullRequest` or `enablePullRequestAutoMerge`, and any MCP tool
   whose name contains `merge` and `pull`;
-- **weakening** (ask in every mode, FR-013): `--no-verify` or `-n` on commit or push, `LEFTHOOK=0`
-  or `LEFTHOOK_EXCLUDE`, `-c core.hooksPath=…`, a `git config` write to any other key,
-  other `git update-ref` calls, a force push (`-f`, `--force`, `--force-with-lease`,
-  `+refspec`), a push to a branch other than the current branch of the worktree the command
-  targets;
+- **post** (ask in every mode unless the project turns it off, FR-029): a call that posts a
+  comment or review, listed in R12;
+- **weakening** (ask, FR-013; in `yolo` by "Named risks" below): `--no-verify` or `-n` on commit or
+  push, `LEFTHOOK=0`, `LEFTHOOK=false` or `LEFTHOOK_EXCLUDE`, `-c core.hooksPath=…`, a `git config`
+  write to any other key, other `git update-ref` calls, a force push (`-f`, `--force`,
+  `--force-with-lease`, `+refspec`), a push to a branch other than the current branch of the
+  worktree the command targets;
 - **control change** (blocked, FR-014): any `git config` write to `autonomy.*` or `include*`, the
   Git commands that can repoint the default branch's remote-tracking ref (R2 "Known limit"), and
   any shell write (redirect, `tee`, `sed -i`, `cp`, `mv`, `rm`, `chmod`, `ln`, `python -c`, …) that
@@ -221,7 +223,7 @@ classified:
 Before classifying, the hook unwraps wrapper commands (`env`, `command`, `exec`, `timeout`,
 `nice`, `sudo`, `xargs`, `find -exec`, `eval`, `sh -c`, `bash -c`), reads `VAR=value` prefixes and
 earlier `export`s, and skips Git's global options (`-C`, `-c`, `--git-dir`, `--work-tree`). It
-asks when (in `yolo` not for the harmless calls listed further down):
+asks when (in `yolo` only when the call holds a named risk, see "Named risks" below):
 
 - a command it cannot parse, or an interpreter's `-c` text, mentions `git` or `gh`;
 - `git commit` or `git push` carries an option it does not recognise (Git accepts shortened long
@@ -232,11 +234,12 @@ asks when (in `yolo` not for the harmless calls listed further down):
 - a Git command targets a repository whose `git rev-parse --git-common-dir` differs from the
   project's (`git -C`, `--git-dir`, a `cd`); a sibling worktree of the same clone is the project.
 
-Tools of GitHub and Git-capable MCP servers (a list in the hook modules) default to ask unless they
-are on a short read-only list; other MCP servers get no decision. Tools that create or change
-files or branches on GitHub (for example `create_or_update_file` and `push_files`) count as commit
-and push, `create_pull_request` counts as pull request, and merge-like names count as merge. Every
-agent uses a catch-all matcher and the script filters, so a tool the matcher list forgot is still seen.
+Tools of GitHub and Git-capable MCP servers (a list in the hook modules) default to ask (in `yolo`
+by "Named risks") unless they are on a short read-only list; other MCP servers get no decision.
+Tools that create or change files or branches on GitHub (for example `create_or_update_file` and
+`push_files`) count as commit and push, `create_pull_request` counts as pull request, and merge-like
+names count as merge. Every agent uses a catch-all matcher and the script filters, so a tool the
+matcher list forgot is still seen.
 
 File-edit tools and shell writes are checked against the local control list after resolving each
 target with `realpath`, so an absolute path, a `..` path or a symlink cannot avoid it. Defining a
@@ -248,101 +251,138 @@ does not know asks. A command that gets no class but whose words, option values 
 `mkdir`, `rmdir`, `rm`, `cp` and `mv` are exempt, none of which runs a command, and only when no
 word holds a substitution, a backtick or (for `printf`) `-v`.
 
-**Harmless calls** (FR-028): five kinds of unclassified call get the class **harmless** instead. It
-asks in `guarded` and `auto` exactly as unclassified does, with the same reason and the same
-exception for Codex and the Copilot cloud agent (R1), and gives no decision in `yolo`. Only the
-decision step reads the mode; the classifier does not know it. The class never hides another one:
-the rest of the command is classified as if it were not there, and the backstop treats a command
-that has only this class as one without a class. The five kinds are:
+**Named risks** (FR-028): in `yolo` the class of an unclear call asks about nothing by itself. A
+rule that knows a risk notes it beside the class it gives, in the words the person will read, as
+`local_control` notes what a denied call changes. The decision step asks in `yolo` when a risk was
+noted. Only that step reads the mode; the classifier does not know it. Three classes ask below
+`yolo` and add nothing in it:
 
-1. **A Git command that only reads**, aimed at another repository or at a folder the hooks cannot
-   work out. These count as reading:
-   - `annotate`, `blame`, `cat-file`, `check-attr`, `check-ignore`, `cherry`, `count-objects`,
-     `describe`, `diff`, `diff-files`, `diff-index`, `diff-tree`, `for-each-ref`, `grep`, `log`,
-     `ls-files`, `ls-tree`, `merge-base`, `name-rev`, `range-diff`, `rev-list`, `rev-parse`,
-     `shortlog`, `show`, `show-branch`, `show-ref`, `status`, `var` and `whatchanged`. A word the
-     hooks cannot read counts as a revision or a path here;
-   - these forms only, with every word readable and none that comes from `xargs` or `find -exec`:
-     - `branch` and `tag`, alone or with only these options: `--list`, `-l`, `--contains`,
-       `--no-contains`, `--merged`, `--no-merged`, `--points-at`, `--sort`, `--format`, `--column`,
-       `--color`, `--ignore-case`, `-i`, and for `branch` also `-a`, `-r`, `-v`, `-vv`,
-       `--show-current`, for `tag` also `-n`. A name or pattern counts only together with one of the
-       first seven;
-     - `remote` alone or with `-v`, `show` or `get-url`; `stash list` and `stash show`;
-       `worktree list`; `reflog` alone or with `show`; `symbolic-ref` with one name and no delete
-       option;
-     - `config` with `get`, `list`, a reading option written in full, or one key and no option.
+- **weakening**, as above;
+- **known**: the hooks can read the call, and it asks only because FR-013 says so. These are a Git
+  command in another repository or in a folder the hooks cannot work out, a `gh api` write, the `gh`
+  commands that ask, a request to GitHub that logs in or writes, a tool of a GitHub or Git-capable
+  MCP server, and a `cd` or `pushd` that asks only because the path's name holds `git` or `gh`;
+- **unclassified**: every other call that asks, because the hooks cannot work out what it does.
 
-   In both lists an option that names a file to write (`--output`) or a command to run
-   (`git grep -O`) still asks. An alias counts as what it expands to; one that runs a shell command
-   does not count as reading.
-2. **A variable passed to inline code that could write**, when every variable in that word has only
-   fixed values:
-   - the command sets it before the call, in a statement of its own (`P=x`, also with `export`,
-     `declare`, `local` or `readonly`) or as the variable of a `for` loop over literal words. A
-     prefix (`P=x python3 …`), an operand of `env` and an argument of another program
-     (`echo P=x`) do not count, because the shell does not use them for `$P` in that call;
-   - each value is fixed text; it can use other variables that have only fixed values;
-   - nothing else sets it, such as a substitution, `read`, `+=` or a glob.
+These are the risks and when each is noted. The numbers are those of FR-028.
 
-   A variable the command does not set (`$HOME` included), a changed form such as `${P%.x}`, an
-   array such as `${P[@]}`, a variable in a word that starts with `-` or after an `=` in the word
-   (`-o"$P"`, `out="$P"`), and an unquoted variable whose value holds a blank or a glob character
-   still ask. Each value is checked as a write, as before, so one that reaches a local control is
-   still denied.
-3. **Inline code that mentions `git` or `gh` only as text**: the backstop is the only rule that
-   asks, and the program is one of the interpreters the hooks know (Python, Node, Deno, Bun, Ruby,
-   Perl, PHP and awk; any other still asks) and runs text the hooks see: the word of a code option
-   or awk's program word, or a heredoc or piped literal text when the interpreter reads its script
-   from there. With a script file or a `-m` module the text is only its input, so the call still
-   asks, as it does when another argument or other input mentions `git` or `gh`. The code holds none
-   of these marks of starting another program, in any letter case:
-   - `subprocess`, `popen`, `spawn`, `child_process`, `open2`, `open3`, `proc_open`, `passthru`,
-     `shell_exec`, `pcntl_exec`, `readpipe`, `pexpect`, `os.system`, `Deno.Command`, `Deno.run`,
-     `api.github.com`, `octokit`, or `pty` as a whole word;
-   - a call of `system`, `eval` or a name that starts with `exec`; Perl and Ruby can call these
-     without a parenthesis;
-   - `importlib`, `runpy`, `__import__`, or an `import`, `from`, `require` or `use` that names a
-     module or a member whose name holds `git` or `gh`, or the module `sh`, `plumbum`, `invoke` or
-     `rake`;
-   - in Perl, Ruby and PHP a backtick, `qx`, `%x`, a pipe given to `open` or a string that starts
-     with a pipe; in awk a pipe; in JavaScript a `$` right before a backtick.
+1. **Merge.** Nothing is noted: the merge class asks unless the merge check lets the call through,
+   and only a call with no other class and no noted risk goes to that check.
+2. **Skips or weakens a check.** Every call of the class weakening notes a risk, except a push that
+   is only tried out (`-n`) and the `git config` and `update-ref` cases named here:
+   - wherever the command runs: `--no-verify` on a push or on any command of the class commit that
+     takes it, and `-n` on `git commit` and `git am`; `LEFTHOOK=0`, `LEFTHOOK=false`,
+     `LEFTHOOK_EXCLUDE`, `LEFTHOOK_CONFIG` and `HUSKY=0`; `SKIP=…` in a script that mentions `git`;
+     `core.hooksPath` given with `-c`, `--config-env` or a `GIT_CONFIG_*` variable; a force push; a
+     push to a readable branch that is not the current one; `--all`, `--branches`, `--mirror`,
+     `--tags`, `--prune` and `--delete` or `-d` on a push; a refspec with an empty source; a push
+     without a refspec when the settings `push.default` or `remote.<name>.push` and `.mirror` can
+     make it send another branch. A shortened long option counts as the option it starts;
+   - `git update-ref`, and a `git config` write to a key that is not denied, in the project or in
+     another repository that risk 3 would count; a `git config` write with `--global` or `--system`
+     wherever it runs;
+   - a write into a tracked folder that `core.hooksPath` names.
 
-   A shell, `xargs` or `source` that gets what the code prints is judged by itself and keeps its own
-   ask. A variable the shell puts into the code changes nothing unless its value names a control
-   (below): code that does not mention `git` gets no ask for one either, and a variable that holds
-   `git` text keeps its own ask.
-4. **`cd` or `pushd` to a path whose name holds `git` or `gh`**, when the backstop is the only rule
-   that asks. The other asks for a folder stay, such as one for a substitution that can name a
-   control.
-5. **`gh api` that only renders Markdown**: a POST to exactly `markdown` or `markdown/raw`, with or
-   without a leading slash. An option the hook does not know, or words that come from `xargs`, still
-   ask.
+   A `+` or an empty source in a refspec is read first, also when the folder or the current branch
+   is unknown. After `git checkout <name>` or `git switch <name>`, where `<name>` is the only
+   operand and a local branch or a branch of a remote has that name, a later push in the same folder
+   is compared with `<name>`, for the risk only: the class stays as today. When the only operand is
+   `.` or an existing file and no branch has that name, the current branch stays as it was. After
+   any other one, such as `git checkout -`, the current branch is unknown, and this comparison notes
+   nothing.
+3. **Changes another repository**: a Git command whose repository the hooks can find, by its common
+   Git folder, that is neither the project nor in a temporary folder. A push from a repository in a
+   temporary folder counts too, unless its remote is a folder in one. So does a push from a folder
+   that has no repository yet, when the call itself clones one from outside the temporary folders.
+   These commands do not count:
+   - one of `annotate`, `archive`, `blame`, `bugreport`, `cat-file`, `check-attr`, `check-ignore`,
+     `check-mailmap`, `check-ref-format`, `cherry`, `clone`, `count-objects`, `describe`,
+     `diagnose`, `diff`, `diff-files`, `diff-index`, `diff-tree`, `difftool`, `fast-export`,
+     `fetch`, `for-each-ref`, `fsck`, `grep`, `hash-object`, `log`, `ls-files`, `ls-remote`,
+     `ls-tree`, `merge-base`, `merge-tree`, `name-rev`, `patch-id`, `range-diff`, `rev-list`,
+     `rev-parse`, `shortlog`, `show`, `show-branch`, `show-ref`, `status`, `var`, `verify-commit`,
+     `verify-pack`, `verify-tag` and `whatchanged`;
+   - `branch` or `tag` that only lists; `remote` alone or with `-v`, `show`, `get-url` or `update`;
+     `stash list` and `stash show`; `notes list` and `notes show`; `worktree list`;
+     `sparse-checkout list`; `submodule status`; `reflog` alone or with `show`; `symbolic-ref` with
+     one name and no delete option; `config` with `get`, `list`, a reading option written in full,
+     or one key and no option.
 
-A call that names a local control (FR-014) still asks:
+   A word the hooks cannot read counts as a name or a value, and words from `xargs` or `find -exec`
+   count as nothing. An alias counts as what it expands to; one that runs a shell command is
+   unclassified. A file that an option writes (`--output`) is checked as any other write. The
+   temporary folders are `/tmp`, `/var/tmp` and `/var/folders`, compared after `realpath`. They
+   stand in one constant that the tests replace, since the tests make their repositories there.
+4. **Changes something on GitHub**: `gh api` with a readable write method, except a merge, opening a
+   pull request, a post (R12) and a POST to `markdown` or `markdown/raw`; `gh api graphql` with the
+   word `mutation` in a query given as text, unless every mutation it names is one of those or a
+   commit. Such a query can be read although it holds GraphQL variables such as `$id`; one from a
+   file, from `--input` or from a shell variable cannot; `gh release create` and `new`,
+   `gh repo sync`, `gh repo create --push`, `gh agent-task create` and assigning Copilot; and a tool
+   of a GitHub or Git-capable MCP server that has no class of its own, unless its name starts or
+   ends with a word for reading (`get`, `list`, `read`, `search`, `find`, `view`, `show`). The words
+   name the tool and do not say that the change is on GitHub, because a Git server changes local
+   files.
+5. **Shows or sends the person's GitHub token**: `gh auth token`, `gh auth status --show-token`, a
+   `curl` call that holds a GitHub token or the name of its variable, and a request to github.com
+   that logs in (an `Authorization` header, `.netrc`, `--user`).
+6. **Cannot be read and names a local control, or writes many files:**
+   - the class unclassified, in a call that names a local control: its text holds the path of one,
+     or a command in it runs in a folder that is one, lies inside one or leads to one by (c). These
+     count as the path of one:
+     - what `CONTROL_PATH_IN_CODE` finds, and `.config/git`, `.config/gh` and `.github/hooks`;
+     - `.git/`, `.claude/`, `.codex/`, `.github/`, `.config/` and the variables `CLAUDE_CONFIG_DIR`,
+       `CODEX_HOME` and `GH_CONFIG_DIR`, each before a part the hooks cannot read, and these
+       variables also before a file's name; `XDG_CONFIG_HOME` before `/git` or `/gh`; and the home
+       folder's `.codex/` before any part;
+     - a path whose last part is `.git`, when a write, move or delete names it;
+     - `core.hooksPath`, `autonomy.mode`, `include.path` and `--git-path`, and `--git-dir` or
+       `--git-common-dir` in a call that also holds `/config`, `/hooks`, `/refs` or `/packed-refs`.
 
-- in kinds 2 and 3, when the code, or a value the command gives to a variable in it, matches
-  `CONTROL_NAME`, which finds `.git`, `.claude` and `.codex` also without the rest of the path, or
-  holds `.github` together with `hooks`, or `.config` together with `git` or `gh`;
-- in kinds 2, 3 and 4, when the folder the code runs in, or the one `cd` or `pushd` goes to, is a
-  control, lies inside one or is a leading folder under (c), such as `~/.config/git`. A working
-  copy's root and the home folder do not count.
+     This is narrower than `CONTROL_NAME`, which also finds `.git` and `.claude` alone, so that the
+     reason is true. A test checks that each path of `LOCAL_CONTROL_PATHS` is found;
+   - a write, move or delete of many files that reaches the working copy's root or the home folder:
+     (b) above, and the same for files that Git takes from another version.
+7. **Posts a comment or review in the person's name**: the class post (R12).
 
-**Rationale**: Security review H4 and M5. Parsing every form is impossible, so the rule is: when
-unsure, ask. FR-028 is the exception: in `yolo` nobody watches the session, so an ask about a
-harmless call leaves the agent idle and teaches the person to approve without reading. An
-approximate replay of 6,677 recorded calls gave 643 unclassified asks, and 327 with these five kinds
-let through. The lists name what is harmless, so a command that nobody thought of still asks; only
-the marks in kind 3 name what is dangerous, because code cannot be listed. The hooks miss code that
-starts Git through a module of the project or another library, as they miss a script run by its
-name. A reading Git command can also run a program that the other repository's own settings name,
-such as a diff filter. A clone does not copy those settings, and the hooks do not stop an agent from
-running a program in another folder either.
+When the splitter cannot parse a text, no command in it gets its class. The hooks then look in the
+text itself for `gh pr merge`, a `pulls/<n>/merge` path, the two merge mutations, `--admin`,
+`--no-verify`, the hook variables of risk 2, `git push` with a force option or a `+`,
+`gh auth token` and the `gh` commands that post (R12). They note what they find as named in a
+command they cannot parse.
 
-**Alternatives considered** (FR-028): Letting through every unclassified call in `yolo`: rejected in
-clarify, because a push, merge or delete that the hooks cannot read would pass too. Only the first
-two kinds: still 537 of the 643 asks. Giving the classifier the mode: every rule and its tests would
-then depend on the mode, while a class of its own keeps that in one place.
+The words name what the person needs in order to decide: the option, the Git setting's key, the
+branch, the folder of the other repository, the method and path of the GitHub request, the MCP tool,
+or the control. They never hold the value of a setting, a variable or a header, because it can be a
+secret. For the same reason a setting's key with a middle part is given as its first and last parts
+(`url.….insteadOf`), and a URL without its login and query. The ask lists every noted risk once, in
+every mode. Below `yolo` a call without one keeps today's words, "a call the hook cannot tell is
+safe".
+
+**Rationale**: Security review H4 and M5. Parsing every form is impossible, so below `yolo` the rule
+is: when unsure, ask. In `yolo` nobody watches the session, and an ask that names no risk leaves the
+agent idle and teaches the person to approve without reading. The first version of FR-028 listed
+five harmless kinds. A list of what may run never ends, and the asks that stayed were as hard to
+judge as before. An approximate replay of recorded calls gave 786 asks in `yolo` with that list.
+About 190 of them stay with named risks, 84 of those for merges. Naming the risks also replaces the
+marks that told harmless code from code that starts a program, the hardest part of the hooks to read
+and to keep correct.
+
+What `yolo` gives up: a push, merge or delete in code, in a variable, in a file
+(`gh api graphql -F query=@file`) or behind an unknown option runs when the hooks cannot read it. So
+does a Git command on a repository that a variable chooses (`git -C "$W"`, `GIT_DIR`), and one past
+the limit of Git queries for a call. `gh pr update-branch` runs too, as FR-028 does not name it. The
+`main` ruleset still guards the default branch, every deny stays, and the hooks catch honest
+mistakes, not attackers. The hooks also miss code that starts Git through a module of the project or
+another library, as they miss a script run by its name. A reading Git command can run a program that
+the other repository's own settings name, such as a diff filter. A clone does not copy those
+settings, and the hooks do not stop an agent from running a program in another folder either.
+
+**Alternatives considered** (FR-028): The list of five harmless kinds, which this replaces, for the
+reasons above. Asking about nothing but merges in `yolo`: the hooks can name other risks, and the
+person can judge those. Giving the classifier the mode: every rule and its tests would then depend
+on it. Giving each risk a class of its own: the decision would be the same for all of them, and only
+the words differ.
 
 ## R5. Review proof and audit comment
 
@@ -460,3 +500,48 @@ that no Langfuse hook is published.
 **Rationale**: Today `.claude/settings.json` is excluded from the export, so adopters would get no
 Claude Code hooks (FR-011), and the two new files match no include pattern, so the export would
 stop on unclassified files.
+
+## R12. Posting in the person's name (FR-029)
+
+**Decision**: The class **post** covers these calls:
+
+- `gh issue comment` and `gh pr comment` without `--delete-last`, `gh discussion comment` without
+  `--delete`, and `gh pr review`; `gh issue` and `gh pr` with `close` or `reopen` and `--comment` or
+  `-c`;
+- `gh api` with a write method other than `DELETE` on a path that ends in `comments`,
+  `comments/<id>`, `comments/<id>/replies`, `reviews`, `reviews/<id>` or `reviews/<id>/events`;
+- `gh api graphql` whose query names a mutation that adds or changes a comment or review:
+  `addComment`, `updateIssueComment`, `addDiscussionComment`, `updateDiscussionComment`,
+  `submitPullRequestReview`, or a name that starts with `addPullRequestReview` or
+  `updatePullRequestReview`;
+- a tool of a GitHub or Git-capable MCP server whose name holds the word `comment`, `reply` or
+  `review`, also in the plural, and no word for reading, deleting, dismissing, resolving or
+  requesting. The `request` in `pull_request` does not count as one.
+
+Posts through `gh api`, an MCP tool or `gh discussion`, which ask today for another reason, get the
+class known as well. So with the ask turned off, `guarded` and `auto` answer them as
+before, and `yolo` does not ask. A post is not also noted as a change on GitHub, but any other
+change in the same call is.
+
+`[autonomy] ask_before_posting` is read from `project-context.toml` at the commit the hook runs
+from, like `max_mode`, and only for a call with the class post. Only the TOML boolean `false` turns
+the ask off. A missing key, any other value (`0` and `"false"` too) and a file that cannot be read
+count as `true`, and the check of the file accepts only a boolean. The reader
+stands in the hook module of the posting rules, because `autonomy.py` is at the 800-line limit.
+
+**Rationale**: "Never post in my name without my yes" was only a written instruction. The commands
+that post most often got no answer from the hooks in any mode, because they change no code. A post
+cannot be taken back: people get an email at once. A project setting fits, because whether posts go
+out in a person's name depends on how the project's agents log in. It is on by default, since a new
+project starts with a person's own login.
+
+Comments that the toolkit's own scripts post get no ask, because the hooks see the script's name and
+not the request inside it. For the same reason a comment posted from a script of the project, or
+from code, is not seen. Neither is one through an MCP server whose name does not show that it works
+with GitHub or Git. Both go into the known limits in `docs/autonomy-modes.md`.
+
+**Alternatives considered**: Finding out whether the login is a bot: it needs a GitHub request for
+each call, a token in the command can change the answer, and a mistake would post in the person's
+name. A setting for each person, in Git config: the spec makes it a rule of the project, and a
+local one could be turned off without a review. An autonomy action of its own (`check post`): the
+hooks decide without one, and the spec asks for no command.
