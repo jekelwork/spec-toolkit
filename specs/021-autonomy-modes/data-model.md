@@ -16,6 +16,13 @@ Ordered values `guarded` < `auto` < `yolo`. Unknown text is invalid and counts a
   not decide.
 - Absent section or key: `guarded`. Unknown value: `guarded`, with a message.
 
+## Posting setting (`ask_before_posting`)
+
+- Source: `[autonomy] ask_before_posting` in `project-context.toml`, at the commit the hook runs
+  from. Only the hooks read it, see
+  [research.md R12](research.md#r12-posting-in-the-persons-name-fr-029).
+- `false` turns the ask off. Absent, `true`, any other value or an unreadable file: on.
+
 ## Local mode
 
 - Source: Git config key `autonomy.mode`, read as in [research.md R3](research.md#r3-reading-autonomymode-safely).
@@ -42,6 +49,15 @@ ceiling, global or system `yolo`, invalid source).
 | `reasons` | why, in one line each (for `ask`, every reason) |
 
 Exit codes: 0 allowed, 1 ask, 2 the script could not decide (treated as ask by every caller).
+
+## Named risk
+
+What the hooks can say in plain words about one call (FR-028). A rule notes it while it classifies
+the call, next to the class it gives; the notes are cleared before the next call. It has only its
+words, for example `force-pushes`, and they never hold a value that can be a secret. In `yolo` a
+call of the classes weakening, known or unclassified asks only when a risk was noted; the ask lists
+every risk once. The risks are in
+[research.md R4](research.md#r4-which-commands-the-hooks-recognise).
 
 ## Merge verdict (`can-merge`)
 

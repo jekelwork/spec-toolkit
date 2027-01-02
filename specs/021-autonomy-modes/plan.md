@@ -16,7 +16,9 @@ every tool call: they block changes to the local controls the agent loads, ask b
 that weaken the checks, and apply the mode to commits, pushes, pull requests and merges (in
 `guarded`, the Codex and Copilot cloud-agent hooks only block). Phase 3 adds `can-merge`, which fetches the default branch and runs 017's level
 code and eight fixed rules from its tip, a review proof comment parsed from `code-reviewer`'s
-report, a pinned merge command and an audit comment. Details: [research.md](research.md).
+report, a pinned merge command and an audit comment. Two later changes make `yolo` ask only about a
+risk the hooks can name (FR-028), and make every mode ask before a comment or review is posted in
+the person's name, unless the project turns that off (FR-029). Details: [research.md](research.md).
 
 ## Technical Context
 
@@ -54,9 +56,9 @@ the pull request; no secrets; no finding text in comments; bootstrap untouched
 | --- | --- |
 | I. Toolkit scope | Pass: a published script and generated hooks every adopter gets; `guarded` by default, the other modes documented only. |
 | II. Spec-driven | Pass: planned roadmap entry 021; spec and plan merge before tasks. |
-| III. Traceable work | Pass: Phases come from `tasks.md` on the Phase 1 branch (#322). FR-028 corrects hook code of Phase 2, which has merged, so it uses a typed `FIX:` issue and no new Phase. |
+| III. Traceable work | Pass: Phases come from `tasks.md` on the Phase 1 branch (#322). FR-028 and FR-029 change hook code of Phase 2, which has merged, so each uses a typed issue and no new Phase. |
 | IV. Test-first | Pass: every rule, source check and hook decision gets a failing test first; guard tests for the control list and for "never widen on bad input" are shown failing with the rule removed. |
-| V. Security | Pass: fail closed (the loader denies on any failure), default-branch code only, no secrets, author and edit checks on the proof, no count of security findings in the public proof, the reviewer's `auditor_needed` blocks a merge, pinned merge call, `--admin` never. `security-auditor` reviewed the spec and this plan; each Phase pull request gets its own pass, since each changes who may commit or merge. FR-028 loosens `yolo` only, for five listed kinds, and each gets tests for the similar calls that must still ask. |
+| V. Security | Pass: fail closed (the loader denies on any failure), default-branch code only, no secrets, author and edit checks on the proof, no count of security findings in the public proof, the reviewer's `auditor_needed` blocks a merge, pinned merge call, `--admin` never. `security-auditor` reviewed the spec and this plan; each Phase pull request gets its own pass, since each changes who may commit or merge. FR-028 loosens `yolo` only: every named risk gets tests that it still asks, and the tests of `guarded` and `auto` keep their decisions. FR-029 only adds an ask; any value but `false` leaves it on. A reason never holds a value that can be a secret. |
 | VI. Neutrality | Pass: no names of this repository in published files; this repository's ceiling and control paths stay in its unpublished `project-context.toml`. |
 | VII. Git workflow | Amendment needed (Complexity Tracking): agents committing, pushing and opening pull requests without per-change approval (Phase 1) and merging (Phase 3). |
 | VIII. Automated enforcement | Pass: `autonomy.py` is the enforcer and the three agents' hooks only call it, so enforcement does not depend on one agent; the approval rule moves from prose to the script; the one instruction-only part (agents without hooks never merge) is justified in research R9. |
@@ -94,7 +96,13 @@ scripts/
 ├── autonomy_git_classes.py      # new (Phase 2): git command classes
 ├── autonomy_tool_classes.py     # new (Phase 2): tool-call classes (shell, MCP, edits)
 ├── autonomy_controls.py         # new (Phase 2): local controls and control files
-├── autonomy_harmless_calls.py   # new (after Phase 2): the five harmless kinds (FR-028)
+├── autonomy_call_notes.py       # new (FR-028): class names, named risks and what a reason says
+├── autonomy_harmless_calls.py   # removed (FR-028): named risks replace the harmless kinds
+├── autonomy_git_reading.py      # new (FR-028): Git commands that only read, and where they run
+├── autonomy_push_classes.py     # new (FR-028): the push rules, moved from autonomy_git_classes
+├── autonomy_github_classes.py   # new (FR-028): gh, gh api and HTTP rules, moved from
+│                                #   autonomy_command_classes
+├── autonomy_posting_calls.py    # new (FR-029): which calls post, and ask_before_posting
 ├── autonomy_hook_command.py     # new (Phase 2): shell guard and loader text
 │                                #   (more hook modules by concept as needed)
 ├── test_autonomy.py             # new (Phase 1)
@@ -118,7 +126,8 @@ AGENTS.md                        # changed: approval rule points to autonomy.py
 .specify/memory/constitution.md  # changed: principle VII (Phase 1), VII and Merge Gates (Phase 3)
 docs/autonomy-modes.md           # new
 docs/rule-map.md                 # changed
-project-context.toml             # changed: protection-weakened gains autonomy.py, hook and merge modules, imports, hook files
+project-context.toml             # changed: protection-weakened gains autonomy.py, hook and merge modules, imports, hook files;
+                                 #   ask_before_posting = false (FR-029)
 project-context.example.toml     # changed: commented [autonomy] block
 ```
 
@@ -154,16 +163,32 @@ repository; generated hook files sit where each agent looks for them.
    scratch-repository runs in the quickstart. The Phase pull request gets a `security-auditor`
    pass.
 
-**After Phase 2, in its own typed issue (FR-028, SC-006)**: the class for the five harmless kinds of
-research R4, which asks in `guarded` and `auto` and gives no decision in `yolo`. The list of reading
-Git commands and the marks of code that starts a program go in a new hook module,
-`scripts/autonomy_harmless_calls.py`, because both classifier modules are close to the 800-line
-limit. It stands before `autonomy_git_classes` in `HOOK_MODULES` and imports no classifier module;
-the control lists and the `protection-weakened` paths name it too. Tests first: each kind in all
-three modes, and next to each kind every call that R4 says still asks or is denied.
-`docs/autonomy-modes.md` gets the new table row, the changed row for calls the hook cannot tell are
-safe, the changed description of `yolo` and the two limits named in R4. The pull request gets a
+**After Phase 3, in two typed issues, in this order.** Each has its own pull request and
 `security-auditor` pass.
+
+1. **Named risks (FR-028, SC-006)**, research R4 "Named risks":
+   - First a commit that only moves code, because `autonomy_git_classes.py` and
+     `autonomy_command_classes.py` are at the 800-line limit: the class names and call notes, the
+     push rules and the GitHub rules each get a module of their own. Every existing test passes
+     unchanged.
+   - Then the risks: the notes, the classes known and unclassified in place of harmless, the
+     decision step that asks in `yolo` only about a noted risk, and the reasons that list every
+     risk. `autonomy_harmless_calls.py` and its tests go. What is still needed from it, the Git
+     commands that only read and the folders that lead to a control, moves to
+     `autonomy_git_reading.py`.
+   - Tests first: each risk in `yolo` with the words of its reason; one call with two risks names
+     both; each kind of call FR-028 lets run, in all three modes; a call that names a control and
+     holds only readable commands does not ask; no reason holds a value. The tests of `guarded` and
+     `auto` keep the decisions they check today.
+2. **Ask before posting (FR-029, SC-007)**, research R12: the class post, `ask_before_posting` in
+   the `[autonomy]` check, its reader, the commented key in `project-context.example.toml`, and
+   `false` for this repository. Tests first: each way to post in all three modes, with the setting
+   absent, `true`, `false` and invalid; a post next to another risk names both; deleting a comment
+   stays a change on GitHub.
+
+Both update `HOOK_MODULES`, the control lists, the `protection-weakened` paths,
+`scripts/README.md` and `docs/autonomy-modes.md`: the decision table, a section on named risks in
+place of the one on harmless calls, the posting setting, and the known limits that R4 and R12 name.
 
 ## Blast radius
 
@@ -171,12 +196,12 @@ Irreversible failure in reach: protection-weakened — a real repository's rules
 
 Irreversible failure in reach: leak-to-template — a published file names this repository, its maintainers or its issues, or carries a secret, and every new project copies it.
 - Escalated: shared contract changes; needs a `critical-review` review of this plan before the branch starts.
-- Files: `scripts/autonomy.py`, `scripts/test_autonomy.py`, `scripts/autonomy_controls.py`, `scripts/autonomy_git_classes.py`, `scripts/autonomy_control_writes.py`, `scripts/autonomy_program_writes.py`, `scripts/autonomy_command_classes.py`, `scripts/autonomy_hooks.py`, `scripts/test_autonomy_hooks.py`, `scripts/agent_setup.py`, `scripts/test_agent_setup.py`, `scripts/project_context.py`, `scripts/test_project_context.py`, `scripts/fake_github.py`, `scripts/README.md`, `scripts/export_toolkit.py`, `scripts/toolkit-export.toml`, `scripts/test_export_toolkit.py`, `.claude/settings.json`, `agent-definitions/code-reviewer.md`, `./AGENTS.md`, `.agents/skills/start-work/SKILL.md`, `.agents/skills/open-pull-request/SKILL.md`, `.specify/memory/constitution.md`, `docs/rule-map.md`, `docs/autonomy-modes.md`, `./project-context.toml`, `./project-context.example.toml`, `scripts/agent_hook_files.py`
+- Files: `scripts/autonomy.py`, `scripts/test_autonomy.py`, `scripts/autonomy_controls.py`, `scripts/autonomy_git_classes.py`, `scripts/autonomy_control_writes.py`, `scripts/autonomy_program_writes.py`, `scripts/autonomy_git_writes.py`, `scripts/autonomy_command_classes.py`, `scripts/autonomy_tool_classes.py`, `scripts/autonomy_harmless_calls.py`, `scripts/test_autonomy_harmless_calls.py`, `scripts/autonomy_hooks.py`, `scripts/test_autonomy_hooks.py`, `scripts/agent_setup.py`, `scripts/test_agent_setup.py`, `scripts/project_context.py`, `scripts/test_project_context.py`, `scripts/fake_github.py`, `scripts/README.md`, `scripts/export_toolkit.py`, `scripts/toolkit-export.toml`, `scripts/test_export_toolkit.py`, `.claude/settings.json`, `agent-definitions/code-reviewer.md`, `./AGENTS.md`, `.agents/skills/start-work/SKILL.md`, `.agents/skills/open-pull-request/SKILL.md`, `.specify/memory/constitution.md`, `docs/rule-map.md`, `docs/autonomy-modes.md`, `./project-context.toml`, `./project-context.example.toml`, `scripts/agent_hook_files.py`
 - Route: github-write · profile: critical-review
-- Overlaps: #45 changes the same file `scripts/README.md`: fine in parallel, expect merge conflicts; #221 changes the same file `scripts/README.md`: fine in parallel, expect merge conflicts; specs/022-one-command-module-for-gh-and-git changes the same file `scripts/autonomy.py`: fine in parallel, expect merge conflicts; specs/023-discoverable-code-checks-and-refactor changes the same file `scripts/agent_setup.py`: fine in parallel, expect merge conflicts
-- Compared: 11 issues and 6 features in progress (8 name no files; skipped 0 from outside contributors)
+- Overlaps: #45 changes the same file `scripts/README.md`: fine in parallel, expect merge conflicts
+- Compared: 9 issues and 4 features in progress (8 name no files; skipped 0 from outside contributors)
 
-<!-- blast-radius: route=github-write profile=critical-review compared=17 -->
+<!-- blast-radius: route=github-write profile=critical-review compared=13 -->
 
 ## Complexity Tracking
 
