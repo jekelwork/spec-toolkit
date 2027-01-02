@@ -5,8 +5,8 @@ their name. A tool that edits files, by its name, is checked for the controls it
 Every other tool gets none.
 
 The hook loader runs it from the default branch's Git blob (autonomy.HOOK_MODULES), so it imports
-only the standard library, autonomy_call_notes, autonomy_command_classes, autonomy_control_writes
-and autonomy_controls.
+only the standard library, autonomy_call_notes, autonomy_command_classes, autonomy_control_writes,
+autonomy_controls and autonomy_posting_calls.
 """
 
 import json
@@ -17,6 +17,7 @@ import shlex
 import autonomy_command_classes
 import autonomy_control_writes
 import autonomy_controls
+import autonomy_posting_calls
 from autonomy_call_notes import (
     CALL_NOTES,
     COMMIT_CLASS,
@@ -26,6 +27,7 @@ from autonomy_call_notes import (
     PUSH_CLASS,
     UNCLASSIFIED_CLASS,
     note_named_control,
+    note_post,
     note_risk,
 )
 
@@ -210,6 +212,26 @@ def classify_mcp_tool(server, tool):
         return frozenset()
     # `createPullRequest` and `pull-request` read as `create_pull_request`.
     name = re.sub(r"([a-z0-9])([A-Z])", r"\1_\2", tool).lower().replace("-", "_")
+    classes = classes_of_mcp_tool_name(tool, name, is_git_capable)
+    if not is_git_capable:
+        return classes
+    post = autonomy_posting_calls.post_of_mcp_tool(name)
+    if post is not None:
+        way = f"the tool {tool} of the MCP server {server}"
+        changes = name.startswith("update")
+        words = autonomy_posting_calls.posting_words(post, way, changes)
+        return classes | {note_post(words)}
+    name_words = re.findall("[a-z]+", name)
+    only_reads = READING_NAME_WORDS.intersection(name_words[:1] + name_words[-1:])
+    if classes == {KNOWN_CLASS} and not only_reads:
+        note_risk(
+            f"uses the tool {tool} of the MCP server {server}, which can change something"
+        )
+    return classes
+
+
+def classes_of_mcp_tool_name(tool, name, is_git_capable):
+    """Returns the classes that the MCP tool `tool` has by its `name` in snake case."""
     words = set(re.split(r"[^a-z]+", name))
     names_a_pull_request = any(part in name for part in PULL_REQUEST_NAMES)
     if names_a_pull_request and words & OPENING_WORDS and not words & NOT_OPENING_WORDS:
@@ -220,9 +242,4 @@ def classify_mcp_tool(server, tool):
         return frozenset()
     if tool in COMMIT_AND_PUSH_MCP_TOOLS or words & {"commit", "push"}:
         return frozenset((COMMIT_CLASS, PUSH_CLASS))
-    name_words = re.findall("[a-z]+", name)
-    if not READING_NAME_WORDS.intersection(name_words[:1] + name_words[-1:]):
-        note_risk(
-            f"uses the tool {tool} of the MCP server {server}, which can change something"
-        )
     return frozenset((KNOWN_CLASS,))

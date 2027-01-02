@@ -1204,6 +1204,22 @@ class AutonomySectionTest(unittest.TestCase):
             with self.subTest(value=value):
                 self.rejected(f"\n[autonomy]\nmax_level = {value}\n", "autonomy.max_level must be one of")
 
+    def test_the_ask_before_posting_is_a_boolean(self):
+        for value, expected in (("true", True), ("false", False)):
+            with self.subTest(value=value):
+                context = self.module.parse_context(
+                    VALID + f"\n[autonomy]\nask_before_posting = {value}\n"
+                )
+                self.assertEqual(context["autonomy"], {"ask_before_posting": expected})
+
+    def test_another_value_for_the_ask_before_posting_fails_naming_the_key(self):
+        for value in ("0", "1", '"false"', '"true"', '""', "[]", "{}", "1.0"):
+            with self.subTest(value=value):
+                self.rejected(
+                    f"\n[autonomy]\nask_before_posting = {value}\n",
+                    "autonomy.ask_before_posting must be one of: true, false",
+                )
+
     def test_an_unknown_autonomy_key_fails_naming_the_key(self):
         self.rejected('\n[autonomy]\nmax_mod = "auto"\n', "autonomy.max_mod is not a known setting")
 

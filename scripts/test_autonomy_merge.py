@@ -608,7 +608,7 @@ class CanMergeSettingsTest(CanMergeTestCase):
         self.push(files=["specs/001-example/notes.md"])
         self.fake.pull_requests[PR].update(body="Door: one-way", base_ref="release")
         self.comment(OPEN_DECISIONS, number=ISSUE)
-        sections = [f'{key} = "{value}"' for key, values in AUTONOMY_VALUES.items()
+        sections = [f"{key} = {json.dumps(value)}" for key, values in AUTONOMY_VALUES.items()
                     for value in values]
         sections += ['rules = []', 'skip = "review door auditor"', "required_rules = 0"]
         for section in sections:

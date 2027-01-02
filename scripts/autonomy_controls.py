@@ -103,6 +103,7 @@ CONTROL_FILES = (
     "scripts/autonomy_invocations.py",
     "scripts/autonomy_merge.py",
     "scripts/autonomy_merge_gate.py",
+    "scripts/autonomy_posting_calls.py",
     "scripts/autonomy_program_writes.py",
     "scripts/autonomy_push_classes.py",
     "scripts/autonomy_shell_variables.py",

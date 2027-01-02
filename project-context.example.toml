@@ -46,6 +46,7 @@ paths = ["migrations/**"]
 #   "scripts/autonomy_git_writes.py",
 #   "scripts/autonomy_shell_variables.py",
 #   "scripts/autonomy_invocations.py",
+#   "scripts/autonomy_posting_calls.py",
 #   "scripts/autonomy_github_classes.py",
 #   "scripts/autonomy_command_classes.py",
 #   "scripts/autonomy_tool_classes.py",
@@ -84,3 +85,6 @@ paths = ["migrations/**"]
 # Used in yolo only:
 # the highest blast radius level an agent may merge, "low" (default) or "normal".
 # max_level = "low"
+# Ask before an agent posts a comment or review in the person's name: true (default) or false.
+# Turn it off when your agents post from a bot account.
+# ask_before_posting = true

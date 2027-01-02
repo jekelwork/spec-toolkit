@@ -63,10 +63,11 @@ ROUTE_KEYS = ("profile", "paths")
 FAILURE_KEYS = ("name", "outcome", "paths")
 MAX_IRREVERSIBLE_FAILURES = 5
 # The [autonomy] keys and the values each accepts (data-model.md Mode for max_mode;
-# contracts/project-context.md and FR-017 for max_level).
+# contracts/project-context.md for the others).
 AUTONOMY_VALUES = {
     "max_mode": ("guarded", "auto", "yolo"),
     "max_level": ("low", "normal"),
+    "ask_before_posting": (True, False),
 }
 MISSING_REVIEW_MESSAGE = (
     "missing review.required_approvals: add `[review] required_approvals = N`, using the "
@@ -244,9 +245,11 @@ def validate_autonomy(section):
     for key, value in section.items():
         if key not in AUTONOMY_VALUES:
             raise ValueError(f"autonomy.{display_text.cut_text(key)} is not a known setting")
-        if not isinstance(value, str) or value not in AUTONOMY_VALUES[key]:
-            accepted = ", ".join(AUTONOMY_VALUES[key])
-            raise ValueError(f"autonomy.{key} must be one of: {accepted}")
+        accepted = AUTONOMY_VALUES[key]
+        # The type counts too: in Python `1 == True`.
+        if (type(value), value) not in [(type(option), option) for option in accepted]:
+            shown = ", ".join(str(option).lower() for option in accepted)
+            raise ValueError(f"autonomy.{key} must be one of: {shown}")
 
 
 def validate_blast_radius(section):

@@ -13,6 +13,7 @@ from typing import NamedTuple
 
 import autonomy
 import autonomy_merge_gate
+import autonomy_posting_calls
 import autonomy_tool_classes
 from autonomy_call_notes import (
     ASK_THE_PERSON,
@@ -21,6 +22,7 @@ from autonomy_call_notes import (
     KNOWN_CLASS,
     LOCAL_CONTROL_CLASS,
     MERGE_CLASS,
+    POST_CLASS,
     PULL_REQUEST_CLASS,
     PUSH_CLASS,
     UNCLASSIFIED_CLASS,
@@ -39,6 +41,8 @@ ACTION_VERBS = {
     PULL_REQUEST_CLASS: "open a pull request",
     MERGE_CLASS: "merge",
 }
+# The classes that ask by themselves below yolo; in yolo only a post does.
+ASKING_CLASSES = frozenset((WEAKENING_CLASS, KNOWN_CLASS, UNCLASSIFIED_CLASS, POST_CLASS))
 # The input field that marks a sub-agent's call; Codex has none.
 SUB_AGENT_FIELDS = {"claude": "agent_id", "copilot": "agentId"}
 # The hook loader sets both before it calls hook(): the project root it confirmed, so no code here
@@ -123,7 +127,8 @@ def choose_decision(classes, active, is_sub_agent, asks_are_dropped):
     """Returns (ASK or DENY, the rule in words) for a call with `classes`, or None for no
     decision. A deny wins over an ask.
 
-    In yolo a class asks only through `check`, so a noted risk is what asks about a call."""
+    In yolo only a post asks by its class and the actions through `check`, so a noted risk is what
+    asks about any other call."""
     if LOCAL_CONTROL_CLASS in classes:
         noted = CALL_NOTES.control_changes or [ControlChange("a local control", ASK_THE_PERSON)]
         return DENY, f"agents may not change {noted[0].what}; {noted[0].instead}"
@@ -145,10 +150,13 @@ def choose_decision(classes, active, is_sub_agent, asks_are_dropped):
     ]
     risks = list(CALL_NOTES.risks)
     if active.mode == autonomy.YOLO_MODE:
-        asking_classes = frozenset()
+        asking_classes = classes & {POST_CLASS}
+        # A post that the project does not ask about is no reason here.
+        risks += CALL_NOTES.posts if asking_classes else []
         asks = bool(risks or asked)
     else:
-        asking_classes = classes & {WEAKENING_CLASS, KNOWN_CLASS, UNCLASSIFIED_CLASS}
+        asking_classes = classes & ASKING_CLASSES
+        risks += CALL_NOTES.posts
         asks = bool(asking_classes or asked)
     if not asks:
         return None
@@ -224,6 +232,10 @@ def decide_hook_call(agent, input_text, commit):
         raise ValueError(f"Autonomy hook got an unknown agent {agent!r}")
     call = parse_hook_call(input_text)
     classes = autonomy_tool_classes.classify_tool_call(agent, call, str(PROJECT_ROOT))
+    if POST_CLASS in classes and not autonomy_posting_calls.asks_before_posting(
+        str(PROJECT_ROOT), commit
+    ):
+        classes -= {POST_CLASS}
     if not classes:
         return no_decision_hook_reply(agent)
     active = read_hook_mode(commit)
