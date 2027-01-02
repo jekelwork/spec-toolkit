@@ -56,7 +56,7 @@ the pull request; no secrets; no finding text in comments; bootstrap untouched
 | --- | --- |
 | I. Toolkit scope | Pass: a published script and generated hooks every adopter gets; `guarded` by default, the other modes documented only. |
 | II. Spec-driven | Pass: planned roadmap entry 021; spec and plan merge before tasks. |
-| III. Traceable work | Pass: Phases come from `tasks.md` on the Phase 1 branch (#322). FR-028 and FR-029 change hook code of Phase 2, which has merged, so each uses a typed issue and no new Phase. |
+| III. Traceable work | Pass: Phases come from `tasks.md` on the Phase 1 branch (#322). FR-028 and FR-029 change hook code of Phase 2, which has merged, so each uses a typed issue and no new Phase. So does the change to the control files and the request for an audit, in merged Phase 3 code. |
 | IV. Test-first | Pass: every rule, source check and hook decision gets a failing test first; guard tests for the control list and for "never widen on bad input" are shown failing with the rule removed. |
 | V. Security | Pass: fail closed (the loader denies on any failure), default-branch code only, no secrets, author and edit checks on the proof, no count of security findings in the public proof, the reviewer's `auditor_needed` blocks a merge, pinned merge call, `--admin` never. `security-auditor` reviewed the spec and this plan; each Phase pull request gets its own pass, since each changes who may commit or merge. FR-028 loosens `yolo` only: every named risk gets tests that it still asks, and the tests of `guarded` and `auto` keep their decisions. FR-029 only adds an ask; any value but `false` leaves it on. A reason never holds a value that can be a secret. |
 | VI. Neutrality | Pass: no names of this repository in published files; this repository's ceiling and control paths stay in its unpublished `project-context.toml`. |
@@ -194,18 +194,32 @@ Both update `HOOK_MODULES`, the control lists, the `protection-weakened` paths,
 `scripts/README.md` and `docs/autonomy-modes.md`: the decision table, a section on named risks in
 place of the one on harmless calls, the posting setting, and the known limits that R4 and R12 name.
 
+**Also after Phase 3, in a typed issue of its own, before or after the two above**: the control
+files and the request for an audit (FR-018 rule 5, FR-019, FR-022), research R5 to R7, with its own
+pull request and `security-auditor` pass.
+
+- It changes `CONTROL_FILES` and `CONTROL_GLOBS`; rule 5 and the removal of proofs in
+  `autonomy_merge.py`; their tests; `auditor_needed` in `agent-definitions/code-reviewer.md`; the
+  re-review rule of the open-pull-request skill; and the section "Merging in `yolo`" of
+  `docs/autonomy-modes.md`. The other issues then no longer add their new modules to
+  `CONTROL_FILES`.
+- Tests first: each kind of file FR-022 names fails rule 7, `AGENTS.md`, `CLAUDE.md` and
+  `CODEOWNERS` also in a subfolder; a document in `docs/` that is not the toolkit's passes it;
+  rule 5 reads `auditor_needed` from every proof; `record-review` keeps a proof that says `yes`;
+  the test of the document list fails with an entry removed.
+
 ## Blast radius
 
 Irreversible failure in reach: protection-weakened — a real repository's rulesets, required checks, approvals or board are weakened without notice, so changes merge unreviewed.
 
 Irreversible failure in reach: leak-to-template — a published file names this repository, its maintainers or its issues, or carries a secret, and every new project copies it.
 - Escalated: shared contract changes; needs a `critical-review` review of this plan before the branch starts.
-- Files: `scripts/autonomy.py`, `scripts/test_autonomy.py`, `scripts/autonomy_controls.py`, `scripts/autonomy_git_classes.py`, `scripts/autonomy_control_writes.py`, `scripts/autonomy_program_writes.py`, `scripts/autonomy_git_writes.py`, `scripts/autonomy_command_classes.py`, `scripts/autonomy_tool_classes.py`, `scripts/autonomy_harmless_calls.py`, `scripts/test_autonomy_harmless_calls.py`, `scripts/autonomy_hooks.py`, `scripts/test_autonomy_hooks.py`, `scripts/agent_setup.py`, `scripts/test_agent_setup.py`, `scripts/project_context.py`, `scripts/test_project_context.py`, `scripts/fake_github.py`, `scripts/README.md`, `scripts/export_toolkit.py`, `scripts/toolkit-export.toml`, `scripts/test_export_toolkit.py`, `.claude/settings.json`, `agent-definitions/code-reviewer.md`, `./AGENTS.md`, `.agents/skills/start-work/SKILL.md`, `.agents/skills/open-pull-request/SKILL.md`, `.specify/memory/constitution.md`, `docs/rule-map.md`, `docs/autonomy-modes.md`, `./project-context.toml`, `./project-context.example.toml`, `scripts/agent_hook_files.py`
+- Files: `scripts/autonomy.py`, `scripts/test_autonomy.py`, `scripts/autonomy_controls.py`, `scripts/autonomy_git_classes.py`, `scripts/autonomy_control_writes.py`, `scripts/autonomy_program_writes.py`, `scripts/autonomy_git_writes.py`, `scripts/autonomy_command_classes.py`, `scripts/autonomy_tool_classes.py`, `scripts/autonomy_harmless_calls.py`, `scripts/test_autonomy_harmless_calls.py`, `scripts/autonomy_hooks.py`, `scripts/test_autonomy_hooks.py`, `scripts/agent_setup.py`, `scripts/test_agent_setup.py`, `scripts/project_context.py`, `scripts/test_project_context.py`, `scripts/fake_github.py`, `scripts/README.md`, `scripts/export_toolkit.py`, `scripts/toolkit-export.toml`, `scripts/test_export_toolkit.py`, `.claude/settings.json`, `agent-definitions/code-reviewer.md`, `./AGENTS.md`, `.agents/skills/start-work/SKILL.md`, `.agents/skills/open-pull-request/SKILL.md`, `.specify/memory/constitution.md`, `docs/rule-map.md`, `docs/autonomy-modes.md`, `./project-context.toml`, `./project-context.example.toml`, `scripts/agent_hook_files.py`, `scripts/autonomy_merge.py`, `scripts/test_autonomy_merge.py`
 - Route: github-write · profile: critical-review
-- Overlaps: #45 changes the same file `scripts/README.md`: fine in parallel, expect merge conflicts
-- Compared: 9 issues and 4 features in progress (8 name no files; skipped 0 from outside contributors)
+- Overlaps: #45 changes the same file `scripts/README.md`: fine in parallel, expect merge conflicts; #440 changes the same file `scripts/autonomy.py`: fine in parallel, expect merge conflicts; #441 changes the same file `scripts/autonomy.py`: fine in parallel, expect merge conflicts
+- Compared: 11 issues and 4 features in progress (8 name no files; skipped 0 from outside contributors)
 
-<!-- blast-radius: route=github-write profile=critical-review compared=13 -->
+<!-- blast-radius: route=github-write profile=critical-review compared=15 -->
 
 ## Complexity Tracking
 
