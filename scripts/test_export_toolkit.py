@@ -15,6 +15,7 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import agent_hook_files  # noqa: E402
+import autonomy_controls  # noqa: E402
 import export_toolkit  # noqa: E402
 import gh_git  # noqa: E402
 from skill_text_helpers import BOOTSTRAP_GUIDE_REFERENCES  # noqa: E402
@@ -1595,6 +1596,34 @@ class GovernanceFilesExcludedTest(unittest.TestCase):
         self.assertIn(line, text)
         self.assertEqual(([], [], ["project-brief.md"]),
                          self.classify(text.replace(line, ""), "project-brief.md"))
+
+
+def control_document_gaps(control_files, tracked_documents):
+    """Compares the control document list: (documents it lacks, `docs/` entries not tracked)."""
+    listed = {path for path in control_files if path.startswith("docs/")}
+    return sorted(set(tracked_documents) - listed), sorted(listed - set(tracked_documents))
+
+
+class ControlDocumentListTest(unittest.TestCase):
+    """FR-022: each of the toolkit's documents is listed by name. This test stays here, so a
+    project's own documents never fail it."""
+
+    def tracked_documents(self):
+        return git(REAL_MANIFEST.parent.parent, "ls-files", "docs").stdout.splitlines()
+
+    def test_the_control_files_name_every_document_of_the_toolkit(self):
+        self.assertEqual(
+            ([], []),
+            control_document_gaps(autonomy_controls.CONTROL_FILES, self.tracked_documents()),
+            "Add each new document in docs/ (first list) to CONTROL_FILES in "
+            "scripts/autonomy_controls.py, and remove each entry (second list) that no file has.",
+        )
+
+    def test_a_document_left_off_the_control_files_is_reported(self):
+        tracked = self.tracked_documents()
+        listed = [path for path in tracked if path != "docs/bootstrap.md"]
+
+        self.assertEqual((["docs/bootstrap.md"], []), control_document_gaps(listed, tracked))
 
 
 if __name__ == "__main__":

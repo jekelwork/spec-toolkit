@@ -29,6 +29,7 @@ from project_context import AUTONOMY_VALUES  # noqa: E402
 
 REPOSITORY_ROOT = SCRIPTS.parent
 REVIEWER_DEFINITION = REPOSITORY_ROOT / "agent-definitions" / "code-reviewer.md"
+OPEN_PULL_REQUEST_SKILL = REPOSITORY_ROOT / ".agents" / "skills" / "open-pull-request" / "SKILL.md"
 COUNTS_LINE = ("Review counts: head=<40-hex sha> critical=<n> required=<n> security=<n> "
                "auditor=<yes|no> auditor_needed=<yes|no>")
 REF = "refs/remotes/origin/main"
@@ -449,6 +450,30 @@ class CanMergeRuleTest(CanMergeTestCase):
         verdict = self.assert_failed(7)
         self.assertIn("docs/autonomy-modes.md", verdict["rules"][6]["reason"])
 
+    def change_only(self, path):
+        """Replaces the pull request's commits with one that changes only `path`."""
+        author = self.directory / "author"
+        self.git(author, "reset", "--quiet", "--hard", self.base)
+        self.write(author, path, "Changed.\n")
+        self.head = self.commit(author, "One file")
+        self.git(author, "push", "--quiet", "--force", "origin", f"HEAD:refs/pull/{PR}/head")
+        self.fake.pull_requests[PR]["head"]["sha"] = self.head
+
+    def test_rule_7_each_kind_of_control_file(self):
+        paths = ("scripts/new_check.py", "CLAUDE.md", "src/app/CLAUDE.md", "docs/CODEOWNERS",
+                 "ROADMAP.md", "docs/sub-agents.md")
+        for path in paths:
+            with self.subTest(path=path):
+                self.change_only(path)
+                rule = self.verdict()[1]["rules"][6]
+                self.assertFalse(rule["passed"])
+                self.assertIn(path, rule["reason"])
+
+    def test_rule_7_a_projects_own_document_passes(self):
+        self.change_only("docs/our-own-guide.md")
+        self.proof()
+        self.assert_failed()
+
     def test_rule_8_a_pull_request_that_is_not_open(self):
         for merged, said in ((True, "already merged"), (False, "it is closed")):
             with self.subTest(said=said):
@@ -506,18 +531,21 @@ class SecurityFindingRemovesProofTest(CanMergeTestCase):
         self.assertEqual([], self.bodies())
         self.assert_failed(3, 5)
 
-    def test_the_record_of_an_audit_run_outlives_a_later_security_finding(self):
-        audited = proof_body(self.head, auditor="yes")
-        # Older than the proof the fake dates when record-review posts it.
-        self.comment(audited, created="2025-12-01T00:00:00Z")
-        code, _, err = self.record_security_finding()
-        self.assertEqual(1, code)
-        self.assertNotIn("removed", err)
-        self.assertEqual([audited], self.bodies())
-        self.push(files=["docs/fix.md"])
-        self.assertEqual(0, self.run_main("record-review", str(PR),
-                                          input_text=counts_line(self.head))[0])
-        self.assert_failed(5)
+    def test_the_record_or_request_of_an_audit_outlives_a_later_security_finding(self):
+        for name in ("auditor", "auditor_needed"):
+            with self.subTest(name=name):
+                self.fake.comments[PR] = []
+                audited = proof_body(self.head, **{name: "yes"})
+                # Older than the proof the fake dates when record-review posts it.
+                self.comment(audited, created="2025-12-01T00:00:00Z")
+                code, _, err = self.record_security_finding()
+                self.assertEqual(1, code)
+                self.assertNotIn("removed", err)
+                self.assertEqual([audited], self.bodies())
+                self.push(files=[f"docs/fix-{name}.md"])
+                self.assertEqual(0, self.run_main("record-review", str(PR),
+                                                  input_text=counts_line(self.head))[0])
+                self.assert_failed(5)
 
     def test_a_longer_note_that_quotes_a_proof_stays(self):
         note = f"Keep this: the proof was\n\n{proof_body(self.head)}"
@@ -548,36 +576,42 @@ class SecurityFindingRemovesProofTest(CanMergeTestCase):
         self.assertEqual([proof_body(self.head)], self.bodies())
 
 
-class OlderAuditRunTest(CanMergeTestCase):
-    """A `security-auditor` run recorded by any of the person's proofs counts (FR-018 rule 5)."""
+class OlderAuditProofTest(CanMergeTestCase):
+    """A `security-auditor` run or request in any of the person's proofs counts (FR-018 rule 5)."""
 
     def newer_clean_proof(self):
         self.comment(proof_body(self.head), created="2026-02-02T00:00:00Z")
 
-    def test_an_older_proof_that_records_an_audit_fails_rule_5(self):
-        older = {
-            "plain": {"body": proof_body(self.head, auditor="yes")},
-            "of another commit": {"body": proof_body("4" * 40, auditor="yes")},
-            "edited": {"body": proof_body(self.head, auditor="yes"),
-                       "updated": "2026-02-01T12:00:00Z"},
-            "malformed": {"body": proof_body(self.head, auditor="yes") + "\nand more"},
+    def test_a_newer_clean_proof_does_not_withdraw_an_audit_run_or_request(self):
+        reasons = {
+            "auditor": "a review proof on the pull request says security-auditor ran",
+            "auditor_needed":
+                "a review proof on the pull request says the change needs security-auditor",
         }
-        for name, comment in older.items():
-            with self.subTest(name=name):
+        for value, reason in reasons.items():
+            said = {value: "yes"}
+            older = {
+                "plain": {"body": proof_body(self.head, **said)},
+                "of another commit": {"body": proof_body("4" * 40, **said)},
+                "edited": {"body": proof_body(self.head, **said),
+                           "updated": "2026-02-01T12:00:00Z"},
+                "malformed": {"body": proof_body(self.head, **said) + "\nand more"},
+            }
+            for name, comment in older.items():
+                with self.subTest(value=value, name=name):
+                    self.fake.comments[PR] = []
+                    self.comment(**comment)
+                    self.newer_clean_proof()
+                    verdict = self.assert_failed(5)
+                    self.assertEqual(reason, verdict["rules"][4]["reason"])
+
+    def test_another_accounts_audit_run_or_request_is_ignored(self):
+        for value in ("auditor", "auditor_needed"):
+            with self.subTest(value=value):
                 self.fake.comments[PR] = []
-                self.comment(**comment)
+                self.comment(proof_body(self.head, **{value: "yes"}), login="someone")
                 self.newer_clean_proof()
-                self.assert_failed(5)
-
-    def test_only_the_newest_proof_says_whether_an_audit_is_needed(self):
-        self.proof(auditor_needed="yes")
-        self.newer_clean_proof()
-        self.assert_failed()
-
-    def test_another_accounts_audit_record_is_ignored(self):
-        self.comment(proof_body(self.head, auditor="yes"), login="someone")
-        self.newer_clean_proof()
-        self.assert_failed()
+                self.assert_failed()
 
 
 class CanMergeSettingsTest(CanMergeTestCase):
@@ -939,10 +973,16 @@ class ReviewerCountsLineTest(unittest.TestCase):
                 line = next(line for line in section.split("\n") if line.startswith(f"- {name}"))
                 self.assertIn(meaning, line)
 
-    def test_an_earlier_security_finding_makes_the_next_report_need_an_auditor(self):
+    def test_an_earlier_request_or_security_finding_makes_the_next_report_need_an_auditor(self):
         section = section_of(self.text, "## Review Counts Line")
         line = next(line for line in section.split("\n") if line.startswith("- `auditor_needed`"))
-        self.assertIn("an earlier review of the change had a finding that bears on security", line)
+        self.assertIn("an earlier review of the change said `auditor_needed=yes` or had a finding "
+                      "that bears on security", line)
+
+    def test_a_re_review_gets_the_earlier_counts_line(self):
+        words = " ".join(OPEN_PULL_REQUEST_SKILL.read_text(encoding="utf-8").split())
+        self.assertIn("also pass the earlier report's `Review counts` line, because a request for "
+                      "`security-auditor` stays", words)
 
     def test_the_counts_line_never_reaches_github_from_pr_mode(self):
         self.assertIn("never in the GitHub review", section_of(self.text, "## PR Mode"))

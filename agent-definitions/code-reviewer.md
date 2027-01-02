@@ -126,7 +126,7 @@ Review counts: head=<40-hex sha> critical=<n> required=<n> security=<n> auditor=
 - `critical` and `required` count the Critical and Required findings that are still open.
 - `security` counts the open findings of any severity that bear on security. It goes only to the caller.
 - `auditor` is `yes` when a `security-auditor` pass ran on this change, else `no`.
-- `auditor_needed` is `yes` when the change needs one under the project's security principle (authentication, tokens, permissions, secrets), wherever the files live, or when an earlier review of the change had a finding that bears on security. When unsure, say `yes`.
+- `auditor_needed` is `yes` when the change needs one under the project's security principle (authentication, tokens, permissions, secrets), wherever the files live, or when an earlier review of the change said `auditor_needed=yes` or had a finding that bears on security. When unsure, say `yes`.
 
 ## Rules
 

@@ -28,7 +28,8 @@ never replaces that approval.
   pull request until the review is complete.
 - **A changed diff gets a new review.** If the diff changes after review, rerun the review on the
   updated diff, passing the earlier findings so the rerun is a scoped re-review (see the skill's
-  "Re-reviewing a revised diff"); every diff change still gets a review.
+  "Re-reviewing a revised diff"); also pass the earlier report's `Review counts` line, because a
+  request for `security-auditor` stays. Every diff change still gets a review.
 - **When the fixes are delegated, follow the delegated limits.** They are delegated when the user
   says so or `python3 -I scripts/autonomy.py check review-fix` exits 0.
   [Delegated review fixes](../../../docs/review-and-approvals.md#delegated-review-fixes) sets how

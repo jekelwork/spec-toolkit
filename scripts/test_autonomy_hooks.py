@@ -4034,32 +4034,11 @@ class LocalControlRoundThreeTest(LocalControlRoundTwoTestCase):
 
 
 class ControlFileListTest(unittest.TestCase):
-    def missing_imports(self, listed):
-        """Returns the scripts the autonomy and level scripts import that `listed` lacks."""
-        roots = ["autonomy", *autonomy.HOOK_MODULES, "pr_blast_radius"]
-        if (SCRIPTS_FOLDER / "autonomy_merge.py").exists():
-            roots.append("autonomy_merge")
-        found = set()
-        while roots:
-            module = roots.pop()
-            path = SCRIPTS_FOLDER / f"{module}.py"
-            if module in found or not path.exists():
-                continue
-            found.add(module)
-            for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
-                if isinstance(node, ast.Import):
-                    roots += [alias.name for alias in node.names]
-                elif isinstance(node, ast.ImportFrom):
-                    roots.append(node.module or "")
-        return sorted({f"scripts/{module}.py" for module in found} - set(listed))
-
-    def test_every_script_the_guard_runs_is_a_control_file(self):
-        self.assertEqual(self.missing_imports(autonomy_controls.CONTROL_FILES), [])
-
-    def test_a_script_left_off_the_list_is_reported(self):
-        listed = set(autonomy_controls.CONTROL_FILES) - {"scripts/path_globs.py"}
-
-        self.assertEqual(self.missing_imports(listed), ["scripts/path_globs.py"])
+    def is_listed(self, path):
+        return path in autonomy_controls.CONTROL_FILES or any(
+            path_globs.glob_matches_path(pattern, path)
+            for pattern in autonomy_controls.CONTROL_GLOBS
+        )
 
     def test_the_lists_hold_every_path_of_the_requirement(self):
         for path in (
@@ -4083,14 +4062,36 @@ class ControlFileListTest(unittest.TestCase):
             ".lefthook/pre-push/branch-name.sh",
             ".github/hooks/autonomy.json",
             ".github/workflows/toolkit.yml",
+            "src/AGENTS.md",
+            "CLAUDE.md",
+            "packages/web/CLAUDE.md",
+            "CODEOWNERS",
+            "docs/CODEOWNERS",
+            ".github/CODEOWNERS",
+            "project-brief.md",
+            "ROADMAP.md",
+            ".mcp.json",
+            ".lefthook-local.toml",
+            "scripts/a_new_script.py",
+            "scripts/nested/a_new_script.sh",
+            "agent-definitions/a-new-agent.md",
+            ".agents/a-new-folder/notes.md",
+            ".claude/commands/a-new-command.md",
+            ".codex/a-new-file.toml",
         ):
             with self.subTest(path=path):
-                listed = path in autonomy_controls.CONTROL_FILES or any(
-                    path_globs.glob_matches_path(pattern, path)
-                    for pattern in autonomy_controls.CONTROL_GLOBS
-                )
+                self.assertTrue(self.is_listed(path))
 
-                self.assertTrue(listed)
+    def test_the_lists_leave_the_other_files_of_a_project_alone(self):
+        for path in (
+            "docs/our-own-guide.md",
+            "src/app.ts",
+            "README.md",
+            "app/scripts/build.py",
+            "packages/web/project-context.toml",
+        ):
+            with self.subTest(path=path):
+                self.assertFalse(self.is_listed(path))
 
 
 class ClassifierMcpPatternTest(ClassifierTestCase):
