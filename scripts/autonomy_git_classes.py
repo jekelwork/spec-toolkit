@@ -1,7 +1,7 @@
-"""Gives a `git` command its classes for the autonomy hooks (research R4).
+"""Gives a `git` command its classes and notes its risks for the autonomy hooks (research R4).
 
 It reads the person's aliases, so a short alias gets the class of what it does; what cannot be
-read is unclassified, which asks. It also holds what reading Git commands needs elsewhere;
+read is unclassified. It also holds what reading Git commands needs elsewhere;
 autonomy_push_classes reads the push settings.
 
 The hook loader runs it from the default branch's Git blob (autonomy.HOOK_MODULES), so it imports

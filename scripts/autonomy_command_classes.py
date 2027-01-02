@@ -2,9 +2,9 @@
 
 The classes are commit, push, pull request, merge, weakening, known and unclassified; a text can
 have several, and one with none is left to the agent's own permission rules. Wrapper commands are
-unwrapped, and whatever cannot be followed safely is unclassified. As a
-backstop, a program other than git and gh that gets no class but is given a git or gh command in
-text asks too.
+unwrapped, and whatever cannot be followed safely is unclassified. As a backstop, so is a program
+other than git and gh that gets no class but is given a git or gh command in text. What a text that
+cannot be followed or parsed names is noted as a risk.
 
 The hook loader runs it from the default branch's Git blob (autonomy.HOOK_MODULES), so it imports
 only the standard library and the modules listed before it there.
@@ -13,6 +13,7 @@ only the standard library and the modules listed before it there.
 import os
 import re
 
+import autonomy_controls
 import autonomy_git_classes
 import autonomy_github_classes
 import autonomy_shell_words
@@ -21,6 +22,7 @@ from autonomy_call_notes import (
     KNOWN_CLASS,
     UNCLASSIFIED_CLASS,
     WEAKENING_CLASS,
+    note_named_control,
     note_risk,
 )
 from autonomy_control_writes import (
@@ -63,6 +65,28 @@ from autonomy_shell_words import has_dynamic_part, is_expanded_word
 
 # Longer text is not read at all, so the hook stays far inside its deadline.
 MAX_SHELL_TEXT_LENGTH = 1_000_000
+# The folders of one call's commands that are compared with the local controls, at most.
+MAX_COMMAND_FOLDERS = 16
+# (what to look for in a text the splitter cannot parse, how an ask names it)
+UNPARSED_TEXT_RISKS = tuple(
+    (re.compile(pattern), what)
+    for pattern, what in (
+        (r"\bgh\s+pr\s+merge\b", "gh pr merge"),
+        (r"\bpulls/[^/\s]{1,100}/merge\b", "a pull request's merge path"),
+        (r"\bmergePullRequest\b", "mergePullRequest"),
+        (r"\benablePullRequestAutoMerge\b", "enablePullRequestAutoMerge"),
+        (r"--admin(?![\w-])", "--admin"),
+        (r"--no-verify(?![\w-])", "--no-verify"),
+        (r"\bLEFTHOOK(?:=(?:0|false)\b|_EXCLUDE=|_CONFIG=)", "LEFTHOOK"),
+        (r"\bHUSKY=0\b", "HUSKY"),
+        (r"\bSKIP=[^\s;&|]", "SKIP"),
+        (r"\bgh\s+auth\s+token\b", "gh auth token"),
+    )
+)
+# The parts of a forced `git push`, each looked for after the one before.
+FORCED_PUSH_PARTS = tuple(
+    map(re.compile, (r"\bgit\b", r"\spush(?=\s)", r"\s(?:--force|-[A-Za-z]*f|\+\S)"))
+)
 # `find -exec find ...` nested deeper than this is not followed.
 MAX_FIND_NESTING = 32
 
@@ -104,7 +128,30 @@ def classify_shell_text(text, directory, project_root):
     """Returns the set of classes of the shell command `text` run in `directory`."""
     classifier = _ShellClassifier(project_root)
     classifier.classify_script(text, directory, 0)
+    if UNCLASSIFIED_CLASS in classifier.classes:
+        classifier.note_control_of_unread_call(text)
     return frozenset(classifier.classes)
+
+
+def names_a_forced_push(line):
+    """True when `line`, one command of a text that cannot be parsed, holds a `git push` with a
+    force option or a `+`."""
+    position = 0
+    for part in FORCED_PUSH_PARTS:
+        found = part.search(line, position)
+        if found is None:
+            return False
+        position = found.end()
+    return True
+
+
+def note_unparsed_risks(text):
+    """Notes the risks that `text`, which the splitter cannot parse, names."""
+    named = [what for pattern, what in UNPARSED_TEXT_RISKS if pattern.search(text)]
+    if any(map(names_a_forced_push, re.split(r"[;&|\n]", text))):
+        named.append("a forced git push")
+    for what in named:
+        note_risk(f"names {what} in a command the hook cannot parse")
 
 
 def piped_texts_of(command, previous_command, previous_texts):
@@ -126,10 +173,25 @@ class _ShellClassifier:
         self.git = autonomy_git_classes.GitClassifier(self, project_root)
         self.github = autonomy_github_classes.GithubClassifier(self)
         self.variables = GitTextVariables()
+        # The folders the commands of the call run in, as far as they are known.
+        self.command_folders = {}
         self.writes = GitWrites(project_root)
 
     def ask_as_unclassified(self):
         self.classes.add(UNCLASSIFIED_CLASS)
+
+    def note_control_of_unread_call(self, text):
+        """Notes the local control that the call's `text` names, or that one of its commands runs
+        in, for a call the hooks cannot read. A very long text is not searched."""
+        path = None
+        if len(text) <= MAX_SHELL_TEXT_LENGTH:
+            path = autonomy_controls.first_control_path_named(text)
+        folders = iter(self.command_folders)
+        while path is None and (folder := next(folders, None)) is not None:
+            if self.writes.controls.leads_to_a_control(folder):
+                path = self.writes.describe_path(os.path.normpath(folder))
+        if path is not None:
+            note_named_control(path)
 
     def classify_script(self, text, directory, nesting, outer_mentions_git=False):
         """Classifies the commands of `text`; a script inside another keeps the outer mention."""
@@ -143,6 +205,7 @@ class _ShellClassifier:
         except autonomy_shell_words.UnparsedShellText:
             if outer_mentions_git or mentions_git_or_gh(text):
                 self.ask_as_unclassified()
+                note_unparsed_risks(text)
             return
         # Before any command: a loop can use a variable above the line that sets it.
         self.variables.read_script(commands)
@@ -166,6 +229,8 @@ class _ShellClassifier:
             while scope[:known] not in directories:
                 known -= 1
             current = directories[scope[:known]]
+            if current is not None and len(self.command_folders) < MAX_COMMAND_FOLDERS:
+                self.command_folders[str(current)] = None
             invocation = CommandInvocation(command, current, nesting, script_mentions_git)
             invocation.script_mentions_man = script_mentions_man
             invocation.names_control = names_control

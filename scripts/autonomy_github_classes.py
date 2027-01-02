@@ -1,4 +1,5 @@
-"""Gives `gh` commands and requests to GitHub their classes for the autonomy hooks (research R4).
+"""Gives `gh` commands and requests to GitHub their classes, and notes their risks, for the
+autonomy hooks (research R4).
 
 The hook loader runs it from the default branch's Git blob (autonomy.HOOK_MODULES), so it imports
 only the standard library, autonomy_shell_words and autonomy_call_notes.

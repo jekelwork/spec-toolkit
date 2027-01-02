@@ -137,6 +137,37 @@ CONTROL_GLOBS = (
     "agent-definitions/**",
 )
 
+# A control's path inside an interpreter's code, narrower than CONTROL_NAME in
+# autonomy_control_writes: code often holds `.git` for other reasons.
+CONTROL_PATH_IN_CODE = re.compile(
+    r"\.git/(?:config|refs|packed-refs|reftable|autonomy|worktrees|hooks|HEAD)|packed-refs"
+    r"|gitconfig|lefthook-local|\.claude/settings|\.codex/(?:hooks|config|rules)|gh/config\.yml"
+    r"|hooks/autonomy\.json|['\"]\.(?:git|claude|codex)['\"]\s*[,/+]",
+    re.IGNORECASE,
+)
+# What can stand between a variable and the path after it: quotes, brackets, a comma.
+PATH_JOINT = r"[\"'\]\)}\s+,]{0,8}(?:/|,\s*['\"])['\"]*"
+# The other texts that count as the path of a local control, in a call the hooks cannot read: a
+# folder of controls before a part that is filled in later, the variables and the home folder that
+# lead to one, and the Git settings and options that name one.
+CONTROL_PATHS_IN_TEXT = (
+    CONTROL_PATH_IN_CODE,
+    re.compile(r"\.config/(?:git|gh)\b|\.github/hooks\b", re.IGNORECASE),
+    re.compile(r"\.(?:git|claude|codex|github|config)/(?=['\"]*[$`*?\[{])", re.IGNORECASE),
+    re.compile(
+        rf"(?:CLAUDE_CONFIG_DIR|CODEX_HOME|GH_CONFIG_DIR)(?={PATH_JOINT}[\w.$`*?\[{{-])"
+        rf"|XDG_CONFIG_HOME(?={PATH_JOINT}(?:git|gh)\b)"
+    ),
+    re.compile(r"(?:~\w*|HOME\b['\"})\]]{0,4}|/Users/[^/\s]+|/home/[^/\s]+|/root)/\.codex/(?=[^\s'\"])"),
+    re.compile(r"core\.hookspath|autonomy\.mode|include\.path|--git-path", re.IGNORECASE),
+)
+GIT_FOLDER_OPTION = re.compile(r"--git-(?:common-)?dir\b")
+CONTROL_IN_GIT_FOLDER = re.compile(r"/(?:config|hooks|refs|packed-refs)\b")
+# The characters around a found path that belong to it; none that stands before a host or a value.
+PATH_BEFORE = re.compile(r"[\w./~$+-]*\Z")
+PATH_AFTER = re.compile(r"[\w./$+-]*")
+MAX_SHOWN_PATH_PART = 200
+
 GLOB_CHARACTERS = re.compile(r"[*?\[]")
 BRACE_GROUP = re.compile(r"\{[^{},]*,[^{}]*\}")
 # A longer word is no path or pattern the file system would take.
@@ -155,6 +186,21 @@ MAX_WALK_SECONDS = 2
 MAX_LINK_QUERIES = 16
 # The files by which Git finds a linked worktree's folders.
 GIT_LINK_FILES = (".git/worktrees/x/gitdir", ".git/worktrees/x/commondir")
+
+
+def first_control_path_named(text):
+    """Returns the first path of a local control that `text` names, as an ask shows it, or None."""
+    found = [match for match in (path.search(text) for path in CONTROL_PATHS_IN_TEXT) if match]
+    if not found:
+        option = GIT_FOLDER_OPTION.search(text)
+        return option[0] if option and CONTROL_IN_GIT_FOLDER.search(text) else None
+    first = min(found, key=lambda match: match.start())
+    if first[0][0] in "'\"":
+        # A part of a path that code joins.
+        return first[0].strip("'\" \t\n,/+")
+    before = text[max(first.start() - MAX_SHOWN_PATH_PART, 0) : first.start()]
+    after = text[first.end() : first.end() + MAX_SHOWN_PATH_PART]
+    return PATH_BEFORE.search(before)[0] + first[0] + PATH_AFTER.match(after)[0]
 
 
 def passes(printed, tests):

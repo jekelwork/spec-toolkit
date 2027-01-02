@@ -9,7 +9,7 @@ import re
 
 import autonomy_controls
 from autonomy_call_notes import LOCAL_CONTROL_CLASS, UNCLASSIFIED_CLASS, local_control
-from autonomy_controls import MAX_PATH_LENGTH
+from autonomy_controls import CONTROL_PATH_IN_CODE, MAX_PATH_LENGTH
 from autonomy_control_writes import (
     ASSIGNMENT_WORD,
     CONTROL_NAME,
@@ -21,14 +21,6 @@ from autonomy_control_writes import (
     values_of,
 )
 
-# A control's path inside an interpreter's code, narrower than CONTROL_NAME: code often holds
-# `.git` for other reasons.
-CONTROL_PATH_IN_CODE = re.compile(
-    r"\.git/(?:config|refs|packed-refs|reftable|autonomy|worktrees|hooks|HEAD)|packed-refs"
-    r"|gitconfig|lefthook-local|\.claude/settings|\.codex/(?:hooks|config|rules)|gh/config\.yml"
-    r"|hooks/autonomy\.json|['\"]\.(?:git|claude|codex)['\"]\s*[,/+]",
-    re.IGNORECASE,
-)
 CODE_THAT_WRITES = re.compile(
     r"write|truncate|unlink|remove|rmtree|rmdir|rmSync|rename|replace|copy|move|chmod|symlink"
     r"|appendFile|createWriteStream|cpSync|>{1,2}\s*['\"]|['\"]\s*>{1,2}"

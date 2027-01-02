@@ -13,7 +13,12 @@ import re
 
 import autonomy_controls
 import autonomy_shell_words
-from autonomy_call_notes import UNCLASSIFIED_CLASS, local_control, note_risk
+from autonomy_call_notes import (
+    UNCLASSIFIED_CLASS,
+    local_control,
+    note_named_control,
+    note_risk,
+)
 from autonomy_controls import MAX_PATH_LENGTH
 
 # A word or script that names a control, for the targets that cannot be worked out.
@@ -342,6 +347,11 @@ def is_a_loop_head(words, index):
     )
 
 
+def note_many_files(folder):
+    """Notes a write, move or delete that reaches every file in `folder`."""
+    note_risk(f"writes, moves or deletes many files in {os.path.normpath(folder)}")
+
+
 class ControlWrites:
     """Checks the writes of one tool call against the local controls of `project_root`."""
 
@@ -589,6 +599,8 @@ class ControlWrites:
             # A relative target in a folder that cannot be known can be anything.
             in_unknown_folder = directory is None and not os.path.isabs(word)
             asks = in_unknown_folder or names_control or CONTROL_NAME.search(word)
+            if os.path.basename(word) == ".git":
+                note_named_control(word)
             return {UNCLASSIFIED_CLASS} if asks else set()
         if autonomy_controls.GLOB_CHARACTERS.search(path) or autonomy_controls.BRACE_GROUP.search(
             path
@@ -605,6 +617,7 @@ class ControlWrites:
             note_risk(f"changes a Git hook ({self.describe_path(path)})")
             return {UNCLASSIFIED_CLASS}
         if many and self.controls.is_a_top_folder(path):
+            note_many_files(path)
             return {UNCLASSIFIED_CLASS}
         return set()
 

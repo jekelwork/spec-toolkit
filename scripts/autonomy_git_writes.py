@@ -9,7 +9,12 @@ import re
 
 import autonomy_controls
 from autonomy_call_notes import UNCLASSIFIED_CLASS, local_control
-from autonomy_control_writes import CONTROL_NAME, split_options, values_of
+from autonomy_control_writes import (
+    CONTROL_NAME,
+    note_many_files,
+    split_options,
+    values_of,
+)
 from autonomy_git_classes import writes_remote_refs
 from autonomy_git_reading import shortens_an_output_option
 from autonomy_program_writes import ProgramWrites
@@ -101,6 +106,10 @@ def output_targets(subcommand, arguments):
     return targets
 
 
+# The pathspecs that take in every file of the working copy.
+WHOLE_TREE_PATHSPEC = re.compile(r":/|:\(top\)(?:\.?/?)")
+
+
 class GitWrites(ProgramWrites):
     """Adds what `git` commands write."""
 
@@ -190,6 +199,10 @@ class GitWrites(ProgramWrites):
         if spec.startswith(":"):
             # Git's pathspec magic, such as `:/` for the whole tree: what it covers is unknown.
             asks = has_source or CONTROL_NAME.search(spec)
+            if has_source and WHOLE_TREE_PATHSPEC.fullmatch(spec) and directory is not None:
+                top = self.controls.worktree_of(directory)
+                if top is not None:
+                    note_many_files(top)
             return {UNCLASSIFIED_CLASS} if asks else set()
         paths = self.paths_of(directory, spec)[0]
         patterns = [path for path in paths if autonomy_controls.GLOB_CHARACTERS.search(path)]
@@ -199,6 +212,8 @@ class GitWrites(ProgramWrites):
             matches = any(map(self.controls.matches_pathspec, patterns))
             return {local_control(f"the local controls that {spec} matches")} if matches else set()
         found = self.write(directory, spec, beside_control)
-        if has_source and any(map(self.controls.is_a_top_folder, paths)):
+        top_folders = [path for path in paths if self.controls.is_a_top_folder(path)]
+        if has_source and top_folders:
+            note_many_files(top_folders[0])
             found.add(UNCLASSIFIED_CLASS)
         return found

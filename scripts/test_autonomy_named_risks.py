@@ -280,6 +280,13 @@ class SkippedHookRiskTest(RiskTestCase):
             [HOOKS_PATH],
             "git -c core.hooksPath=/dev/null log",
             "git --config-env=core.hooksPath=HOOKS log",
+        )
+        # These variables are unclassified as well, so the setting also counts as a named control.
+        self.assert_risks(
+            [
+                HOOKS_PATH,
+                "cannot be read by the hook and names a local control (core.hooksPath)",
+            ],
             "GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.hooksPath GIT_CONFIG_VALUE_0=x git log",
             "GIT_CONFIG_PARAMETERS=\"'core.hooksPath'='x'\" git log",
         )

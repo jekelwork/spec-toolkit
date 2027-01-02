@@ -5,8 +5,8 @@ their name. A tool that edits files, by its name, is checked for the controls it
 Every other tool gets none.
 
 The hook loader runs it from the default branch's Git blob (autonomy.HOOK_MODULES), so it imports
-only the standard library, autonomy_call_notes, autonomy_command_classes and
-autonomy_control_writes.
+only the standard library, autonomy_call_notes, autonomy_command_classes, autonomy_control_writes
+and autonomy_controls.
 """
 
 import json
@@ -16,6 +16,7 @@ import shlex
 
 import autonomy_command_classes
 import autonomy_control_writes
+import autonomy_controls
 from autonomy_call_notes import (
     CALL_NOTES,
     COMMIT_CLASS,
@@ -24,6 +25,7 @@ from autonomy_call_notes import (
     PULL_REQUEST_CLASS,
     PUSH_CLASS,
     UNCLASSIFIED_CLASS,
+    note_named_control,
     note_risk,
 )
 
@@ -142,6 +144,7 @@ def classify_file_edit(name, tool_input, raw_input, directory, project_root):
         texts = (raw_input, *(tool_input.get(key) for key in ("command", "patch", "input")))
         patches += [text for text in texts if isinstance(text, str) and text not in patches]
     if len(paths) > MAX_EDITED_PATHS or sum(map(len, patches)) > MAX_PATCH_LENGTH:
+        note_control_among(paths)
         return frozenset((UNCLASSIFIED_CLASS,))
     writes = autonomy_control_writes.ControlWrites(project_root)
     # Moving or deleting a whole working copy or home folder asks, as in a shell command.
@@ -151,7 +154,16 @@ def classify_file_edit(name, tool_input, raw_input, directory, project_root):
         found |= writes.write(directory, path, "", many=takes_away)
     for text in patches:
         found |= writes.patch(directory, text)
+    if UNCLASSIFIED_CLASS in found:
+        note_control_among([*paths, *patches])
     return frozenset(found)
+
+
+def note_control_among(texts):
+    """Notes the first local control that one of the `texts` of an unreadable file edit names."""
+    path = autonomy_controls.first_control_path_named("\n".join(texts))
+    if path is not None:
+        note_named_control(path)
 
 
 def input_strings(tool_input):
