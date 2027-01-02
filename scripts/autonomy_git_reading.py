@@ -1,14 +1,18 @@
-"""Says which Git commands only read, for the autonomy hooks (research R4, risk 3).
+"""Says which Git commands only read and which folders are temporary, for the autonomy hooks
+(research R4, risk 3).
 
 The lists name what reads, so a command that nobody listed counts as one that can change
 something.
 
 The hook loader runs it from the default branch's Git blob (autonomy.HOOK_MODULES), so it imports
-only the standard library and autonomy_shell_words.
+only the standard library, autonomy and autonomy_shell_words.
 """
 
+import autonomy
 from autonomy_shell_words import has_dynamic_part, is_expanded_word
 
+# A repository in one of these is scratch work, so a change to it is no risk.
+TEMPORARY_FOLDERS = ("/tmp", "/var/tmp", "/var/folders")
 # Git commands that only read, whatever their other words are.
 READING_GIT_COMMANDS = frozenset(
     """annotate archive blame bugreport cat-file check-attr check-ignore check-mailmap
@@ -53,6 +57,11 @@ CONFIG_FLAGS = frozenset(
     --includes --no-includes --null -z --bool --int --bool-or-int --path --expiry-date
     --no-type""".split()
 )
+
+
+def is_in_a_temporary_folder(path):
+    """True when the absolute `path` is or lies in a temporary folder, both after realpath."""
+    return any(autonomy.is_inside_folder(path, folder) for folder in TEMPORARY_FOLDERS)
 
 
 def shortens_an_output_option(option):

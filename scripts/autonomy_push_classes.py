@@ -5,13 +5,15 @@ branch it can send. The classes and the risks are read apart: where the class is
 words of the command can still name a risk.
 
 The hook loader runs it from the default branch's Git blob (autonomy.HOOK_MODULES), so it imports
-only the standard library, autonomy_shell_words and autonomy_call_notes. Git runs through the
-GitClassifier it works for.
+only the standard library, autonomy_shell_words, autonomy_call_notes and autonomy_git_reading.
+Git runs through the GitClassifier it works for.
 """
 
 import os
+import re
 
 from autonomy_call_notes import NO_VERIFY_RISK, WEAKENING_CLASS, note_risk
+from autonomy_git_reading import is_in_a_temporary_folder
 from autonomy_shell_words import has_dynamic_part, is_expanded_word
 
 PUSH_LONG_OPTIONS_WITH_VALUE = frozenset(("--repo", "--push-option"))
@@ -61,6 +63,18 @@ OPTIONS_THAT_NAME_WHAT_IS_PUSHED = frozenset(
 )
 # With these values of push.default a push without a refspec sends no other branch.
 HARMLESS_PUSH_DEFAULTS = CURRENT_BRANCH_PUSH_DEFAULTS | {"nothing"}
+# The places of a push that is a risk by where it runs.
+TEMPORARY_REPOSITORY = "a repository in a temporary folder"
+NO_REPOSITORY = "a folder without a repository"
+REMOTE_ADDRESS_PATTERN = r"^remote\..*\.(pushurl|url)$"
+# What the words say of a remote that the hooks cannot read.
+UNREADABLE_ADDRESS = "another repository"
+# `git clone`'s options whose value is the next word.
+CLONE_OPTIONS_WITH_VALUE = frozenset(
+    """-b --branch --revision -o --origin -c --config -u --upload-pack -j --jobs --depth --filter
+    --reference --reference-if-able --separate-git-dir --server-option --shallow-since
+    --shallow-exclude --template --bundle-uri --ref-format""".split()
+)
 
 
 def full_option(name, options):
@@ -72,18 +86,21 @@ def full_option(name, options):
 
 
 def push_words(arguments):
-    """Returns (options, operands) of `git push`, a shortened long option written out."""
-    options, operands = set(), []
+    """Returns (options, operands, the value of --repo or None) of `git push`, a shortened long
+    option written out."""
+    options, operands, repository = set(), [], None
     words = iter(arguments)
     for word in words:
         if word == "--":
             operands.extend(words)
         elif word.startswith("--"):
-            name, has_equals, _value = word.partition("=")
+            name, has_equals, value = word.partition("=")
             option = full_option(name, PUSH_ALL_LONG_OPTIONS)
             options.add(option)
             if option in PUSH_OPTIONS_TAKING_A_WORD and not has_equals:
-                next(words, None)
+                value = next(words, "")
+            if option == "--repo":
+                repository = value
         elif word.startswith("-") and len(word) > 1:
             for position, letter in enumerate(word[1:], start=1):
                 if letter == "o":
@@ -94,7 +111,31 @@ def push_words(arguments):
                 options.add(f"-{letter}")
         else:
             operands.append(word)
-    return options, operands
+    return options, operands, repository
+
+
+def is_a_url(address):
+    """True when `address` is a URL or `host:path`, and no folder of this computer."""
+    return "://" in address or ":" in address.partition("/")[0]
+
+
+def shown_address(address):
+    """Returns a remote's address as the words of a risk show it, without login and query."""
+    if "::" in address:
+        # Git runs a program with the rest, which can hold anything.
+        return UNREADABLE_ADDRESS
+    if not is_a_url(address):
+        return address
+    scheme, separator, rest = address.rpartition("://")
+    return f"{scheme}{separator}{re.split('[?#]', rest)[0].rpartition('@')[2]}"
+
+
+def is_a_temporary_address(address, directory):
+    """True when a remote's `address`, used from `directory`, is a folder in a temporary one."""
+    path = address.removeprefix("file://")
+    if is_a_url(path) or path.startswith("~"):
+        return False
+    return is_in_a_temporary_folder(os.path.join(directory, path))
 
 
 def split_refspec(refspec):
@@ -141,11 +182,13 @@ class PushClassifier:
         # The same for the risks, which follow more switches: None, or ((folder, git_dir),
         # branch) after one, the branch being None when unknown.
         self.risk_switch = None
+        # True once the call clones a repository from outside the temporary folders.
+        self.clones_from_outside = False
 
-    def classify_push(self, arguments, directory, git_dir):
+    def classify_push(self, arguments, directory, git_dir, place):
         self.classify_push_command(arguments, directory, git_dir)
         # After the classes, so that it reuses their Git queries.
-        self.note_push_risks(arguments, directory, git_dir)
+        self.note_push_risks(arguments, directory, git_dir, place)
 
     def classify_push_command(self, arguments, directory, git_dir):
         options, positionals = self.git.read_options(
@@ -279,8 +322,27 @@ class PushClassifier:
         self.switched_branch = "unknown"
         self.risk_switch = (None, None)
 
-    def note_push_risks(self, arguments, directory, git_dir):
-        options, operands = push_words(arguments)
+    def note_clone(self, arguments, directory):
+        """Records a `git clone` from outside the temporary folders; a source that the hooks
+        cannot read does not count."""
+        words = iter(arguments)
+        source = None
+        for word in words:
+            if word in CLONE_OPTIONS_WITH_VALUE:
+                next(words, None)
+            elif not word.startswith("-"):
+                source = word
+                break
+        if source is None or is_expanded_word(source):
+            return
+        readings, unknown = self.git.classifier.writes.expansions(source)
+        if unknown or any(has_dynamic_part(reading) for reading in readings):
+            return
+        if not all(is_a_temporary_address(reading, directory or "/") for reading in readings):
+            self.clones_from_outside = True
+
+    def note_push_risks(self, arguments, directory, git_dir, place):
+        options, operands, repository = push_words(arguments)
         if options & {"-n", "--dry-run"} and "--no-dry-run" not in options:
             return
         if options & (PUSH_FORCE_OPTIONS | {"-f"}):
@@ -288,14 +350,56 @@ class PushClassifier:
         for option, risk in PUSH_OPTION_RISKS.items():
             if option in options:
                 note_risk(risk)
+        remote = repository if repository is not None else next(iter(operands), None)
+        if place == TEMPORARY_REPOSITORY:
+            for address in self.outside_addresses(remote, directory, git_dir):
+                note_risk(f"pushes from a temporary folder to {address}")
+        elif place == NO_REPOSITORY and self.clones_from_outside:
+            note_risk("pushes from a repository that this call clones")
         # As the classes read them: with `--repo` each operand can be a refspec.
         refspecs = operands if "--repo" in options else operands[1:]
         deletes = bool(options & {"--delete", "-d"})
         for refspec in refspecs:
             self.note_refspec_risks(refspec, deletes, directory, git_dir)
         if not refspecs and not options & OPTIONS_THAT_NAME_WHAT_IS_PUSHED:
-            remote = None if "--repo" in options or not operands else operands[0]
             self.note_setting_risks(remote, directory, git_dir)
+
+    def outside_addresses(self, remote, directory, git_dir):
+        """Returns what a push to `remote`, or to any configured one when it is None, can reach
+        outside the temporary folders, as the words of a risk show it."""
+        if remote is not None and (has_dynamic_part(remote) or is_expanded_word(remote)):
+            return [UNREADABLE_ADDRESS]
+        selection = [] if git_dir is None else [f"--git-dir={git_dir}"]
+        result = self.git.risk_query(
+            directory, [*selection, "config", "--get-regexp", REMOTE_ADDRESS_PATTERN]
+        )
+        # Exit code 1 means no remote is configured.
+        if result is None or result.returncode not in (0, 1):
+            return [UNREADABLE_ADDRESS]
+        configured = {}
+        for line in result.stdout.splitlines():
+            key, _separator, address = line.partition(" ")
+            name, _dot, setting = key.removeprefix("remote.").rpartition(".")
+            configured.setdefault(name, {}).setdefault(setting, []).append(address)
+        if remote is None:
+            settings = configured.values()
+        elif remote in configured:
+            settings = [configured[remote]]
+        elif "/" in remote or os.path.exists(os.path.join(directory, remote)):
+            settings = [{"url": [remote]}]
+        else:
+            # A name that only a later Git setting explains.
+            return [UNREADABLE_ADDRESS]
+        addresses = [
+            address
+            for setting in settings
+            for address in setting.get("pushurl") or setting.get("url", ())
+        ]
+        return [
+            shown_address(address)
+            for address in addresses
+            if not is_a_temporary_address(address, directory)
+        ]
 
     def note_refspec_risks(self, refspec, deletes, directory, git_dir):
         forced, source, destination = split_refspec(refspec)

@@ -13,7 +13,7 @@ import re
 
 import autonomy_controls
 import autonomy_shell_words
-from autonomy_call_notes import UNCLASSIFIED_CLASS, local_control
+from autonomy_call_notes import UNCLASSIFIED_CLASS, local_control, note_risk
 from autonomy_controls import MAX_PATH_LENGTH
 
 # A word or script that names a control, for the targets that cannot be worked out.
@@ -601,7 +601,10 @@ class ControlWrites:
         reaches = self.controls.holds if creates else self.controls.reaches
         if reaches(path):
             return {local_control(f"the file {self.describe_path(path)}")}
-        if self.controls.asks_about(path) or (many and self.controls.is_a_top_folder(path)):
+        if self.controls.asks_about(path):
+            note_risk(f"changes a Git hook ({self.describe_path(path)})")
+            return {UNCLASSIFIED_CLASS}
+        if many and self.controls.is_a_top_folder(path):
             return {UNCLASSIFIED_CLASS}
         return set()
 

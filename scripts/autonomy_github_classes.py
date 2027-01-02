@@ -140,7 +140,9 @@ class GithubClassifier:
             if {"--admin", "--admin=true"} & set(arguments):
                 CALL_NOTES.merges_with_admin = True
         elif command == "pr" and subcommand == "checkout":
-            self.classifier.git.push.switched_branch = "unknown"
+            self.classifier.git.push.forget_branch()
+        elif (command, subcommand) == ("repo", "clone"):
+            self.classifier.git.push.clones_from_outside = True
         elif (command, subcommand) in GH_SETTINGS_COMMANDS or changes_remotes(
             command, subcommand, rest
         ):
